@@ -36,3 +36,4 @@ Thumbs.db
 # Build output (see justfile)
 /build/
 CLAUDE.md
+.zed/

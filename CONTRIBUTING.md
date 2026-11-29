@@ -115,7 +115,7 @@ Models are grouped by enhancement family in `crates/opai/src/models/<family>/`. 
 - Use `fixtures/test.dat` as the test image.
 - Benchmark with `perftest`, e.g. `cargo run --release -p perf -- <codename>`, and include the results in the PR.
 
-In the PR description, link to the original model and state its license, which must be compatible with AGPL-3.0.
+In the PR description, link to the original model and state its license.
 
 ## Adding a new Execution Provider
 
@@ -139,13 +139,19 @@ perf(colorization): Reduce tile overlap
 
 Common types are `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build` and `chore`.
 
+## AI-assisted contributions
+
+PRs created with the help of AI tools (Claude, Codex, Copilot, etc.) are welcome, as long as you understand what was changed and can explain it.
+
+Before opening the PR, remove every `Co-authored-by:` trailer that names an AI agent from your commit messages. These trailers only add noise to the commit history: at the end of the day, if you used AI, you are still the one responsible for the code, so there's no point in crediting the tool.
+
 ## Pull requests
 
 - Keep each PR focused on a single change.
 - Describe what changed and why, and link the related issue.
 - List the platforms you tested on (macOS, Windows, Linux).
 - Include screenshots or a short recording for UI changes.
-- Make sure `just test` passes and the code is formatted and lint-free before opening the PR. CI doesn't run on pull requests, so this is on you.
+- Make sure `just test` passes and the code is formatted and lint-free before opening the PR. The only CI check on pull requests is the AI co-author check above, so running the tests, formatter and linters is on you.
 
 ## License
 

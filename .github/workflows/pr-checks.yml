@@ -1,0 +1,63 @@
+name: pr-checks
+
+# Gate for merging into main: a branch ruleset requires the `no-ai-coauthors` check to pass. `merge_group` is listed so
+# the check keeps working if a merge queue is ever enabled.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  no-ai-coauthors:
+    name: no-ai-coauthors
+    runs-on: ubuntu-latest
+    steps:
+      - name: Code checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      # Rejects commits (and the PR description, which a squash merge may copy into the final commit) that contain a
+      # `Co-authored-by:` trailer naming an AI agent. Values come in through env vars to avoid script injection.
+      - name: Check for AI co-author trailers
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+
+          ai_pattern='\b(claude|anthropic|codex|openai|chatgpt|gpt|copilot|gemini|cursor|devin|aider|windsurf|codeium|jules|amazon q|codewhisperer|cognition)\b'
+          failed=0
+
+          for sha in $(git rev-list "$BASE_SHA..$HEAD_SHA"); do
+            matches=$(git log -1 --format=%B "$sha" | grep -iE '^[[:space:]]*co-authored-by:' | grep -iE "$ai_pattern" || true)
+            if [ -n "$matches" ]; then
+              failed=1
+              subject=$(git log -1 --format=%s "$sha")
+              while IFS= read -r line; do
+                echo "::error title=AI co-author in commit ${sha:0:7}::${subject} -> ${line}"
+              done <<< "$matches"
+            fi
+          done
+
+          matches=$(printf '%s\n' "${PR_BODY:-}" | tr -d '\r' | grep -iE '^[[:space:]]*co-authored-by:' | grep -iE "$ai_pattern" || true)
+          if [ -n "$matches" ]; then
+            failed=1
+            while IFS= read -r line; do
+              echo "::error title=AI co-author in PR description::${line}"
+            done <<< "$matches"
+          fi
+
+          if [ "$failed" -ne 0 ]; then
+            echo
+            echo "Co-authored-by trailers naming AI agents are not accepted (see CONTRIBUTING.md)."
+            echo "Remove them from the commit messages, e.g. with 'git rebase -i' (reword) or 'git commit --amend',"
+            echo "then force-push the branch. Also remove them from the PR description if present."
+            exit 1
+          fi
+
+          echo "No AI co-author trailers found."
