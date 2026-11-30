@@ -1,0 +1,185 @@
+//! The application's asset source: its own icons under [`PREFIX`], ahead of Kit's.
+//!
+//! `gui_tauri` draws every Lucide icon at stroke 1.5 (`LucideProvider strokeWidth={1.5}`), and the empty canvas's
+//! folder at 1.25. Kit ships Lucide at stroke 2, and GPUI rasterises an SVG with the stroke width written in the file, so
+//! the icons this application draws are vendored with the width changed (`assets/icons/`). They live under their own
+//! prefix rather than over Kit's paths, so Kit's own components keep drawing Kit's icons unchanged.
+//!
+//! The three preview-mode icons are the paths of `gui_tauri`'s `components/icons/preview-modes.tsx` in Lucide's 24×24
+//! wrapper, which is what its `createLucideIcon` builds them into.
+
+use std::borrow::Cow;
+use std::io;
+
+use gpui_kit::{AssetSource, Result, SharedString};
+
+/// Where the application's own icons are served. Views draw them as `Icon::default().path(icon(NAME))`.
+pub const PREFIX: &str = "icons/app/";
+
+/// One vendored icon: its file name under [`PREFIX`] and its bytes.
+type Embedded = (&'static str, &'static [u8]);
+
+/// Every icon under [`PREFIX`].
+const ICONS: [Embedded; 9] = [
+    ("chevrons-up.svg", include_bytes!("../assets/icons/chevrons-up.svg")),
+    ("chevrons-down.svg", include_bytes!("../assets/icons/chevrons-down.svg")),
+    ("plus.svg", include_bytes!("../assets/icons/plus.svg")),
+    ("minus.svg", include_bytes!("../assets/icons/minus.svg")),
+    ("upload.svg", include_bytes!("../assets/icons/upload.svg")),
+    ("folder-open.svg", include_bytes!("../assets/icons/folder-open.svg")),
+    ("preview-full.svg", include_bytes!("../assets/icons/preview-full.svg")),
+    ("preview-side.svg", include_bytes!("../assets/icons/preview-side.svg")),
+    ("preview-split.svg", include_bytes!("../assets/icons/preview-split.svg")),
+];
+
+/// The names of the icons this application draws, as paths for Kit's `Icon::path`.
+pub mod icon {
+    /// Lucide's `chevrons-up`, at stroke 1.5.
+    pub const CHEVRONS_UP: &str = "icons/app/chevrons-up.svg";
+    /// Lucide's `chevrons-down`, at stroke 1.5.
+    #[allow(dead_code, reason = "the unfolded drawer's toggle, which arrives with the drawer's body")]
+    pub const CHEVRONS_DOWN: &str = "icons/app/chevrons-down.svg";
+    /// Lucide's `plus`, at stroke 1.5.
+    pub const PLUS: &str = "icons/app/plus.svg";
+    /// Lucide's `minus`, at stroke 1.5.
+    pub const MINUS: &str = "icons/app/minus.svg";
+    /// Lucide's `upload`, at stroke 1.5.
+    pub const UPLOAD: &str = "icons/app/upload.svg";
+    /// Lucide's `folder-open`, at stroke 1.25: the empty canvas's, the one icon `gui_tauri` draws thinner.
+    pub const FOLDER_OPEN: &str = "icons/app/folder-open.svg";
+    /// The enhanced result alone.
+    pub const PREVIEW_FULL: &str = "icons/app/preview-full.svg";
+    /// Original and enhanced side by side.
+    pub const PREVIEW_SIDE: &str = "icons/app/preview-side.svg";
+    /// The two overlaid behind a handle.
+    pub const PREVIEW_SPLIT: &str = "icons/app/preview-split.svg";
+}
+
+/// Answers [`PREFIX`] from the embedded icons and every other path from Kit's [`gpui_kit::assets::Assets`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AppAssets;
+
+impl AssetSource for AppAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        match path.strip_prefix(PREFIX) {
+            Some(name) => match ICONS.iter().find(|(file, _)| *file == name) {
+                Some((_, bytes)) => Ok(Some(Cow::Borrowed(bytes))),
+                // An error rather than `Ok(None)`, as Kit's own source answers a path it does not have.
+                None => {
+                    Err(io::Error::new(io::ErrorKind::NotFound, format!("could not find asset at path \"{path}\""))
+                        .into())
+                }
+            },
+            None => gpui_kit::assets::Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let ours = ICONS.iter().map(|(file, _)| format!("{PREFIX}{file}")).filter(|full| full.starts_with(path));
+        let mut paths: Vec<SharedString> = ours.map(Into::into).collect();
+        paths.extend(gpui_kit::assets::Assets.list(path)?);
+        Ok(paths)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui_kit::{AssetSource, SvgRenderer};
+
+    use super::{AppAssets, ICONS, PREFIX, icon};
+
+    /// The stroke width written into an SVG's root element.
+    fn stroke_width(svg: &str) -> &str {
+        let start = svg.find("stroke-width=\"").expect("the icon sets a stroke width") + "stroke-width=\"".len();
+        let end = svg[start..].find('"').unwrap();
+        &svg[start..start + end]
+    }
+
+    #[test]
+    fn every_icon_loads_and_parses_as_svg() {
+        let renderer = SvgRenderer::new(Arc::new(AppAssets));
+
+        for path in [
+            icon::CHEVRONS_UP,
+            icon::CHEVRONS_DOWN,
+            icon::PLUS,
+            icon::MINUS,
+            icon::UPLOAD,
+            icon::FOLDER_OPEN,
+            icon::PREVIEW_FULL,
+            icon::PREVIEW_SIDE,
+            icon::PREVIEW_SPLIT,
+        ] {
+            let bytes = AppAssets.load(path).unwrap().unwrap_or_else(|| panic!("{path} is not served"));
+            assert!(renderer.parse_svg(&bytes).is_ok(), "{path} does not parse as SVG");
+        }
+    }
+
+    #[test]
+    fn listing_the_prefix_returns_all_nine() {
+        let mut listed: Vec<String> = AppAssets.list(PREFIX).unwrap().into_iter().map(|p| p.to_string()).collect();
+        listed.sort();
+
+        let mut expected: Vec<String> = ICONS.iter().map(|(file, _)| format!("{PREFIX}{file}")).collect();
+        expected.sort();
+
+        assert_eq!(listed, expected);
+    }
+
+    #[test]
+    fn a_kit_path_still_loads() {
+        let check = AppAssets.load("icons/check.svg").unwrap().expect("Kit's check icon");
+        assert_eq!(check, gpui_kit::assets::Assets.load("icons/check.svg").unwrap().unwrap());
+    }
+
+    #[test]
+    fn an_unknown_app_icon_is_an_error() {
+        assert!(AppAssets.load("icons/app/nope.svg").is_err());
+    }
+
+    #[test]
+    fn each_lucide_copy_differs_from_kit_only_in_stroke_width() {
+        for (file, width) in [
+            ("chevrons-up.svg", "1.5"),
+            ("chevrons-down.svg", "1.5"),
+            ("plus.svg", "1.5"),
+            ("minus.svg", "1.5"),
+            ("upload.svg", "1.5"),
+            ("folder-open.svg", "1.25"),
+        ] {
+            let ours =
+                String::from_utf8(AppAssets.load(&format!("{PREFIX}{file}")).unwrap().unwrap().into_owned()).unwrap();
+            let kit = gpui_kit::assets::AllAssets.load(&format!("icons/{file}")).unwrap().unwrap();
+            let kit = String::from_utf8(kit.into_owned()).unwrap();
+
+            assert_eq!(stroke_width(&ours), width, "{file}");
+            assert_eq!(stroke_width(&kit), "2", "{file}: Kit's stroke changed");
+            assert_eq!(
+                ours.replacen(&format!("stroke-width=\"{width}\""), "stroke-width=\"2\"", 1),
+                kit,
+                "{file} differs from Kit's in more than its stroke width"
+            );
+        }
+    }
+
+    #[test]
+    fn the_preview_icons_are_lucide_shaped_at_stroke_one_and_a_half() {
+        for file in ["preview-full.svg", "preview-side.svg", "preview-split.svg"] {
+            let svg =
+                String::from_utf8(AppAssets.load(&format!("{PREFIX}{file}")).unwrap().unwrap().into_owned()).unwrap();
+
+            assert_eq!(stroke_width(&svg), "1.5", "{file}");
+            for attribute in [
+                "viewBox=\"0 0 24 24\"",
+                "fill=\"none\"",
+                "stroke=\"currentColor\"",
+                "stroke-linecap=\"round\"",
+                "stroke-linejoin=\"round\"",
+            ] {
+                assert!(svg.contains(attribute), "{file} lacks {attribute}");
+            }
+        }
+    }
+}
