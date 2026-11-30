@@ -32,7 +32,39 @@ gpui-kit = "=0.11.0"
 
 opai = { path = "../opai" }
 
+# Localisation, and not a choice: Kit localises through `rust-i18n` and keeps the locale process-wide, so the GUI's own
+# strings go through the same crate and one `set_locale` switches both. The major version MUST be the one Kit 0.11
+# depends on (4.x) - a second major would be a second locale that can disagree with Kit's.
+rust-i18n = "4.2.4"
+
+# The system's ordered list of preferred languages, for detecting the UI language on launch. Already in the graph
+# through GPUI, so it adds no code to the build; `rust-sak` has no locale probe and one would only wrap this crate.
+sys-locale = "0.3.2"
+
+# CLDR cardinal plural categories (`one`, `few`, `many`, `other`, ...), which `rust-i18n` does not have and the
+# catalogues copied from `gui_tauri`'s i18next depend on. Compiled data. ICU4X 2.4's core (`icu_locale_core`,
+# `icu_provider`) is already in the graph through `url`/`idna`, so this adds only `icu_plurals` and its data crate.
+icu_plurals = "2.4.0"
+
+# Parses the system's BCP 47 language tags for detection, so the base-language match does not rely on string
+# splitting. The same version `icu_plurals` uses, already in the graph.
+icu_locale_core = "2.4.0"
+
+# The GUI settings file (`gui-settings.json`). Both already in the workspace through `opai`.
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+
+# `fs` only: the temp-file handle the settings file is written through and renamed over the target, so a crash
+# mid-write cannot leave a truncated file. Pinned to the same tag `opai` uses so the two resolve to one copy.
+rust-sak = { git = "https://github.com/vegidio/rust-sak", tag = "26.11.0", features = ["fs"] }
+
 # This crate emits records; it does not configure where they go. `opai::logging::init` installs the sink, as it does
 # for every front end. No `tracing-subscriber`: a front end that built its own subscriber would be deciding the format
 # of a file `opai` owns.
 tracing = "0.1.44"
+
+[dev-dependencies]
+# The YAML parser `rust-i18n` loads the catalogues with, already in the graph through it. The locale-completeness test
+# reads `locales/*.yml` from disk with it, so a missing key is seen as missing rather than filled in by the runtime's
+# fallback to `en`, and the catalogues are parsed exactly as the runtime parses them.
+serde-saphyr = "1.3.0"

@@ -1,10 +1,18 @@
 //! The GPUI-Kit front end for Open Photo AI.
 //!
-//! A scaffold: one window showing the application's name and `opai`'s version, on the dark theme the Tauri version
-//! (`gui_tauri`) draws. Screens are ported in later changes.
+//! One window with the navbar strip, on the dark theme, typeface and language the Tauri version (`gui_tauri`) draws.
+//! Screens are ported in later changes.
 
 mod app;
+mod fonts;
+mod i18n;
+mod navbar;
+mod settings;
 mod theme;
+
+// The GUI's catalogues, `locales/<lang>.yml`. Kit loads its own the same way; the locale they are read in is
+// `rust-i18n`'s process-wide one, so `i18n::init` sets both.
+rust_i18n::i18n!("locales", fallback = "en");
 
 use gpui_kit::assets::Assets;
 use gpui_kit::*;
@@ -32,7 +40,11 @@ pub fn run(prepared: Result<(), opai::InitError>) {
 
     application().with_assets(Assets).run(|cx| {
         gpui_kit::init(cx);
+        // Before the theme, which names the faces, and before the window, so its first frame is already in Geist.
+        fonts::register(cx);
         theme::apply(cx);
+        i18n::init();
+        settings::init(cx);
 
         // Kit leaves quitting to the application. One window, so closing it ends the application on every platform,
         // as the Tauri version does.
@@ -46,11 +58,15 @@ pub fn run(prepared: Result<(), opai::InitError>) {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, WINDOW_SIZE, cx))),
             window_min_size: Some(WINDOW_SIZE),
-            titlebar: Some(TitlebarOptions { title: Some(TITLE.into()), ..Default::default() }),
+            titlebar: Some(titlebar()),
+            // On macOS the navbar is the title bar and moves the window itself (`start_window_move`), so AppKit must
+            // not also treat the area as a system drag region: it would handle double-clicks a second time and delay
+            // clicks while it waits to tell them from one.
+            app_owns_titlebar_drag: cfg!(target_os = "macos"),
             ..Default::default()
         };
 
-        if let Err(error) = gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| app::Scaffold)) {
+        if let Err(error) = gpui_kit::open_window(options, cx, |_, cx| cx.new(app::Shell::new)) {
             tracing::error!(%error, "could not open the main window");
             cx.quit();
             return;
@@ -58,4 +74,22 @@ pub fn run(prepared: Result<(), opai::InitError>) {
 
         cx.activate(true);
     });
+}
+
+/// Where the window controls sit on macOS, measured from the window's top-left corner to the leftmost control's.
+///
+/// Tauri's `trafficLightPosition` is `(9, 26)`, but Tauri and GPUI do not place the controls from the same reference
+/// point, so this value was set visually: the controls centred vertically in the 48px navbar, matching a screenshot of
+/// `gui_tauri` side by side.
+#[cfg(target_os = "macos")]
+const TRAFFIC_LIGHTS: Point<Pixels> = point(px(9.0), px(16.0));
+
+/// The title bar: on macOS, none of the system's own - it is transparent and untitled, and the window controls are drawn
+/// over the navbar. Elsewhere the system's decorations with the title, as `gui_tauri` keeps them.
+fn titlebar() -> TitlebarOptions {
+    #[cfg(target_os = "macos")]
+    return TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: Some(TRAFFIC_LIGHTS) };
+
+    #[cfg(not(target_os = "macos"))]
+    TitlebarOptions { title: Some(TITLE.into()), ..Default::default() }
 }

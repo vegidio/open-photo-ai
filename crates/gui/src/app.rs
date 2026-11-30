@@ -1,12 +1,22 @@
-//! The root view: the application's name and `opai`'s version, centred on the theme background.
+//! The root view: the navbar strip over the theme background. Slice 2 of the shell port adds the regions below it.
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 
-/// The window's content.
-pub struct Scaffold;
+use crate::navbar::Navbar;
 
-impl Render for Scaffold {
+/// The window's content.
+pub struct Shell {
+    navbar: Entity<Navbar>,
+}
+
+impl Shell {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self { navbar: cx.new(|_| Navbar::default()) }
+    }
+}
+
+impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
 
@@ -14,12 +24,8 @@ impl Render for Scaffold {
             .size_full()
             .flex()
             .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_2()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(div().text_3xl().font_weight(FontWeight::SEMIBOLD).child(super::TITLE))
-            .child(div().text_sm().child(format!("v{}", opai::version())))
+            .child(self.navbar.clone())
     }
 }
