@@ -98,10 +98,6 @@ pub const SCROLLBAR_THUMB_HOVER: u32 = 0x555555;
 // The radius scale, from `--radius: 0.5rem` and `@theme inline`'s `--radius-*` (at 16px per rem).
 
 /// `--radius-sm`: `--radius` - 4px.
-#[allow(
-    dead_code,
-    reason = "the scale is carried whole; slice 2's regions are the first to draw at this radius"
-)]
 pub const RADIUS_SM: Pixels = px(4.0);
 /// `--radius-md`: `--radius` - 2px. What controls draw (`rounded-md`), so Kit's `radius`.
 pub const RADIUS_MD: Pixels = px(6.0);
@@ -110,15 +106,12 @@ pub const RADIUS_LG: Pixels = px(8.0);
 /// `--radius-xl`: `--radius` + 4px.
 #[allow(
     dead_code,
-    reason = "the scale is carried whole; slice 2's regions are the first to draw at this radius"
+    reason = "the scale is carried whole; nothing in the empty frame draws at this radius"
 )]
 pub const RADIUS_XL: Pixels = px(12.0);
 
 /// The tokens Kit's [`Theme`] has no field for, read by this crate's views as `cx.app_theme()`.
-#[allow(
-    dead_code,
-    reason = "the table is carried whole; slice 2's regions are the first to read most of it"
-)]
+#[allow(dead_code, reason = "the table is carried whole; the empty frame does not read all of it")]
 #[derive(Debug, Clone, Copy)]
 pub struct AppTheme {
     /// `--card`.

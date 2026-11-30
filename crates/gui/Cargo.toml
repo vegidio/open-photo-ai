@@ -64,6 +64,10 @@ rust-sak = { git = "https://github.com/vegidio/rust-sak", tag = "26.11.0", featu
 tracing = "0.1.44"
 
 [dev-dependencies]
+# GPUI's test harness (`TestAppContext`, simulated input, `debug_bounds`) for the views' tests. The same pinned Kit, with
+# its `test-support` feature, so tests build against the GPUI the application ships.
+gpui-kit = { version = "=0.11.0", features = ["test-support"] }
+
 # The YAML parser `rust-i18n` loads the catalogues with, already in the graph through it. The locale-completeness test
 # reads `locales/*.yml` from disk with it, so a missing key is seen as missing rather than filled in by the runtime's
 # fallback to `en`, and the catalogues are parsed exactly as the runtime parses them.

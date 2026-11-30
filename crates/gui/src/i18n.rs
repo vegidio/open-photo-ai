@@ -70,13 +70,11 @@ fn rules(language: &str) -> Option<PluralRules> {
 /// key's suffix, so `sidebar.exportImage` at 21 is `sidebar.exportImage_one` in Russian and `_other` in English. A
 /// category the catalogue has no form for falls back to `<key>_other`. The catalogue suffixes are `gui_tauri`'s,
 /// unchanged.
-#[allow(dead_code, reason = "first called by the sidebar's Export button, in slice 2")]
 pub fn t_plural(key: &str, count: usize) -> String {
     t_plural_in(&rust_i18n::locale(), key, count)
 }
 
 /// [`t_plural`] in `language` rather than the current one.
-#[allow(dead_code, reason = "called by `t_plural`, whose first caller is slice 2")]
 pub fn t_plural_in(language: &str, key: &str, count: usize) -> String {
     let category = rules(language).map_or(PluralCategory::Other, |rules| rules.category_for(count));
 

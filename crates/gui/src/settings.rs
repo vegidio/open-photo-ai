@@ -13,7 +13,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use gpui_kit::{App, AppContext, Global};
+use gpui_kit::{App, AppContext, Context, Global, Subscription};
 use serde::{Deserialize, Serialize};
 
 /// The file's name, inside [`opai::app_dir`].
@@ -91,13 +91,18 @@ pub fn init(cx: &mut App) {
             None
         }
     };
+    init_in(cx, dir);
+}
+
+/// [`init`] with the directory given rather than resolved: `None` keeps the settings for this session only, which is
+/// what tests use so they never write the user's file.
+pub fn init_in(cx: &mut App, dir: Option<PathBuf>) {
     let settings = dir.as_deref().map(load).unwrap_or_default();
 
     cx.set_global(Store { settings, dir });
 }
 
 /// The current settings.
-#[allow(dead_code, reason = "first read by the sidebar's Autopilot switch, in slice 2")]
 pub fn get(cx: &App) -> Settings {
     cx.global::<Store>().settings
 }
@@ -106,7 +111,6 @@ pub fn get(cx: &App) -> Settings {
 ///
 /// The in-memory value is authoritative from the moment this returns: a write that fails is logged and the session
 /// carries on with the new value.
-#[allow(dead_code, reason = "first called by the sidebar's Autopilot switch, in slice 2")]
 pub fn update(cx: &mut App, edit: impl FnOnce(&mut Settings)) {
     let store = cx.global_mut::<Store>();
     let before = store.settings;
@@ -121,6 +125,11 @@ pub fn update(cx: &mut App, edit: impl FnOnce(&mut Settings)) {
 
     let generation = next_generation();
     cx.background_spawn(async move { write_in_order(&dir, &settings, generation) }).detach();
+}
+
+/// Re-renders the view `cx` belongs to whenever the settings change, by whichever writer.
+pub fn observe<V: 'static>(cx: &mut Context<V>) -> Subscription {
+    cx.observe_global::<Store>(|_, cx| cx.notify())
 }
 
 /// The generation of the newest settings written so far, which also serialises the writes.
@@ -158,6 +167,14 @@ mod tests {
     use tracing::{Event, Level, Metadata, Subscriber};
 
     use super::*;
+
+    /// Held by every test that reaches `load`'s warning.
+    ///
+    /// Tracing caches, per call site and for the whole process, whether any subscriber wants its events. A test on
+    /// another thread reaching the same `warn!` with no subscriber can cache "nobody is listening" while the counting
+    /// test's thread-local subscriber is live, and the warning is then skipped. Running those tests one at a time, and
+    /// refreshing the cache once the counting subscriber is installed, keeps the count from depending on scheduling.
+    static LOAD_WARNING: Mutex<()> = Mutex::new(());
 
     fn temp_dir() -> rust_sak::fs::TempDir {
         rust_sak::fs::mk_temp_dir("gui-settings-test").unwrap()
@@ -211,8 +228,12 @@ mod tests {
 
         assert_eq!(read(dir.path()).unwrap_err().kind(), io::ErrorKind::InvalidData);
 
+        let _serial = LOAD_WARNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let warnings = Warnings::default();
-        let settings = tracing::subscriber::with_default(warnings.clone(), || load(dir.path()));
+        let settings = tracing::subscriber::with_default(warnings.clone(), || {
+            tracing::callsite::rebuild_interest_cache();
+            load(dir.path())
+        });
 
         assert_eq!(settings, Settings::default());
         assert_eq!(warnings.0.load(Ordering::SeqCst), 1);
@@ -224,6 +245,7 @@ mod tests {
         let dir = temp_dir();
         std::fs::write(dir.path().join(FILE), br#"{"autopilot": "yes"}"#).unwrap();
 
+        let _serial = LOAD_WARNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         assert_eq!(load(dir.path()), Settings::default());
     }
 

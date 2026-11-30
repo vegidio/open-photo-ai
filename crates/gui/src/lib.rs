@@ -4,17 +4,23 @@
 //! Screens are ported in later changes.
 
 mod app;
+mod assets;
+mod drawer;
 mod fonts;
 mod i18n;
 mod navbar;
+mod preview;
 mod settings;
+mod sidebar;
+mod surface;
 mod theme;
+mod ui;
 
 // The GUI's catalogues, `locales/<lang>.yml`. Kit loads its own the same way; the locale they are read in is
 // `rust-i18n`'s process-wide one, so `i18n::init` sets both.
 rust_i18n::i18n!("locales", fallback = "en");
 
-use gpui_kit::assets::Assets;
+use assets::AppAssets;
 use gpui_kit::*;
 
 /// The window's title, as `tauri.conf.json` names it in `gui_tauri`.
@@ -38,7 +44,7 @@ pub fn run(prepared: Result<(), opai::InitError>) {
         tracing::error!(%error, "could not establish the library search path; GPU providers will be unavailable");
     }
 
-    application().with_assets(Assets).run(|cx| {
+    application().with_assets(AppAssets).run(|cx| {
         gpui_kit::init(cx);
         // Before the theme, which names the faces, and before the window, so its first frame is already in Geist.
         fonts::register(cx);

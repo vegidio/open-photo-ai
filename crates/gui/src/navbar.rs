@@ -2,7 +2,7 @@
 //!
 //! `gui_tauri`'s `Navbar.tsx`: 48px on `card` with a `border` bottom rule, 12px side padding and 86px on the left on
 //! macOS, where the system's window controls are drawn over it. It moves the window, as the `data-tauri-drag-region` on
-//! the Tauri header does. This slice draws the application's name and version; the rest of the navbar comes next.
+//! the Tauri header does. With no image open it holds the application's name, Settings, About and the version.
 
 use gpui_kit::component::{ActiveTheme, InteractiveElementExt};
 use gpui_kit::prelude::FluentBuilder;
@@ -10,6 +10,7 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 use crate::theme::ActiveAppTheme;
+use crate::ui::{Button, ButtonSize, ButtonVariant};
 
 /// The strip's height: `h-12`.
 pub const HEIGHT: Pixels = px(48.0);
@@ -67,6 +68,20 @@ impl Render for Navbar {
             // `font-medium text-base`.
             .child(div().font_weight(FontWeight::MEDIUM).text_base().line_height(rems(1.5)).child(crate::TITLE))
             .child(div().flex_1())
+            // Inert until their dialogs land. Kit's button prevents the default on press, so pressing one never starts a
+            // window move.
+            .child(
+                Button::new("navbar-settings")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .label(t!("settings.title").to_string()),
+            )
+            .child(
+                Button::new("navbar-about")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .label(t!("navbar.about").to_string()),
+            )
             // `mr-2 font-mono text-xs text-foreground-faint`.
             .child(
                 div()
