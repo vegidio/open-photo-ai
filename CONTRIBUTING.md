@@ -22,15 +22,20 @@ translation improvements can go straight to a PR.
 
 ## Project layout
 
-| Path             | Description                                                                                    |
-|------------------|------------------------------------------------------------------------------------------------|
-| `crates/opai`    | Core library: inference, models, execution providers, model/dependency download, image IO.     |
-| `crates/imaging` | Pixel primitives: tiling, tensor conversion, padding, blending.                                |
-| `crates/gui`     | Desktop app built with Tauri 2. The Rust side is in `src/`; the React frontend in `frontend/`. |
-| `crates/cli`     | Command-line interface.                                                                        |
-| `crates/perf`    | `perftest`, the inference benchmark (see its [README](crates/perf/README.md)).                 |
-| `docs/`          | Project website and install scripts.                                                           |
-| `fixtures/`      | Test assets. `fixtures/test.dat` is a JPEG image, despite its extension.                       |
+| Path               | Description                                                                                             |
+|--------------------|---------------------------------------------------------------------------------------------------------|
+| `crates/opai`      | Core library: inference, models, execution providers, model/dependency download, image IO.              |
+| `crates/imaging`   | Pixel primitives: tiling, tensor conversion, padding, blending.                                         |
+| `crates/gui`       | Desktop app built with GPUI-Kit, the GUI rewrite in progress. All Rust.                                 |
+| `crates/gui_tauri` | The current desktop app, built with Tauri 2 and React. Frozen: see [The GUI rewrite](#the-gui-rewrite). |
+| `crates/cli`       | Command-line interface.                                                                                 |
+| `crates/perf`      | `perftest`, the inference benchmark (see its [README](crates/perf/README.md)).                          |
+| `docs/`            | Project website and install scripts.                                                                    |
+| `fixtures/`        | Test assets. `fixtures/test.dat` is a JPEG image, despite its extension.                                |
+
+### The GUI rewrite
+
+The GUI is being rewritten from Tauri 2 + React (`crates/gui_tauri`) to [GPUI-Kit](https://gpui-kit.com) (`crates/gui`). Until the new GUI reaches parity, releases still ship the Tauri one. `crates/gui_tauri` is frozen: it is the reference the new GUI is ported against, it receives no changes (not even bug fixes), and it will be deleted at parity. Please send GUI changes to `crates/gui`.
 
 ## Development setup
 
@@ -39,29 +44,35 @@ translation improvements can go straight to a PR.
 - [Rust](https://www.rust-lang.org/tools/install) (stable toolchain, edition 2024)
 - [Just](https://just.systems/man/en/installation.html)
 - [Node.js](https://nodejs.org) 24
-- [pnpm](https://pnpm.io). The version is pinned in `crates/gui/package.json`. Always use `pnpm`/`pnpx`, never `npm`/`npx`.
+- [pnpm](https://pnpm.io), for the Tauri GUI. The version is pinned in `crates/gui_tauri/package.json`. Always use `pnpm`/`pnpx`, never `npm`/`npx`.
 
 On Linux you also need these system packages (Debian/Ubuntu names):
 
 ```sh
 sudo apt install -y build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-  librsvg2-dev libxdo-dev libssl-dev
+  librsvg2-dev libxdo-dev libssl-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libvulkan-dev
 ```
+
+The GPUI-Kit GUI also needs a Vulkan driver at runtime on Linux.
 
 ### Common commands
 
 Run these from the repository root:
 
 ```sh
-just run gui                # Run the GUI in development mode
-just build gui [arm64|x64]  # Build the GUI into build/ (defaults to the host architecture)
-just test                   # Run all tests (Rust + frontend)
-just test rust              # Run only the Rust tests
-just test node              # Run only the frontend tests
-just clean                  # Delete build output and generated artifacts
+just run gui                      # Run the GPUI-Kit GUI in development mode
+just run gui_tauri                # Run the Tauri GUI in development mode
+just build gui [arm64|x64]        # Build the GPUI-Kit GUI into build/OpenPhotoAI (defaults to the host architecture)
+just build gui_tauri [arm64|x64]  # Build the Tauri GUI into build/OpenPhotoAITauri.*
+just test                         # Run all tests (Rust + frontend)
+just test rust                    # Run only the Rust tests
+just test node                    # Run only the frontend tests
+just clean                        # Delete build output and generated artifacts
 ```
 
-`just test rust` builds the frontend before running `cargo test --workspace`, because the GUI crate embeds `crates/gui/dist` at compile time. If you run `cargo test` directly, run `pnpm build` in `crates/gui` first.
+`just package gui` is not supported yet; the GPUI-Kit GUI is only built as a bare binary.
+
+`just test rust` builds the Tauri frontend before running `cargo test --workspace`, because the `gui_tauri` crate embeds `crates/gui_tauri/dist` at compile time. If you run `cargo test` directly, run `pnpm build` in `crates/gui_tauri` first.
 
 ## Code style
 
@@ -72,9 +83,9 @@ just clean                  # Delete build output and generated artifacts
 - Every `unsafe` block needs a `// SAFETY:` comment, and `todo!`, `unimplemented!` and `dbg!` shouldn't be committed.
 - Don't call `ort::init_from` directly. The ONNX Runtime is loaded only through `runtime::start` (this is enforced by `clippy.toml`).
 
-### Frontend
+### Frontend (Tauri GUI)
 
-Run these from `crates/gui`:
+Run these from `crates/gui_tauri`:
 
 ```sh
 pnpm check      # Biome lint + format + organize imports
@@ -88,7 +99,9 @@ Follow the `.editorconfig`: UTF-8, 4-space indentation (2 for YAML), a max line 
 
 ## Translations
 
-Locale files live in `crates/gui/frontend/i18n/locales/`. When you add or change a string, **add it to every language file**, not only `en.json`. `parity.test.ts` fails if a key is missing from any locale. If you can't translate a string, say so in the PR and we'll help.
+When you add or change a string, **add it to every language file**. If you can't translate a string, say so in the PR and we'll help.
+
+The GPUI-Kit GUI (`crates/gui`) has no strings to translate yet. The Tauri GUI's locale files (`crates/gui_tauri/frontend/i18n/locales/`) are frozen with the rest of that crate.
 
 ## Adding a new model
 

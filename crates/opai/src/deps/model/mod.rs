@@ -90,7 +90,8 @@ impl ModelFolder {
         let read = self
             .listing
             .get_or_try_init(|| async {
-                let listing = Listing::read_with(Hub::for_folder(&self.folder).retries(self.retries), &self.folder).await?;
+                let listing =
+                    Listing::read_with(Hub::for_folder(&self.folder).retries(self.retries), &self.folder).await?;
                 // `debug`: it happens once per process that acquires a model, and says only that nothing went wrong.
                 tracing::debug!(
                     url = %self.folder,

@@ -3,12 +3,12 @@
 **/*.rs.bk
 *.pdb
 
-# Tauri
-/crates/gui/gen/schemas/
+# Tauri (gui_tauri)
+/crates/gui_tauri/gen/schemas/
 
 # Frontend
 node_modules/
-/crates/gui/dist/
+/crates/gui_tauri/dist/
 *.tsbuildinfo
 coverage/
 .vite/

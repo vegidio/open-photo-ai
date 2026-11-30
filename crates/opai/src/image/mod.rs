@@ -47,7 +47,7 @@
 //
 // Scaling a picture down is deliberately not an operation here. Its one caller is the GUI's rendition handler, turning
 // an opened photograph into a thumbnail or a canvas-sized preview, which is a question about how an interface draws
-// rather than about reading a file, so it lives beside that handler, in `crates/gui/src/images/serve.rs`. The
+// rather than about reading a file, so it lives beside that handler, in `crates/gui_tauri/src/images/serve.rs`. The
 // reference draws the same line: its core library exports no resize either, and `cmd/gui`'s image service calls
 // `imaging.Resize` itself. The model pipelines reach for `image::imageops::resize` directly, for their own tensor
 // preparation and tiling — a different operation, with a different filter and no bound.
