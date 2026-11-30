@@ -794,7 +794,7 @@ mod tests {
 
     #[test]
     fn a_serialized_variant_carries_exactly_the_fields_the_frontend_mirror_declares() {
-        // The mirror is `VariantEntry` in `crates/gui/frontend/ipc/catalogue.ts`, and nothing in either toolchain
+        // The mirror is `VariantEntry` in `crates/gui_tauri/frontend/ipc/catalogue.ts`, and nothing in either toolchain
         // notices when one of the two gains a field alone: an added key is not a type error on the TypeScript side,
         // it is a key silently ignored. So the wire shape is pinned here, where the field would be added.
         //

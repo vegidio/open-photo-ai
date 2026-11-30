@@ -32,18 +32,19 @@ jobs:
       - name: Code checkout
         uses: actions/checkout@v5
 
-      # pnpm's version comes from `packageManager` in the GUI's package.json, so CI and local builds use the same one.
+      # pnpm's version comes from `packageManager` in the Tauri GUI's package.json, so CI and local builds use the same
+      # one.
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
-          package_json_file: crates/gui/package.json
+          package_json_file: crates/gui_tauri/package.json
 
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: pnpm
-          cache-dependency-path: crates/gui/pnpm-lock.yaml
+          cache-dependency-path: crates/gui_tauri/pnpm-lock.yaml
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -56,12 +57,15 @@ jobs:
         with:
           tool: just
 
+      # `cargo test --workspace` compiles both GUIs: the Tauri packages for `gui_tauri`, and the Vulkan, Wayland,
+      # xkbcommon and fontconfig ones for GPUI in `gui`.
       - name: Install dependencies
         run: |
           sudo apt update
           sudo apt install -y build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+          sudo apt install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libvulkan-dev
 
-      # Also builds the frontend, which the gui crate's tests need to compile.
+      # Also builds the frontend, which the gui_tauri crate's tests need to compile.
       - name: Run Rust tests
         run: just test rust
 
@@ -85,14 +89,14 @@ jobs:
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
-          package_json_file: crates/gui/package.json
+          package_json_file: crates/gui_tauri/package.json
 
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: pnpm
-          cache-dependency-path: crates/gui/pnpm-lock.yaml
+          cache-dependency-path: crates/gui_tauri/pnpm-lock.yaml
 
       - name: Set up Just
         uses: taiki-e/install-action@v2
@@ -138,14 +142,14 @@ jobs:
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
-          package_json_file: crates/gui/package.json
+          package_json_file: crates/gui_tauri/package.json
 
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: pnpm
-          cache-dependency-path: crates/gui/pnpm-lock.yaml
+          cache-dependency-path: crates/gui_tauri/pnpm-lock.yaml
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -187,8 +191,9 @@ jobs:
           '
           grep -n '^version = ' Cargo.toml
 
+      # The Tauri GUI is the one released until the GPUI-Kit GUI can be packaged.
       - name: Build and package the GUI
-        run: just package gui ${{ matrix.arch }}
+        run: just package gui_tauri ${{ matrix.arch }}
 
       - name: Build and package the CLI
         run: just package cli ${{ matrix.arch }}
@@ -198,9 +203,9 @@ jobs:
         with:
           name: binaries-${{ runner.os }}-${{ matrix.arch }}
           path: |
-            build/opai-gui_*.zip
-            build/opai-gui_*.deb
-            build/opai-gui_*.rpm
+            build/opai-gui_tauri_*.zip
+            build/opai-gui_tauri_*.deb
+            build/opai-gui_tauri_*.rpm
             build/opai-cli_*.zip
           if-no-files-found: error
 
@@ -225,7 +230,7 @@ jobs:
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
-          package_json_file: crates/gui/package.json
+          package_json_file: crates/gui_tauri/package.json
 
       - name: Set up Node
         uses: actions/setup-node@v4
