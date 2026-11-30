@@ -1,0 +1,36 @@
+# Copied from crates/gui_tauri/frontend/i18n/locales/es.json, never retranslated: `{{x}}` became `%{x}` and
+# `<br/>` became `\n`. Plural suffixes are i18next's CLDR categories, resolved by `i18n::t_plural`.
+# `sidebar.exportImage_many` is not in es.json: CLDR gives es a `many` category (exact millions) the i18next
+# catalogue lacks, so it carries this file's own `_other` text, as fr and it already do.
+navbar:
+  about: "Acerca de"
+  version: "v%{version}"
+settings:
+  title: "Ajustes"
+preview:
+  empty:
+    title: "Arrastra y suelta imágenes\npara empezar a editarlas"
+    browse: "Examinar imágenes"
+common:
+  or: "O"
+drawer:
+  addImages: "Añadir imágenes"
+  selectAll: "Seleccionar todas"
+  showImages: "Mostrar imágenes"
+  hideImages: "Ocultar imágenes"
+  preview:
+    full: "Completa"
+    sideBySide: "Lado a lado"
+    split: "Dividida"
+  zoom: "Zoom"
+  zoomIn: "Acercar"
+  zoomOut: "Alejar"
+  zoomScale: "%{scale}x"
+sidebar:
+  autopilot: "Piloto automático"
+  noPreview: "No hay vista previa disponible"
+  exportImage_one: "Exportar imagen"
+  exportImage_many: "Exportar imágenes"
+  exportImage_other: "Exportar imágenes"
+enhancements:
+  add: "Añadir mejora"

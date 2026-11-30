@@ -1,0 +1,35 @@
+# Copied from crates/gui_tauri/frontend/i18n/locales/ru.json, never retranslated: `{{x}}` became `%{x}` and
+# `<br/>` became `\n`. Plural suffixes are i18next's CLDR categories, resolved by `i18n::t_plural`.
+navbar:
+  about: "О программе"
+  version: "v%{version}"
+settings:
+  title: "Настройки"
+preview:
+  empty:
+    title: "Перетащите изображения сюда,\nчтобы начать их редактировать"
+    browse: "Выбрать изображения"
+common:
+  or: "ИЛИ"
+drawer:
+  addImages: "Добавить изображения"
+  selectAll: "Выбрать все"
+  showImages: "Показать изображения"
+  hideImages: "Скрыть изображения"
+  preview:
+    full: "Целиком"
+    sideBySide: "Рядом"
+    split: "С разделителем"
+  zoom: "Масштаб"
+  zoomIn: "Увеличить"
+  zoomOut: "Уменьшить"
+  zoomScale: "%{scale}x"
+sidebar:
+  autopilot: "Автопилот"
+  noPreview: "Предпросмотр недоступен"
+  exportImage_one: "Экспортировать изображение"
+  exportImage_few: "Экспортировать изображения"
+  exportImage_many: "Экспортировать изображения"
+  exportImage_other: "Экспортировать изображения"
+enhancements:
+  add: "Добавить улучшение"

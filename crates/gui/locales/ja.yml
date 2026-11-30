@@ -1,0 +1,32 @@
+# Copied from crates/gui_tauri/frontend/i18n/locales/ja.json, never retranslated: `{{x}}` became `%{x}` and
+# `<br/>` became `\n`. Plural suffixes are i18next's CLDR categories, resolved by `i18n::t_plural`.
+navbar:
+  about: "このアプリについて"
+  version: "v%{version}"
+settings:
+  title: "設定"
+preview:
+  empty:
+    title: "画像をドラッグ＆ドロップして\n編集を始めましょう"
+    browse: "画像を選ぶ"
+common:
+  or: "または"
+drawer:
+  addImages: "画像を追加"
+  selectAll: "すべて選択"
+  showImages: "画像を表示"
+  hideImages: "画像を非表示"
+  preview:
+    full: "全体"
+    sideBySide: "左右比較"
+    split: "分割"
+  zoom: "ズーム"
+  zoomIn: "拡大"
+  zoomOut: "縮小"
+  zoomScale: "%{scale}倍"
+sidebar:
+  autopilot: "自動補正"
+  noPreview: "プレビューはありません"
+  exportImage_other: "画像を書き出す"
+enhancements:
+  add: "補正を追加"

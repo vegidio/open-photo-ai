@@ -1,0 +1,32 @@
+# Copied from crates/gui_tauri/frontend/i18n/locales/id.json, never retranslated: `{{x}}` became `%{x}` and
+# `<br/>` became `\n`. Plural suffixes are i18next's CLDR categories, resolved by `i18n::t_plural`.
+navbar:
+  about: "Tentang"
+  version: "v%{version}"
+settings:
+  title: "Pengaturan"
+preview:
+  empty:
+    title: "Seret dan lepas gambar\nuntuk mulai mengeditnya"
+    browse: "Telusuri gambar"
+common:
+  or: "ATAU"
+drawer:
+  addImages: "Tambah gambar"
+  selectAll: "Pilih semua"
+  showImages: "Tampilkan gambar"
+  hideImages: "Sembunyikan gambar"
+  preview:
+    full: "Penuh"
+    sideBySide: "Berdampingan"
+    split: "Terbagi"
+  zoom: "Zoom"
+  zoomIn: "Perbesar"
+  zoomOut: "Perkecil"
+  zoomScale: "%{scale}x"
+sidebar:
+  autopilot: "Autopilot"
+  noPreview: "Pratinjau tidak tersedia"
+  exportImage_other: "Ekspor gambar"
+enhancements:
+  add: "Tambah peningkatan"

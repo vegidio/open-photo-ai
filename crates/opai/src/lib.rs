@@ -262,6 +262,22 @@ use task::spawn_blocking;
 /// cache, log, or claim. Cost: a duplicate ~175 MB runtime + model download for existing Go app users.
 pub const APP_NAME: &str = "io.vinicius.opai";
 
+/// Resolves and creates the application's configuration directory, `<platform config dir>/`[`APP_NAME`], without
+/// initialising [`Opai`].
+///
+/// The same directory [`Opai::config_dir`] reports once `Opai::initialize(APP_NAME, ..)` has run, resolved by the same
+/// code: `~/Library/Application Support/io.vinicius.opai` on macOS, `%LOCALAPPDATA%\io.vinicius.opai` on Windows and
+/// `~/.config/io.vinicius.opai` on Linux. It exists for what a front end has to read before initialisation, such as
+/// the GUI's own settings file, so that file sits beside everything else this library installs and the directory is
+/// resolved in exactly one place.
+///
+/// # Errors
+///
+/// Returns [`InitError::Fs`] if the platform has no configuration directory or it could not be created.
+pub fn app_dir() -> Result<PathBuf, InitError> {
+    config::app_dir(APP_NAME)
+}
+
 /// Waits for the results the run cache is still writing in the background, or for `timeout` to pass, and returns
 /// whether every one was written.
 ///

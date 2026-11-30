@@ -1,0 +1,32 @@
+# Copied from crates/gui_tauri/frontend/i18n/locales/zh.json, never retranslated: `{{x}}` became `%{x}` and
+# `<br/>` became `\n`. Plural suffixes are i18next's CLDR categories, resolved by `i18n::t_plural`.
+navbar:
+  about: "关于"
+  version: "v%{version}"
+settings:
+  title: "设置"
+preview:
+  empty:
+    title: "拖放图片\n即可开始编辑"
+    browse: "浏览图片"
+common:
+  or: "或"
+drawer:
+  addImages: "添加图片"
+  selectAll: "全选"
+  showImages: "显示图片"
+  hideImages: "隐藏图片"
+  preview:
+    full: "整图"
+    sideBySide: "并排"
+    split: "分割"
+  zoom: "缩放"
+  zoomIn: "放大"
+  zoomOut: "缩小"
+  zoomScale: "%{scale}倍"
+sidebar:
+  autopilot: "自动优化"
+  noPreview: "没有可用的预览"
+  exportImage_other: "导出图像"
+enhancements:
+  add: "添加增强"

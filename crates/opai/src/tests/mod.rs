@@ -36,6 +36,21 @@ fn the_application_name_is_the_published_one() {
 }
 
 #[test]
+fn app_dir_is_the_directory_an_initialized_handle_reports() {
+    // `Opai::initialize(APP_NAME, ..)` resolves its `config_dir` through `config::app_dir(name)`, so the handle's
+    // directory is the one that call returns for `APP_NAME`. Compared against rust-sak's own resolution too, so the
+    // two agree on the path and not just on the function that computes it.
+    //
+    // Unlike the name test above, this resolves the real directory, which creates it if absent: it is the directory
+    // every launch of either front end creates anyway, and nothing is written inside it.
+    let dir = app_dir().unwrap();
+
+    assert_eq!(dir, config::app_dir(APP_NAME).unwrap());
+    assert_eq!(dir, rust_sak::fs::user_config_dir(APP_NAME, "").unwrap());
+    assert!(dir.is_dir());
+}
+
+#[test]
 fn the_dependency_root_is_the_shared_one() {
     // Pinned as a literal for the same reason: every first-party application installs into it, so renaming it here
     // orphans every install on every machine and every other application's too.
