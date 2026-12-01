@@ -22,7 +22,7 @@ mod slider;
 mod switch;
 
 pub use button::{Button, ButtonSize, ButtonVariant, DISABLED_OPACITY};
-pub use checkbox::{CheckState, Checkbox};
+pub use checkbox::Checkbox;
 pub use progress::Progress;
 pub use segmented_control::{Segment, SegmentedControl};
 pub use slider::Slider;
@@ -62,6 +62,43 @@ fn focus_ring<E: Styled + ParentElement>(element: E, focused: bool, border: Hsla
 pub fn test_init(cx: &mut App) {
     gpui_kit::init(cx);
     crate::theme::apply(cx);
+}
+
+/// What a control under test has reported, in order.
+#[cfg(test)]
+pub type Reported<T> = std::rc::Rc<std::cell::RefCell<Vec<T>>>;
+
+/// A window drawing the control `build` makes, handed the list its change handler should push into.
+#[cfg(test)]
+pub fn test_harness<T: 'static, E: gpui_kit::IntoElement>(
+    cx: &mut gpui_kit::TestAppContext,
+    build: impl Fn(Reported<T>) -> E + 'static,
+) -> (Reported<T>, &mut gpui_kit::VisualTestContext) {
+    use gpui_kit::{AnyElement, Context, IntoElement, Render};
+
+    struct Harness(Box<dyn Fn() -> AnyElement>);
+
+    impl Render for Harness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            gpui_kit::div().child((self.0)())
+        }
+    }
+
+    cx.update(test_init);
+    let reported = Reported::<T>::default();
+    let (_, cx) = cx.add_window_view({
+        let reported = reported.clone();
+        move |_, _| Harness(Box::new(move || build(reported.clone()).into_any_element()))
+    });
+    cx.run_until_parked();
+    (reported, cx)
+}
+
+/// Presses Tab and asserts nothing took focus: a disabled control is not a tab stop.
+#[cfg(test)]
+pub fn assert_tab_skips(cx: &mut gpui_kit::VisualTestContext) {
+    test_tab(cx);
+    assert!(cx.update(|window, cx| window.focused(cx).is_none()), "Tab reached a disabled control");
 }
 
 /// Moves focus as Tab does, and draws the frame, so the focused control is in the dispatch tree.

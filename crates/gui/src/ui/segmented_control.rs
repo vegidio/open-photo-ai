@@ -123,52 +123,24 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
     use gpui_kit as gpui;
-    use gpui_kit::{
-        Context, IntoElement, Modifiers, ParentElement, Render, TestAppContext, VisualTestContext, Window, div, point,
-        px,
-    };
+    use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, point, px};
 
     use super::{Segment, SegmentedControl};
     use crate::assets::icon;
+    use crate::ui::Reported;
 
-    struct Harness {
-        disabled: bool,
-        reported: Rc<RefCell<Vec<u8>>>,
-    }
-
-    impl Render for Harness {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let reported = self.reported.clone();
+    fn harness(disabled: bool, cx: &mut TestAppContext) -> (Reported<u8>, &mut VisualTestContext) {
+        crate::ui::test_harness(cx, move |reported: Reported<u8>| {
             let segment = |value, icon| Segment { value, icon, label: "segment".into() };
-            div().child(
-                SegmentedControl::new(
-                    "modes",
-                    vec![
-                        segment(1, icon::PREVIEW_FULL),
-                        segment(2, icon::PREVIEW_SIDE),
-                        segment(3, icon::PREVIEW_SPLIT),
-                    ],
-                )
-                .selected(Some(1))
-                .disabled(self.disabled)
-                .on_change(move |value, _, _| reported.borrow_mut().push(*value)),
+            SegmentedControl::new(
+                "modes",
+                vec![segment(1, icon::PREVIEW_FULL), segment(2, icon::PREVIEW_SIDE), segment(3, icon::PREVIEW_SPLIT)],
             )
-        }
-    }
-
-    fn harness(disabled: bool, cx: &mut TestAppContext) -> (Rc<RefCell<Vec<u8>>>, &mut VisualTestContext) {
-        cx.update(crate::ui::test_init);
-        let reported = Rc::new(RefCell::new(Vec::new()));
-        let (_, cx) = cx.add_window_view({
-            let reported = reported.clone();
-            move |_, _| Harness { disabled, reported }
-        });
-        cx.run_until_parked();
-        (reported, cx)
+            .selected(Some(1))
+            .disabled(disabled)
+            .on_change(move |value, _, _| reported.borrow_mut().push(*value))
+        })
     }
 
     /// Clicks the middle of the second item: 2px inset, one 44px item, a 2px gap, then half an item.
@@ -200,7 +172,6 @@ mod tests {
     #[gpui::test]
     fn tab_skips_a_disabled_control(cx: &mut TestAppContext) {
         let (_, cx) = harness(true, cx);
-        crate::ui::test_tab(cx);
-        assert!(cx.update(|window, cx| window.focused(cx).is_none()), "Tab reached a disabled item");
+        crate::ui::assert_tab_skips(cx);
     }
 }

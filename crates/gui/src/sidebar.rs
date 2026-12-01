@@ -118,7 +118,6 @@ impl Render for Sidebar {
                                     Switch::new("autopilot-switch")
                                         .checked(autopilot)
                                         .on_color(theme.success)
-                                        .off_color(theme.input)
                                         .label(t!("sidebar.autopilot").to_string())
                                         .on_change(|on, _, cx| set_autopilot(*on, cx)),
                                 ),

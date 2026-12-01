@@ -10,6 +10,8 @@
 //! The indicator is a `div`, not Kit's `ProgressIndicator`: that part is an unstyled `div` with no behaviour of its own,
 //! and it cannot carry the debug selector the tests measure it by.
 
+use std::rc::Rc;
+
 use gpui_kit::base::Progress as BaseProgress;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
@@ -21,14 +23,14 @@ pub struct Progress {
     id: ElementId,
     value: f32,
     height: Pixels,
-    track: Option<Hsla>,
-    selector: Option<SharedString>,
+    selector: Option<Rc<dyn Fn() -> String>>,
 }
 
 impl Progress {
-    /// A bar at `value`, in `0..=1`, clamped. 8px tall on `primary/20` unless set, as shadcn's default is.
+    /// A bar at `value`, in `0..=1`, clamped, on a `secondary` track - the one every use in the reference sets. 8px tall
+    /// unless set, as shadcn's default is.
     pub fn new(id: impl Into<ElementId>, value: f64) -> Self {
-        Self { id: id.into(), value: value.clamp(0.0, 1.0) as f32, height: px(8.0), track: None, selector: None }
+        Self { id: id.into(), value: value.clamp(0.0, 1.0) as f32, height: px(8.0), selector: None }
     }
 
     /// The track's height.
@@ -37,15 +39,10 @@ impl Progress {
         self
     }
 
-    /// The track's colour.
-    pub fn track(mut self, color: Hsla) -> Self {
-        self.track = Some(color);
-        self
-    }
-
-    /// Names the track `<selector>` and the indicator `<selector>-indicator` for a test's `debug_bounds`.
-    pub fn debug_selector(mut self, selector: impl Into<SharedString>) -> Self {
-        self.selector = Some(selector.into());
+    /// Names the track `<selector>` and the indicator `<selector>-indicator` for a test's `debug_bounds`. Lazy, like
+    /// GPUI's own `debug_selector`, so a release frame formats nothing.
+    pub fn debug_selector(mut self, selector: impl Fn() -> String + 'static) -> Self {
+        self.selector = Some(Rc::new(selector));
         self
     }
 }
@@ -60,22 +57,23 @@ impl Progress {
     /// The primitive with its track and indicator, which a test reads the accessibility node of.
     fn build(self, cx: &App) -> BaseProgress {
         let theme = cx.theme();
-        let track = self.track.unwrap_or(theme.primary.opacity(0.2));
-        let indicator = self.selector.as_ref().map(|selector| format!("{selector}-indicator"));
+        let indicator = self.selector.clone();
 
         BaseProgress::new(self.id)
             .value(self.value * 100.0)
-            .when_some(self.selector, |this, selector| this.debug_selector(move || selector.to_string()))
+            .when_some(self.selector, |this, selector| this.debug_selector(move || selector()))
             .relative()
             .w_full()
             .flex_none()
             .h(self.height)
             .rounded_full()
             .overflow_hidden()
-            .bg(track)
+            .bg(theme.secondary)
             .child(
                 div()
-                    .when_some(indicator, |this, indicator| this.debug_selector(move || indicator))
+                    .when_some(indicator, |this, selector| {
+                        this.debug_selector(move || format!("{}-indicator", selector()))
+                    })
                     .absolute()
                     .top_0()
                     .left_0()
@@ -102,7 +100,9 @@ mod tests {
 
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().w(px(200.0)).child(Progress::new("bar", self.0).height(px(4.0)).debug_selector("bar"))
+            div()
+                .w(px(200.0))
+                .child(Progress::new("bar", self.0).height(px(4.0)).debug_selector(|| "bar".into()))
         }
     }
 

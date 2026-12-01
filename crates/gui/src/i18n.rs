@@ -64,6 +64,25 @@ fn rules(language: &str) -> Option<PluralRules> {
     PluralRules::try_new_cardinal(locale.into()).ok()
 }
 
+/// The CLDR cardinal category of `count` in `language`, and `Other` where ICU4X has no rules for it.
+///
+/// The rules of the last language asked about are kept, since views ask on every frame and the language rarely changes.
+fn category(language: &str, count: usize) -> PluralCategory {
+    thread_local! {
+        static RULES: std::cell::RefCell<Option<(String, Option<PluralRules>)>> = const { std::cell::RefCell::new(None) };
+    }
+
+    RULES.with_borrow_mut(|cached| {
+        if cached.as_ref().is_none_or(|(cached, _)| cached != language) {
+            *cached = Some((language.to_string(), rules(language)));
+        }
+        cached
+            .as_ref()
+            .and_then(|(_, rules)| rules.as_ref())
+            .map_or(PluralCategory::Other, |rules| rules.category_for(count))
+    })
+}
+
 /// The plural form of `key` for `count`, in the current language, with `%{count}` replaced by `count`.
 ///
 /// What i18next does with `t(key, { count })`: the current language's CLDR cardinal category of `count` picks the
@@ -71,7 +90,7 @@ fn rules(language: &str) -> Option<PluralRules> {
 /// category the catalogue has no form for falls back to `<key>_other`. The catalogue suffixes are `gui_tauri`'s,
 /// unchanged.
 pub fn t_plural(key: &str, count: usize) -> String {
-    t_plural_in(&rust_i18n::locale(), key, count)
+    t_plural_with(key, count, &[])
 }
 
 /// [`t_plural`] with further `%{name}` placeholders replaced by `args`, as i18next's `t(key, { count, ...args })`.
@@ -79,14 +98,9 @@ pub fn t_plural_with(key: &str, count: usize, args: &[(&str, &str)]) -> String {
     t_plural_with_in(&rust_i18n::locale(), key, count, args)
 }
 
-/// [`t_plural`] in `language` rather than the current one.
-pub fn t_plural_in(language: &str, key: &str, count: usize) -> String {
-    t_plural_with_in(language, key, count, &[])
-}
-
 /// [`t_plural_with`] in `language` rather than the current one.
 pub fn t_plural_with_in(language: &str, key: &str, count: usize, args: &[(&str, &str)]) -> String {
-    let category = rules(language).map_or(PluralCategory::Other, |rules| rules.category_for(count));
+    let category = category(language, count);
 
     // `_rust_i18n_try_translate` is what `t!` itself calls; it is the only way to ask whether a key exists without
     // getting the key back as the value. It falls back to `en` like `t!`.
@@ -286,7 +300,11 @@ mod tests {
 
         for (language, expected) in cases {
             for (count, text) in expected {
-                assert_eq!(t_plural_in(language, "sidebar.exportImage", count), text, "{language} at {count}");
+                assert_eq!(
+                    t_plural_with_in(language, "sidebar.exportImage", count, &[]),
+                    text,
+                    "{language} at {count}"
+                );
             }
         }
     }
@@ -326,7 +344,7 @@ mod tests {
         // English has no `few`; asking for it directly is what a missing form looks like.
         assert_eq!(crate::_rust_i18n_try_translate("en", "sidebar.exportImage_few").map(|s| s.into_owned()), None);
         // Japanese has only `other`, whatever the count.
-        assert_eq!(t_plural_in("ja", "sidebar.exportImage", 1), "画像を書き出す");
+        assert_eq!(t_plural_with_in("ja", "sidebar.exportImage", 1, &[]), "画像を書き出す");
     }
 
     #[test]

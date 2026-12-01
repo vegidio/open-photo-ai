@@ -19,27 +19,6 @@ const BOX: Pixels = px(16.0);
 /// The indicator's `size-3.5`.
 const INDICATOR: Pixels = px(14.0);
 
-/// What a checkbox shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CheckState {
-    #[default]
-    Unchecked,
-    Checked,
-    /// Some but not all: Radix's `"indeterminate"`.
-    #[allow(dead_code, reason = "a partial selection, which needs images to pick")]
-    Indeterminate,
-}
-
-impl From<CheckState> for CheckboxState {
-    fn from(state: CheckState) -> Self {
-        match state {
-            CheckState::Unchecked => Self::Unchecked,
-            CheckState::Checked => Self::Checked,
-            CheckState::Indeterminate => Self::Indeterminate,
-        }
-    }
-}
-
 /// What a change handler is handed: the value the checkbox asks to be set to - `false` from checked, `true` from
 /// either of the other two, as Radix reports it.
 type OnChange = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
@@ -47,7 +26,7 @@ type OnChange = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct Checkbox {
     id: ElementId,
-    state: CheckState,
+    state: CheckboxState,
     disabled: bool,
     label: Option<SharedString>,
     on_change: Option<OnChange>,
@@ -55,10 +34,12 @@ pub struct Checkbox {
 
 impl Checkbox {
     pub fn new(id: impl Into<ElementId>) -> Self {
-        Self { id: id.into(), state: CheckState::default(), disabled: false, label: None, on_change: None }
+        Self { id: id.into(), state: CheckboxState::Unchecked, disabled: false, label: None, on_change: None }
     }
 
-    pub fn state(mut self, state: CheckState) -> Self {
+    /// What the checkbox shows. `Unchecked` unless set; `Indeterminate` is Radix's some-but-not-all.
+    #[allow(dead_code, reason = "select-all is unchecked until opening images lands")]
+    pub fn state(mut self, state: CheckboxState) -> Self {
         self.state = state;
         self
     }
@@ -87,16 +68,18 @@ impl RenderOnce for Checkbox {
         let focus = focus_handle(&self.id, window, cx);
         let ring = keyboard_focused(&focus, window);
         let theme = cx.theme();
-        let state = CheckboxState::from(self.state);
+        let state = self.state;
 
         // The tick is Kit's (stroke 2): the frame this slice draws never shows a checked box, so it is not among the
         // vendored stroke-1.5 icons yet.
-        let mark = match self.state {
-            CheckState::Unchecked => None,
-            CheckState::Checked => Some(Icon::default().path("icons/check.svg").text_color(theme.primary_foreground)),
-            CheckState::Indeterminate => Some(Icon::default().path(icon::MINUS).text_color(theme.foreground)),
+        let mark = match state {
+            CheckboxState::Unchecked => None,
+            CheckboxState::Checked => {
+                Some(Icon::default().path("icons/check.svg").text_color(theme.primary_foreground))
+            }
+            CheckboxState::Indeterminate => Some(Icon::default().path(icon::MINUS).text_color(theme.foreground)),
         };
-        let border = if self.state == CheckState::Checked { theme.primary } else { theme.input };
+        let border = if state == CheckboxState::Checked { theme.primary } else { theme.input };
 
         let checkbox = BaseCheckbox::new(self.id)
             .state(state)
@@ -129,43 +112,18 @@ impl RenderOnce for Checkbox {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
     use gpui_kit as gpui;
-    use gpui_kit::{
-        Context, IntoElement, Modifiers, ParentElement, Render, TestAppContext, VisualTestContext, Window, div, point,
-        px,
-    };
+    use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, point, px};
 
-    use super::{CheckState, Checkbox};
+    use super::Checkbox;
+    use crate::ui::Reported;
 
-    struct Harness {
-        disabled: bool,
-        reported: Rc<RefCell<Vec<bool>>>,
-    }
-
-    impl Render for Harness {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let reported = self.reported.clone();
-            div().child(
-                Checkbox::new("checkbox")
-                    .state(CheckState::Unchecked)
-                    .disabled(self.disabled)
-                    .on_change(move |value, _, _| reported.borrow_mut().push(*value)),
-            )
-        }
-    }
-
-    fn harness(disabled: bool, cx: &mut TestAppContext) -> (Rc<RefCell<Vec<bool>>>, &mut VisualTestContext) {
-        cx.update(crate::ui::test_init);
-        let reported = Rc::new(RefCell::new(Vec::new()));
-        let (_, cx) = cx.add_window_view({
-            let reported = reported.clone();
-            move |_, _| Harness { disabled, reported }
-        });
-        cx.run_until_parked();
-        (reported, cx)
+    fn harness(disabled: bool, cx: &mut TestAppContext) -> (Reported<bool>, &mut VisualTestContext) {
+        crate::ui::test_harness(cx, move |reported: Reported<bool>| {
+            Checkbox::new("checkbox")
+                .disabled(disabled)
+                .on_change(move |value, _, _| reported.borrow_mut().push(*value))
+        })
     }
 
     fn click(disabled: bool, cx: &mut TestAppContext) -> Vec<bool> {
@@ -197,7 +155,6 @@ mod tests {
     #[gpui::test]
     fn tab_skips_a_disabled_checkbox(cx: &mut TestAppContext) {
         let (_, cx) = harness(true, cx);
-        crate::ui::test_tab(cx);
-        assert!(cx.update(|window, cx| window.focused(cx).is_none()), "Tab reached a disabled checkbox");
+        crate::ui::assert_tab_skips(cx);
     }
 }

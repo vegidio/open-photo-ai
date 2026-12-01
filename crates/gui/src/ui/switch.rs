@@ -23,29 +23,21 @@ const THUMB_TRAVEL: Pixels = px(14.0);
 /// What a change handler is handed: the value the switch was moved to.
 type OnChange = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
-/// A two-state switch. The track's colours are the caller's, as the reference's `className` sets them per use.
+/// A two-state switch: on `input` while off, and on the caller's colour while on, as the reference's `className` sets it
+/// per use.
 #[derive(IntoElement)]
 pub struct Switch {
     id: ElementId,
     checked: bool,
     disabled: bool,
     on_color: Option<Hsla>,
-    off_color: Option<Hsla>,
     label: Option<SharedString>,
     on_change: Option<OnChange>,
 }
 
 impl Switch {
     pub fn new(id: impl Into<ElementId>) -> Self {
-        Self {
-            id: id.into(),
-            checked: false,
-            disabled: false,
-            on_color: None,
-            off_color: None,
-            label: None,
-            on_change: None,
-        }
+        Self { id: id.into(), checked: false, disabled: false, on_color: None, label: None, on_change: None }
     }
 
     pub fn checked(mut self, checked: bool) -> Self {
@@ -62,12 +54,6 @@ impl Switch {
     /// The track while on. `primary` unless set, as in the reference.
     pub fn on_color(mut self, color: Hsla) -> Self {
         self.on_color = Some(color);
-        self
-    }
-
-    /// The track while off. `input` unless set.
-    pub fn off_color(mut self, color: Hsla) -> Self {
-        self.off_color = Some(color);
         self
     }
 
@@ -91,7 +77,6 @@ impl RenderOnce for Switch {
         let ring = keyboard_focused(&focus, window);
         let theme = cx.theme();
         let on = self.on_color.unwrap_or(theme.primary);
-        let off = self.off_color.unwrap_or(theme.input);
         let (checked, disabled) = (self.checked, self.disabled);
 
         let track = SwitchTrack::new((self.id.clone(), "track"))
@@ -105,7 +90,7 @@ impl RenderOnce for Switch {
             .rounded_full()
             .border_1()
             .border_color(theme.transparent)
-            .bg(off)
+            .bg(theme.input)
             .styles(|styles| styles.checked(|style| style.bg(on)))
             .child(
                 SwitchThumb::new(checked)
@@ -136,43 +121,19 @@ impl RenderOnce for Switch {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
     use gpui_kit as gpui;
-    use gpui_kit::{
-        Context, IntoElement, Modifiers, ParentElement, Render, TestAppContext, VisualTestContext, Window, div, point,
-        px,
-    };
+    use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, point, px};
 
     use super::Switch;
+    use crate::ui::Reported;
 
-    struct Harness {
-        disabled: bool,
-        reported: Rc<RefCell<Vec<bool>>>,
-    }
-
-    impl Render for Harness {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let reported = self.reported.clone();
-            div().child(
-                Switch::new("switch")
-                    .checked(true)
-                    .disabled(self.disabled)
-                    .on_change(move |value, _, _| reported.borrow_mut().push(*value)),
-            )
-        }
-    }
-
-    fn harness(disabled: bool, cx: &mut TestAppContext) -> (Rc<RefCell<Vec<bool>>>, &mut VisualTestContext) {
-        cx.update(crate::ui::test_init);
-        let reported = Rc::new(RefCell::new(Vec::new()));
-        let (_, cx) = cx.add_window_view({
-            let reported = reported.clone();
-            move |_, _| Harness { disabled, reported }
-        });
-        cx.run_until_parked();
-        (reported, cx)
+    fn harness(disabled: bool, cx: &mut TestAppContext) -> (Reported<bool>, &mut VisualTestContext) {
+        crate::ui::test_harness(cx, move |reported: Reported<bool>| {
+            Switch::new("switch")
+                .checked(true)
+                .disabled(disabled)
+                .on_change(move |value, _, _| reported.borrow_mut().push(*value))
+        })
     }
 
     fn click(disabled: bool, cx: &mut TestAppContext) -> Vec<bool> {
@@ -204,7 +165,6 @@ mod tests {
     #[gpui::test]
     fn tab_skips_a_disabled_switch(cx: &mut TestAppContext) {
         let (_, cx) = harness(true, cx);
-        crate::ui::test_tab(cx);
-        assert!(cx.update(|window, cx| window.focused(cx).is_none()), "Tab reached a disabled switch");
+        crate::ui::assert_tab_skips(cx);
     }
 }

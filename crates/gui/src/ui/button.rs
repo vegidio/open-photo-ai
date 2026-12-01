@@ -174,12 +174,12 @@ impl RenderOnce for Button {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let paint = self.variant.paint(cx);
         let has_icon = self.icon.is_some();
-        let icon_only = self.label.is_none();
+        let border = paint.border.unwrap_or(cx.theme().transparent);
 
         // Kit paints the border in the custom colour and fills with it at 20% at rest, which the `bg` below replaces.
         // Pressing keeps the hover colour, as shadcn's button has no pressed state of its own.
         let custom = ButtonCustomVariant::new(cx)
-            .color(paint.border.unwrap_or(cx.theme().transparent))
+            .color(border)
             .foreground(paint.fg)
             .hover(paint.hover)
             .active(paint.hover);
@@ -195,7 +195,7 @@ impl RenderOnce for Button {
             .rounded(RADIUS_MD)
             .bg(paint.bg)
             .text_color(paint.fg)
-            .border_color(paint.border.unwrap_or(cx.theme().transparent))
+            .border_color(border)
             .when(paint.border.is_some(), |this| this.border_1().shadow_xs())
             // `text-sm font-medium`, at Tailwind's 20px line height.
             .text_size(px(14.0))
@@ -217,7 +217,7 @@ impl RenderOnce for Button {
                     .justify_center()
                     .gap(gap)
                     .when_some(self.icon, |this, icon| this.child(icon))
-                    .when(!icon_only, |this| this.children(self.label)),
+                    .children(self.label),
             );
 
         button.style().refine(&self.style);

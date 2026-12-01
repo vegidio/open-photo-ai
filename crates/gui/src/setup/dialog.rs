@@ -2,8 +2,8 @@
 //! `features/setup/` - `SetupDialog`, `SetupProgress`, `regions.tsx`, `OverallProgress`, `ComponentRow` and
 //! `surface.ts`.
 //!
-//! **On Kit's base `Dialog`, controlled by the status** (`gui-kit-base-primitives`, D5). It is opened by
-//! `open(status.shows_dialog())`, so it has no "is open" flag beside the status, and it cannot be dismissed: Escape and
+//! **On Kit's base `Dialog`, controlled by the status** (`gui-kit-base-primitives`, D5). The shell draws it only while
+//! `status.shows_dialog()`, so it has no "is open" flag beside the status, and it cannot be dismissed: Escape and
 //! a press on the backdrop are both turned off. The backdrop is `black/50` over the whole window, occluding the mouse
 //! (the navbar, so the window does not drag, as in `gui_tauri`, and the Autopilot switch included), and the dialog
 //! traps focus, so neither a click nor a key, Tab included, reaches anything behind it. The backdrop and the card keep
@@ -24,8 +24,8 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rust_i18n::t;
 
-use super::state::{self, Outcome, RowState, SetupRow, Shape, Status};
-use super::{Failure, Setup, SetupError};
+use super::state::{self, Outcome, RowState, SetupRow, Shape};
+use super::{Failure, Fault, Setup};
 use crate::assets::icon;
 use crate::i18n::t_plural_with;
 use crate::theme::{ActiveAppTheme, RADIUS_LG, RADIUS_MD, RADIUS_XL};
@@ -72,7 +72,7 @@ const ARROW: Pixels = px(5.0);
 const ARROW_BOX: Pixels = px(10.0);
 
 /// Copies the failure message it is given.
-pub type OnCopy = Rc<dyn Fn(String, &mut Window, &mut App)>;
+pub type OnCopy = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 /// Begins a new attempt.
 pub type OnRetry = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -162,18 +162,18 @@ struct HeaderContent {
 
 /// The overlay and the card on it, for the shell to draw last while the status shows the dialog.
 ///
-/// A `Failed` status with a failure draws 02b, anything else 02: the state is read from the setup, with no flag of its
-/// own.
+/// A failure draws 02b, anything else 02: the state is read from the setup, with no flag of its own.
 pub fn overlay(setup: &Setup, focus: &FocusHandle, actions: FailureActions, cx: &mut App) -> AnyElement {
     let rows = setup.rows();
-    let card = match (setup.status(), setup.failure()) {
-        (Status::Failed, Some(error)) => failed(rows, error, actions, cx),
-        _ => progress(rows, cx),
+    let card = match setup.failure() {
+        Some(fault) => failed(rows, fault, actions, cx),
+        None => progress(rows, cx),
     };
 
     gpui_kit::base::Dialog::new(cx)
         .focus_handle(focus.clone())
-        .open(setup.status().shows_dialog())
+        // The shell draws the overlay only while the status shows the dialog.
+        .open(true)
         .close_on_escape(false)
         .close_on_backdrop_press(false)
         .backdrop(
@@ -213,8 +213,7 @@ fn progress(rows: &[SetupRow], cx: &App) -> Div {
                 let slot = state::is_working(live).then(|| {
                     Progress::new(("setup-row-progress", index), row_data.fraction)
                         .height(px(4.0))
-                        .track(cx.theme().secondary)
-                        .debug_selector(format!("setup-row-{index}-track"))
+                        .debug_selector(move || format!("setup-row-{index}-track"))
                         .into_any_element()
                 });
                 row(row_data, index, Presentation::of(live, cx), slot, cx)
@@ -222,18 +221,25 @@ fn progress(rows: &[SetupRow], cx: &App) -> Div {
             cx,
         ))
         .child(note(t!("setup.throttling").to_string(), cx))
-        .child(footer(cx))
+        .child(footer(
+            div()
+                .flex_1()
+                .small_text()
+                .text_color(cx.app_theme().foreground_dim)
+                .child(t!("setup.footer").to_string()),
+            None,
+            cx,
+        ))
 }
 
 /// Screen 02b: the card once the attempt has stopped. The header, each row's outcome, the reason, the note only for a
 /// transfer, and Quit beside Try again.
-fn failed(rows: &[SetupRow], error: &SetupError, actions: FailureActions, cx: &App) -> Div {
-    let failure = error.failure();
-    let message = error.to_string();
+fn failed(rows: &[SetupRow], fault: &Fault, actions: FailureActions, cx: &App) -> Div {
+    let failure = fault.error.failure();
     // One reading of the rows for the header, the marked row and the outcomes, so they cannot disagree.
     let stopped = state::stopped_row(rows);
     let needs = t!("setup.error.needs", app = crate::TITLE).to_string();
-    let description = match state::stopped_shape(rows) {
+    let description = match state::stopped_shape(rows, stopped) {
         Some(shape) => {
             let finished = state::installed_count(rows);
             let summary = t!(summary_key(shape), finished = finished, total = rows.len());
@@ -248,7 +254,7 @@ fn failed(rows: &[SetupRow], error: &SetupError, actions: FailureActions, cx: &A
         description,
     };
 
-    let reason = |actions: &FailureActions| reason(message.clone(), actions, cx);
+    let reason = |actions: &FailureActions| reason(fault.message.clone(), actions, cx);
 
     card(cx)
         .child(header(header_content, cx))
@@ -256,7 +262,7 @@ fn failed(rows: &[SetupRow], error: &SetupError, actions: FailureActions, cx: &A
         .child(body(
             rows,
             |index| {
-                let outcome = state::outcome(rows, index);
+                let outcome = state::outcome(rows, index, stopped);
                 // Against the component it belongs to; no row has a track once the attempt has stopped.
                 let slot = (outcome == Outcome::Stopped).then(|| reason(&actions));
                 row(&rows[index], index, Presentation::of_outcome(outcome, cx), slot, cx)
@@ -269,7 +275,8 @@ fn failed(rows: &[SetupRow], error: &SetupError, actions: FailureActions, cx: &A
         .when(failure == Failure::Transfer, |card| {
             card.child(note(t!("setup.error.throttling").to_string(), cx))
         })
-        .child(failure_footer(failure != Failure::Unrecoverable, actions.on_retry, cx))
+        // Try again is withheld where every press would reproduce the same error at once.
+        .child(footer(div().flex_1(), (failure != Failure::Unrecoverable).then_some(actions.on_retry), cx))
 }
 
 /// The header's second sentence for each shape of attempt.
@@ -285,7 +292,7 @@ fn summary_key(shape: Shape) -> &'static str {
 /// The reason the initialization gave: one line of it, ellipsised and selectable, and the whole of it on a click.
 ///
 /// A click copies only when the pointer did not move between press and release, so a drag stays a selection.
-fn reason(message: String, actions: &FailureActions, cx: &App) -> AnyElement {
+fn reason(message: SharedString, actions: &FailureActions, cx: &App) -> AnyElement {
     let on_copy = actions.on_copy.clone();
     let copied_message = message.clone();
 
@@ -461,12 +468,11 @@ fn overall(rows: &[SetupRow], cx: &App) -> impl IntoElement {
                 .flex()
                 .items_baseline()
                 .justify_between()
-                .text_xs()
-                .line_height(rems(0.75 * NORMAL))
+                .small_text()
                 .child(div().text_color(theme.muted_foreground).child(count))
                 .child(div().font_family(theme.mono_font_family.clone()).child(format!("{percent}%"))),
         )
-        .child(Progress::new("setup-overall-progress", percent / 100.0).height(px(6.0)).track(theme.secondary))
+        .child(Progress::new("setup-overall-progress", percent / 100.0).height(px(6.0)))
 }
 
 /// `SetupBody`'s list: one row per plan entry, in a bordered `rounded-lg` box. Nothing for an empty plan. `row` draws
@@ -496,10 +502,9 @@ fn row(
     let theme = cx.theme();
     let app = cx.app_theme();
     let mono = theme.mono_font_family.clone();
-    let selector = format!("setup-row-{index}");
 
     div()
-        .debug_selector(move || selector)
+        .debug_selector(move || format!("setup-row-{index}"))
         .flex()
         .flex_col()
         .border_b_1()
@@ -534,8 +539,7 @@ fn row(
                 .child(
                     div()
                         .font_family(mono)
-                        .text_xs()
-                        .line_height(rems(0.75 * NORMAL))
+                        .small_text()
                         .text_color(app.foreground_dim)
                         .child(state::format_size(row.size)),
                 )
@@ -545,8 +549,7 @@ fn row(
                         .flex_none()
                         .w(STATE_COLUMN)
                         .text_right()
-                        .text_xs()
-                        .line_height(rems(0.75 * NORMAL))
+                        .small_text()
                         .text_color(presentation.accent)
                         .child(t!(presentation.label).to_string()),
                 ),
@@ -592,8 +595,9 @@ fn note(text: String, cx: &App) -> impl IntoElement {
         )
 }
 
-/// The failure footer: a spacer, Quit, and Try again unless a second attempt cannot succeed.
-fn failure_footer(retry: bool, on_retry: OnRetry, cx: &App) -> impl IntoElement {
+/// The footer: `leading` (the sentence, or a spacer), Quit, which ends the application, and Try again when `on_retry` is
+/// given.
+fn footer(leading: Div, on_retry: Option<OnRetry>, cx: &App) -> impl IntoElement {
     div()
         .mt_5()
         .flex()
@@ -604,15 +608,14 @@ fn failure_footer(retry: bool, on_retry: OnRetry, cx: &App) -> impl IntoElement 
         .border_color(cx.theme().border)
         .px_4()
         .py_3()
-        .child(div().flex_1())
+        .child(leading)
         .child(
             Button::new("setup-quit")
                 .variant(ButtonVariant::Secondary)
                 .label(t!("setup.quit").to_string())
                 .on_click(|_, _, cx| cx.quit()),
         )
-        // Withheld where every press would reproduce the same error at once.
-        .when(retry, |this| {
+        .when_some(on_retry, |this, on_retry| {
             this.child(
                 div().debug_selector(|| "setup-retry".into()).child(
                     Button::new("setup-retry")
@@ -624,32 +627,11 @@ fn failure_footer(retry: bool, on_retry: OnRetry, cx: &App) -> impl IntoElement 
         })
 }
 
-/// The footer: the sentence, and Quit, which ends the application.
-fn footer(cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-
-    div()
-        .mt_5()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_3()
-        .border_t_1()
-        .border_color(theme.border)
-        .px_4()
-        .py_3()
-        .child(
-            div()
-                .flex_1()
-                .text_xs()
-                .line_height(rems(0.75 * NORMAL))
-                .text_color(cx.app_theme().foreground_dim)
-                .child(t!("setup.footer").to_string()),
-        )
-        .child(
-            Button::new("setup-quit")
-                .variant(ButtonVariant::Secondary)
-                .label(t!("setup.quit").to_string())
-                .on_click(|_, _, cx| cx.quit()),
-        )
+/// `text-xs leading-[normal]`, the dialog's small print.
+trait SmallText: Styled + Sized {
+    fn small_text(self) -> Self {
+        self.text_xs().line_height(rems(0.75 * NORMAL))
+    }
 }
+
+impl<E: Styled> SmallText for E {}
