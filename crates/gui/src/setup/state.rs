@@ -150,9 +150,9 @@ pub enum Shape {
     Rest,
 }
 
-/// The [`Shape`] of a failed attempt, or `None` where there is no [`stopped_row`] and so nothing to add.
-pub fn stopped_shape(rows: &[SetupRow]) -> Option<Shape> {
-    stopped_row(rows)?;
+/// The [`Shape`] of a failed attempt, given its [`stopped_row`], or `None` where there is none and so nothing to add.
+pub fn stopped_shape(rows: &[SetupRow], stopped: Option<usize>) -> Option<Shape> {
+    stopped?;
 
     Some(if rows.len() == 1 {
         Shape::Only
@@ -176,10 +176,10 @@ pub enum Outcome {
     Skipped,
 }
 
-/// The outcome of the row at `index`. A working row that is not the stopped one - impossible while installs are
-/// sequential - is drawn as never reached rather than as work.
-pub fn outcome(rows: &[SetupRow], index: usize) -> Outcome {
-    if stopped_row(rows) == Some(index) {
+/// The outcome of the row at `index`, given the [`stopped_row`] of `rows`. A working row that is not the stopped one -
+/// impossible while installs are sequential - is drawn as never reached rather than as work.
+pub fn outcome(rows: &[SetupRow], index: usize, stopped: Option<usize>) -> Outcome {
+    if stopped == Some(index) {
         Outcome::Stopped
     } else if settled(&rows[index]) == RowState::Installed {
         Outcome::Installed
@@ -206,16 +206,7 @@ pub fn format_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// `gui_tauri`'s `PLAN` fixture: the four components with the sizes its tests use.
-    fn plan() -> Vec<SetupRow> {
-        vec![
-            SetupRow::queued("ONNX Runtime", 184_000_000),
-            SetupRow::queued("NVIDIA CUDA", 612_000_000),
-            SetupRow::queued("NVIDIA cuDNN", 412_000_000),
-            SetupRow::queued("NVIDIA TensorRT", 1_000_000),
-        ]
-    }
+    use crate::setup::fixtures::plan_rows as plan;
 
     fn report(rows: &mut [SetupRow], index: usize, state: RowState, fraction: f64) {
         rows[index].state = state;
@@ -346,7 +337,8 @@ mod tests {
     }
 
     fn outcomes(rows: &[SetupRow]) -> Vec<Outcome> {
-        (0..rows.len()).map(|i| outcome(rows, i)).collect()
+        let stopped = stopped_row(rows);
+        (0..rows.len()).map(|i| outcome(rows, i, stopped)).collect()
     }
 
     #[test]
@@ -355,7 +347,7 @@ mod tests {
         report(&mut rows, 0, RowState::Downloading, 0.3);
 
         assert_eq!(stopped_row(&rows), Some(0));
-        assert_eq!(stopped_shape(&rows), Some(Shape::First));
+        assert_eq!(stopped_shape(&rows, stopped_row(&rows)), Some(Shape::First));
         assert_eq!(outcomes(&rows), [Outcome::Stopped, Outcome::Skipped, Outcome::Skipped, Outcome::Skipped]);
     }
 
@@ -366,7 +358,7 @@ mod tests {
         report(&mut rows, 1, RowState::Downloading, 0.45);
 
         assert_eq!(stopped_row(&rows), Some(1));
-        assert_eq!(stopped_shape(&rows), Some(Shape::Rest));
+        assert_eq!(stopped_shape(&rows, stopped_row(&rows)), Some(Shape::Rest));
         assert_eq!(outcomes(&rows), [Outcome::Installed, Outcome::Stopped, Outcome::Skipped, Outcome::Skipped]);
     }
 
@@ -379,7 +371,7 @@ mod tests {
         report(&mut rows, 3, RowState::Downloading, 0.5);
 
         assert_eq!(stopped_row(&rows), Some(3));
-        assert_eq!(stopped_shape(&rows), Some(Shape::Last));
+        assert_eq!(stopped_shape(&rows, stopped_row(&rows)), Some(Shape::Last));
         assert_eq!(outcomes(&rows), [Outcome::Installed, Outcome::Installed, Outcome::Installed, Outcome::Stopped]);
     }
 
@@ -389,7 +381,7 @@ mod tests {
         report(&mut rows, 0, RowState::Downloading, 0.2);
 
         assert_eq!(stopped_row(&rows), Some(0));
-        assert_eq!(stopped_shape(&rows), Some(Shape::Only));
+        assert_eq!(stopped_shape(&rows, stopped_row(&rows)), Some(Shape::Only));
     }
 
     #[test]
@@ -400,7 +392,7 @@ mod tests {
         report(&mut rows, 1, RowState::Extracting, 1.0);
 
         assert_eq!(stopped_row(&rows), None);
-        assert_eq!(stopped_shape(&rows), None);
+        assert_eq!(stopped_shape(&rows, stopped_row(&rows)), None);
         assert_eq!(outcomes(&rows), [Outcome::Installed, Outcome::Installed, Outcome::Skipped, Outcome::Skipped]);
     }
 
@@ -410,7 +402,7 @@ mod tests {
         report(&mut rows, 0, RowState::Extracting, 1.0);
         report(&mut rows, 1, RowState::Downloading, 0.1);
 
-        assert_eq!(outcome(&rows, 0), Outcome::Installed);
+        assert_eq!(outcome(&rows, 0, stopped_row(&rows)), Outcome::Installed);
         assert_eq!(stopped_row(&rows), Some(1));
     }
 
@@ -422,13 +414,13 @@ mod tests {
         }
 
         assert_eq!(stopped_row(&rows), None);
-        assert_eq!(stopped_shape(&rows), None);
+        assert_eq!(stopped_shape(&rows, stopped_row(&rows)), None);
         assert_eq!(outcomes(&rows), [Outcome::Installed; 4]);
     }
 
     #[test]
     fn an_empty_plan_has_no_stopped_row_and_no_shape() {
         assert_eq!(stopped_row(&[]), None);
-        assert_eq!(stopped_shape(&[]), None);
+        assert_eq!(stopped_shape(&[], None), None);
     }
 }

@@ -26,8 +26,8 @@ use std::time::Duration;
 use async_channel::Sender;
 use opai::InitError;
 
-use super::state::RowState;
-use super::{Outcome, PlanRow, ProgressRow, Report, SetupError, send};
+use super::state::{RowState, SetupRow};
+use super::{Outcome, ProgressRow, Report, SetupError, send};
 
 /// The environment variable that selects a script.
 const VARIABLE: &str = "OPAI_GUI_SETUP_SCRIPT";
@@ -92,7 +92,7 @@ impl Script {
             Report::Plan(
                 [(RUNTIME, 184_000_000), (CUDA, 612_000_000), (CUDNN, 412_000_000), (TENSORRT, 1_000_000)]
                     .into_iter()
-                    .map(|(name, size)| PlanRow { name: name.into(), size })
+                    .map(|(name, size)| SetupRow::queued(name, size))
                     .collect(),
             ),
         );

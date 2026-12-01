@@ -9,6 +9,8 @@
 //! to cross, and a burst of reports is one redraw.
 
 pub mod dialog;
+#[cfg(test)]
+pub mod fixtures;
 #[cfg(debug_assertions)]
 mod script;
 pub mod state;
@@ -18,31 +20,24 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use async_channel::{Receiver, Sender};
-use gpui_kit::{App, Context, Global, Task};
+use gpui_kit::{App, Context, Global, SharedString, Task};
 use opai::{InitError, InitOptions, Opai, PlannedDependency, Progress, SupportedProviders};
 
 use self::state::{RowState, SetupRow, Status};
 use crate::runtime;
 
-/// One row of the plan, before it has reported anything.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PlanRow {
-    /// `Dependency::as_str()`: the key and the label, untranslated. Nothing in this crate matches on `Dependency`.
-    pub name: String,
-    /// The published size in bytes.
-    pub size: u64,
-}
-
-impl From<&PlannedDependency> for PlanRow {
+impl From<&PlannedDependency> for SetupRow {
+    /// A plan row before it has reported anything. `Dependency::as_str()` is both the key and the label, untranslated:
+    /// nothing in this crate matches on `Dependency`.
     fn from(planned: &PlannedDependency) -> Self {
-        Self { name: planned.dependency.as_str().to_string(), size: planned.size }
+        Self::queued(planned.dependency.as_str(), planned.size)
     }
 }
 
 /// One report about one component.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProgressRow {
-    /// Matches the [`PlanRow::name`] of its row.
+    /// Matches the [`SetupRow::name`] of its row.
     pub name: String,
     pub state: RowState,
     /// How far through this component's whole install, in `0..=1`.
@@ -62,8 +57,8 @@ impl From<&Progress> for ProgressRow {
 /// What crosses from `opai`'s callbacks to the GPUI thread.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Report {
-    /// Every component this machine needs, in install order. Sent once per attempt, before anything moves.
-    Plan(Vec<PlanRow>),
+    /// Every component this machine needs, in install order, each queued. Sent once per attempt, before anything moves.
+    Plan(Vec<SetupRow>),
     /// One component's position.
     Progress(ProgressRow),
 }
@@ -168,21 +163,43 @@ type Outcome = Result<Ready, SetupError>;
 /// An attempt's future, run on the tokio runtime.
 type Attempt = Pin<Box<dyn Future<Output = Outcome> + Send>>;
 
-/// The application's start-up: the plan's rows, the status and the last failure.
+/// A failed attempt: the error, and its message rendered once for the dialog to draw and copy.
+#[derive(Debug)]
+pub struct Fault {
+    pub error: SetupError,
+    pub message: SharedString,
+}
+
+impl From<SetupError> for Fault {
+    fn from(error: SetupError) -> Self {
+        let message = error.to_string().into();
+        Self { error, message }
+    }
+}
+
+/// Where the start-up has got to, with what each stage carries. [`Status`] is its `Copy` view.
+#[derive(Debug, Default)]
+enum Phase {
+    /// No attempt yet.
+    #[default]
+    Idle,
+    /// An attempt is in flight and has reported no work: the status is still `Idle`.
+    Checking,
+    Running,
+    Failed(Fault),
+    Ready,
+}
+
+/// The application's start-up: the plan's rows and the phase.
 ///
-/// The status is also the single-flight guard: [`Setup::start`] does nothing while an attempt is in flight, while
+/// The phase is also the single-flight guard: [`Setup::start`] does nothing while an attempt is in flight, while
 /// running or once ready. Everything here runs on the GPUI main thread, so there is no lock - `gui_tauri`'s async
 /// mutex guarded against React's double mount and webview reloads, which do not exist here.
 #[derive(Default)]
 pub struct Setup {
     /// The plan's rows, in install order. Empty until the plan arrives, and replaced by each attempt's plan.
     rows: Vec<SetupRow>,
-    status: Status,
-    /// The last attempt's failure, set while the status is [`Status::Failed`] and only then.
-    failure: Option<SetupError>,
-    /// Whether an attempt has started and not resolved. While `Idle` this is what tells an attempt with nothing to
-    /// install yet from no attempt at all.
-    in_flight: bool,
+    phase: Phase,
     /// The task draining the current attempt's reports.
     drain: Option<Task<()>>,
 }
@@ -193,12 +210,20 @@ impl Setup {
     }
 
     pub fn status(&self) -> Status {
-        self.status
+        match self.phase {
+            Phase::Idle | Phase::Checking => Status::Idle,
+            Phase::Running => Status::Running,
+            Phase::Failed(_) => Status::Failed,
+            Phase::Ready => Status::Ready,
+        }
     }
 
     /// The last attempt's failure, while the status is [`Status::Failed`].
-    pub fn failure(&self) -> Option<&SetupError> {
-        self.failure.as_ref()
+    pub fn failure(&self) -> Option<&Fault> {
+        match &self.phase {
+            Phase::Failed(fault) => Some(fault),
+            _ => None,
+        }
     }
 
     /// Begins `Opai::initialize` on the tokio runtime, unless an attempt is already running or one has succeeded.
@@ -231,7 +256,7 @@ impl Setup {
     }
 
     fn can_start(&self) -> bool {
-        !self.in_flight && matches!(self.status, Status::Idle | Status::Failed)
+        matches!(self.phase, Phase::Idle | Phase::Failed(_))
     }
 
     /// Starts draining `receiver` and awaits `outcome`. The seam [`Setup::start`] and the tests share.
@@ -241,14 +266,14 @@ impl Setup {
         outcome: impl Future<Output = Outcome> + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.in_flight = true;
         // A retry keeps the dialog up: the previous attempt's rows stay until this attempt's plan replaces them, and
-        // the failure goes away with the status that drew it.
-        if self.status == Status::Failed {
-            self.status = Status::Running;
-            self.failure = None;
+        // the failure goes away with the phase that drew it.
+        self.phase = if matches!(self.phase, Phase::Failed(_)) {
             cx.notify();
-        }
+            Phase::Running
+        } else {
+            Phase::Checking
+        };
 
         let reports = receiver.clone();
         self.drain = Some(cx.spawn(async move |this, cx| {
@@ -278,18 +303,23 @@ impl Setup {
         .detach();
     }
 
-    /// Applies `reports` and then puts the status at `status`, for a test of what draws it.
+    /// Applies `reports` and then puts the status at `status`, for a test of what draws it. `Failed` gets a placeholder
+    /// error; [`Setup::fail`] sets a real one.
     #[cfg(test)]
     pub fn replay(&mut self, status: Status, reports: Vec<Report>) {
         self.apply(reports);
-        self.status = status;
+        self.phase = match status {
+            Status::Idle => Phase::Idle,
+            Status::Running => Phase::Running,
+            Status::Ready => Phase::Ready,
+            Status::Failed => Phase::Failed(SetupError::Lost("replayed".into()).into()),
+        };
     }
 
     /// Ends the attempt with `error`, as `finish` does, for a test of the failure state.
     #[cfg(test)]
     pub fn fail(&mut self, error: SetupError) {
-        self.status = Status::Failed;
-        self.failure = Some(error);
+        self.phase = Phase::Failed(error.into());
     }
 
     /// Applies one batch of reports.
@@ -297,9 +327,7 @@ impl Setup {
         for report in batch {
             match report {
                 // Replaces rather than merges: the plan is the authority on what this attempt will do.
-                Report::Plan(rows) => {
-                    self.rows = rows.into_iter().map(|row| SetupRow::queued(row.name, row.size)).collect();
-                }
+                Report::Plan(rows) => self.rows = rows,
                 Report::Progress(progress) => {
                     if let Some(row) = self.rows.iter_mut().find(|row| row.name == progress.name) {
                         row.state = progress.state;
@@ -307,8 +335,8 @@ impl Setup {
                     }
                     // Running on the first report of *work*, so a launch with nothing to install never shows the
                     // dialog. Only ever forward from Idle: a late report must not reopen a dialog already left.
-                    if self.status == Status::Idle && progress.state != RowState::Installed {
-                        self.status = Status::Running;
+                    if matches!(self.phase, Phase::Idle | Phase::Checking) && progress.state != RowState::Installed {
+                        self.phase = Phase::Running;
                     }
                 }
             }
@@ -317,24 +345,22 @@ impl Setup {
 
     /// Records how the attempt ended.
     fn finish(&mut self, outcome: Outcome, cx: &mut App) {
-        self.in_flight = false;
         self.drain = None;
 
         match outcome {
             Ok(ready) => {
                 tracing::debug!(providers = ?ready.providers, "initialization succeeded; the application is ready");
-                self.status = Status::Ready;
+                self.phase = Phase::Ready;
                 cx.set_global(ready);
             }
             Err(error) => {
                 tracing::error!(%error, "initialization failed");
                 tracing::debug!(
                     failure = ?error.failure(),
-                    shape = ?state::stopped_shape(&self.rows),
+                    shape = ?state::stopped_shape(&self.rows, state::stopped_row(&self.rows)),
                     "the failure dialog draws this failure"
                 );
-                self.status = Status::Failed;
-                self.failure = Some(error);
+                self.phase = Phase::Failed(error.into());
             }
         }
     }
@@ -354,7 +380,7 @@ fn attempt(sender: Sender<Report>) -> Attempt {
 async fn initialize(sender: Sender<Report>) -> Outcome {
     let plan = sender.clone();
     let on_plan: opai::OnPlan = Arc::new(move |rows: &[PlannedDependency]| {
-        send(&plan, Report::Plan(rows.iter().map(PlanRow::from).collect()));
+        send(&plan, Report::Plan(rows.iter().map(SetupRow::from).collect()));
     });
 
     let on_progress: opai::OnProgress = Arc::new(move |progress: &Progress| {
@@ -389,8 +415,9 @@ mod tests {
     use gpui_kit as gpui;
     use gpui_kit::{AppContext, Entity, TestAppContext};
 
-    use super::{Failure, Outcome, PlanRow, ProgressRow, Report, Setup, SetupError};
-    use crate::setup::state::{RowState, Status};
+    use super::{Failure, Outcome, Report, Setup, SetupError};
+    use crate::setup::fixtures::{plan, progress};
+    use crate::setup::state::{RowState, SetupRow, Status};
 
     /// A test attempt: its reports and its outcome are sent by hand.
     struct Harness {
@@ -437,17 +464,6 @@ mod tests {
         (Harness { setup, reports, outcome }, begun)
     }
 
-    fn plan() -> Report {
-        Report::Plan(vec![
-            PlanRow { name: "ONNX Runtime".into(), size: 184_000_000 },
-            PlanRow { name: "NVIDIA CUDA".into(), size: 612_000_000 },
-        ])
-    }
-
-    fn progress(name: &str, state: RowState, fraction: f64) -> Report {
-        Report::Progress(ProgressRow { name: name.into(), state, fraction })
-    }
-
     fn transfer_failure() -> Outcome {
         Err(opai::InitError::Transfer { dependency: "NVIDIA CUDA", reason: "connection reset".into() }.into())
     }
@@ -465,7 +481,7 @@ mod tests {
         cx.run_until_parked();
 
         assert_eq!(status(&harness, cx), Status::Idle);
-        assert_eq!(harness.setup.read_with(cx, |setup, _| setup.rows().len()), 2);
+        assert_eq!(harness.setup.read_with(cx, |setup, _| setup.rows().len()), 4);
     }
 
     #[gpui::test]
@@ -492,7 +508,7 @@ mod tests {
 
         harness.setup.read_with(cx, |setup, _| {
             let names: Vec<&str> = setup.rows().iter().map(|row| row.name.as_str()).collect();
-            assert_eq!(names, ["ONNX Runtime", "NVIDIA CUDA"]);
+            assert_eq!(names, ["ONNX Runtime", "NVIDIA CUDA", "NVIDIA cuDNN", "NVIDIA TensorRT"]);
             assert_eq!(setup.rows()[1].fraction, 0.3);
         });
     }
@@ -524,7 +540,7 @@ mod tests {
 
         assert_eq!(status(&harness, cx), Status::Failed);
         harness.setup.read_with(cx, |setup, _| {
-            let failure = setup.failure().map(ToString::to_string);
+            let failure = setup.failure().map(|fault| fault.message.to_string());
             assert_eq!(failure.as_deref(), Some("could not install NVIDIA CUDA: connection reset"));
             // The rows as they stood when the failure arrived.
             assert_eq!(setup.rows()[1].fraction, 0.4);
@@ -539,7 +555,7 @@ mod tests {
         });
 
         // The retry's plan replaces the rows.
-        reports.try_send(Report::Plan(vec![PlanRow { name: "ONNX Runtime".into(), size: 1 }])).unwrap();
+        reports.try_send(Report::Plan(vec![SetupRow::queued("ONNX Runtime", 1)])).unwrap();
         cx.run_until_parked();
         assert_eq!(harness.setup.read_with(cx, |setup, _| setup.rows().len()), 1);
     }

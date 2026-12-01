@@ -66,8 +66,8 @@ impl Shell {
 
     /// Writes the whole failure message to the clipboard and holds "Copied!" up for [`COPIED_FOR`]. A second copy
     /// restarts the timer.
-    fn copy(&mut self, message: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(message));
+    fn copy(&mut self, message: SharedString, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(message.to_string()));
         self.copied = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(COPIED_FOR).await;
             let _ = this.update(cx, |this, cx| {
@@ -103,14 +103,12 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let actions = self.failure_actions(cx);
         let setup = self.setup.clone();
         // Last, so it is drawn over everything, the navbar included.
-        let setup_dialog = setup
-            .read(cx)
-            .status()
-            .shows_dialog()
-            .then(|| cx.update_entity(&setup, |setup, cx| dialog::overlay(setup, &self.dialog_focus, actions, cx)));
+        let setup_dialog = setup.read(cx).status().shows_dialog().then(|| {
+            let actions = self.failure_actions(cx);
+            cx.update_entity(&setup, |setup, cx| dialog::overlay(setup, &self.dialog_focus, actions, cx))
+        });
         let theme = cx.theme();
 
         div()
@@ -156,8 +154,10 @@ mod tests {
     use crate::drawer::DRAWER_BLEEDING;
     use crate::navbar;
     use crate::settings;
+    use crate::setup::fixtures::{plan, progress};
+    use crate::setup::state::SetupRow;
     use crate::setup::state::{RowState, Status};
-    use crate::setup::{PlanRow, ProgressRow, Report, SetupError};
+    use crate::setup::{Report, SetupError};
 
     /// The shell at the window's default size. Its own `start` fails at once in a test, which has no runtime.
     fn shell(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
@@ -254,24 +254,6 @@ mod tests {
 
     fn status(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Status {
         cx.update(|_, cx| shell.read(cx).setup.read(cx).status())
-    }
-
-    fn plan() -> Report {
-        Report::Plan(
-            [
-                ("ONNX Runtime", 184_000_000),
-                ("NVIDIA CUDA", 612_000_000),
-                ("NVIDIA cuDNN", 412_000_000),
-                ("NVIDIA TensorRT", 1_000_000),
-            ]
-            .into_iter()
-            .map(|(name, size)| PlanRow { name: name.into(), size })
-            .collect(),
-        )
-    }
-
-    fn progress(name: &str, state: RowState, fraction: f64) -> Report {
-        Report::Progress(ProgressRow { name: name.into(), state, fraction })
     }
 
     /// Each row's height and whether it has a track.
@@ -408,7 +390,7 @@ mod tests {
         // The card's height, on the one-row plan every macOS launch has. One row because a test lays text out with no
         // real glyph widths, so a longer summary would wrap to a third line here that it does not on screen (checked
         // by screenshot for every shape).
-        let runtime = Report::Plan(vec![PlanRow { name: "ONNX Runtime".into(), size: 184_000_000 }]);
+        let runtime = Report::Plan(vec![SetupRow::queued("ONNX Runtime", 184_000_000)]);
         replay(&shell, Status::Running, vec![runtime, progress("ONNX Runtime", RowState::Downloading, 0.3)], cx);
         let before = cx.debug_bounds("setup-card").expect("the dialog is up").size.height;
         fail(&shell, transfer(), cx);

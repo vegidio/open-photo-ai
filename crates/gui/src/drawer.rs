@@ -13,7 +13,7 @@ use rust_i18n::t;
 use crate::assets::icon;
 use crate::theme::ActiveAppTheme;
 use crate::ui::{
-    Button, ButtonSize, ButtonVariant, CheckState, Checkbox, DISABLED_OPACITY, Segment, SegmentedControl, Slider,
+    Button, ButtonSize, ButtonVariant, Checkbox, DISABLED_OPACITY, Segment, SegmentedControl, Slider,
     vertical_separator,
 };
 
@@ -154,7 +154,6 @@ impl RenderOnce for DrawerHeader {
                     .when(disabled.select_all, |this| this.opacity(DISABLED_OPACITY))
                     .child(
                         Checkbox::new("drawer-select-all")
-                            .state(CheckState::Unchecked)
                             .label(t!("drawer.selectAll").to_string())
                             .disabled(disabled.select_all),
                     )
