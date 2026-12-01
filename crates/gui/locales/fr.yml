@@ -47,3 +47,16 @@ setup:
   throttling: "Ces fichiers sont hébergés sur GitHub, qui limite les téléchargements lorsqu'ils sont demandés trop souvent — cela peut donc être plus lent que ce que permet votre connexion."
   footer: "L'application sera prête à l'emploi dès la fin des téléchargements."
   quit: "Quitter"
+  error:
+    title: "Impossible de terminer la configuration"
+    needs: "%{app} a besoin de ces composants pour fonctionner."
+    summary:
+      only: "Il s'est arrêté en cours de route."
+      first: "Le premier s'est arrêté en cours de route."
+      last: "%{finished} sur %{total} terminés ; le dernier s'est arrêté en cours de route."
+      rest: "%{finished} sur %{total} terminés ; l'un s'est arrêté en cours de route et les autres n'ont pas été atteints."
+    state:
+      error: "Erreur"
+    throttling: "Ces fichiers sont hébergés sur GitHub, qui limite les téléchargements lorsqu'ils sont demandés trop souvent. Réessayer dans quelques minutes fonctionne généralement."
+    tryAgain: "Réessayer"
+    copied: "Copié !"

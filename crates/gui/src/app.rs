@@ -4,6 +4,9 @@
 //! inset 48px from its bottom, and the drawer drawn over that inset, so the canvas keeps its size whatever the drawer
 //! does. All four regions are present whatever is loaded: what they contain changes, where each one sits does not.
 
+use std::rc::Rc;
+use std::time::Duration;
+
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 
@@ -17,6 +20,9 @@ use crate::sidebar::Sidebar;
 /// one value, which that change replaces with the real query.
 const HAS_IMAGE: bool = false;
 
+/// How long "Copied!" stays up: long enough to read, short enough not to sit over the row.
+const COPIED_FOR: Duration = Duration::from_millis(1600);
+
 /// The window's content.
 pub struct Shell {
     navbar: Entity<Navbar>,
@@ -25,6 +31,9 @@ pub struct Shell {
     setup: Entity<Setup>,
     /// Held by the setup dialog while it is up, so no key reaches anything behind it.
     dialog_focus: FocusHandle,
+    /// The timer that takes the failure dialog's "Copied!" down, while it is up. View state, not setup state: dropping
+    /// it cancels the timer, which is what Try again does.
+    copied: Option<Task<()>>,
     _setup: Subscription,
 }
 
@@ -46,17 +55,56 @@ impl Shell {
             sidebar: cx.new(|cx| Sidebar::new(HAS_IMAGE, cx)),
             setup,
             dialog_focus: cx.focus_handle(),
+            copied: None,
             _setup: subscription,
+        }
+    }
+
+    /// Writes the whole failure message to the clipboard and holds "Copied!" up for [`COPIED_FOR`]. A second copy
+    /// restarts the timer.
+    fn copy(&mut self, message: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(message));
+        self.copied = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                this.copied = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Try again: the bubble goes with the failure state, and the setup begins a new attempt.
+    fn retry(&mut self, cx: &mut Context<Self>) {
+        self.copied = None;
+        self.setup.update(cx, |setup, cx| setup.start(cx));
+        cx.notify();
+    }
+
+    /// What the failure state's reason line and Try again call back into.
+    fn failure_actions(&self, cx: &mut Context<Self>) -> dialog::FailureActions {
+        let shell = cx.entity().downgrade();
+        let retry = shell.clone();
+        dialog::FailureActions {
+            copied: self.copied.is_some(),
+            on_copy: Rc::new(move |message, _, cx| {
+                let _ = shell.update(cx, |shell, cx| shell.copy(message, cx));
+            }),
+            on_retry: Rc::new(move |_, cx| {
+                let _ = retry.update(cx, |shell, cx| shell.retry(cx));
+            }),
         }
     }
 }
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let actions = self.failure_actions(cx);
         let theme = cx.theme();
         let setup = self.setup.read(cx);
         // Last, so it is drawn over everything, the navbar included.
-        let setup_dialog = setup.status().shows_dialog().then(|| dialog::overlay(setup, &self.dialog_focus, cx));
+        let setup_dialog =
+            setup.status().shows_dialog().then(|| dialog::overlay(setup, &self.dialog_focus, actions, cx));
 
         div()
             .size_full()
@@ -90,15 +138,19 @@ impl Render for Shell {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit as gpui;
-    use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px, size};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::time::Duration;
 
-    use super::Shell;
+    use gpui_kit as gpui;
+    use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
+
+    use super::{COPIED_FOR, Shell};
     use crate::drawer::DRAWER_BLEEDING;
     use crate::navbar;
     use crate::settings;
     use crate::setup::state::{RowState, Status};
-    use crate::setup::{PlanRow, ProgressRow, Report};
+    use crate::setup::{PlanRow, ProgressRow, Report, SetupError};
 
     /// The shell at the window's default size. Its own `start` fails at once in a test, which has no runtime.
     fn shell(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
@@ -122,6 +174,53 @@ mod tests {
             })
         });
         cx.run_until_parked();
+    }
+
+    /// Ends the shell's setup with `error`, and draws the frame.
+    fn fail(shell: &Entity<Shell>, error: SetupError, cx: &mut VisualTestContext) {
+        let setup = cx.update(|_, cx| shell.read(cx).setup.clone());
+        cx.update(|_, cx| {
+            setup.update(cx, |setup, cx| {
+                setup.fail(error);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    /// The failure `opai` reports for a transfer cut short, with the long reason a real one carries.
+    fn transfer() -> SetupError {
+        SetupError::Initialize(opai::InitError::Transfer {
+            dependency: "NVIDIA CUDA",
+            reason: "error sending request for url (https://github.com/vegidio/open-photo-ai/releases/download/cuda/\
+                     12.9.1/cuda-12.9.1-linux-x64.7z): connection closed before message completed"
+                .into(),
+        })
+    }
+
+    fn unrecoverable() -> SetupError {
+        SetupError::Initialize(opai::InitError::UnsupportedPlatform {
+            dependency: "ONNX Runtime",
+            os: "plan9",
+            arch: "mips",
+        })
+    }
+
+    fn other() -> SetupError {
+        SetupError::Initialize(opai::InitError::AlreadyRunning { holder: None })
+    }
+
+    /// The four-row plan with the runtime installed and CUDA part way through its download.
+    fn downloading_cuda() -> Vec<Report> {
+        vec![
+            plan(),
+            progress("ONNX Runtime", RowState::Installed, 1.0),
+            progress("NVIDIA CUDA", RowState::Downloading, 0.4),
+        ]
+    }
+
+    fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
+        cx.read_from_clipboard().and_then(|item| item.text())
     }
 
     fn status(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Status {
@@ -235,5 +334,194 @@ mod tests {
         // cuDNN's first report: CUDA settles and cuDNN starts in the same frame.
         replay(&shell, Status::Running, vec![progress("NVIDIA cuDNN", RowState::Downloading, 0.0)], cx);
         assert_eq!(rows(cx), [(resting, false), (resting, false), (working, true), (resting, false)]);
+    }
+
+    #[gpui::test]
+    fn a_transfer_failure_keeps_the_card_height_and_marks_the_row_that_stopped(cx: &mut TestAppContext) {
+        let (shell, cx) = shell(cx);
+        let (resting, working) = (40.5, 54.5);
+
+        // The card's height, on the one-row plan every macOS launch has. One row because a test lays text out with no
+        // real glyph widths, so a longer summary would wrap to a third line here that it does not on screen (checked
+        // by screenshot for every shape).
+        let runtime = Report::Plan(vec![PlanRow { name: "ONNX Runtime".into(), size: 184_000_000 }]);
+        replay(&shell, Status::Running, vec![runtime, progress("ONNX Runtime", RowState::Downloading, 0.3)], cx);
+        let before = cx.debug_bounds("setup-card").expect("the dialog is up").size.height;
+        fail(&shell, transfer(), cx);
+        let after = cx.debug_bounds("setup-card").expect("the failure dialog is up").size.height;
+        assert_eq!(after, before, "the card changed height when the attempt failed");
+        assert_eq!(f32::from(cx.debug_bounds("setup-row-0").unwrap().size.height), working);
+
+        // The four-row plan, failed on CUDA.
+        replay(&shell, Status::Running, downloading_cuda(), cx);
+        fail(&shell, transfer(), cx);
+        // The stopped row keeps its height with the reason in the track's place, and no row has a track.
+        assert_eq!(rows(cx), [(resting, false), (working, false), (resting, false), (resting, false)]);
+        let reason = cx.debug_bounds("setup-error-reason").expect("the reason is drawn");
+        let stopped = cx.debug_bounds("setup-row-1").unwrap();
+        assert!(stopped.contains(&reason.center()), "the reason is not in the stopped row");
+    }
+
+    #[gpui::test]
+    fn try_again_is_withheld_only_where_a_second_attempt_cannot_succeed(cx: &mut TestAppContext) {
+        let (shell, cx) = shell(cx);
+        replay(&shell, Status::Running, downloading_cuda(), cx);
+
+        for (error, offered) in [(transfer(), true), (other(), true), (unrecoverable(), false)] {
+            let kind = error.failure();
+            fail(&shell, error, cx);
+            assert_eq!(cx.debug_bounds("setup-retry").is_some(), offered, "{kind:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn the_throttling_note_is_shown_only_for_transfers(cx: &mut TestAppContext) {
+        let (shell, cx) = shell(cx);
+        replay(&shell, Status::Running, downloading_cuda(), cx);
+
+        for (error, shown) in [(transfer(), true), (other(), false), (unrecoverable(), false)] {
+            let kind = error.failure();
+            fail(&shell, error, cx);
+            assert_eq!(cx.debug_bounds("setup-note").is_some(), shown, "{kind:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_failure_with_no_stopped_row_puts_the_reason_under_the_list(cx: &mut TestAppContext) {
+        let (shell, cx) = shell(cx);
+        // The hand-off: CUDA finished and cuDNN has not reported.
+        replay(
+            &shell,
+            Status::Running,
+            vec![
+                plan(),
+                progress("ONNX Runtime", RowState::Installed, 1.0),
+                progress("NVIDIA CUDA", RowState::Extracting, 1.0),
+            ],
+            cx,
+        );
+        fail(&shell, other(), cx);
+
+        let reason = cx.debug_bounds("setup-error-reason").expect("the reason is drawn");
+        let last = cx.debug_bounds("setup-row-3").unwrap();
+        assert!(reason.top() > last.bottom(), "the reason is not under the list");
+        assert_eq!(rows(cx), [(40.5, false); 4]);
+    }
+
+    #[gpui::test]
+    fn a_failure_after_every_row_installed_puts_the_reason_under_the_list(cx: &mut TestAppContext) {
+        let (shell, cx) = shell(cx);
+        // `failure-none`: every component finished, then a failure that belongs to none of them.
+        let mut reports = vec![plan(), progress("ONNX Runtime", RowState::Installed, 1.0)];
+        reports.extend(
+            ["NVIDIA CUDA", "NVIDIA cuDNN", "NVIDIA TensorRT"].map(|name| progress(name, RowState::Extracting, 1.0)),
+        );
+        replay(&shell, Status::Running, reports, cx);
+        fail(&shell, other(), cx);
+
+        let reason = cx.debug_bounds("setup-error-reason").expect("the reason is drawn");
+        let last = cx.debug_bounds("setup-row-3").unwrap();
+        assert!(reason.top() > last.bottom(), "the reason is not under the list");
+        assert_eq!(rows(cx), [(40.5, false); 4]);
+        assert!(
+            cx.debug_bounds("setup-note").is_none(),
+            "the throttling note is shown for a failure of another kind"
+        );
+    }
+
+    #[gpui::test]
+    fn the_failure_dialog_cannot_be_dismissed_and_blocks_what_is_behind_it(cx: &mut TestAppContext) {
+        let (shell, cx) = shell(cx);
+        replay(&shell, Status::Running, downloading_cuda(), cx);
+        fail(&shell, transfer(), cx);
+
+        cx.simulate_keystrokes("escape");
+        cx.simulate_click(point(px(10.0), px(360.0)), Modifiers::default());
+        assert_eq!(status(&shell, cx), Status::Failed);
+        assert!(cx.debug_bounds("setup-overlay").is_some());
+
+        let autopilot = cx.update(|_, cx| settings::get(cx).autopilot);
+        let switch = cx.debug_bounds("autopilot-switch").expect("the switch is drawn behind the dialog");
+        cx.simulate_click(switch.center(), Modifiers::default());
+        assert_eq!(cx.update(|_, cx| settings::get(cx).autopilot), autopilot, "the click reached the switch");
+    }
+
+    #[gpui::test]
+    fn a_click_copies_the_whole_reason_and_confirms_it_for_a_while(cx: &mut TestAppContext) {
+        let (shell, cx) = shell(cx);
+        replay(&shell, Status::Running, downloading_cuda(), cx);
+        fail(&shell, transfer(), cx);
+        let reason = cx.debug_bounds("setup-error-reason").unwrap().center();
+
+        cx.simulate_click(reason, Modifiers::default());
+        // The whole message, including the part the ellipsis hides.
+        assert_eq!(clipboard(cx), Some(transfer().to_string()));
+        assert!(cx.debug_bounds("setup-error-copied").is_some(), "Copied! is not up");
+
+        // A second copy restarts the timer.
+        cx.executor().advance_clock(COPIED_FOR - Duration::from_millis(400));
+        cx.run_until_parked();
+        cx.simulate_click(reason, Modifiers::default());
+        cx.executor().advance_clock(COPIED_FOR - Duration::from_millis(400));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("setup-error-copied").is_some(), "the second copy did not restart the timer");
+
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("setup-error-copied").is_none(), "Copied! outlived its timer");
+    }
+
+    #[gpui::test]
+    fn a_drag_across_the_reason_does_not_copy(cx: &mut TestAppContext) {
+        let (shell, cx) = shell(cx);
+        replay(&shell, Status::Running, downloading_cuda(), cx);
+        fail(&shell, transfer(), cx);
+        let reason = cx.debug_bounds("setup-error-reason").unwrap();
+
+        let from = point(reason.left() + px(4.0), reason.center().y);
+        let to = point(reason.left() + px(120.0), reason.center().y);
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+
+        assert_ne!(clipboard(cx), Some(transfer().to_string()));
+        assert!(cx.debug_bounds("setup-error-copied").is_none());
+    }
+
+    #[gpui::test]
+    fn try_again_returns_to_progress_with_the_previous_rows_and_draws_a_second_failure(cx: &mut TestAppContext) {
+        let (shell, cx) = shell(cx);
+        replay(&shell, Status::Running, downloading_cuda(), cx);
+        fail(&shell, transfer(), cx);
+        let at = cx.debug_bounds("setup-error-reason").unwrap().center();
+        cx.simulate_click(at, Modifiers::default());
+        assert!(cx.debug_bounds("setup-error-copied").is_some());
+
+        // Every state the setup passes through on the way.
+        let setup = cx.update(|_, cx| shell.read(cx).setup.clone());
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let _observer = cx.update(|_, cx| {
+            let seen = seen.clone();
+            cx.observe(&setup, move |setup, cx| {
+                let setup = setup.read(cx);
+                seen.borrow_mut().push((setup.status(), setup.rows().len()));
+            })
+        });
+
+        let at = cx.debug_bounds("setup-retry").unwrap().center();
+        cx.simulate_click(at, Modifiers::default());
+
+        // Back to Running with the previous plan's rows - and then, since a test has no async runtime, a second
+        // failure of its own.
+        assert_eq!(seen.borrow().first(), Some(&(Status::Running, 4)));
+        assert_eq!(status(&shell, cx), Status::Failed);
+        assert!(cx.debug_bounds("setup-overlay").is_some());
+        assert!(cx.update(|window, cx| shell.read(cx).dialog_focus.is_focused(window)), "the dialog lost focus");
+        assert!(cx.debug_bounds("setup-error-copied").is_none(), "Copied! survived Try again");
+
+        // The second failure's reason is what is drawn and copied.
+        let at = cx.debug_bounds("setup-error-reason").unwrap().center();
+        cx.simulate_click(at, Modifiers::default());
+        assert_eq!(clipboard(cx).as_deref(), Some("the async runtime was never started"));
     }
 }

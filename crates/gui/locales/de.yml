@@ -45,3 +45,16 @@ setup:
   throttling: "Diese Dateien liegen auf GitHub, das Downloads bei zu häufigem Abruf drosselt — deshalb kann es langsamer sein, als Ihre Verbindung erlaubt."
   footer: "Die App ist einsatzbereit, sobald die Downloads abgeschlossen sind."
   quit: "Beenden"
+  error:
+    title: "Einrichtung konnte nicht abgeschlossen werden"
+    needs: "%{app} benötigt diese Komponenten, bevor die App starten kann."
+    summary:
+      only: "Sie wurde mittendrin abgebrochen."
+      first: "Die erste wurde mittendrin abgebrochen."
+      last: "%{finished} von %{total} abgeschlossen; die letzte wurde mittendrin abgebrochen."
+      rest: "%{finished} von %{total} abgeschlossen; eine wurde mittendrin abgebrochen, die übrigen wurden nicht erreicht."
+    state:
+      error: "Fehler"
+    throttling: "Diese Dateien liegen auf GitHub, das Downloads bei zu häufigem Abruf drosselt. Ein erneuter Versuch in ein paar Minuten hilft meistens."
+    tryAgain: "Erneut versuchen"
+    copied: "Kopiert!"

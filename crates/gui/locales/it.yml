@@ -47,3 +47,16 @@ setup:
   throttling: "Questi file sono ospitati su GitHub, che limita i download quando vengono scaricati troppo spesso: per questo può essere più lento di quanto consenta la tua connessione."
   footer: "L'app sarà pronta all'uso al termine dei download."
   quit: "Esci"
+  error:
+    title: "Impossibile completare la configurazione"
+    needs: "%{app} ha bisogno di questi componenti per poter funzionare."
+    summary:
+      only: "Si è interrotto a metà."
+      first: "Il primo si è interrotto a metà."
+      last: "%{finished} di %{total} completati; l'ultimo si è interrotto a metà."
+      rest: "%{finished} di %{total} completati; uno si è interrotto a metà e gli altri non sono stati raggiunti."
+    state:
+      error: "Errore"
+    throttling: "Questi file sono ospitati su GitHub, che limita i download quando vengono scaricati troppo spesso. Di solito riprovare dopo qualche minuto funziona."
+    tryAgain: "Riprova"
+    copied: "Copiato!"

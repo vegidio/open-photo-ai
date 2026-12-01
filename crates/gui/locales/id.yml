@@ -43,3 +43,16 @@ setup:
   throttling: "Berkas-berkas ini dihosting di GitHub, yang membatasi kecepatan unduhan bila terlalu sering diambil — sehingga bisa lebih lambat daripada yang dimungkinkan koneksi Anda."
   footer: "Aplikasi siap digunakan setelah unduhan selesai."
   quit: "Keluar"
+  error:
+    title: "Penyiapan tidak dapat diselesaikan"
+    needs: "%{app} memerlukan komponen ini sebelum dapat dijalankan."
+    summary:
+      only: "Ini berhenti di tengah jalan."
+      first: "Yang pertama berhenti di tengah jalan."
+      last: "%{finished} dari %{total} selesai; yang terakhir berhenti di tengah jalan."
+      rest: "%{finished} dari %{total} selesai; satu berhenti di tengah jalan dan sisanya belum sempat dimulai."
+    state:
+      error: "Kesalahan"
+    throttling: "Berkas-berkas ini dihosting di GitHub, yang membatasi kecepatan unduhan bila terlalu sering diambil. Mencoba lagi beberapa menit kemudian biasanya berhasil."
+    tryAgain: "Coba lagi"
+    copied: "Tersalin!"

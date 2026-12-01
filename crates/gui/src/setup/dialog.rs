@@ -10,21 +10,25 @@
 //! window, occluding the mouse - the navbar and the Autopilot switch included - and holding focus, so no key reaches
 //! anything behind it.
 //!
-//! The regions are split as the reference splits them (header, overall, body, row, note, footer), so the failure state
-//! (slice 2) swaps the header, the row outcomes and the footer and reuses the rest.
+//! The regions are split as the reference splits them (header, overall, body, row, note, footer), and each takes what
+//! it draws. Screen 02b, the failure state (`SetupFailure.tsx`), swaps the header, the row outcomes and the footer, adds
+//! the reason line, and reuses the rest - so the two states cannot drift apart on widths or row heights.
 
+use std::rc::Rc;
 use std::time::Duration;
+
+use gpui_kit::base::SelectableText;
 
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rust_i18n::t;
 
-use super::Setup;
-use super::state::{self, RowState, SetupRow};
+use super::state::{self, Outcome, RowState, SetupRow, Shape, Status};
+use super::{Failure, Setup, SetupError};
 use crate::assets::icon;
 use crate::i18n::t_plural_with;
-use crate::theme::{ActiveAppTheme, RADIUS_LG, RADIUS_XL};
+use crate::theme::{ActiveAppTheme, RADIUS_LG, RADIUS_MD, RADIUS_XL};
 use crate::ui::{Button, ButtonVariant, Progress};
 
 /// `sm:max-w-[35rem]`.
@@ -52,6 +56,35 @@ const STATE_COLUMN: Pixels = px(104.0);
 const SLOT: Pixels = px(14.0);
 /// The slot's `pl-6.25`: the icon's 15px and the 10px gap after it, so its content lines up with the name.
 const SLOT_INDENT: Pixels = px(25.0);
+
+/// The reason line's `h-3 leading-3`: the natural 12px for 11px text, so nothing is trimmed off the descenders.
+const REASON_LINE: Pixels = px(12.0);
+/// How far a press may move and still be a click that copies rather than a drag that selects.
+const CLICK_SLOP: Pixels = px(2.0);
+
+/// The "Copied!" bubble's fade in. Radix's `zoom-in-95` is not reproduced: GPUI cannot scale a div.
+const BUBBLE_FADE: Duration = Duration::from_millis(150);
+/// Half the width of the visible part of Radix's arrow, a 10px square turned 45° (`size-2.5 rotate-45`) and lifted by
+/// `calc(-50% - 2px)`: its diagonal reaches 5px past the bubble, over a base about 10px wide.
+const ARROW: Pixels = px(5.0);
+/// The arrow's box: Radix offsets the content by the arrow element's own 10px height, so the tip stops 5px short of the
+/// line.
+const ARROW_BOX: Pixels = px(10.0);
+
+/// Copies the failure message it is given.
+pub type OnCopy = Rc<dyn Fn(String, &mut Window, &mut App)>;
+/// Begins a new attempt.
+pub type OnRetry = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What the failure state needs from the view that draws it: whether "Copied!" is up, and what Copy and Try again do.
+pub struct FailureActions {
+    /// Whether the "Copied!" bubble is up.
+    pub copied: bool,
+    /// Writes the whole message to the clipboard and starts the confirmation.
+    pub on_copy: OnCopy,
+    /// Begins a new attempt.
+    pub on_retry: OnRetry,
+}
 
 /// How a state is drawn: `ComponentRow.tsx`'s `PRESENTATION`.
 struct Presentation {
@@ -97,11 +130,46 @@ impl Presentation {
             },
         }
     }
+
+    /// How a row is drawn once the attempt has failed: `SetupFailure.tsx`'s `OUTCOME`. Installed and never reached are
+    /// the progress state's own entries, so the two states cannot drift apart; only the stopped row is this state's.
+    fn of_outcome(outcome: Outcome, cx: &App) -> Self {
+        match outcome {
+            Outcome::Installed => Self::of(RowState::Installed, cx),
+            Outcome::Skipped => Self::of(RowState::Queued, cx),
+            Outcome::Stopped => {
+                let theme = cx.theme();
+                Self {
+                    icon: icon::TRIANGLE_ALERT_ROW,
+                    accent: theme.danger,
+                    name: theme.foreground,
+                    tint: Some(theme.danger.opacity(0.06)),
+                    label: "setup.error.state.error",
+                }
+            }
+        }
+    }
+}
+
+/// What the header draws: `SetupHeader`'s props.
+struct HeaderContent {
+    icon: &'static str,
+    /// The tile's accent: its border at 28%, its fill at 12% and its icon at full strength.
+    accent: Hsla,
+    title: String,
+    description: String,
 }
 
 /// The overlay and the card on it, for the shell to draw last while the status shows the dialog.
-pub fn overlay(setup: &Setup, focus: &FocusHandle, cx: &App) -> impl IntoElement {
+///
+/// A `Failed` status with a failure draws 02b, anything else 02: the state is read from the setup, with no flag of its
+/// own.
+pub fn overlay(setup: &Setup, focus: &FocusHandle, actions: FailureActions, cx: &App) -> impl IntoElement {
     let rows = setup.rows();
+    let card = match (setup.status(), setup.failure()) {
+        (Status::Failed, Some(error)) => failed(rows, error, actions, cx),
+        _ => progress(rows, cx),
+    };
 
     div()
         .id("setup-overlay")
@@ -114,15 +182,188 @@ pub fn overlay(setup: &Setup, focus: &FocusHandle, cx: &App) -> impl IntoElement
         .items_center()
         .justify_center()
         .bg(black().opacity(0.5))
-        .child(
-            card(cx)
-                .child(header(cx))
-                .child(overall(rows, cx))
-                .child(body(rows, cx))
-                .child(note(cx))
-                .child(footer(cx)),
-        )
+        .child(card)
         .with_animation("setup-overlay-fade", Animation::new(FADE), |overlay, delta| overlay.opacity(delta))
+}
+
+/// Screen 02: the card while the install runs.
+fn progress(rows: &[SetupRow], cx: &App) -> Div {
+    let header_content = HeaderContent {
+        icon: icon::DOWNLOAD,
+        accent: cx.theme().primary,
+        title: t!("setup.title", app = crate::TITLE).to_string(),
+        description: format!("{} {}", t!("setup.components"), t!("setup.cached")),
+    };
+
+    card(cx)
+        .child(header(header_content, cx))
+        .child(overall(rows, cx))
+        .child(body(
+            rows,
+            |index| {
+                let row_data = &rows[index];
+                // Live, not reported: a finished component keeps its working label until the next one starts, and
+                // then both rows change in the same frame.
+                let live = state::live(rows, index);
+                // A track only while there is work in flight: a queued row with an empty track would say a transfer
+                // had started.
+                let slot = state::is_working(live).then(|| {
+                    Progress::new(row_data.fraction)
+                        .height(px(4.0))
+                        .track(cx.theme().secondary)
+                        .debug_selector(format!("setup-row-{index}-track"))
+                        .into_any_element()
+                });
+                row(row_data, index, Presentation::of(live, cx), slot, cx)
+            },
+            cx,
+        ))
+        .child(note(t!("setup.throttling").to_string(), cx))
+        .child(footer(cx))
+}
+
+/// Screen 02b: the card once the attempt has stopped. The header, each row's outcome, the reason, the note only for a
+/// transfer, and Quit beside Try again.
+fn failed(rows: &[SetupRow], error: &SetupError, actions: FailureActions, cx: &App) -> Div {
+    let failure = error.failure();
+    let message = error.to_string();
+    // One reading of the rows for the header, the marked row and the outcomes, so they cannot disagree.
+    let stopped = state::stopped_row(rows);
+    let needs = t!("setup.error.needs", app = crate::TITLE).to_string();
+    let description = match state::stopped_shape(rows) {
+        Some(shape) => {
+            let finished = state::installed_count(rows);
+            let summary = t!(summary_key(shape), finished = finished, total = rows.len());
+            format!("{needs} {summary}")
+        }
+        None => needs,
+    };
+    let header_content = HeaderContent {
+        icon: icon::TRIANGLE_ALERT,
+        accent: cx.theme().danger,
+        title: t!("setup.error.title").to_string(),
+        description,
+    };
+
+    let reason = |actions: &FailureActions| reason(message.clone(), actions, cx);
+
+    card(cx)
+        .child(header(header_content, cx))
+        .child(overall(rows, cx))
+        .child(body(
+            rows,
+            |index| {
+                let outcome = state::outcome(rows, index);
+                // Against the component it belongs to; no row has a track once the attempt has stopped.
+                let slot = (outcome == Outcome::Stopped).then(|| reason(&actions));
+                row(&rows[index], index, Presentation::of_outcome(outcome, cx), slot, cx)
+            },
+            cx,
+        ))
+        // Where no component was working, on its own under the list rather than blamed on whichever row was last.
+        .when(stopped.is_none(), |card| card.child(div().mx_6().mt_4().child(reason(&actions))))
+        // Only where getting the files was the problem: the advice is false about anything else.
+        .when(failure == Failure::Transfer, |card| {
+            card.child(note(t!("setup.error.throttling").to_string(), cx))
+        })
+        .child(failure_footer(failure != Failure::Unrecoverable, actions.on_retry, cx))
+}
+
+/// The header's second sentence for each shape of attempt.
+fn summary_key(shape: Shape) -> &'static str {
+    match shape {
+        Shape::Only => "setup.error.summary.only",
+        Shape::First => "setup.error.summary.first",
+        Shape::Last => "setup.error.summary.last",
+        Shape::Rest => "setup.error.summary.rest",
+    }
+}
+
+/// The reason the initialization gave: one line of it, ellipsised and selectable, and the whole of it on a click.
+///
+/// A click copies only when the pointer did not move between press and release, so a drag stays a selection.
+fn reason(message: String, actions: &FailureActions, cx: &App) -> AnyElement {
+    let on_copy = actions.on_copy.clone();
+    let copied_message = message.clone();
+
+    div()
+        .id("setup-error-reason")
+        .debug_selector(|| "setup-error-reason".into())
+        .relative()
+        .w_full()
+        .h(REASON_LINE)
+        .cursor_pointer()
+        .font_family(cx.theme().mono_font_family.clone())
+        .text_size(px(11.0))
+        .line_height(REASON_LINE)
+        .text_color(cx.app_theme().destructive_bright)
+        // `truncate` reaches the text through the inherited style, which `SelectableText` lays out with: one line,
+        // ellipsised, and still selectable.
+        .child(div().w_full().truncate().child(SelectableText::new("setup-error-reason-text", message)))
+        .on_click(move |event, window, cx| {
+            if let ClickEvent::Mouse(click) = event {
+                let moved = click.up.position - click.down.position;
+                if moved.x.abs() <= CLICK_SLOP && moved.y.abs() <= CLICK_SLOP {
+                    on_copy(copied_message.clone(), window, cx);
+                }
+            }
+        })
+        .when(actions.copied, |this| this.child(bubble(cx)))
+        .into_any_element()
+}
+
+/// "Copied!", centred above the reason line: `TooltipContent` on its top side with `sideOffset` 0.
+///
+/// Drawn by the dialog rather than as a GPUI tooltip, which shows on hover - a claim made before anything was copied.
+/// Deferred, so the card's `overflow_hidden` does not clip it over the top row.
+fn bubble(cx: &App) -> impl IntoElement {
+    let fill = cx.theme().foreground;
+
+    let content = div()
+        .id("setup-error-copied")
+        .debug_selector(|| "setup-error-copied".into())
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(
+            div()
+                .rounded(RADIUS_MD)
+                .bg(fill)
+                .px_3()
+                .py_1p5()
+                .text_xs()
+                .whitespace_nowrap()
+                .font_family(cx.theme().font_family.clone())
+                .text_color(cx.theme().background)
+                .child(t!("setup.error.copied").to_string()),
+        )
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let centre = bounds.center().x;
+                    let top = bounds.top();
+                    let mut arrow = PathBuilder::fill();
+                    arrow.move_to(point(centre - ARROW, top));
+                    arrow.line_to(point(centre + ARROW, top));
+                    arrow.line_to(point(centre, top + ARROW));
+                    arrow.close();
+                    if let Ok(path) = arrow.build() {
+                        window.paint_path(path, fill);
+                    }
+                },
+            )
+            .w(ARROW * 2.0)
+            .h(ARROW_BOX),
+        )
+        .with_animation("setup-error-copied-fade", Animation::new(BUBBLE_FADE), |bubble, delta| bubble.opacity(delta));
+
+    // A zero-sized point at the line's top centre, which the bubble's bottom centre is anchored to.
+    div().absolute().top_0().left_0().w_full().flex().justify_center().child(
+        div()
+            .size_0()
+            .child(deferred(anchored().anchor(Anchor::BottomCenter).child(content)).with_priority(1)),
+    )
 }
 
 /// `SETUP_SURFACE`: 560px, `rounded-xl`, `border`, `bg-card`, no padding, `shadow-[0_24px_60px_rgb(0_0_0/0.7)]`.
@@ -142,7 +383,7 @@ fn card(cx: &App) -> Div {
 }
 
 /// `SetupHeader`: the tinted tile, the title and the two sentences in a box held at two lines.
-fn header(cx: &App) -> impl IntoElement {
+fn header(content: HeaderContent, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let description_size = px(13.0);
     let description_line = description_size * 1.6;
@@ -163,9 +404,9 @@ fn header(cx: &App) -> impl IntoElement {
                 .size(TILE)
                 .rounded(TILE_RADIUS)
                 .border_1()
-                .border_color(theme.primary.opacity(0.28))
-                .bg(theme.primary.opacity(0.12))
-                .child(Icon::default().path(icon::DOWNLOAD).size(px(20.0)).text_color(theme.primary)),
+                .border_color(content.accent.opacity(0.28))
+                .bg(content.accent.opacity(0.12))
+                .child(Icon::default().path(content.icon).size(px(20.0)).text_color(content.accent)),
         )
         .child(
             div()
@@ -180,7 +421,7 @@ fn header(cx: &App) -> impl IntoElement {
                         .text_base()
                         .line_height(rems(NORMAL))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(t!("setup.title", app = crate::TITLE).to_string()),
+                        .child(content.title),
                 )
                 // Two sentences from two keys, free to reorder in translation, in a box two lines tall whatever they
                 // fill, so the failure state's shorter header cannot move what is under it.
@@ -191,7 +432,7 @@ fn header(cx: &App) -> impl IntoElement {
                         .text_size(description_size)
                         .line_height(description_line)
                         .text_color(theme.muted_foreground)
-                        .child(format!("{} {}", t!("setup.components"), t!("setup.cached"))),
+                        .child(content.description),
                 ),
         )
 }
@@ -225,8 +466,9 @@ fn overall(rows: &[SetupRow], cx: &App) -> impl IntoElement {
         .child(Progress::new(percent / 100.0).height(px(6.0)).track(theme.secondary))
 }
 
-/// `SetupBody`'s list: one row per plan entry, in a bordered `rounded-lg` box. Nothing for an empty plan.
-fn body(rows: &[SetupRow], cx: &App) -> impl IntoElement {
+/// `SetupBody`'s list: one row per plan entry, in a bordered `rounded-lg` box. Nothing for an empty plan. `row` draws
+/// the row at an index, in whichever state the dialog is in.
+fn body<R: IntoElement>(rows: &[SetupRow], row: impl FnMut(usize) -> R, cx: &App) -> impl IntoElement {
     div().when(!rows.is_empty(), |this| {
         this.mx_6()
             .flex()
@@ -235,19 +477,21 @@ fn body(rows: &[SetupRow], cx: &App) -> impl IntoElement {
             .rounded(RADIUS_LG)
             .border_1()
             .border_color(cx.theme().border)
-            .children((0..rows.len()).map(|index| row(rows, index, cx)))
+            .children((0..rows.len()).map(row))
     })
 }
 
-/// `ProgressRow` over `ComponentRow`: the row's live state, and a track only while it works.
-fn row(rows: &[SetupRow], index: usize, cx: &App) -> impl IntoElement {
+/// `ComponentRow`: an icon, the name, the size and the state, drawn as `presentation` says, and the fixed 14px slot
+/// under them when there is a `slot` child - the track while working, or the failure's reason.
+fn row(
+    row: &SetupRow,
+    index: usize,
+    presentation: Presentation,
+    slot: Option<AnyElement>,
+    cx: &App,
+) -> impl IntoElement {
     let theme = cx.theme();
     let app = cx.app_theme();
-    let row = &rows[index];
-    // Live, not reported: a finished component keeps its working label until the next one starts, and then both rows
-    // change in the same frame.
-    let live = state::live(rows, index);
-    let presentation = Presentation::of(live, cx);
     let mono = theme.mono_font_family.clone();
     let selector = format!("setup-row-{index}");
 
@@ -304,26 +548,19 @@ fn row(rows: &[SetupRow], index: usize, cx: &App) -> impl IntoElement {
                         .child(t!(presentation.label).to_string()),
                 ),
         )
-        // The fixed 14px slot, content at its bottom, so the failure state's reason line can take the track's place
-        // without changing the row's height. Only while there is work in flight: a queued row with an empty track
-        // would say a transfer had started.
-        .when(state::is_working(live), |this| {
-            this.child(
-                div().flex().flex_col().justify_end().h(SLOT).pl(SLOT_INDENT).child(
-                    Progress::new(row.fraction)
-                        .height(px(4.0))
-                        .track(theme.secondary)
-                        .debug_selector(format!("setup-row-{index}-track")),
-                ),
-            )
+        // The fixed 14px slot, content at its bottom, so the track and the failure's 12px reason line come out the
+        // same height. It owns the indent that lines its content up with the name.
+        .when_some(slot, |this, slot| {
+            this.child(div().flex().flex_col().justify_end().h(SLOT).pl(SLOT_INDENT).child(slot))
         })
 }
 
-/// `SetupNote`: Info and the throttling text in a bordered box on `background`.
-fn note(cx: &App) -> impl IntoElement {
+/// `SetupNote`: Info and one paragraph in a bordered box on `background`.
+fn note(text: String, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
 
     div()
+        .debug_selector(|| "setup-note".into())
         .mx_6()
         .mt_4()
         .flex()
@@ -348,8 +585,40 @@ fn note(cx: &App) -> impl IntoElement {
                 .text_xs()
                 .line_height(rems(0.75 * 1.6))
                 .text_color(theme.muted_foreground)
-                .child(t!("setup.throttling").to_string()),
+                .child(text),
         )
+}
+
+/// The failure footer: a spacer, Quit, and Try again unless a second attempt cannot succeed.
+fn failure_footer(retry: bool, on_retry: OnRetry, cx: &App) -> impl IntoElement {
+    div()
+        .mt_5()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .border_t_1()
+        .border_color(cx.theme().border)
+        .px_4()
+        .py_3()
+        .child(div().flex_1())
+        .child(
+            Button::new("setup-quit")
+                .variant(ButtonVariant::Secondary)
+                .label(t!("setup.quit").to_string())
+                .on_click(|_, _, cx| cx.quit()),
+        )
+        // Withheld where every press would reproduce the same error at once.
+        .when(retry, |this| {
+            this.child(
+                div().debug_selector(|| "setup-retry".into()).child(
+                    Button::new("setup-retry")
+                        .icon(Icon::default().path(icon::ROTATE_CCW).size(px(16.0)))
+                        .label(t!("setup.error.tryAgain").to_string())
+                        .on_click(move |_, window, cx| on_retry(window, cx)),
+                ),
+            )
+        })
 }
 
 /// The footer: the sentence, and Quit, which ends the application.

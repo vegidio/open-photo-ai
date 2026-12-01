@@ -45,3 +45,16 @@ setup:
   throttling: "Deze bestanden staan op GitHub, dat downloads afknijpt wanneer ze te vaak worden opgehaald — daardoor kan dit langzamer gaan dan je verbinding toelaat."
   footer: "De app is klaar voor gebruik zodra de downloads voltooid zijn."
   quit: "Afsluiten"
+  error:
+    title: "Instellen kon niet worden voltooid"
+    needs: "%{app} heeft deze componenten nodig om te kunnen werken."
+    summary:
+      only: "Hij is halverwege gestopt."
+      first: "De eerste is halverwege gestopt."
+      last: "%{finished} van %{total} voltooid; de laatste is halverwege gestopt."
+      rest: "%{finished} van %{total} voltooid; één is halverwege gestopt en de rest is niet bereikt."
+    state:
+      error: "Fout"
+    throttling: "Deze bestanden staan op GitHub, dat downloads afknijpt wanneer ze te vaak worden opgehaald. Het over een paar minuten opnieuw proberen werkt meestal."
+    tryAgain: "Opnieuw proberen"
+    copied: "Gekopieerd!"

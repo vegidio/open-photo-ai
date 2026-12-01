@@ -43,3 +43,16 @@ setup:
   throttling: "这些文件托管在 GitHub 上，下载过于频繁时会被限速，因此速度可能低于你的网络所能达到的水平。"
   footer: "下载完成后即可使用应用。"
   quit: "退出"
+  error:
+    title: "无法完成设置"
+    needs: "%{app} 需要这些组件才能运行。"
+    summary:
+      only: "它中途停止了。"
+      first: "第一个组件中途停止了。"
+      last: "%{total} 个中已完成 %{finished} 个；最后一个中途停止了。"
+      rest: "%{total} 个中已完成 %{finished} 个；一个中途停止，其余的尚未开始。"
+    state:
+      error: "错误"
+    throttling: "这些文件托管在 GitHub 上，下载过于频繁时会被限速。过几分钟再试通常就能成功。"
+    tryAgain: "重试"
+    copied: "已复制"
