@@ -11,6 +11,8 @@ preview:
     browse: "浏览图片"
 common:
   or: "或"
+  "yes": "是"
+  "no": "否"
 drawer:
   addImages: "添加图片"
   selectAll: "全选"
@@ -56,3 +58,11 @@ setup:
     throttling: "这些文件托管在 GitHub 上，下载过于频繁时会被限速。过几分钟再试通常就能成功。"
     tryAgain: "重试"
     copied: "已复制"
+dialogs:
+  tensorRT:
+    title: "检测到 TensorRT"
+    logoAlt: "TensorRT"
+    intro: "我们检测到一块支持 TensorRT 的显卡。TensorRT 是 NVIDIA 的一项技术，运行 AI 模型的速度可以远快于 CUDA。"
+    optimization: "启用 TensorRT 后，它必须先把模型图优化成自身可识别的格式。<b>首次运行时，这一优化步骤可能需要几分钟</b>；之后的运行会快得多。"
+    question: "要启用 TensorRT 吗？"
+    footer: "无论现在如何选择，你都可以随时在<b>设置</b>对话框的 <u>AI 处理器</u>中修改。"

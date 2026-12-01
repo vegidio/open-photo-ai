@@ -11,6 +11,8 @@ preview:
     browse: "Bläddra bland bilder"
 common:
   or: "ELLER"
+  "yes": "Ja"
+  "no": "Nej"
 drawer:
   addImages: "Lägg till bilder"
   selectAll: "Markera alla"
@@ -58,3 +60,11 @@ setup:
     throttling: "Dessa filer finns på GitHub, som begränsar hastigheten när de hämtas för ofta. Att försöka igen om några minuter brukar fungera."
     tryAgain: "Försök igen"
     copied: "Kopierat!"
+dialogs:
+  tensorRT:
+    title: "TensorRT upptäckt"
+    logoAlt: "TensorRT"
+    intro: "Vi upptäckte ett grafikkort som stöder TensorRT. TensorRT är en NVIDIA-teknik som kan köra AI-modeller betydligt snabbare än CUDA."
+    optimization: "När TensorRT är aktiverat måste modellgrafen först optimeras till ett format som TensorRT förstår. <b>Detta optimeringssteg kan ta några minuter första gången</b>; efterföljande körningar går betydligt snabbare."
+    question: "Vill du aktivera TensorRT?"
+    footer: "Oavsett vad du väljer nu kan du ändra ditt val när som helst i dialogrutan <b>Inställningar</b>, under <u>AI-processor</u>."

@@ -2,13 +2,9 @@
 //! `features/setup/` - `SetupDialog`, `SetupProgress`, `regions.tsx`, `OverallProgress`, `ComponentRow` and
 //! `surface.ts`.
 //!
-//! **On Kit's base `Dialog`, controlled by the status** (`gui-kit-base-primitives`, D5). The shell draws it only while
-//! `status.shows_dialog()`, so it has no "is open" flag beside the status, and it cannot be dismissed: Escape and
-//! a press on the backdrop are both turned off. The backdrop is `black/50` over the whole window, occluding the mouse
-//! (the navbar, so the window does not drag, as in `gui_tauri`, and the Autopilot switch included), and the dialog
-//! traps focus, so neither a click nor a key, Tab included, reaches anything behind it. The backdrop and the card keep
-//! Radix's 200ms fade in; the dialog adds no motion of its own. Kit's *styled* `Dialog` stays rejected: it is opened
-//! and closed imperatively and brings a surface the reference does not have.
+//! **On Kit's base `Dialog`, controlled by the status**, through [`crate::ui::modal`], which the TensorRT question is
+//! drawn on too. The shell draws it only while `status.shows_dialog()`, so it has no "is open" flag beside the status,
+//! and it cannot be dismissed, nor reached past by a click or a key.
 //!
 //! The regions are split as the reference splits them (header, overall, body, row, note, footer), and each takes what
 //! it draws. Screen 02b, the failure state (`SetupFailure.tsx`), swaps the header, the row outcomes and the footer, adds
@@ -28,14 +24,11 @@ use super::state::{self, Outcome, RowState, SetupRow, Shape};
 use super::{Failure, Fault, Setup};
 use crate::assets::icon;
 use crate::i18n::t_plural_with;
-use crate::theme::{ActiveAppTheme, RADIUS_LG, RADIUS_MD, RADIUS_XL};
-use crate::ui::{Button, ButtonVariant, Progress};
+use crate::theme::{ActiveAppTheme, RADIUS_LG, RADIUS_MD};
+use crate::ui::{Button, ButtonVariant, Progress, modal};
 
 /// `sm:max-w-[35rem]`.
 pub const WIDTH: Pixels = px(560.0);
-
-/// Radix's `duration-200` on the overlay's and the card's `fade-in-0`.
-const FADE: Duration = Duration::from_millis(200);
 
 /// What `leading-[normal]` comes to in Geist and Geist Mono, whose ascender and descender sum to 1.3em.
 const NORMAL: f32 = 1.3;
@@ -170,23 +163,7 @@ pub fn overlay(setup: &Setup, focus: &FocusHandle, actions: FailureActions, cx: 
         None => progress(rows, cx),
     };
 
-    gpui_kit::base::Dialog::new(cx)
-        .focus_handle(focus.clone())
-        // The shell draws the overlay only while the status shows the dialog.
-        .open(true)
-        .close_on_escape(false)
-        .close_on_backdrop_press(false)
-        .backdrop(
-            div()
-                .id("setup-overlay")
-                .debug_selector(|| "setup-overlay".into())
-                .size_full()
-                .occlude()
-                .bg(black().opacity(0.5))
-                .with_animation("setup-overlay-fade", Animation::new(FADE), |overlay, delta| overlay.opacity(delta)),
-        )
-        .popup(card.with_animation("setup-card-fade", Animation::new(FADE), |card, delta| card.opacity(delta)))
-        .into_any_element()
+    modal::overlay("setup", focus, None, card, cx)
 }
 
 /// Screen 02: the card while the install runs.
@@ -376,20 +353,9 @@ fn bubble(cx: &App) -> impl IntoElement {
     )
 }
 
-/// `SETUP_SURFACE`: 560px, `rounded-xl`, `border`, `bg-card`, no padding, `shadow-[0_24px_60px_rgb(0_0_0/0.7)]`.
+/// `SETUP_SURFACE`: the shared card surface at 560px.
 fn card(cx: &App) -> Div {
-    div()
-        .debug_selector(|| "setup-card".into())
-        .flex()
-        .flex_col()
-        .w(WIDTH)
-        .overflow_hidden()
-        .rounded(RADIUS_XL)
-        .border_1()
-        .border_color(cx.theme().border)
-        .bg(cx.app_theme().card)
-        .text_color(cx.theme().foreground)
-        .shadow(vec![BoxShadow::new(px(0.0), px(24.0), black().opacity(0.7)).blur_radius(px(60.0))])
+    modal::surface("setup", WIDTH, cx)
 }
 
 /// `SetupHeader`: the tinted tile, the title and the two sentences in a box held at two lines.

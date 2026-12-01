@@ -16,7 +16,9 @@
 
 mod button;
 mod checkbox;
+pub mod modal;
 mod progress;
+pub mod rich;
 mod segmented_control;
 mod slider;
 mod switch;

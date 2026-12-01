@@ -11,6 +11,8 @@ preview:
     browse: "Telusuri gambar"
 common:
   or: "ATAU"
+  "yes": "Ya"
+  "no": "Tidak"
 drawer:
   addImages: "Tambah gambar"
   selectAll: "Pilih semua"
@@ -56,3 +58,11 @@ setup:
     throttling: "Berkas-berkas ini dihosting di GitHub, yang membatasi kecepatan unduhan bila terlalu sering diambil. Mencoba lagi beberapa menit kemudian biasanya berhasil."
     tryAgain: "Coba lagi"
     copied: "Tersalin!"
+dialogs:
+  tensorRT:
+    title: "TensorRT Terdeteksi"
+    logoAlt: "TensorRT"
+    intro: "Kami mendeteksi GPU yang mendukung TensorRT. TensorRT adalah teknologi NVIDIA yang dapat menjalankan model AI jauh lebih cepat daripada CUDA."
+    optimization: "Saat TensorRT diaktifkan, ia harus terlebih dahulu mengoptimalkan grafik model ke format yang dipahaminya. <b>Langkah optimasi ini dapat memakan waktu beberapa menit saat pertama kali dijalankan</b>; proses berikutnya akan jauh lebih cepat."
+    question: "Apakah Anda ingin mengaktifkan TensorRT?"
+    footer: "Apa pun pilihan Anda sekarang, Anda dapat mengubahnya kapan saja pada dialog <b>Pengaturan</b>, di bagian <u>Prosesor AI</u>."

@@ -11,6 +11,8 @@ preview:
     browse: "Afbeeldingen zoeken"
 common:
   or: "OF"
+  "yes": "Ja"
+  "no": "Nee"
 drawer:
   addImages: "Afbeeldingen toevoegen"
   selectAll: "Alles selecteren"
@@ -58,3 +60,11 @@ setup:
     throttling: "Deze bestanden staan op GitHub, dat downloads afknijpt wanneer ze te vaak worden opgehaald. Het over een paar minuten opnieuw proberen werkt meestal."
     tryAgain: "Opnieuw proberen"
     copied: "Gekopieerd!"
+dialogs:
+  tensorRT:
+    title: "TensorRT gedetecteerd"
+    logoAlt: "TensorRT"
+    intro: "We hebben een GPU gedetecteerd die TensorRT ondersteunt. TensorRT is een NVIDIA-technologie die AI-modellen aanzienlijk sneller kan uitvoeren dan CUDA."
+    optimization: "Wanneer TensorRT is ingeschakeld, moet het de modelgraaf eerst omzetten naar een eigen formaat. <b>Deze optimalisatiestap kan de eerste keer een paar minuten duren</b>; daaropvolgende runs zijn veel sneller."
+    question: "Wil je TensorRT inschakelen?"
+    footer: "Wat je nu ook kiest, je kunt je keuze altijd aanpassen in het dialoogvenster <b>Instellingen</b>, onder <u>AI-processor</u>."
