@@ -30,3 +30,16 @@ sidebar:
   exportImage_other: "Ekspor gambar"
 enhancements:
   add: "Tambah peningkatan"
+setup:
+  title: "Menyiapkan %{app}"
+  components: "Mengunduh komponen yang menjalankan model AI."
+  cached: "Ini hanya terjadi sekali — komponen disimpan untuk setiap peluncuran berikutnya."
+  installed_other: "%{installed} dari %{count} komponen terpasang"
+  state:
+    installed: "Terpasang"
+    downloading: "Mengunduh"
+    extracting: "Mengekstrak"
+    queued: "Menunggu"
+  throttling: "Berkas-berkas ini dihosting di GitHub, yang membatasi kecepatan unduhan bila terlalu sering diambil — sehingga bisa lebih lambat daripada yang dimungkinkan koneksi Anda."
+  footer: "Aplikasi siap digunakan setelah unduhan selesai."
+  quit: "Keluar"

@@ -74,8 +74,18 @@ pub fn t_plural(key: &str, count: usize) -> String {
     t_plural_in(&rust_i18n::locale(), key, count)
 }
 
+/// [`t_plural`] with further `%{name}` placeholders replaced by `args`, as i18next's `t(key, { count, ...args })`.
+pub fn t_plural_with(key: &str, count: usize, args: &[(&str, &str)]) -> String {
+    t_plural_with_in(&rust_i18n::locale(), key, count, args)
+}
+
 /// [`t_plural`] in `language` rather than the current one.
 pub fn t_plural_in(language: &str, key: &str, count: usize) -> String {
+    t_plural_with_in(language, key, count, &[])
+}
+
+/// [`t_plural_with`] in `language` rather than the current one.
+pub fn t_plural_with_in(language: &str, key: &str, count: usize, args: &[(&str, &str)]) -> String {
     let category = rules(language).map_or(PluralCategory::Other, |rules| rules.category_for(count));
 
     // `_rust_i18n_try_translate` is what `t!` itself calls; it is the only way to ask whether a key exists without
@@ -84,7 +94,9 @@ pub fn t_plural_in(language: &str, key: &str, count: usize) -> String {
         .or_else(|| crate::_rust_i18n_try_translate(language, format!("{key}_other")));
 
     match form {
-        Some(text) => text.replace("%{count}", &count.to_string()),
+        Some(text) => args.iter().fold(text.replace("%{count}", &count.to_string()), |text, (name, value)| {
+            text.replace(&format!("%{{{name}}}"), value)
+        }),
         None => format!("{language}.{key}"),
     }
 }
@@ -269,6 +281,27 @@ mod tests {
                 assert_eq!(t_plural_in(language, "sidebar.exportImage", count), text, "{language} at {count}");
             }
         }
+    }
+
+    #[test]
+    fn plurals_take_further_named_arguments() {
+        assert_eq!(
+            t_plural_with_in("en", "setup.installed", 3, &[("installed", "1")]),
+            "1 of 3 components installed"
+        );
+        assert_eq!(
+            t_plural_with_in("en", "setup.installed", 1, &[("installed", "1")]),
+            "1 of 1 component installed"
+        );
+        // Russian picks the form by the count's category: 1 and 21 are `one`, 3 is `few`, 5 is `many`.
+        assert_eq!(
+            t_plural_with_in("ru", "setup.installed", 21, &[("installed", "2")]),
+            "Установлено 2 из 21 компонента"
+        );
+        assert_eq!(
+            t_plural_with_in("ru", "setup.installed", 3, &[("installed", "1")]),
+            "Установлено 1 из 3 компонентов"
+        );
     }
 
     #[test]

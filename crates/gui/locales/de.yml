@@ -31,3 +31,17 @@ sidebar:
   exportImage_other: "Bilder exportieren"
 enhancements:
   add: "Hinzufügen"
+setup:
+  title: "%{app} wird eingerichtet"
+  components: "Die Komponenten, die die KI-Modelle ausführen, werden heruntergeladen."
+  cached: "Das passiert nur einmal — sie werden für jeden späteren Start zwischengespeichert."
+  installed_one: "%{installed} von %{count} Komponente installiert"
+  installed_other: "%{installed} von %{count} Komponenten installiert"
+  state:
+    installed: "Installiert"
+    downloading: "Wird heruntergeladen"
+    extracting: "Wird entpackt"
+    queued: "In Warteschlange"
+  throttling: "Diese Dateien liegen auf GitHub, das Downloads bei zu häufigem Abruf drosselt — deshalb kann es langsamer sein, als Ihre Verbindung erlaubt."
+  footer: "Die App ist einsatzbereit, sobald die Downloads abgeschlossen sind."
+  quit: "Beenden"

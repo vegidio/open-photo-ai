@@ -31,3 +31,17 @@ sidebar:
   exportImage_other: "Afbeeldingen exporteren"
 enhancements:
   add: "Toevoegen"
+setup:
+  title: "%{app} wordt ingesteld"
+  components: "De componenten die de AI-modellen uitvoeren worden gedownload."
+  cached: "Dit gebeurt maar één keer — ze worden bewaard voor elke volgende start."
+  installed_one: "%{installed} van %{count} component geïnstalleerd"
+  installed_other: "%{installed} van %{count} componenten geïnstalleerd"
+  state:
+    installed: "Geïnstalleerd"
+    downloading: "Downloaden"
+    extracting: "Uitpakken"
+    queued: "In wachtrij"
+  throttling: "Deze bestanden staan op GitHub, dat downloads afknijpt wanneer ze te vaak worden opgehaald — daardoor kan dit langzamer gaan dan je verbinding toelaat."
+  footer: "De app is klaar voor gebruik zodra de downloads voltooid zijn."
+  quit: "Afsluiten"

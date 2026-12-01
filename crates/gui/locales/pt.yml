@@ -1,7 +1,7 @@
 # Copied from crates/gui_tauri/frontend/i18n/locales/pt.json, never retranslated: `{{x}}` became `%{x}` and
 # `<br/>` became `\n`. Plural suffixes are i18next's CLDR categories, resolved by `i18n::t_plural`.
-# `sidebar.exportImage_many` is not in pt.json: CLDR gives pt a `many` category (exact millions) the i18next
-# catalogue lacks, so it carries this file's own `_other` text, as fr and it already do.
+# `sidebar.exportImage_many` and `setup.installed_many` are not in pt.json: CLDR gives pt a `many` category
+# (exact millions) the i18next catalogue lacks, so each carries this file's own `_other` text, as fr and it already do.
 navbar:
   about: "Sobre"
   version: "v%{version}"
@@ -34,3 +34,18 @@ sidebar:
   exportImage_other: "Exportar imagens"
 enhancements:
   add: "Adicionar melhoria"
+setup:
+  title: "Configurando o %{app}"
+  components: "Baixando os componentes que executam os modelos de IA."
+  cached: "Isso acontece apenas uma vez — eles ficam guardados para todas as próximas inicializações."
+  installed_one: "%{installed} de %{count} componente instalado"
+  installed_many: "%{installed} de %{count} componentes instalados"
+  installed_other: "%{installed} de %{count} componentes instalados"
+  state:
+    installed: "Instalado"
+    downloading: "Baixando"
+    extracting: "Extraindo"
+    queued: "Na fila"
+  throttling: "Esses arquivos ficam hospedados no GitHub, que limita a velocidade dos downloads quando são baixados com muita frequência — por isso isto pode ser mais lento do que a sua conexão permite."
+  footer: "O aplicativo estará pronto para uso quando os downloads terminarem."
+  quit: "Sair"

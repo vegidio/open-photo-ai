@@ -31,3 +31,17 @@ sidebar:
   exportImage_other: "Export images"
 enhancements:
   add: "Add enhancement"
+setup:
+  title: "Setting up %{app}"
+  components: "Downloading the components that run the AI models."
+  cached: "This happens once — they are cached for every later launch."
+  installed_one: "%{installed} of %{count} component installed"
+  installed_other: "%{installed} of %{count} components installed"
+  state:
+    installed: "Installed"
+    downloading: "Downloading"
+    extracting: "Extracting"
+    queued: "Queued"
+  throttling: "These files are hosted on GitHub, which throttles downloads when they are fetched too often — so this can be slower than your connection allows."
+  footer: "The app will be ready to use when the downloads finish."
+  quit: "Quit"

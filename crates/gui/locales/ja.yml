@@ -30,3 +30,16 @@ sidebar:
   exportImage_other: "画像を書き出す"
 enhancements:
   add: "補正を追加"
+setup:
+  title: "%{app} をセットアップしています"
+  components: "AI モデルを実行するコンポーネントをダウンロードしています。"
+  cached: "これは一度だけです。以降の起動ではキャッシュが使われます。"
+  installed_other: "%{count} 個中 %{installed} 個のコンポーネントをインストール済み"
+  state:
+    installed: "インストール済み"
+    downloading: "ダウンロード中"
+    extracting: "展開中"
+    queued: "待機中"
+  throttling: "これらのファイルは GitHub でホストされており、頻繁に取得されると帯域が制限されます。そのため、回線の速度よりも遅くなることがあります。"
+  footer: "ダウンロードが完了するとアプリを使用できます。"
+  quit: "終了"
