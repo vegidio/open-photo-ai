@@ -30,3 +30,16 @@ sidebar:
   exportImage_other: "导出图像"
 enhancements:
   add: "添加增强"
+setup:
+  title: "正在设置 %{app}"
+  components: "正在下载运行 AI 模型所需的组件。"
+  cached: "这只会进行一次——组件会被缓存，供以后每次启动使用。"
+  installed_other: "已安装 %{count} 个组件中的 %{installed} 个"
+  state:
+    installed: "已安装"
+    downloading: "下载中"
+    extracting: "解压中"
+    queued: "排队中"
+  throttling: "这些文件托管在 GitHub 上，下载过于频繁时会被限速，因此速度可能低于你的网络所能达到的水平。"
+  footer: "下载完成后即可使用应用。"
+  quit: "退出"

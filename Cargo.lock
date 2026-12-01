@@ -4415,6 +4415,7 @@ dependencies = [
 name = "gui"
 version = "26.10.0"
 dependencies = [
+ "async-channel",
  "gpui-kit",
  "icu_locale_core",
  "icu_plurals",
@@ -4425,6 +4426,7 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "sys-locale",
+ "tokio",
  "tracing",
 ]
 

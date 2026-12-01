@@ -32,6 +32,17 @@ gpui-kit = "=0.11.0"
 
 opai = { path = "../opai" }
 
+# The runtime `Opai::initialize` (and every later `opai` call that does IO) runs on: it calls
+# `tokio::task::spawn_blocking`, which panics outside a tokio context, and GPUI's executor is not tokio. Each front end
+# owns its runtime, as `cli` does. `time` is for the debug-only scripted setup's delays. Already in the graph through
+# `opai` at this version.
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "time"] }
+
+# The channel the setup reports cross from tokio's threads to GPUI's main thread on. Already in the graph through GPUI,
+# so naming it adds nothing to the build; its `Sender` is `Clone + Send + Sync`, which `opai`'s `Arc<dyn Fn + Send +
+# Sync>` callbacks need.
+async-channel = "2.5.0"
+
 # Localisation, and not a choice: Kit localises through `rust-i18n` and keeps the locale process-wide, so the GUI's own
 # strings go through the same crate and one `set_locale` switches both. The major version MUST be the one Kit 0.11
 # depends on (4.x) - a second major would be a second locale that can disagree with Kit's.

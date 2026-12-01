@@ -32,3 +32,18 @@ sidebar:
   exportImage_other: "Exporter les images"
 enhancements:
   add: "Ajouter"
+setup:
+  title: "Configuration de %{app}"
+  components: "Téléchargement des composants qui exécutent les modèles d'IA."
+  cached: "Cela n'arrive qu'une fois : ils sont conservés pour tous les démarrages suivants."
+  installed_one: "%{installed} composant installé sur %{count}"
+  installed_many: "%{installed} composants installés sur %{count}"
+  installed_other: "%{installed} composants installés sur %{count}"
+  state:
+    installed: "Installé"
+    downloading: "Téléchargement"
+    extracting: "Extraction"
+    queued: "En attente"
+  throttling: "Ces fichiers sont hébergés sur GitHub, qui limite les téléchargements lorsqu'ils sont demandés trop souvent — cela peut donc être plus lent que ce que permet votre connexion."
+  footer: "L'application sera prête à l'emploi dès la fin des téléchargements."
+  quit: "Quitter"

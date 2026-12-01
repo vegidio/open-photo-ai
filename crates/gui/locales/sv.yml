@@ -31,3 +31,17 @@ sidebar:
   exportImage_other: "Exportera bilder"
 enhancements:
   add: "Lägg till förbättring"
+setup:
+  title: "Ställer in %{app}"
+  components: "Laddar ner komponenterna som kör AI-modellerna."
+  cached: "Det här sker bara en gång — de sparas för varje senare start."
+  installed_one: "%{installed} av %{count} komponent installerad"
+  installed_other: "%{installed} av %{count} komponenter installerade"
+  state:
+    installed: "Installerad"
+    downloading: "Laddar ner"
+    extracting: "Packar upp"
+    queued: "I kö"
+  throttling: "Dessa filer finns på GitHub, som begränsar hastigheten när de hämtas för ofta — därför kan det gå långsammare än din anslutning tillåter."
+  footer: "Appen är klar att använda när nedladdningarna är färdiga."
+  quit: "Avsluta"

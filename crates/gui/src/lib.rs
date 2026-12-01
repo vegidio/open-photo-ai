@@ -10,7 +10,9 @@ mod fonts;
 mod i18n;
 mod navbar;
 mod preview;
+mod runtime;
 mod settings;
+mod setup;
 mod sidebar;
 mod surface;
 mod theme;
@@ -44,8 +46,13 @@ pub fn run(prepared: Result<(), opai::InitError>) {
         tracing::error!(%error, "could not establish the library search path; GPU providers will be unavailable");
     }
 
-    application().with_assets(AppAssets).run(|cx| {
+    // After the log sink, so a failure is logged, and after `main`'s `prepare_library_path`, which must run while no
+    // other thread exists. Not fatal: the window opens and setup reports the reason.
+    let runtime = runtime::Runtime::build();
+
+    application().with_assets(AppAssets).run(move |cx| {
         gpui_kit::init(cx);
+        runtime.install(cx);
         // Before the theme, which names the faces, and before the window, so its first frame is already in Geist.
         fonts::register(cx);
         theme::apply(cx);
@@ -72,7 +79,7 @@ pub fn run(prepared: Result<(), opai::InitError>) {
             ..Default::default()
         };
 
-        if let Err(error) = gpui_kit::open_window(options, cx, |_, cx| cx.new(app::Shell::new)) {
+        if let Err(error) = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| app::Shell::new(window, cx))) {
             tracing::error!(%error, "could not open the main window");
             cx.quit();
             return;

@@ -20,7 +20,7 @@ pub const PREFIX: &str = "icons/app/";
 type Embedded = (&'static str, &'static [u8]);
 
 /// Every icon under [`PREFIX`].
-const ICONS: [Embedded; 9] = [
+const ICONS: [Embedded; 15] = [
     ("chevrons-up.svg", include_bytes!("../assets/icons/chevrons-up.svg")),
     ("chevrons-down.svg", include_bytes!("../assets/icons/chevrons-down.svg")),
     ("plus.svg", include_bytes!("../assets/icons/plus.svg")),
@@ -30,6 +30,12 @@ const ICONS: [Embedded; 9] = [
     ("preview-full.svg", include_bytes!("../assets/icons/preview-full.svg")),
     ("preview-side.svg", include_bytes!("../assets/icons/preview-side.svg")),
     ("preview-split.svg", include_bytes!("../assets/icons/preview-split.svg")),
+    ("download.svg", include_bytes!("../assets/icons/download.svg")),
+    ("info.svg", include_bytes!("../assets/icons/info.svg")),
+    ("download-row.svg", include_bytes!("../assets/icons/download-row.svg")),
+    ("check.svg", include_bytes!("../assets/icons/check.svg")),
+    ("clock.svg", include_bytes!("../assets/icons/clock.svg")),
+    ("package-open.svg", include_bytes!("../assets/icons/package-open.svg")),
 ];
 
 /// The names of the icons this application draws, as paths for Kit's `Icon::path`.
@@ -53,6 +59,19 @@ pub mod icon {
     pub const PREVIEW_SIDE: &str = "icons/app/preview-side.svg";
     /// The two overlaid behind a handle.
     pub const PREVIEW_SPLIT: &str = "icons/app/preview-split.svg";
+    /// Lucide's `download`, at stroke 1.5: the setup dialog's header tile.
+    pub const DOWNLOAD: &str = "icons/app/download.svg";
+    /// Lucide's `info`, at stroke 1.5: the setup dialog's note.
+    pub const INFO: &str = "icons/app/info.svg";
+    /// Lucide's `download`, at stroke 1.75: a setup row that is downloading. A second file because GPUI rasterises the
+    /// stroke width written in the file.
+    pub const DOWNLOAD_ROW: &str = "icons/app/download-row.svg";
+    /// Lucide's `check`, at stroke 1.75: an installed setup row.
+    pub const CHECK: &str = "icons/app/check.svg";
+    /// Lucide's `clock`, at stroke 1.75: a queued setup row.
+    pub const CLOCK: &str = "icons/app/clock.svg";
+    /// Lucide's `package-open`, at stroke 1.75: a setup row that is extracting.
+    pub const PACKAGE_OPEN: &str = "icons/app/package-open.svg";
 }
 
 /// Answers [`PREFIX`] from the embedded icons and every other path from Kit's [`gpui_kit::assets::Assets`].
@@ -111,6 +130,12 @@ mod tests {
             icon::PREVIEW_FULL,
             icon::PREVIEW_SIDE,
             icon::PREVIEW_SPLIT,
+            icon::DOWNLOAD,
+            icon::INFO,
+            icon::DOWNLOAD_ROW,
+            icon::CHECK,
+            icon::CLOCK,
+            icon::PACKAGE_OPEN,
         ] {
             let bytes = AppAssets.load(path).unwrap().unwrap_or_else(|| panic!("{path} is not served"));
             assert!(renderer.parse_svg(&bytes).is_ok(), "{path} does not parse as SVG");
@@ -118,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn listing_the_prefix_returns_all_nine() {
+    fn listing_the_prefix_returns_every_icon() {
         let mut listed: Vec<String> = AppAssets.list(PREFIX).unwrap().into_iter().map(|p| p.to_string()).collect();
         listed.sort();
 
@@ -148,10 +173,18 @@ mod tests {
             ("minus.svg", "1.5"),
             ("upload.svg", "1.5"),
             ("folder-open.svg", "1.25"),
+            ("download.svg", "1.5"),
+            ("info.svg", "1.5"),
+            ("check.svg", "1.75"),
+            ("clock.svg", "1.75"),
+            ("package-open.svg", "1.75"),
+            // The row's copy of `download`, under its own name.
+            ("download-row.svg", "1.75"),
         ] {
             let ours =
                 String::from_utf8(AppAssets.load(&format!("{PREFIX}{file}")).unwrap().unwrap().into_owned()).unwrap();
-            let kit = gpui_kit::assets::AllAssets.load(&format!("icons/{file}")).unwrap().unwrap();
+            let kit_file = file.replace("-row", "");
+            let kit = gpui_kit::assets::AllAssets.load(&format!("icons/{kit_file}")).unwrap().unwrap();
             let kit = String::from_utf8(kit.into_owned()).unwrap();
 
             assert_eq!(stroke_width(&ours), width, "{file}");
