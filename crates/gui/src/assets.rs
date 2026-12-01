@@ -20,7 +20,7 @@ pub const PREFIX: &str = "icons/app/";
 type Embedded = (&'static str, &'static [u8]);
 
 /// Every icon under [`PREFIX`].
-const ICONS: [Embedded; 15] = [
+const ICONS: [Embedded; 18] = [
     ("chevrons-up.svg", include_bytes!("../assets/icons/chevrons-up.svg")),
     ("chevrons-down.svg", include_bytes!("../assets/icons/chevrons-down.svg")),
     ("plus.svg", include_bytes!("../assets/icons/plus.svg")),
@@ -36,6 +36,9 @@ const ICONS: [Embedded; 15] = [
     ("check.svg", include_bytes!("../assets/icons/check.svg")),
     ("clock.svg", include_bytes!("../assets/icons/clock.svg")),
     ("package-open.svg", include_bytes!("../assets/icons/package-open.svg")),
+    ("triangle-alert.svg", include_bytes!("../assets/icons/triangle-alert.svg")),
+    ("triangle-alert-row.svg", include_bytes!("../assets/icons/triangle-alert-row.svg")),
+    ("rotate-ccw.svg", include_bytes!("../assets/icons/rotate-ccw.svg")),
 ];
 
 /// The names of the icons this application draws, as paths for Kit's `Icon::path`.
@@ -72,6 +75,12 @@ pub mod icon {
     pub const CLOCK: &str = "icons/app/clock.svg";
     /// Lucide's `package-open`, at stroke 1.75: a setup row that is extracting.
     pub const PACKAGE_OPEN: &str = "icons/app/package-open.svg";
+    /// Lucide's `triangle-alert`, at stroke 1.5: the failure dialog's header tile.
+    pub const TRIANGLE_ALERT: &str = "icons/app/triangle-alert.svg";
+    /// Lucide's `triangle-alert`, at stroke 1.75: the setup row that stopped.
+    pub const TRIANGLE_ALERT_ROW: &str = "icons/app/triangle-alert-row.svg";
+    /// Lucide's `rotate-ccw`, at stroke 1.75: the failure dialog's Try again.
+    pub const ROTATE_CCW: &str = "icons/app/rotate-ccw.svg";
 }
 
 /// Answers [`PREFIX`] from the embedded icons and every other path from Kit's [`gpui_kit::assets::Assets`].
@@ -136,6 +145,9 @@ mod tests {
             icon::CHECK,
             icon::CLOCK,
             icon::PACKAGE_OPEN,
+            icon::TRIANGLE_ALERT,
+            icon::TRIANGLE_ALERT_ROW,
+            icon::ROTATE_CCW,
         ] {
             let bytes = AppAssets.load(path).unwrap().unwrap_or_else(|| panic!("{path} is not served"));
             assert!(renderer.parse_svg(&bytes).is_ok(), "{path} does not parse as SVG");
@@ -180,6 +192,9 @@ mod tests {
             ("package-open.svg", "1.75"),
             // The row's copy of `download`, under its own name.
             ("download-row.svg", "1.75"),
+            ("triangle-alert.svg", "1.5"),
+            ("triangle-alert-row.svg", "1.75"),
+            ("rotate-ccw.svg", "1.75"),
         ] {
             let ours =
                 String::from_utf8(AppAssets.load(&format!("{PREFIX}{file}")).unwrap().unwrap().into_owned()).unwrap();

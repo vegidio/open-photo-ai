@@ -1,17 +1,30 @@
 //! A scripted setup for debug builds, selected by `OPAI_GUI_SETUP_SCRIPT`, which makes the dialog reproducible.
 //!
-//! On macOS the real plan is one row, so the queued state, the hand-off, the weighting and extraction under a later row
-//! cannot be seen in a real run. The script sends the same [`Report`] values the real callbacks build, through the same
-//! channel, on `tokio::time` delays. Release builds do not compile this module.
+//! On macOS the real plan is one row, so the queued state, the hand-off, the weighting, extraction under a later row and
+//! most failure shapes cannot be seen in a real run. The script sends the same [`Report`] values the real callbacks
+//! build, through the same channel, on `tokio::time` delays. Release builds do not compile this module.
 //!
-//! - `progress`: a four-row plan with the real names and sizes. The runtime is already installed, CUDA downloads and
-//!   then extracts, the hand-off happens, cuDNN downloads, and then the script holds with no outcome - the dialog stays
-//!   up for as long as it is wanted.
-//! - `failure`: the same script, failing part way through CUDA's download with a transfer error.
+//! Every script plans the same four rows with the real names and sizes. All but `failure-first` and
+//! `failure-unrecoverable` open the same way: the runtime is already installed, and the dialog opens on CUDA's first
+//! report.
+//!
+//! | Value                   | What happens                                                         | Shape | Kind          |
+//! |-------------------------|----------------------------------------------------------------------|-------|---------------|
+//! | `progress`              | CUDA downloads and extracts, the hand-off, cuDNN downloads, holds    | -     | -             |
+//! | `failure`               | fails part way through CUDA's download                               | rest  | Transfer      |
+//! | `failure-first`         | nothing installed yet; fails part way through the runtime's download | first | Transfer      |
+//! | `failure-last`          | fails part way through TensorRT's download, after the other three    | last  | Transfer      |
+//! | `failure-handoff`       | fails after CUDA finishes and before cuDNN reports                   | none  | Other         |
+//! | `failure-none`          | fails after every row reports installed                              | none  | Other         |
+//! | `failure-unrecoverable` | fails before the plan, with `UnsupportedPlatform`                    | none  | Unrecoverable |
+//!
+//! Try again plays the same script again, since each attempt reads the variable afresh.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use async_channel::Sender;
+use opai::InitError;
 
 use super::state::RowState;
 use super::{Outcome, PlanRow, ProgressRow, Report, SetupError, send};
@@ -25,11 +38,21 @@ const TICK: Duration = Duration::from_millis(50);
 /// `opai` gives extraction the last fifth of a component's bar.
 const DOWNLOADED: f64 = 0.8;
 
+const RUNTIME: &str = "ONNX Runtime";
+const CUDA: &str = "NVIDIA CUDA";
+const CUDNN: &str = "NVIDIA cuDNN";
+const TENSORRT: &str = "NVIDIA TensorRT";
+
 /// Which script to play.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Script {
     Progress,
     Failure,
+    FailureFirst,
+    FailureLast,
+    FailureHandoff,
+    FailureNone,
+    FailureUnrecoverable,
 }
 
 impl Script {
@@ -39,6 +62,11 @@ impl Script {
         match value.as_str() {
             "progress" => Some(Self::Progress),
             "failure" => Some(Self::Failure),
+            "failure-first" => Some(Self::FailureFirst),
+            "failure-last" => Some(Self::FailureLast),
+            "failure-handoff" => Some(Self::FailureHandoff),
+            "failure-none" => Some(Self::FailureNone),
+            "failure-unrecoverable" => Some(Self::FailureUnrecoverable),
             other => {
                 tracing::warn!(value = other, "unknown {VARIABLE}; running the real initialization");
                 None
@@ -50,46 +78,90 @@ impl Script {
     pub async fn play(self, sender: Sender<Report>) -> Outcome {
         tracing::info!(script = ?self, "playing a scripted setup in place of the real initialization");
 
+        if self == Self::FailureUnrecoverable {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            return Err(SetupError::Initialize(InitError::UnsupportedPlatform {
+                dependency: RUNTIME,
+                os: std::env::consts::OS,
+                arch: std::env::consts::ARCH,
+            }));
+        }
+
         send(
             &sender,
-            Report::Plan(vec![
-                PlanRow { name: "ONNX Runtime".into(), size: 184_000_000 },
-                PlanRow { name: "NVIDIA CUDA".into(), size: 612_000_000 },
-                PlanRow { name: "NVIDIA cuDNN".into(), size: 412_000_000 },
-                PlanRow { name: "NVIDIA TensorRT".into(), size: 1_000_000 },
-            ]),
+            Report::Plan(
+                [(RUNTIME, 184_000_000), (CUDA, 612_000_000), (CUDNN, 412_000_000), (TENSORRT, 1_000_000)]
+                    .into_iter()
+                    .map(|(name, size)| PlanRow { name: name.into(), size })
+                    .collect(),
+            ),
         );
         tokio::time::sleep(Duration::from_millis(400)).await;
-        report(&sender, "ONNX Runtime", RowState::Installed, 1.0);
+
+        if self == Self::FailureFirst {
+            ramp(&sender, RUNTIME, RowState::Downloading, 0.0, 0.3, Duration::from_secs(3)).await;
+            return Err(transfer(RUNTIME, "runtime/1.30.0/onnxruntime-osx-arm64-1.30.0.7z"));
+        }
+
+        report(&sender, RUNTIME, RowState::Installed, 1.0);
 
         // The pause before the first transfer: the dialog opens on CUDA's first report, not before.
         tokio::time::sleep(Duration::from_millis(600)).await;
 
-        let stop = match self {
-            Self::Progress => DOWNLOADED,
-            Self::Failure => 0.45,
-        };
-        ramp(&sender, "NVIDIA CUDA", RowState::Downloading, 0.0, stop, Duration::from_secs(6)).await;
+        let stop = if self == Self::Failure { 0.45 } else { DOWNLOADED };
+        ramp(&sender, CUDA, RowState::Downloading, 0.0, stop, Duration::from_secs(6)).await;
 
         if self == Self::Failure {
-            return Err(SetupError::Initialize(opai::InitError::Transfer {
-                dependency: "NVIDIA CUDA",
-                reason: "error sending request for url (https://github.com/vegidio/open-photo-ai/releases/download/\
-                         cuda/12.9.1/cuda-12.9.1-linux-x64.7z): connection closed before message completed"
-                    .into(),
-            }));
+            return Err(transfer(CUDA, "cuda/12.9.1/cuda-12.9.1-linux-x64.7z"));
         }
 
-        ramp(&sender, "NVIDIA CUDA", RowState::Extracting, DOWNLOADED, 1.0, Duration::from_secs(3)).await;
+        ramp(&sender, CUDA, RowState::Extracting, DOWNLOADED, 1.0, Duration::from_secs(3)).await;
 
         // The hand-off: CUDA has finished and cuDNN has reported nothing yet.
         tokio::time::sleep(Duration::from_millis(1500)).await;
 
-        ramp(&sender, "NVIDIA cuDNN", RowState::Downloading, 0.0, 0.45, Duration::from_secs(4)).await;
+        if self == Self::FailureHandoff {
+            return Err(io_failure("NVIDIA CUDA/.installed", std::io::ErrorKind::PermissionDenied));
+        }
 
-        tracing::info!("the scripted setup is holding");
-        std::future::pending().await
+        if self == Self::Progress {
+            ramp(&sender, CUDNN, RowState::Downloading, 0.0, 0.45, Duration::from_secs(4)).await;
+            tracing::info!("the scripted setup is holding");
+            return std::future::pending().await;
+        }
+
+        ramp(&sender, CUDNN, RowState::Downloading, 0.0, DOWNLOADED, Duration::from_secs(3)).await;
+        ramp(&sender, CUDNN, RowState::Extracting, DOWNLOADED, 1.0, Duration::from_secs(1)).await;
+
+        let stop = if self == Self::FailureLast { 0.5 } else { DOWNLOADED };
+        ramp(&sender, TENSORRT, RowState::Downloading, 0.0, stop, Duration::from_secs(2)).await;
+
+        if self == Self::FailureLast {
+            return Err(transfer(TENSORRT, "tensorrt/10.14.1/tensorrt-10.14.1-linux-x64.7z"));
+        }
+
+        // `FailureNone`: every row installed, then a failure that belongs to none of them.
+        ramp(&sender, TENSORRT, RowState::Extracting, DOWNLOADED, 1.0, Duration::from_secs(1)).await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        Err(io_failure("manifest.json", std::io::ErrorKind::StorageFull))
     }
+}
+
+/// A transfer that failed part way, as `opai` reports one, with the long reason a real one carries.
+fn transfer(dependency: &'static str, asset: &str) -> SetupError {
+    SetupError::Initialize(InitError::Transfer {
+        dependency,
+        reason: format!(
+            "error sending request for url (https://github.com/vegidio/open-photo-ai/releases/download/{asset}): \
+             connection closed before message completed"
+        ),
+    })
+}
+
+/// A filesystem failure under the dependencies directory: an `InitError` variant [`super::Failure::of`] sends to `_`.
+fn io_failure(file: &str, kind: std::io::ErrorKind) -> SetupError {
+    let path = PathBuf::from("/Users/someone/Library/Application Support/open-photo-ai/dependencies").join(file);
+    SetupError::Initialize(InitError::Io { path, source: std::io::Error::from(kind) })
 }
 
 fn report(sender: &Sender<Report>, name: &str, state: RowState, fraction: f64) {

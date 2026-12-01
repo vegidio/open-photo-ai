@@ -124,6 +124,70 @@ pub fn live(rows: &[SetupRow], index: usize) -> RowState {
     if is_finished(row) && handing_over { row.state } else { settled(row) }
 }
 
+/// The row that was working when the failure arrived, if any: the first whose **settled** state is a working one.
+///
+/// Settled rather than reported, because a component that downloaded comes to rest on `Extracting` at fraction 1, and
+/// reading the report would blame the first component that succeeded. Settled rather than live, because a failure that
+/// arrives during a hand-off must not land on the component that had just finished. Derivable at all because `opai`
+/// installs one component at a time.
+///
+/// `None` is a real answer: a failure raised before anything was planned, during a hand-off, or after every component
+/// was installed belongs to no component.
+pub fn stopped_row(rows: &[SetupRow]) -> Option<usize> {
+    rows.iter().position(|row| is_working(settled(row)))
+}
+
+/// Which sentence the failure dialog's header adds about how far the attempt got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    /// A one-row plan: "the first one" would imply others.
+    Only,
+    /// Nothing had finished; a count of zero would only repeat the bar.
+    First,
+    /// Everything before the stopped row finished and nothing is behind it.
+    Last,
+    /// Rows behind the stopped one were never reached, and need accounting for.
+    Rest,
+}
+
+/// The [`Shape`] of a failed attempt, or `None` where there is no [`stopped_row`] and so nothing to add.
+pub fn stopped_shape(rows: &[SetupRow]) -> Option<Shape> {
+    stopped_row(rows)?;
+
+    Some(if rows.len() == 1 {
+        Shape::Only
+    } else if !rows.iter().any(is_finished) {
+        Shape::First
+    } else if rows.iter().any(|row| row.state == RowState::Queued) {
+        Shape::Rest
+    } else {
+        Shape::Last
+    })
+}
+
+/// What a row says once the attempt has failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// It finished, in this launch or an earlier one.
+    Installed,
+    /// The [`stopped_row`].
+    Stopped,
+    /// It was never reached.
+    Skipped,
+}
+
+/// The outcome of the row at `index`. A working row that is not the stopped one - impossible while installs are
+/// sequential - is drawn as never reached rather than as work.
+pub fn outcome(rows: &[SetupRow], index: usize) -> Outcome {
+    if stopped_row(rows) == Some(index) {
+        Outcome::Stopped
+    } else if settled(&rows[index]) == RowState::Installed {
+        Outcome::Installed
+    } else {
+        Outcome::Skipped
+    }
+}
+
 /// A published size as the design draws it: decimal units, one decimal for GB, whole MB, whole KB. Untranslated.
 ///
 /// `gui_tauri`'s `size.ts`, whose `Math.round` rounds halves up; `f64::round` rounds them away from zero, which is the
@@ -279,5 +343,92 @@ mod tests {
         assert!(Status::Running.shows_dialog());
         assert!(!Status::Ready.shows_dialog());
         assert!(Status::Failed.shows_dialog());
+    }
+
+    fn outcomes(rows: &[SetupRow]) -> Vec<Outcome> {
+        (0..rows.len()).map(|i| outcome(rows, i)).collect()
+    }
+
+    #[test]
+    fn a_failure_on_the_first_row_has_the_first_shape() {
+        let mut rows = plan();
+        report(&mut rows, 0, RowState::Downloading, 0.3);
+
+        assert_eq!(stopped_row(&rows), Some(0));
+        assert_eq!(stopped_shape(&rows), Some(Shape::First));
+        assert_eq!(outcomes(&rows), [Outcome::Stopped, Outcome::Skipped, Outcome::Skipped, Outcome::Skipped]);
+    }
+
+    #[test]
+    fn a_failure_with_rows_behind_it_has_the_rest_shape() {
+        let mut rows = plan();
+        report(&mut rows, 0, RowState::Installed, 1.0);
+        report(&mut rows, 1, RowState::Downloading, 0.45);
+
+        assert_eq!(stopped_row(&rows), Some(1));
+        assert_eq!(stopped_shape(&rows), Some(Shape::Rest));
+        assert_eq!(outcomes(&rows), [Outcome::Installed, Outcome::Stopped, Outcome::Skipped, Outcome::Skipped]);
+    }
+
+    #[test]
+    fn a_failure_on_the_last_row_has_the_last_shape() {
+        let mut rows = plan();
+        report(&mut rows, 0, RowState::Installed, 1.0);
+        report(&mut rows, 1, RowState::Extracting, 1.0);
+        report(&mut rows, 2, RowState::Extracting, 1.0);
+        report(&mut rows, 3, RowState::Downloading, 0.5);
+
+        assert_eq!(stopped_row(&rows), Some(3));
+        assert_eq!(stopped_shape(&rows), Some(Shape::Last));
+        assert_eq!(outcomes(&rows), [Outcome::Installed, Outcome::Installed, Outcome::Installed, Outcome::Stopped]);
+    }
+
+    #[test]
+    fn a_one_row_plan_that_fails_while_it_downloads_has_the_only_shape() {
+        let mut rows = vec![SetupRow::queued("ONNX Runtime", 184_000_000)];
+        report(&mut rows, 0, RowState::Downloading, 0.2);
+
+        assert_eq!(stopped_row(&rows), Some(0));
+        assert_eq!(stopped_shape(&rows), Some(Shape::Only));
+    }
+
+    #[test]
+    fn a_failure_during_a_hand_off_has_no_stopped_row() {
+        let mut rows = plan();
+        report(&mut rows, 0, RowState::Installed, 1.0);
+        // CUDA finished and rests on `Extracting` at 1.0; cuDNN has not reported.
+        report(&mut rows, 1, RowState::Extracting, 1.0);
+
+        assert_eq!(stopped_row(&rows), None);
+        assert_eq!(stopped_shape(&rows), None);
+        assert_eq!(outcomes(&rows), [Outcome::Installed, Outcome::Installed, Outcome::Skipped, Outcome::Skipped]);
+    }
+
+    #[test]
+    fn a_row_resting_on_extracting_at_one_is_installed_and_not_stopped() {
+        let mut rows = plan();
+        report(&mut rows, 0, RowState::Extracting, 1.0);
+        report(&mut rows, 1, RowState::Downloading, 0.1);
+
+        assert_eq!(outcome(&rows, 0), Outcome::Installed);
+        assert_eq!(stopped_row(&rows), Some(1));
+    }
+
+    #[test]
+    fn every_row_installed_has_no_stopped_row_and_no_shape() {
+        let mut rows = plan();
+        for index in 0..rows.len() {
+            report(&mut rows, index, RowState::Installed, 1.0);
+        }
+
+        assert_eq!(stopped_row(&rows), None);
+        assert_eq!(stopped_shape(&rows), None);
+        assert_eq!(outcomes(&rows), [Outcome::Installed; 4]);
+    }
+
+    #[test]
+    fn an_empty_plan_has_no_stopped_row_and_no_shape() {
+        assert_eq!(stopped_row(&[]), None);
+        assert_eq!(stopped_shape(&[]), None);
     }
 }

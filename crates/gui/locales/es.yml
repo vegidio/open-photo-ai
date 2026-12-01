@@ -49,3 +49,16 @@ setup:
   throttling: "Estos archivos están alojados en GitHub, que limita las descargas cuando se solicitan con demasiada frecuencia, por lo que puede ir más lento de lo que permite tu conexión."
   footer: "La aplicación estará lista para usarse cuando terminen las descargas."
   quit: "Salir"
+  error:
+    title: "No se pudo completar la configuración"
+    needs: "%{app} necesita estos componentes para poder funcionar."
+    summary:
+      only: "Se detuvo a medias."
+      first: "El primero se detuvo a medias."
+      last: "%{finished} de %{total} completados; el último se detuvo a medias."
+      rest: "%{finished} de %{total} completados; uno se detuvo a medias y no se llegó a los demás."
+    state:
+      error: "Error"
+    throttling: "Estos archivos están alojados en GitHub, que limita las descargas cuando se solicitan con demasiada frecuencia. Volver a intentarlo en unos minutos suele funcionar."
+    tryAgain: "Reintentar"
+    copied: "¡Copiado!"

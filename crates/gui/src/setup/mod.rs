@@ -86,15 +86,72 @@ impl Global for Ready {}
 pub enum SetupError {
     /// `Opai::initialize` failed. Kept whole, so the failure state can tell its kinds apart.
     Initialize(InitError),
-    /// The attempt never reached `opai`: the runtime is unavailable, or the task running it was lost.
-    Runtime(String),
+    /// The attempt never reached `opai`: the async runtime is missing, failed to build, or has been shut down. Every
+    /// retry would meet the same missing runtime at once.
+    Unavailable(String),
+    /// The attempt's task did not finish: it panicked or was cancelled.
+    Lost(String),
+}
+
+impl SetupError {
+    /// How the failure dialog draws this failure. The one place a failure is classified.
+    pub fn failure(&self) -> Failure {
+        match self {
+            Self::Initialize(error) => Failure::of(error),
+            Self::Unavailable(_) => Failure::Unrecoverable,
+            Self::Lost(_) => Failure::Other,
+        }
+    }
 }
 
 impl std::fmt::Display for SetupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Initialize(error) => error.fmt(f),
-            Self::Runtime(reason) => f.write_str(reason),
+            Self::Unavailable(reason) | Self::Lost(reason) => f.write_str(reason),
+        }
+    }
+}
+
+/// The three ways the failure dialog draws a failure: whether it gives the throttling advice and whether it offers Try
+/// again.
+///
+/// | Kind                         | Advice | Try again |
+/// |------------------------------|--------|-----------|
+/// | [`Failure::Transfer`]        | shown  | offered   |
+/// | [`Failure::Unrecoverable`]   | hidden | withheld  |
+/// | [`Failure::Other`]           | hidden | offered   |
+///
+/// Here rather than in `opai` because it is a decision about a dialog: which failures get a paragraph of advice and
+/// which get a button. `InitError` names its variants so that "a front end reports each differently"; `cli` prints the
+/// message and exits, with no button to withhold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// Getting the files did not work: a transfer that did not complete, or files that did not match what was
+    /// published.
+    Transfer,
+    /// A second attempt produces the same answer.
+    Unrecoverable,
+    /// Everything else, and every variant added after this was written.
+    Other,
+}
+
+impl Failure {
+    /// How `error` is drawn: `gui_tauri`'s `Failure::of`. A variant this crate does not name is [`Failure::Other`].
+    pub fn of(error: &InitError) -> Self {
+        match error {
+            // `HashMismatch` is a transfer failure rather than a verification one: an archive that arrived and hashed
+            // wrong is most often a truncated response from the host that throttles them - the same story and advice.
+            InitError::Download { .. } | InitError::HashMismatch { .. } | InitError::Transfer { .. } => Self::Transfer,
+            // `RuntimeUnavailable` says so itself: it "failed to load earlier in this process and cannot be retried".
+            InitError::InvalidName { .. }
+            | InitError::InvalidApp { .. }
+            | InitError::UnsupportedPlatform { .. }
+            | InitError::UnknownProvider { .. }
+            | InitError::RuntimeUnavailable { .. } => Self::Unrecoverable,
+            // `InitError` is `#[non_exhaustive]`, and `Other` is the safe direction: no advice that might be false, and
+            // the button kept, since a retry that fails again costs a click while a missing one costs a restart.
+            _ => Self::Other,
         }
     }
 }
@@ -139,8 +196,7 @@ impl Setup {
         self.status
     }
 
-    /// The last attempt's failure.
-    #[allow(dead_code, reason = "the failure state that draws it is slice 2 (`gui-setup-2-failure`)")]
+    /// The last attempt's failure, while the status is [`Status::Failed`].
     pub fn failure(&self) -> Option<&SetupError> {
         self.failure.as_ref()
     }
@@ -160,13 +216,13 @@ impl Setup {
                 let join = handle.spawn(attempt(sender));
                 Box::pin(async move {
                     join.await.unwrap_or_else(|error| {
-                        Err(SetupError::Runtime(format!("the initialization task did not finish: {error}")))
+                        Err(SetupError::Lost(format!("the initialization task did not finish: {error}")))
                     })
                 })
             }
             Err(reason) => {
                 drop(sender);
-                let reason = SetupError::Runtime(reason.to_string());
+                let reason = SetupError::Unavailable(reason.to_string());
                 Box::pin(async move { Err(reason) })
             }
         };
@@ -191,6 +247,7 @@ impl Setup {
         if self.status == Status::Failed {
             self.status = Status::Running;
             self.failure = None;
+            cx.notify();
         }
 
         let reports = receiver.clone();
@@ -226,6 +283,13 @@ impl Setup {
     pub fn replay(&mut self, status: Status, reports: Vec<Report>) {
         self.apply(reports);
         self.status = status;
+    }
+
+    /// Ends the attempt with `error`, as `finish` does, for a test of the failure state.
+    #[cfg(test)]
+    pub fn fail(&mut self, error: SetupError) {
+        self.status = Status::Failed;
+        self.failure = Some(error);
     }
 
     /// Applies one batch of reports.
@@ -264,6 +328,11 @@ impl Setup {
             }
             Err(error) => {
                 tracing::error!(%error, "initialization failed");
+                tracing::debug!(
+                    failure = ?error.failure(),
+                    shape = ?state::stopped_shape(&self.rows),
+                    "the failure dialog draws this failure"
+                );
                 self.status = Status::Failed;
                 self.failure = Some(error);
             }
@@ -320,7 +389,7 @@ mod tests {
     use gpui_kit as gpui;
     use gpui_kit::{AppContext, Entity, TestAppContext};
 
-    use super::{Outcome, PlanRow, ProgressRow, Report, Setup};
+    use super::{Failure, Outcome, PlanRow, ProgressRow, Report, Setup, SetupError};
     use crate::setup::state::{RowState, Status};
 
     /// A test attempt: its reports and its outcome are sent by hand.
@@ -473,5 +542,46 @@ mod tests {
         reports.try_send(Report::Plan(vec![PlanRow { name: "ONNX Runtime".into(), size: 1 }])).unwrap();
         cx.run_until_parked();
         assert_eq!(harness.setup.read_with(cx, |setup, _| setup.rows().len()), 1);
+    }
+
+    #[test]
+    fn transfer_failures_are_classified_as_transfers() {
+        let mismatch = opai::InitError::HashMismatch {
+            url: "https://example.invalid/a.7z".into(),
+            expected: "aa".into(),
+            actual: "bb".into(),
+        };
+        let transfer = opai::InitError::Transfer { dependency: "NVIDIA CUDA", reason: "connection reset".into() };
+
+        assert_eq!(Failure::of(&mismatch), Failure::Transfer);
+        assert_eq!(Failure::of(&transfer), Failure::Transfer);
+    }
+
+    #[test]
+    fn an_unsupported_platform_is_unrecoverable() {
+        let error = opai::InitError::UnsupportedPlatform { dependency: "ONNX Runtime", os: "plan9", arch: "mips" };
+        assert_eq!(SetupError::from(error).failure(), Failure::Unrecoverable);
+    }
+
+    #[test]
+    fn a_variant_without_an_arm_is_other() {
+        let error = opai::InitError::AlreadyRunning { holder: None };
+        assert_eq!(Failure::of(&error), Failure::Other);
+    }
+
+    #[test]
+    fn failures_that_never_reached_opai_are_classified_too() {
+        assert_eq!(SetupError::Unavailable("no runtime".into()).failure(), Failure::Unrecoverable);
+        assert_eq!(SetupError::Lost("panicked".into()).failure(), Failure::Other);
+    }
+
+    #[test]
+    fn the_message_is_the_library_sentence_alone() {
+        let error = SetupError::from(opai::InitError::Transfer { dependency: "NVIDIA CUDA", reason: "reset".into() });
+        assert_eq!(error.to_string(), "could not install NVIDIA CUDA: reset");
+        assert_eq!(
+            SetupError::Unavailable("the async runtime was shut down".into()).to_string(),
+            "the async runtime was shut down"
+        );
     }
 }

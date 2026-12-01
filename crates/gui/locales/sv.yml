@@ -45,3 +45,16 @@ setup:
   throttling: "Dessa filer finns på GitHub, som begränsar hastigheten när de hämtas för ofta — därför kan det gå långsammare än din anslutning tillåter."
   footer: "Appen är klar att använda när nedladdningarna är färdiga."
   quit: "Avsluta"
+  error:
+    title: "Installationen kunde inte slutföras"
+    needs: "%{app} behöver de här komponenterna för att kunna köras."
+    summary:
+      only: "Den stoppades halvvägs."
+      first: "Den första stoppades halvvägs."
+      last: "%{finished} av %{total} klara; den sista stoppades halvvägs."
+      rest: "%{finished} av %{total} klara; en stoppades halvvägs och resten nåddes aldrig."
+    state:
+      error: "Fel"
+    throttling: "Dessa filer finns på GitHub, som begränsar hastigheten när de hämtas för ofta. Att försöka igen om några minuter brukar fungera."
+    tryAgain: "Försök igen"
+    copied: "Kopierat!"

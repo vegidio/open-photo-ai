@@ -254,6 +254,14 @@ mod tests {
     }
 
     #[test]
+    fn the_failure_summary_takes_its_figures_as_named_arguments() {
+        assert_eq!(
+            t!("setup.error.summary.rest", locale = "en", finished = 1, total = 4),
+            "1 of 4 finished; one stopped partway and the rest weren't reached."
+        );
+    }
+
+    #[test]
     fn plurals_match_what_i18next_produces() {
         // i18next's output for `t("sidebar.exportImage", { count })` in each language, from `gui_tauri`'s catalogues.
         let ru_one = "Экспортировать изображение";

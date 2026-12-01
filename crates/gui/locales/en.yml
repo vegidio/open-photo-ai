@@ -45,3 +45,16 @@ setup:
   throttling: "These files are hosted on GitHub, which throttles downloads when they are fetched too often — so this can be slower than your connection allows."
   footer: "The app will be ready to use when the downloads finish."
   quit: "Quit"
+  error:
+    title: "Couldn't finish setting up"
+    needs: "%{app} needs these components before it can run."
+    summary:
+      only: "It stopped partway."
+      first: "The first one stopped partway."
+      last: "%{finished} of %{total} finished; the last one stopped partway."
+      rest: "%{finished} of %{total} finished; one stopped partway and the rest weren't reached."
+    state:
+      error: "Error"
+    throttling: "These files are hosted on GitHub, which throttles downloads when they are fetched too often. Retrying in a few minutes usually works."
+    tryAgain: "Try again"
+    copied: "Copied!"
