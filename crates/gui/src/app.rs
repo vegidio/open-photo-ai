@@ -10,11 +10,16 @@ use std::time::Duration;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 
+use opai::SupportedProviders;
+
 use crate::drawer::Drawer;
 use crate::navbar::Navbar;
 use crate::preview::Preview;
+use crate::settings;
+use crate::setup::state::Status;
 use crate::setup::{Setup, dialog};
 use crate::sidebar::Sidebar;
+use crate::tensorrt;
 
 /// Whether an image is open: never, until opening images lands. Each region derives its unavailable controls from this
 /// one value, which that change replaces with the real query.
@@ -23,35 +28,53 @@ const HAS_IMAGE: bool = false;
 /// How long "Copied!" stays up: long enough to read, short enough not to sit over the row.
 const COPIED_FOR: Duration = Duration::from_millis(1600);
 
+/// The dialog drawn over the frame. At most one is up, and which one is derived, never held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Modal {
+    /// Screen 02 or 02b, while the application installs what it needs or after an attempt failed.
+    Setup,
+    /// Screen 03: the once-only TensorRT question.
+    TensorRt,
+}
+
+impl Modal {
+    /// Which dialog is up, from the setup's status, what the ready application offers and whether the TensorRT
+    /// question was answered.
+    ///
+    /// The setup dialog while installing or failed. The TensorRT question only once ready, on a machine that offers
+    /// TensorRT, until it is answered. So a failed setup never asks, a retry that succeeds asks as a first attempt would,
+    /// and the two are never up together.
+    fn of(status: Status, providers: Option<&SupportedProviders>, tensorrt_asked: bool) -> Option<Self> {
+        if status.shows_dialog() {
+            return Some(Self::Setup);
+        }
+        let offers_tensorrt = providers.is_some_and(|providers| providers.tensorrt);
+        (status == Status::Ready && offers_tensorrt && !tensorrt_asked).then_some(Self::TensorRt)
+    }
+}
+
 /// The window's content.
 pub struct Shell {
     navbar: Entity<Navbar>,
     sidebar: Entity<Sidebar>,
     /// The application's start-up, which this view starts and draws the setup dialog for.
     setup: Entity<Setup>,
-    /// Held by the setup dialog while it is up, so no key reaches anything behind it.
+    /// Held by whichever dialog is up, so no key reaches anything behind it.
     dialog_focus: FocusHandle,
     /// The timer that takes the failure dialog's "Copied!" down, while it is up. View state, not setup state: dropping
     /// it cancels the timer, which is what Try again does.
     copied: Option<Task<()>>,
     _setup: Subscription,
+    /// Answering the TensorRT question is a settings change, which takes its dialog down.
+    _settings: Subscription,
 }
 
 impl Shell {
     /// The shell, which starts the application: `Opai::initialize` begins as soon as the window exists, with no prompt.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let setup = cx.new(|_| Setup::default());
-        let subscription = cx.observe_in(&setup, window, |this, setup, window, cx| {
-            // The dialog is derived from the status; it has no "is open" flag of its own.
-            if setup.read(cx).status().shows_dialog() {
-                this.dialog_focus.focus(window, cx);
-            } else if this.dialog_focus.is_focused(window) {
-                // Gone with the dialog, as Radix gives focus back when its dialog closes: a handle that is no longer
-                // drawn keeps every key, Tab included, from reaching the window.
-                window.blur(cx);
-            }
-            cx.notify();
-        });
+        let subscription = cx.observe_in(&setup, window, |this, _, window, cx| this.follow_modal(window, cx));
+        let settings = settings::observe_in(window, cx, |this, window, cx| this.follow_modal(window, cx));
         setup.update(cx, |setup, cx| setup.start(cx));
 
         Self {
@@ -61,7 +84,28 @@ impl Shell {
             dialog_focus: cx.focus_handle(),
             copied: None,
             _setup: subscription,
+            _settings: settings,
         }
+    }
+
+    /// The dialog that is up, if any.
+    fn modal(&self, cx: &App) -> Option<Modal> {
+        let setup = self.setup.read(cx);
+        Modal::of(setup.status(), setup.providers(), settings::tensorrt_asked(cx))
+    }
+
+    /// Moves focus with the dialogs, which have no "is open" flag of their own: into whichever is up, and out when the
+    /// last goes.
+    fn follow_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal(cx).is_some() {
+            self.dialog_focus.focus(window, cx);
+        } else if self.dialog_focus.contains_focused(window, cx) {
+            // Gone with the dialog, as Radix gives focus back when its dialog closes: a handle that is no longer drawn
+            // keeps every key, Tab included, from reaching the window. Also when a control inside it had focus, as
+            // an answer pressed from the keyboard does.
+            window.blur(cx);
+        }
+        cx.notify();
     }
 
     /// Writes the whole failure message to the clipboard and holds "Copied!" up for [`COPIED_FOR`]. A second copy
@@ -103,11 +147,14 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let setup = self.setup.clone();
         // Last, so it is drawn over everything, the navbar included.
-        let setup_dialog = setup.read(cx).status().shows_dialog().then(|| {
-            let actions = self.failure_actions(cx);
-            cx.update_entity(&setup, |setup, cx| dialog::overlay(setup, &self.dialog_focus, actions, cx))
+        let modal = self.modal(cx).map(|modal| match modal {
+            Modal::Setup => {
+                let actions = self.failure_actions(cx);
+                let setup = self.setup.clone();
+                cx.update_entity(&setup, |setup, cx| dialog::overlay(setup, &self.dialog_focus, actions, cx))
+            }
+            Modal::TensorRt => tensorrt::overlay(&self.dialog_focus, cx),
         });
         let theme = cx.theme();
 
@@ -137,7 +184,7 @@ impl Render for Shell {
                     )
                     .child(self.sidebar.clone()),
             )
-            .children(setup_dialog)
+            .children(modal)
     }
 }
 
@@ -150,7 +197,9 @@ mod tests {
     use gpui_kit as gpui;
     use gpui_kit::{AppContext, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
 
-    use super::{COPIED_FOR, Shell};
+    use opai::SupportedProviders;
+
+    use super::{COPIED_FOR, Modal, Shell};
     use crate::drawer::DRAWER_BLEEDING;
     use crate::navbar;
     use crate::settings;
@@ -215,6 +264,31 @@ mod tests {
             })
         });
         cx.run_until_parked();
+    }
+
+    /// What a machine with an RTX card offers: CUDA, and TensorRT on it.
+    fn rtx() -> SupportedProviders {
+        SupportedProviders { cpu: true, coreml: false, cuda: true, tensorrt: true, webgpu: false }
+    }
+
+    /// Ends the shell's setup in success with `providers` offered, and draws the frame.
+    fn ready(shell: &Entity<Shell>, providers: SupportedProviders, cx: &mut VisualTestContext) {
+        let setup = cx.update(|_, cx| shell.read(cx).setup.clone());
+        cx.update(|_, cx| {
+            setup.update(cx, |setup, cx| {
+                setup.ready(providers);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    fn tensorrt_up(cx: &mut VisualTestContext) -> bool {
+        cx.debug_bounds("tensorrt-overlay").is_some()
+    }
+
+    fn dialog_holds_focus(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| shell.read(cx).dialog_focus.contains_focused(window, cx))
     }
 
     /// The failure `opai` reports for a transfer cut short, with the long reason a real one carries.
@@ -569,5 +643,136 @@ mod tests {
         let at = cx.debug_bounds("setup-error-reason").unwrap().center();
         cx.simulate_click(at, Modifiers::default());
         assert_eq!(clipboard(cx).as_deref(), Some("the async runtime was never started"));
+    }
+
+    #[test]
+    fn the_rule_derives_at_most_one_dialog() {
+        let none = SupportedProviders::detect(false, false);
+        let cuda_only = SupportedProviders { tensorrt: false, ..rtx() };
+
+        for providers in [None, Some(&none), Some(&cuda_only), Some(&rtx())] {
+            for asked in [false, true] {
+                // Installing or failed: the setup dialog, whatever else is true.
+                assert_eq!(Modal::of(Status::Running, providers, asked), Some(Modal::Setup));
+                assert_eq!(Modal::of(Status::Failed, providers, asked), Some(Modal::Setup));
+                // Before anything has reported work: nothing.
+                assert_eq!(Modal::of(Status::Idle, providers, asked), None);
+            }
+        }
+
+        // Ready: the question only where TensorRT is offered and it has not been answered.
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true), None);
+        assert_eq!(Modal::of(Status::Ready, Some(&cuda_only), false), None);
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false), None);
+        assert_eq!(Modal::of(Status::Ready, None, false), None);
+    }
+
+    #[gpui::test]
+    fn the_tensorrt_question_is_up_only_when_ready_with_tensorrt_and_unanswered(cx: &mut TestAppContext) {
+        let (shell, cx) = shell(cx);
+        // A test's own start fails at once: the setup dialog, never the question.
+        assert!(cx.debug_bounds("setup-overlay").is_some());
+        assert!(!tensorrt_up(cx));
+
+        // Ready without TensorRT.
+        ready(&shell, SupportedProviders { tensorrt: false, ..rtx() }, cx);
+        assert!(!tensorrt_up(cx));
+
+        // Ready with it, and unanswered.
+        ready(&shell, rtx(), cx);
+        assert!(tensorrt_up(cx));
+        assert!(cx.debug_bounds("setup-overlay").is_none(), "both dialogs are up");
+        let card = cx.debug_bounds("tensorrt-card").expect("the card is drawn");
+        assert_eq!(card.size.width, crate::tensorrt::WIDTH);
+
+        // Answered on an earlier launch.
+        cx.update(|_, cx| settings::answer_tensorrt(cx, true));
+        cx.run_until_parked();
+        assert!(!tensorrt_up(cx));
+    }
+
+    #[gpui::test]
+    fn the_tensorrt_question_is_never_up_while_the_setup_dialog_is(cx: &mut TestAppContext) {
+        let (shell, cx) = shell(cx);
+
+        for status in [Status::Running, Status::Failed] {
+            replay(&shell, status, downloading_cuda(), cx);
+            assert!(cx.debug_bounds("setup-overlay").is_some(), "{status:?}");
+            assert!(!tensorrt_up(cx), "{status:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn the_tensorrt_question_cannot_be_dismissed_and_blocks_what_is_behind_it(cx: &mut TestAppContext) {
+        let (shell, cx) = shell(cx);
+        ready(&shell, rtx(), cx);
+        assert!(dialog_holds_focus(&shell, cx), "the question does not hold focus");
+
+        cx.simulate_keystrokes("escape");
+        cx.simulate_click(point(px(10.0), px(360.0)), Modifiers::default());
+        cx.run_until_parked();
+        assert!(tensorrt_up(cx), "dismissed without an answer");
+        assert!(!cx.update(|_, cx| settings::tensorrt_asked(cx)), "a dismissal was recorded as an answer");
+
+        let autopilot = cx.update(|_, cx| settings::get(cx).autopilot);
+        let switch = cx.debug_bounds("autopilot-switch").expect("the switch is drawn behind the dialog");
+        cx.simulate_click(switch.center(), Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| settings::get(cx).autopilot), autopilot, "the click reached the switch");
+    }
+
+    #[gpui::test]
+    fn tab_stays_inside_the_tensorrt_question(cx: &mut TestAppContext) {
+        let (shell, cx) = shell_in_root(cx);
+        ready(&shell, rtx(), cx);
+        assert!(dialog_holds_focus(&shell, cx), "the question does not hold focus");
+
+        for press in 0..4 {
+            crate::ui::test_press("tab", cx);
+            assert!(dialog_holds_focus(&shell, cx), "Tab {press} took focus out of the question");
+        }
+        assert!(tensorrt_up(cx));
+    }
+
+    /// Answers the question with the button `answer` and checks it is down with `processor` recorded.
+    fn answer_sets(answer: &'static str, processor: opai::ExecutionProvider, cx: &mut TestAppContext) {
+        let (shell, cx) = shell_in_root(cx);
+        // A processor neither answer sets, so each answer is seen to write its own.
+        cx.update(|_, cx| settings::update(cx, |settings| settings.processor = opai::ExecutionProvider::CoreMl));
+        ready(&shell, rtx(), cx);
+
+        let at = cx.debug_bounds(answer).expect("the answer is drawn").center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+
+        assert!(!tensorrt_up(cx), "{answer} left the question up");
+        assert_eq!(cx.update(|_, cx| settings::get(cx).processor), processor, "{answer}");
+        assert!(cx.update(|_, cx| settings::tensorrt_asked(cx)), "{answer} was not recorded");
+        assert!(!dialog_holds_focus(&shell, cx), "{answer}: the question kept focus");
+    }
+
+    #[gpui::test]
+    fn yes_takes_the_question_down_and_sets_the_automatic_processor(cx: &mut TestAppContext) {
+        answer_sets("tensorrt-yes", opai::ExecutionProvider::Auto, cx);
+    }
+
+    #[gpui::test]
+    fn no_takes_the_question_down_and_sets_cuda(cx: &mut TestAppContext) {
+        answer_sets("tensorrt-no", opai::ExecutionProvider::Cuda, cx);
+    }
+
+    #[gpui::test]
+    fn a_retry_that_succeeds_after_a_failure_asks_the_question(cx: &mut TestAppContext) {
+        let (shell, cx) = shell(cx);
+        replay(&shell, Status::Running, downloading_cuda(), cx);
+        fail(&shell, transfer(), cx);
+        assert!(cx.debug_bounds("setup-overlay").is_some());
+        assert!(!tensorrt_up(cx));
+
+        ready(&shell, rtx(), cx);
+        assert!(cx.debug_bounds("setup-overlay").is_none());
+        assert!(tensorrt_up(cx));
+        assert!(dialog_holds_focus(&shell, cx), "the question does not hold focus");
     }
 }

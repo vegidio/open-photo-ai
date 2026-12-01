@@ -11,6 +11,8 @@ preview:
     browse: "Parcourir les images"
 common:
   or: "OU"
+  "yes": "Oui"
+  "no": "Non"
 drawer:
   addImages: "Ajouter des images"
   selectAll: "Tout sélectionner"
@@ -60,3 +62,11 @@ setup:
     throttling: "Ces fichiers sont hébergés sur GitHub, qui limite les téléchargements lorsqu'ils sont demandés trop souvent. Réessayer dans quelques minutes fonctionne généralement."
     tryAgain: "Réessayer"
     copied: "Copié !"
+dialogs:
+  tensorRT:
+    title: "TensorRT détecté"
+    logoAlt: "TensorRT"
+    intro: "Nous avons détecté un GPU compatible avec TensorRT. TensorRT est une technologie NVIDIA capable d'exécuter les modèles d'IA nettement plus vite que CUDA."
+    optimization: "Lorsque TensorRT est activé, il doit d'abord optimiser le graphe du modèle dans un format qui lui est propre. <b>Cette étape d'optimisation peut prendre quelques minutes la première fois</b> ; les exécutions suivantes seront bien plus rapides."
+    question: "Souhaitez-vous activer TensorRT ?"
+    footer: "Quel que soit votre choix maintenant, vous pourrez le modifier à tout moment dans la fenêtre <b>Paramètres</b>, sous <u>Processeur IA</u>."

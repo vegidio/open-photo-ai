@@ -11,6 +11,8 @@ preview:
     browse: "画像を選ぶ"
 common:
   or: "または"
+  "yes": "はい"
+  "no": "いいえ"
 drawer:
   addImages: "画像を追加"
   selectAll: "すべて選択"
@@ -56,3 +58,11 @@ setup:
     throttling: "これらのファイルは GitHub でホストされており、頻繁に取得されると帯域が制限されます。数分後に再試行すると成功することがほとんどです。"
     tryAgain: "再試行"
     copied: "コピーしました"
+dialogs:
+  tensorRT:
+    title: "TensorRT を検出しました"
+    logoAlt: "TensorRT"
+    intro: "TensorRT に対応した GPU を検出しました。TensorRT は NVIDIA の技術で、CUDA よりも大幅に高速に AI モデルを実行できます。"
+    optimization: "TensorRT を有効にすると、まずモデルグラフを TensorRT が扱える形式に最適化する必要があります。<b>この最適化には初回のみ数分かかることがあります</b>。2 回目以降はかなり高速になります。"
+    question: "TensorRT を有効にしますか？"
+    footer: "ここでどちらを選んでも、<b>設定</b>ダイアログの <u>AI プロセッサ</u> でいつでも変更できます。"

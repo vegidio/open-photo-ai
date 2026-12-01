@@ -15,6 +15,7 @@ mod settings;
 mod setup;
 mod sidebar;
 mod surface;
+mod tensorrt;
 mod theme;
 mod ui;
 

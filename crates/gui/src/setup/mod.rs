@@ -187,7 +187,9 @@ enum Phase {
     Checking,
     Running,
     Failed(Fault),
-    Ready,
+    /// What the ready application offers: a copy of [`Ready::providers`], which the shell's dialogs are derived from
+    /// and which a test can replay without a real `Opai`.
+    Ready(SupportedProviders),
 }
 
 /// The application's start-up: the plan's rows and the phase.
@@ -214,7 +216,15 @@ impl Setup {
             Phase::Idle | Phase::Checking => Status::Idle,
             Phase::Running => Status::Running,
             Phase::Failed(_) => Status::Failed,
-            Phase::Ready => Status::Ready,
+            Phase::Ready(_) => Status::Ready,
+        }
+    }
+
+    /// What this machine offers, once the status is [`Status::Ready`].
+    pub fn providers(&self) -> Option<&SupportedProviders> {
+        match &self.phase {
+            Phase::Ready(providers) => Some(providers),
+            _ => None,
         }
     }
 
@@ -304,16 +314,23 @@ impl Setup {
     }
 
     /// Applies `reports` and then puts the status at `status`, for a test of what draws it. `Failed` gets a placeholder
-    /// error; [`Setup::fail`] sets a real one.
+    /// error; [`Setup::fail`] sets a real one. `Ready` offers no NVIDIA provider; [`Setup::ready`] chooses.
     #[cfg(test)]
     pub fn replay(&mut self, status: Status, reports: Vec<Report>) {
         self.apply(reports);
         self.phase = match status {
             Status::Idle => Phase::Idle,
             Status::Running => Phase::Running,
-            Status::Ready => Phase::Ready,
+            Status::Ready => Phase::Ready(SupportedProviders::detect(false, false)),
             Status::Failed => Phase::Failed(SetupError::Lost("replayed".into()).into()),
         };
+    }
+
+    /// Ends the attempt in success with `providers` offered, as `finish` does, for a test of what is drawn once ready.
+    #[cfg(test)]
+    pub fn ready(&mut self, providers: SupportedProviders) {
+        self.drain = None;
+        self.phase = Phase::Ready(providers);
     }
 
     /// Ends the attempt with `error`, as `finish` does, for a test of the failure state.
@@ -350,7 +367,7 @@ impl Setup {
         match outcome {
             Ok(ready) => {
                 tracing::debug!(providers = ?ready.providers, "initialization succeeded; the application is ready");
-                self.phase = Phase::Ready;
+                self.phase = Phase::Ready(ready.providers);
                 cx.set_global(ready);
             }
             Err(error) => {

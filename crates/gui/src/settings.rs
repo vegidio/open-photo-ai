@@ -1,8 +1,14 @@
 //! The GUI's own preferences, in `gui-settings.json` in the application's configuration directory.
 //!
 //! `gui_tauri` kept these in the webview's `localStorage`, which has no GPUI equivalent. They are GUI preferences - the
-//! CLI takes `--autopilot` per invocation and stores nothing - so the file is this crate's, not `opai`'s. Only Autopilot
-//! is stored so far; later slices add the background, the language and the rest of the Settings dialog's fields.
+//! CLI takes `--autopilot` per invocation and stores nothing - so the file is this crate's, not `opai`'s. Autopilot and
+//! the processor are stored so far; later slices add the background, the language and the rest of the Settings dialog's
+//! fields.
+//!
+//! The file also records whether the TensorRT question was answered. That record is not a preference: it sits beside
+//! [`Settings`] in [`Stored`] rather than inside it, so what a future Settings dialog drafts and resets cannot clear it.
+//! Both live in one file, so the answer and the record are one atomic write and a restart never finds one without the
+//! other.
 //!
 //! Reading is tolerant: a missing file is the defaults, an unreadable or malformed one is logged and is the defaults
 //! (and is left alone until the user next changes a setting), and unknown fields are ignored so a file written by a
@@ -13,56 +19,72 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use gpui_kit::{App, AppContext, Context, Global, Subscription};
+use gpui_kit::{App, AppContext, Context, Global, Subscription, Window};
+use opai::ExecutionProvider;
 use serde::{Deserialize, Serialize};
 
 /// The file's name, inside [`opai::app_dir`].
 pub const FILE: &str = "gui-settings.json";
 
-/// What the GUI remembers between launches.
+/// The user's preferences: what the GUI remembers between launches and a settings surface edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// Whether Autopilot suggests enhancements for each image. On unless the user turned it off.
     pub autopilot: bool,
+    /// The processor the AI models are asked to run on. The automatic choice unless the user picked one, or answered
+    /// No to the TensorRT question. Stored in `rust-sak`'s stable spelling (`"Auto"`, `"CUDA"`, ...).
+    pub processor: ExecutionProvider,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { autopilot: true }
+        Self { autopilot: true, processor: ExecutionProvider::Auto }
     }
 }
 
-/// Reads the settings stored in `dir`.
+/// The file's shape: the preferences, flattened, beside the record of the TensorRT question. `gui-settings.json` stays
+/// one flat object, `{ "autopilot": .., "processor": .., "tensorrt_asked": .. }`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Stored {
+    #[serde(flatten)]
+    settings: Settings,
+    /// Whether the TensorRT question has been answered, on this launch or an earlier one. Not a preference: resetting
+    /// the preferences leaves it as it is.
+    tensorrt_asked: bool,
+}
+
+/// Reads what is stored in `dir`.
 ///
 /// # Errors
 ///
 /// Returns the I/O error if the file exists but cannot be read, or one of kind [`io::ErrorKind::InvalidData`] if it is
 /// not valid settings JSON. A missing file is not an error: it is the defaults.
-pub fn read(dir: &Path) -> io::Result<Settings> {
+fn read(dir: &Path) -> io::Result<Stored> {
     match std::fs::read(dir.join(FILE)) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Settings::default()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Stored::default()),
         Err(error) => Err(error),
     }
 }
 
 /// [`read`], with a failure logged and answered with the defaults. The file is not touched.
-pub fn load(dir: &Path) -> Settings {
+fn load(dir: &Path) -> Stored {
     read(dir).unwrap_or_else(|error| {
         tracing::warn!(path = %dir.join(FILE).display(), %error, "could not read the GUI settings; using the defaults");
-        Settings::default()
+        Stored::default()
     })
 }
 
-/// Writes `settings` to `dir` atomically: serialised to a temp file beside the target, flushed to disk, then renamed
+/// Writes `stored` to `dir` atomically: serialised to a temp file beside the target, flushed to disk, then renamed
 /// over it. A failure at any step leaves the previous file as it was and no temp file behind.
 ///
 /// # Errors
 ///
 /// Returns the I/O error of whichever step failed.
-pub fn write(dir: &Path, settings: &Settings) -> io::Result<()> {
-    let json = serde_json::to_vec_pretty(settings).map_err(io::Error::other)?;
+fn write(dir: &Path, stored: &Stored) -> io::Result<()> {
+    let json = serde_json::to_vec_pretty(stored).map_err(io::Error::other)?;
 
     // In `dir`, not the system temp directory: a rename across filesystems fails.
     let mut temp = rust_sak::fs::mk_temp_file_in(dir, ".gui-settings-").map_err(io::Error::other)?;
@@ -73,9 +95,9 @@ pub fn write(dir: &Path, settings: &Settings) -> io::Result<()> {
     temp.into_inner().persist(dir.join(FILE)).map(drop).map_err(|error| error.error)
 }
 
-/// The loaded settings and where they are written, as a GPUI global.
+/// What was loaded and where it is written, as a GPUI global.
 struct Store {
-    settings: Settings,
+    stored: Stored,
     /// `None` if the configuration directory could not be resolved: settings then live for this session only.
     dir: Option<PathBuf>,
 }
@@ -97,14 +119,19 @@ pub fn init(cx: &mut App) {
 /// [`init`] with the directory given rather than resolved: `None` keeps the settings for this session only, which is
 /// what tests use so they never write the user's file.
 pub fn init_in(cx: &mut App, dir: Option<PathBuf>) {
-    let settings = dir.as_deref().map(load).unwrap_or_default();
+    let stored = dir.as_deref().map(load).unwrap_or_default();
 
-    cx.set_global(Store { settings, dir });
+    cx.set_global(Store { stored, dir });
 }
 
 /// The current settings.
 pub fn get(cx: &App) -> Settings {
-    cx.global::<Store>().settings
+    cx.global::<Store>().stored.settings
+}
+
+/// Whether the TensorRT question has been answered, on this launch or an earlier one.
+pub fn tensorrt_asked(cx: &App) -> bool {
+    cx.global::<Store>().stored.tensorrt_asked
 }
 
 /// Changes the settings with `edit` and writes them in the background.
@@ -112,24 +139,48 @@ pub fn get(cx: &App) -> Settings {
 /// The in-memory value is authoritative from the moment this returns: a write that fails is logged and the session
 /// carries on with the new value.
 pub fn update(cx: &mut App, edit: impl FnOnce(&mut Settings)) {
-    let store = cx.global_mut::<Store>();
-    let before = store.settings;
-    edit(&mut store.settings);
+    update_stored(cx, |stored| edit(&mut stored.settings));
+}
 
-    let (settings, Some(dir)) = (store.settings, store.dir.clone()) else {
+/// Records the answer to the TensorRT question: Yes (`enable`) is the automatic processor, No is CUDA, on which
+/// TensorRT is installed as a layer. The processor and the record are one edit and one write, so a restart can never
+/// find one without the other. Applied at once, as a processor saved from the settings surface is.
+pub fn answer_tensorrt(cx: &mut App, enable: bool) {
+    update_stored(cx, |stored| {
+        stored.settings.processor = if enable { ExecutionProvider::Auto } else { ExecutionProvider::Cuda };
+        stored.tensorrt_asked = true;
+    });
+}
+
+/// Changes what is stored with `edit` and writes it in the background, unless nothing changed.
+fn update_stored(cx: &mut App, edit: impl FnOnce(&mut Stored)) {
+    let store = cx.global_mut::<Store>();
+    let before = store.stored;
+    edit(&mut store.stored);
+
+    let (stored, Some(dir)) = (store.stored, store.dir.clone()) else {
         return;
     };
-    if settings == before {
+    if stored == before {
         return;
     }
 
     let generation = next_generation();
-    cx.background_spawn(async move { write_in_order(&dir, &settings, generation) }).detach();
+    cx.background_spawn(async move { write_in_order(&dir, &stored, generation) }).detach();
 }
 
 /// Re-renders the view `cx` belongs to whenever the settings change, by whichever writer.
 pub fn observe<V: 'static>(cx: &mut Context<V>) -> Subscription {
     cx.observe_global::<Store>(|_, cx| cx.notify())
+}
+
+/// Calls `f` whenever the settings change, by whichever writer, with the window the view is drawn in.
+pub fn observe_in<V: 'static>(
+    window: &mut Window,
+    cx: &mut Context<V>,
+    f: impl FnMut(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> Subscription {
+    cx.observe_global_in::<Store>(window, f)
 }
 
 /// The generation of the newest settings written so far, which also serialises the writes.
@@ -142,15 +193,15 @@ fn next_generation() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Writes `settings` unless a newer update has already been written, so two quick changes whose background writes
-/// run out of order cannot leave the older value on disk.
-fn write_in_order(dir: &Path, settings: &Settings, generation: u64) {
+/// Writes `stored` unless a newer update has already been written, so two quick changes whose background writes run
+/// out of order cannot leave the older value on disk.
+fn write_in_order(dir: &Path, stored: &Stored, generation: u64) {
     let mut written = WRITTEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if generation < *written {
         return;
     }
 
-    match write(dir, settings) {
+    match write(dir, stored) {
         Ok(()) => *written = generation,
         Err(error) => {
             tracing::warn!(path = %dir.join(FILE).display(), %error, "could not save the GUI settings");
@@ -163,6 +214,8 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use gpui_kit as gpui;
+    use gpui_kit::TestAppContext;
     use tracing::span::{Attributes, Id, Record};
     use tracing::{Event, Level, Metadata, Subscriber};
 
@@ -175,6 +228,14 @@ mod tests {
     /// test's thread-local subscriber is live, and the warning is then skipped. Running those tests one at a time, and
     /// refreshing the cache once the counting subscriber is installed, keeps the count from depending on scheduling.
     static LOAD_WARNING: Mutex<()> = Mutex::new(());
+
+    /// Held by every test that writes through `write_in_order`. Its generation is process-wide, as the application has
+    /// one settings file, so a newer write in another test's directory would make this one's look stale and skip it.
+    static ORDERED_WRITES: Mutex<()> = Mutex::new(());
+
+    fn ordered_writes() -> std::sync::MutexGuard<'static, ()> {
+        ORDERED_WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     fn temp_dir() -> rust_sak::fs::TempDir {
         rust_sak::fs::mk_temp_dir("gui-settings-test").unwrap()
@@ -202,11 +263,16 @@ mod tests {
         fn exit(&self, _: &Id) {}
     }
 
+    /// The settings with Autopilot as given and every other preference at its default.
+    fn autopilot(on: bool) -> Stored {
+        Stored { settings: Settings { autopilot: on, ..Settings::default() }, tensorrt_asked: false }
+    }
+
     #[test]
     fn a_missing_file_means_autopilot_is_on() {
         let dir = temp_dir();
 
-        assert_eq!(read(dir.path()).unwrap(), Settings { autopilot: true });
+        assert_eq!(read(dir.path()).unwrap(), autopilot(true));
         assert!(!dir.path().join(FILE).exists(), "reading created the file");
     }
 
@@ -214,11 +280,49 @@ mod tests {
     fn autopilot_off_survives_a_round_trip() {
         let dir = temp_dir();
 
-        write(dir.path(), &Settings { autopilot: false }).unwrap();
-        assert_eq!(load(dir.path()), Settings { autopilot: false });
+        write(dir.path(), &autopilot(false)).unwrap();
+        assert_eq!(load(dir.path()), autopilot(false));
+    }
+
+    #[test]
+    fn the_file_is_one_flat_object_in_rust_saks_spellings() {
+        let dir = temp_dir();
+        let stored = Stored {
+            settings: Settings { autopilot: false, processor: ExecutionProvider::Cuda },
+            tensorrt_asked: true,
+        };
+
+        write(dir.path(), &stored).unwrap();
+        assert_eq!(read(dir.path()).unwrap(), stored);
 
         let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
-        assert_eq!(json, serde_json::json!({ "autopilot": false }));
+        assert_eq!(json, serde_json::json!({ "autopilot": false, "processor": "CUDA", "tensorrt_asked": true }));
+    }
+
+    #[test]
+    fn a_file_that_predates_the_processor_keeps_autopilot_and_was_never_asked() {
+        let dir = temp_dir();
+        std::fs::write(dir.path().join(FILE), br#"{"autopilot": false}"#).unwrap();
+
+        let stored = read(dir.path()).unwrap();
+        assert!(!stored.settings.autopilot);
+        assert_eq!(stored.settings.processor, ExecutionProvider::Auto);
+        assert!(!stored.tensorrt_asked);
+    }
+
+    #[test]
+    fn an_unknown_processor_is_malformed_and_gives_the_defaults() {
+        let dir = temp_dir();
+        std::fs::write(
+            dir.path().join(FILE),
+            br#"{"autopilot": false, "processor": "Abacus", "tensorrt_asked": true}"#,
+        )
+        .unwrap();
+
+        assert_eq!(read(dir.path()).unwrap_err().kind(), io::ErrorKind::InvalidData);
+
+        let _serial = LOAD_WARNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(load(dir.path()), Stored::default());
     }
 
     #[test]
@@ -230,12 +334,12 @@ mod tests {
 
         let _serial = LOAD_WARNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let warnings = Warnings::default();
-        let settings = tracing::subscriber::with_default(warnings.clone(), || {
+        let stored = tracing::subscriber::with_default(warnings.clone(), || {
             tracing::callsite::rebuild_interest_cache();
             load(dir.path())
         });
 
-        assert_eq!(settings, Settings::default());
+        assert_eq!(stored, Stored::default());
         assert_eq!(warnings.0.load(Ordering::SeqCst), 1);
         assert_eq!(std::fs::read(dir.path().join(FILE)).unwrap(), b"{\"autopilot\": fal", "the file was rewritten");
     }
@@ -246,17 +350,17 @@ mod tests {
         std::fs::write(dir.path().join(FILE), br#"{"autopilot": "yes"}"#).unwrap();
 
         let _serial = LOAD_WARNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        assert_eq!(load(dir.path()), Settings::default());
+        assert_eq!(load(dir.path()), Stored::default());
     }
 
     #[test]
     fn unknown_fields_are_ignored_and_absent_ones_default() {
         let dir = temp_dir();
         std::fs::write(dir.path().join(FILE), br#"{"autopilot": false, "background": "particles"}"#).unwrap();
-        assert_eq!(read(dir.path()).unwrap(), Settings { autopilot: false });
+        assert_eq!(read(dir.path()).unwrap(), autopilot(false));
 
         std::fs::write(dir.path().join(FILE), b"{}").unwrap();
-        assert_eq!(read(dir.path()).unwrap(), Settings { autopilot: true });
+        assert_eq!(read(dir.path()).unwrap(), autopilot(true));
     }
 
     #[test]
@@ -264,11 +368,11 @@ mod tests {
         let dir = temp_dir();
         std::fs::write(dir.path().join(FILE), br#"{"autopilot": true}"#).unwrap();
 
-        write(dir.path(), &Settings { autopilot: false }).unwrap();
+        write(dir.path(), &autopilot(false)).unwrap();
 
         let entries: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(entries, [FILE]);
-        assert_eq!(read(dir.path()).unwrap(), Settings { autopilot: false });
+        assert_eq!(read(dir.path()).unwrap(), autopilot(false));
     }
 
     #[test]
@@ -278,7 +382,7 @@ mod tests {
         // A directory where the file should be: the rename over it fails on every platform.
         std::fs::create_dir(&target).unwrap();
 
-        assert!(write(dir.path(), &Settings { autopilot: false }).is_err());
+        assert!(write(dir.path(), &autopilot(false)).is_err());
 
         let entries: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(entries, [FILE]);
@@ -287,13 +391,68 @@ mod tests {
 
     #[test]
     fn an_older_update_never_overwrites_a_newer_one() {
+        let _serial = ordered_writes();
         let dir = temp_dir();
         let newer = next_generation();
         let older = newer - 1;
 
-        write_in_order(dir.path(), &Settings { autopilot: false }, newer);
-        write_in_order(dir.path(), &Settings { autopilot: true }, older);
+        write_in_order(dir.path(), &autopilot(false), newer);
+        write_in_order(dir.path(), &autopilot(true), older);
 
-        assert_eq!(read(dir.path()).unwrap(), Settings { autopilot: false });
+        assert_eq!(read(dir.path()).unwrap(), autopilot(false));
+    }
+
+    /// The settings loaded from a fresh directory, with what was written there readable after each step.
+    fn store(cx: &mut TestAppContext) -> rust_sak::fs::TempDir {
+        let dir = temp_dir();
+        let path = dir.path().to_path_buf();
+        cx.update(|cx| init_in(cx, Some(path)));
+        dir
+    }
+
+    #[gpui::test]
+    fn yes_records_the_automatic_processor_and_the_answer_even_when_already_automatic(cx: &mut TestAppContext) {
+        let _serial = ordered_writes();
+        let dir = store(cx);
+        assert_eq!(cx.update(|cx| get(cx).processor), ExecutionProvider::Auto);
+
+        cx.update(|cx| answer_tensorrt(cx, true));
+        cx.run_until_parked();
+
+        assert!(cx.update(|cx| tensorrt_asked(cx)));
+        let written = read(dir.path()).unwrap();
+        assert_eq!(written.settings.processor, ExecutionProvider::Auto);
+        assert!(written.tensorrt_asked, "the answer was not written");
+    }
+
+    #[gpui::test]
+    fn no_records_cuda_and_the_answer(cx: &mut TestAppContext) {
+        let _serial = ordered_writes();
+        let dir = store(cx);
+
+        cx.update(|cx| answer_tensorrt(cx, false));
+        cx.run_until_parked();
+
+        assert_eq!(cx.update(|cx| get(cx).processor), ExecutionProvider::Cuda);
+        let written = read(dir.path()).unwrap();
+        assert_eq!(written.settings.processor, ExecutionProvider::Cuda);
+        assert!(written.tensorrt_asked);
+    }
+
+    #[gpui::test]
+    fn resetting_the_preferences_leaves_the_answer_recorded(cx: &mut TestAppContext) {
+        let _serial = ordered_writes();
+        let dir = store(cx);
+        cx.update(|cx| answer_tensorrt(cx, false));
+        cx.run_until_parked();
+
+        // What "Reset to defaults" will do: the preferences replaced by their defaults.
+        cx.update(|cx| update(cx, |settings| *settings = Settings::default()));
+        cx.run_until_parked();
+
+        assert!(cx.update(|cx| tensorrt_asked(cx)), "the reset cleared the answer");
+        let written = read(dir.path()).unwrap();
+        assert_eq!(written.settings, Settings::default());
+        assert!(written.tensorrt_asked, "the reset cleared the answer on disk");
     }
 }

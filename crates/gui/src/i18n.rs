@@ -249,6 +249,54 @@ mod tests {
     }
 
     #[test]
+    fn the_tensorrt_question_is_in_every_locale_with_balanced_emphasis() {
+        const KEYS: [&str; 8] = [
+            "dialogs.tensorRT.title",
+            "dialogs.tensorRT.logoAlt",
+            "dialogs.tensorRT.intro",
+            "dialogs.tensorRT.optimization",
+            "dialogs.tensorRT.question",
+            "dialogs.tensorRT.footer",
+            "common.yes",
+            "common.no",
+        ];
+        let mut problems = Vec::new();
+
+        for language in LANGUAGES {
+            let catalogue = catalogue(language);
+            for key in KEYS {
+                let Some(text) = catalogue.get(key) else {
+                    problems.push(format!("{language}: missing {key}"));
+                    continue;
+                };
+                // Through `rust-i18n` too, so a key the YAML loader reads differently (`yes` as a boolean) is caught.
+                let runtime = crate::_rust_i18n_try_translate(language, key).map(|text| text.into_owned());
+                if runtime.as_deref() != Some(text.as_str()) {
+                    problems.push(format!("{language}: {key} resolves to {runtime:?}"));
+                }
+                // Every tag paired, so none is drawn as literal angle brackets.
+                let (drawn, _) = crate::ui::rich::parse(text, None);
+                if ["<b>", "</b>", "<u>", "</u>"].iter().any(|tag| drawn.contains(tag)) {
+                    problems.push(format!("{language}: {key} has an unbalanced tag: {text}"));
+                }
+            }
+            // The emphasis `gui_tauri` draws: one bold clause in the second paragraph, Settings and the AI processor
+            // in the footnote.
+            for (key, bold, underlined) in [("dialogs.tensorRT.optimization", 1, 0), ("dialogs.tensorRT.footer", 1, 1)]
+            {
+                let text = catalogue.get(key).map(String::as_str).unwrap_or_default();
+                let (_, runs) = crate::ui::rich::parse(text, None);
+                let count = |f: fn(&gpui_kit::HighlightStyle) -> bool| runs.iter().filter(|(_, s)| f(s)).count();
+                if count(|s| s.font_weight.is_some()) != bold || count(|s| s.underline.is_some()) != underlined {
+                    problems.push(format!("{language}: {key} does not carry the reference's emphasis: {text}"));
+                }
+            }
+        }
+
+        assert!(problems.is_empty(), "the TensorRT strings are wrong:\n{}", problems.join("\n"));
+    }
+
+    #[test]
     fn locales_translate_through_rust_i18n_when_each_is_set() {
         let _guard = LOCALE.lock().unwrap();
         let before = rust_i18n::locale().to_string();

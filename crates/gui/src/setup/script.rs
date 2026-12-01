@@ -17,17 +17,24 @@
 //! | `failure-handoff`       | fails after CUDA finishes and before cuDNN reports                   | none  | Other         |
 //! | `failure-none`          | fails after every row reports installed                              | none  | Other         |
 //! | `failure-unrecoverable` | fails before the plan, with `UnsupportedPlatform`                    | none  | Unrecoverable |
+//! | `tensorrt`              | the real initialization, then a report that offers CUDA and TensorRT | -     | -             |
 //!
 //! Try again plays the same script again, since each attempt reads the variable afresh.
+//!
+//! `tensorrt` is the one script that reaches `Ready`, which needs a real `Opai`: it runs the real initialization (and
+//! its dialog, if this machine has something to install) and widens only the providers it reports, so the TensorRT
+//! question can be seen on a machine without an NVIDIA GPU. The answer is written to the real `gui-settings.json`, so the
+//! question is asked once, as on a real machine. To see it again, remove `tensorrt_asked` from that file (in
+//! `opai::app_dir()`; on macOS `~/Library/Application Support/io.vinicius.opai/`).
 
 use std::path::PathBuf;
 use std::time::Duration;
 
 use async_channel::Sender;
-use opai::InitError;
+use opai::{InitError, SupportedProviders};
 
 use super::state::{RowState, SetupRow};
-use super::{Outcome, ProgressRow, Report, SetupError, send};
+use super::{Outcome, ProgressRow, Ready, Report, SetupError, initialize, send};
 
 /// The environment variable that selects a script.
 const VARIABLE: &str = "OPAI_GUI_SETUP_SCRIPT";
@@ -53,6 +60,7 @@ pub enum Script {
     FailureHandoff,
     FailureNone,
     FailureUnrecoverable,
+    TensorRt,
 }
 
 impl Script {
@@ -67,6 +75,7 @@ impl Script {
             "failure-handoff" => Some(Self::FailureHandoff),
             "failure-none" => Some(Self::FailureNone),
             "failure-unrecoverable" => Some(Self::FailureUnrecoverable),
+            "tensorrt" => Some(Self::TensorRt),
             other => {
                 tracing::warn!(value = other, "unknown {VARIABLE}; running the real initialization");
                 None
@@ -77,6 +86,13 @@ impl Script {
     /// Plays the script into `sender`. `Progress` never resolves.
     pub async fn play(self, sender: Sender<Report>) -> Outcome {
         tracing::info!(script = ?self, "playing a scripted setup in place of the real initialization");
+
+        if self == Self::TensorRt {
+            // The only fake: what the report offers. Everything else, the answer's write included, is real.
+            let Ready { opai, providers } = initialize(sender).await?;
+            let providers = SupportedProviders { cuda: true, tensorrt: true, ..providers };
+            return Ok(Ready { opai, providers });
+        }
 
         if self == Self::FailureUnrecoverable {
             tokio::time::sleep(Duration::from_millis(400)).await;

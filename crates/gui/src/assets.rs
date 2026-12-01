@@ -1,4 +1,4 @@
-//! The application's asset source: its own icons under [`PREFIX`], ahead of Kit's.
+//! The application's asset source: its own icons under [`PREFIX`] and images under [`IMAGE_PREFIX`], ahead of Kit's.
 //!
 //! `gui_tauri` draws every Lucide icon at stroke 1.5 (`LucideProvider strokeWidth={1.5}`), and the empty canvas's
 //! folder at 1.25. Kit ships Lucide at stroke 2, and GPUI rasterises an SVG with the stroke width written in the file, so
@@ -7,6 +7,10 @@
 //!
 //! The three preview-mode icons are the paths of `gui_tauri`'s `components/icons/preview-modes.tsx` in Lucide's 24×24
 //! wrapper, which is what its `createLucideIcon` builds them into.
+//!
+//! The images are `gui_tauri`'s, converted once where GPUI cannot decode the original: `logo_tensorrt.webp` is
+//! `gui_tauri`'s `logo_tensorrt.avif` (GPUI has no AVIF decoder) as a lossless WebP at the same 474×216, pixel for pixel
+//! what the AVIF decodes to. The conversion was an authoring step, not a build one.
 
 use std::borrow::Cow;
 use std::io;
@@ -16,8 +20,20 @@ use gpui_kit::{AssetSource, Result, SharedString};
 /// Where the application's own icons are served. Views draw them as `Icon::default().path(icon(NAME))`.
 pub const PREFIX: &str = "icons/app/";
 
-/// One vendored icon: its file name under [`PREFIX`] and its bytes.
+/// Where the application's own images are served. Views draw them as `img(NAME)`.
+pub const IMAGE_PREFIX: &str = "images/app/";
+
+/// One vendored file: its file name under its prefix and its bytes.
 type Embedded = (&'static str, &'static [u8]);
+
+/// Every image under [`IMAGE_PREFIX`].
+const IMAGES: [Embedded; 1] = [("logo_tensorrt.webp", include_bytes!("../assets/images/logo_tensorrt.webp"))];
+
+/// The names of the images this application draws, as paths for GPUI's `img`.
+pub mod image {
+    /// NVIDIA's TensorRT logo, 474×216: the TensorRT question's.
+    pub const LOGO_TENSORRT: &str = "images/app/logo_tensorrt.webp";
+}
 
 /// Every icon under [`PREFIX`].
 const ICONS: [Embedded; 18] = [
@@ -83,27 +99,34 @@ pub mod icon {
     pub const ROTATE_CCW: &str = "icons/app/rotate-ccw.svg";
 }
 
-/// Answers [`PREFIX`] from the embedded icons and every other path from Kit's [`gpui_kit::assets::Assets`].
+/// The application's own files, each prefix with what it serves.
+const OURS: [(&str, &[Embedded]); 2] = [(PREFIX, &ICONS), (IMAGE_PREFIX, &IMAGES)];
+
+/// Answers [`PREFIX`] and [`IMAGE_PREFIX`] from the embedded files and every other path from Kit's
+/// [`gpui_kit::assets::Assets`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        match path.strip_prefix(PREFIX) {
-            Some(name) => match ICONS.iter().find(|(file, _)| *file == name) {
-                Some((_, bytes)) => Ok(Some(Cow::Borrowed(bytes))),
-                // An error rather than `Ok(None)`, as Kit's own source answers a path it does not have.
-                None => {
-                    Err(io::Error::new(io::ErrorKind::NotFound, format!("could not find asset at path \"{path}\""))
-                        .into())
-                }
-            },
-            None => gpui_kit::assets::Assets.load(path),
+        let Some((name, files)) = OURS.iter().find_map(|(prefix, files)| Some((path.strip_prefix(prefix)?, *files)))
+        else {
+            return gpui_kit::assets::Assets.load(path);
+        };
+        match files.iter().find(|(file, _)| *file == name) {
+            Some((_, bytes)) => Ok(Some(Cow::Borrowed(bytes))),
+            // An error rather than `Ok(None)`, as Kit's own source answers a path it does not have.
+            None => {
+                Err(io::Error::new(io::ErrorKind::NotFound, format!("could not find asset at path \"{path}\"")).into())
+            }
         }
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        let ours = ICONS.iter().map(|(file, _)| format!("{PREFIX}{file}")).filter(|full| full.starts_with(path));
+        let ours = OURS
+            .iter()
+            .flat_map(|(prefix, files)| files.iter().map(move |(file, _)| format!("{prefix}{file}")))
+            .filter(|full| full.starts_with(path));
         let mut paths: Vec<SharedString> = ours.map(Into::into).collect();
         paths.extend(gpui_kit::assets::Assets.list(path)?);
         Ok(paths)
@@ -114,9 +137,9 @@ impl AssetSource for AppAssets {
 mod tests {
     use std::sync::Arc;
 
-    use gpui_kit::{AssetSource, SvgRenderer};
+    use gpui_kit::{AssetSource, DevicePixels, Image, ImageFormat, SvgRenderer, size};
 
-    use super::{AppAssets, ICONS, PREFIX, icon};
+    use super::{AppAssets, ICONS, IMAGE_PREFIX, IMAGES, PREFIX, icon, image};
 
     /// The stroke width written into an SVG's root element.
     fn stroke_width(svg: &str) -> &str {
@@ -163,6 +186,30 @@ mod tests {
         expected.sort();
 
         assert_eq!(listed, expected);
+    }
+
+    #[test]
+    fn the_tensorrt_logo_is_served_and_decodes_as_a_474_by_216_webp() {
+        let bytes = AppAssets.load(image::LOGO_TENSORRT).unwrap().expect("the logo is served");
+        assert_eq!(&bytes[..4], b"RIFF");
+        assert_eq!(&bytes[8..16], b"WEBPVP8L", "not a lossless WebP");
+
+        let decoded = Image::from_bytes(ImageFormat::Webp, bytes.into_owned())
+            .to_image_data(SvgRenderer::new(Arc::new(AppAssets)))
+            .expect("the logo decodes");
+        assert_eq!(decoded.size(0), size(DevicePixels(474), DevicePixels(216)));
+    }
+
+    #[test]
+    fn listing_the_image_prefix_returns_every_image() {
+        let listed: Vec<String> = AppAssets.list(IMAGE_PREFIX).unwrap().into_iter().map(|p| p.to_string()).collect();
+        let expected: Vec<String> = IMAGES.iter().map(|(file, _)| format!("{IMAGE_PREFIX}{file}")).collect();
+        assert_eq!(listed, expected);
+    }
+
+    #[test]
+    fn an_unknown_app_image_is_an_error() {
+        assert!(AppAssets.load("images/app/nope.webp").is_err());
     }
 
     #[test]
