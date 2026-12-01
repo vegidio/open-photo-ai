@@ -1,9 +1,18 @@
 //! App-styled controls: each one looks like its namesake in `gui_tauri`'s `components/ui/`, the vendored shadcn/ui
 //! primitives, with the reference's variants and sizes.
 //!
-//! Built on Kit where Kit can be styled to match (the button, the separator), and in raw GPUI where Kit's geometry is
-//! fixed and differs (the switch, the checkbox, the slider, the segmented control, the progress bar). Each input takes
-//! `disabled` and a change handler, so a later slice only wires it to state.
+//! Each control is built on the first GPUI-Kit layer that can match the reference:
+//!
+//! - Kit's styled components, customised: the button (`component::Button`) and the separator
+//!   (`component::Separator`).
+//! - Kit's unstyled base primitives, styled here, where the styled component's sizes are fixed and differ: the switch
+//!   (`base::Switch`), the checkbox (`base::Checkbox`), the progress bar (`base::Progress`), the segmented control
+//!   (`base::ToggleGroup` of `base::Toggle`) and the slider (`base::Slider`). The primitive owns the role, the state,
+//!   focus and the keyboard; the sizes and colours are the reference's.
+//!
+//! None is raw GPUI. Each input takes `disabled` and a change handler, so a later slice only wires it to state. The
+//! switch, the checkbox and the segmented control are tab stops while enabled, and draw shadcn's focus ring when the
+//! focus came from the keyboard.
 
 mod button;
 mod checkbox;
@@ -19,9 +28,9 @@ pub use segmented_control::{Segment, SegmentedControl};
 pub use slider::Slider;
 pub use switch::Switch;
 
-use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::separator::Separator;
-use gpui_kit::{App, Pixels, Styled};
+use gpui_kit::component::{ActiveTheme, ThemeStyled};
+use gpui_kit::{App, ElementId, FocusHandle, Hsla, ParentElement, Pixels, Styled, Window};
 
 /// The reference's `<Separator orientation="vertical" className="data-[orientation=vertical]:h-<n>">`: a 1px `border`
 /// rule of the given height.
@@ -29,9 +38,47 @@ pub fn vertical_separator(height: Pixels, cx: &App) -> Separator {
     Separator::vertical().color(cx.theme().border).h(height)
 }
 
+/// The focus handle a control keeps under its id across frames. It is handed to the control's primitive, which tracks
+/// it, so the control can tell when to draw its focus ring.
+fn focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+    window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone()
+}
+
+/// Whether `handle` has focus that came from the keyboard: CSS's `:focus-visible`, so a click never shows the ring.
+fn keyboard_focused(handle: &FocusHandle, window: &Window) -> bool {
+    handle.is_focused(window) && window.last_input_was_keyboard()
+}
+
+/// shadcn's `focus-visible:ring-[3px] focus-visible:ring-ring/50`, drawn while `focused`: Kit's own focus ring, which is
+/// that 3px band at half the `ring` colour. Kit also tints the border `ring`, which shadcn does only for the toggle,
+/// whose border is never drawn, so the control's own border colour is put back. Call it after the border and radius
+/// are set, which the ring is drawn from.
+fn focus_ring<E: Styled + ParentElement>(element: E, focused: bool, border: Hsla, window: &Window, cx: &App) -> E {
+    if focused { element.focus_ring_style(window, cx).border_color(border) } else { element }
+}
+
 /// What a GPUI test of a control needs: Kit's globals and the application's theme.
 #[cfg(test)]
 pub fn test_init(cx: &mut App) {
     gpui_kit::init(cx);
     crate::theme::apply(cx);
+}
+
+/// Moves focus as Tab does, and draws the frame, so the focused control is in the dispatch tree.
+#[cfg(test)]
+pub fn test_tab(cx: &mut gpui_kit::VisualTestContext) {
+    cx.update(|window, cx| {
+        window.focus_next(cx);
+        window.draw(cx).clear(cx);
+    });
+}
+
+/// A whole key press, down and up: a control's keyboard activation fires on the release.
+#[cfg(test)]
+pub fn test_press(key: &str, cx: &mut gpui_kit::VisualTestContext) {
+    use gpui_kit::{KeyDownEvent, KeyUpEvent, Keystroke};
+
+    let keystroke = cx.update(|_, cx| Keystroke::parse_with_os(key, cx.platform_info().os).expect("a valid key"));
+    cx.simulate_event(KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false });
+    cx.simulate_event(KeyUpEvent { keystroke });
 }
