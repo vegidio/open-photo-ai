@@ -1,11 +1,16 @@
-//! `gui_tauri`'s `components/ui/progress.tsx`, in raw GPUI: Kit's progress bar has a fixed height, and the reference's
-//! is set per use (`h-1` for a setup row, `h-1.5` for the overall bar).
+//! `gui_tauri`'s `components/ui/progress.tsx`, on Kit's base `Progress`: Kit's styled progress bar has a fixed height,
+//! and the reference's is set per use (`h-1` for a setup row, `h-1.5` for the overall bar). The primitive brings the
+//! `ProgressIndicator` role and its 0-100 value; the track and the indicator are drawn here.
 //!
 //! The reference's indicator is a full-width bar translated left inside a `rounded-full overflow-hidden` track, so its
 //! left end follows the track's rounding and its right edge is square. GPUI clips to rectangles, so the indicator is
 //! drawn at `value` of the track's width with that rounding on its own corners. Radix's `transition-all` is not
 //! reproduced: a report moves the width directly, and at download rates the steps are a few pixels.
+//!
+//! The indicator is a `div`, not Kit's `ProgressIndicator`: that part is an unstyled `div` with no behaviour of its own,
+//! and it cannot carry the debug selector the tests measure it by.
 
+use gpui_kit::base::Progress as BaseProgress;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -13,6 +18,7 @@ use gpui_kit::*;
 /// A horizontal progress bar filling its parent's width.
 #[derive(IntoElement)]
 pub struct Progress {
+    id: ElementId,
     value: f32,
     height: Pixels,
     track: Option<Hsla>,
@@ -21,8 +27,8 @@ pub struct Progress {
 
 impl Progress {
     /// A bar at `value`, in `0..=1`, clamped. 8px tall on `primary/20` unless set, as shadcn's default is.
-    pub fn new(value: f64) -> Self {
-        Self { value: value.clamp(0.0, 1.0) as f32, height: px(8.0), track: None, selector: None }
+    pub fn new(id: impl Into<ElementId>, value: f64) -> Self {
+        Self { id: id.into(), value: value.clamp(0.0, 1.0) as f32, height: px(8.0), track: None, selector: None }
     }
 
     /// The track's height.
@@ -46,11 +52,19 @@ impl Progress {
 
 impl RenderOnce for Progress {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.build(cx)
+    }
+}
+
+impl Progress {
+    /// The primitive with its track and indicator, which a test reads the accessibility node of.
+    fn build(self, cx: &App) -> BaseProgress {
         let theme = cx.theme();
         let track = self.track.unwrap_or(theme.primary.opacity(0.2));
         let indicator = self.selector.as_ref().map(|selector| format!("{selector}-indicator"));
 
-        div()
+        BaseProgress::new(self.id)
+            .value(self.value * 100.0)
             .when_some(self.selector, |this, selector| this.debug_selector(move || selector.to_string()))
             .relative()
             .w_full()
@@ -77,7 +91,10 @@ impl RenderOnce for Progress {
 #[cfg(test)]
 mod tests {
     use gpui_kit as gpui;
-    use gpui_kit::{Context, IntoElement, ParentElement, Render, Styled, TestAppContext, Window, div, px, size};
+    use gpui_kit::{
+        Context, Element, IntoElement, ParentElement, Render, RenderOnce, Role, Styled, TestAppContext, Window,
+        accesskit, div, px, size,
+    };
 
     use super::Progress;
 
@@ -85,7 +102,7 @@ mod tests {
 
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().w(px(200.0)).child(Progress::new(self.0).height(px(4.0)).debug_selector("bar"))
+            div().w(px(200.0)).child(Progress::new("bar", self.0).height(px(4.0)).debug_selector("bar"))
         }
     }
 
@@ -115,5 +132,21 @@ mod tests {
     #[gpui::test]
     fn the_indicator_fills_the_track_at_one(cx: &mut TestAppContext) {
         assert_eq!(widths(1.0, cx), (200.0, 200.0));
+    }
+
+    #[gpui::test]
+    fn the_bar_is_a_progress_indicator_with_its_value_in_percent(cx: &mut TestAppContext) {
+        cx.update(crate::ui::test_init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let element = Progress::new("bar", 0.25).build(cx).render(window, cx).into_element();
+            assert_eq!(element.a11y_role(), Some(Role::ProgressIndicator));
+
+            let mut node = accesskit::Node::new(Role::ProgressIndicator);
+            element.write_a11y_info(&mut node);
+            assert_eq!(node.numeric_value(), Some(25.0));
+            assert_eq!(node.min_numeric_value(), Some(0.0));
+            assert_eq!(node.max_numeric_value(), Some(100.0));
+        });
     }
 }

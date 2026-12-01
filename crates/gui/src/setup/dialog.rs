@@ -2,13 +2,13 @@
 //! `features/setup/` - `SetupDialog`, `SetupProgress`, `regions.tsx`, `OverallProgress`, `ComponentRow` and
 //! `surface.ts`.
 //!
-//! **An overlay drawn by the shell, not Kit's `Dialog`** (task 3.1). Kit's dialog is opened and closed imperatively
-//! (`open_dialog`/`close_dialog`), which is an "is open" flag beside the status - the one thing this dialog must not
-//! have, since it is derived from the status. Its surface also brings what the reference does not: an entrance that
-//! slides or fades without the zoom, a body wrapped in its own scroll area with gaps between its slots, a shadow of
-//! its own, and a backdrop that is a window drag region. So the shell draws the overlay: `black/50` over the whole
-//! window, occluding the mouse - the navbar and the Autopilot switch included - and holding focus, so no key reaches
-//! anything behind it.
+//! **On Kit's base `Dialog`, controlled by the status** (`gui-kit-base-primitives`, D5). It is opened by
+//! `open(status.shows_dialog())`, so it has no "is open" flag beside the status, and it cannot be dismissed: Escape and
+//! a press on the backdrop are both turned off. The backdrop is `black/50` over the whole window, occluding the mouse
+//! (the navbar, so the window does not drag, as in `gui_tauri`, and the Autopilot switch included), and the dialog
+//! traps focus, so neither a click nor a key, Tab included, reaches anything behind it. The backdrop and the card keep
+//! Radix's 200ms fade in; the dialog adds no motion of its own. Kit's *styled* `Dialog` stays rejected: it is opened
+//! and closed imperatively and brings a surface the reference does not have.
 //!
 //! The regions are split as the reference splits them (header, overall, body, row, note, footer), and each takes what
 //! it draws. Screen 02b, the failure state (`SetupFailure.tsx`), swaps the header, the row outcomes and the footer, adds
@@ -164,26 +164,29 @@ struct HeaderContent {
 ///
 /// A `Failed` status with a failure draws 02b, anything else 02: the state is read from the setup, with no flag of its
 /// own.
-pub fn overlay(setup: &Setup, focus: &FocusHandle, actions: FailureActions, cx: &App) -> impl IntoElement {
+pub fn overlay(setup: &Setup, focus: &FocusHandle, actions: FailureActions, cx: &mut App) -> AnyElement {
     let rows = setup.rows();
     let card = match (setup.status(), setup.failure()) {
         (Status::Failed, Some(error)) => failed(rows, error, actions, cx),
         _ => progress(rows, cx),
     };
 
-    div()
-        .id("setup-overlay")
-        .debug_selector(|| "setup-overlay".into())
-        .track_focus(focus)
-        .absolute()
-        .inset_0()
-        .occlude()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(black().opacity(0.5))
-        .child(card)
-        .with_animation("setup-overlay-fade", Animation::new(FADE), |overlay, delta| overlay.opacity(delta))
+    gpui_kit::base::Dialog::new(cx)
+        .focus_handle(focus.clone())
+        .open(setup.status().shows_dialog())
+        .close_on_escape(false)
+        .close_on_backdrop_press(false)
+        .backdrop(
+            div()
+                .id("setup-overlay")
+                .debug_selector(|| "setup-overlay".into())
+                .size_full()
+                .occlude()
+                .bg(black().opacity(0.5))
+                .with_animation("setup-overlay-fade", Animation::new(FADE), |overlay, delta| overlay.opacity(delta)),
+        )
+        .popup(card.with_animation("setup-card-fade", Animation::new(FADE), |card, delta| card.opacity(delta)))
+        .into_any_element()
 }
 
 /// Screen 02: the card while the install runs.
@@ -208,7 +211,7 @@ fn progress(rows: &[SetupRow], cx: &App) -> Div {
                 // A track only while there is work in flight: a queued row with an empty track would say a transfer
                 // had started.
                 let slot = state::is_working(live).then(|| {
-                    Progress::new(row_data.fraction)
+                    Progress::new(("setup-row-progress", index), row_data.fraction)
                         .height(px(4.0))
                         .track(cx.theme().secondary)
                         .debug_selector(format!("setup-row-{index}-track"))
@@ -463,7 +466,7 @@ fn overall(rows: &[SetupRow], cx: &App) -> impl IntoElement {
                 .child(div().text_color(theme.muted_foreground).child(count))
                 .child(div().font_family(theme.mono_font_family.clone()).child(format!("{percent}%"))),
         )
-        .child(Progress::new(percent / 100.0).height(px(6.0)).track(theme.secondary))
+        .child(Progress::new("setup-overall-progress", percent / 100.0).height(px(6.0)).track(theme.secondary))
 }
 
 /// `SetupBody`'s list: one row per plan entry, in a bordered `rounded-lg` box. Nothing for an empty plan. `row` draws

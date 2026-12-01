@@ -1,20 +1,22 @@
-//! The drawer header's preview-comparison control: `gui_tauri`'s `ToggleGroup` as `DrawerHeader.tsx` styles it, in raw
-//! GPUI.
+//! The drawer header's preview-comparison control: `gui_tauri`'s `ToggleGroup` as `DrawerHeader.tsx` styles it, on
+//! Kit's base `ToggleGroup` of base `Toggle`s.
 //!
-//! Kit's `ToggleGroup` paints the chosen item in `accent`, which in this palette is the tray's own colour - the same
-//! thing `gui_tauri` had to override. The reference raises the chosen item a tier instead (`input` on `secondary`) and
-//! dims the others to `muted-foreground`.
+//! Kit's styled `ToggleGroup` paints the chosen item in `accent`, which in this palette is the tray's own colour - the
+//! same thing `gui_tauri` had to override. The reference raises the chosen item a tier instead (`input` on
+//! `secondary`) and dims the others to `muted-foreground`. The primitives bring the roles, the pressed state, focus and
+//! Space/Enter; the tray and the items are styled here.
 //!
 //! Disabled, the items fade to 50% and the tray does not: Radix disables each item (`disabled:opacity-50`), and the
 //! group's root carries no opacity of its own.
 
 use std::rc::Rc;
 
+use gpui_kit::base::{Toggle, ToggleGroup};
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::DISABLED_OPACITY;
+use super::{DISABLED_OPACITY, focus_handle, focus_ring, keyboard_focused};
 use crate::theme::{RADIUS_LG, RADIUS_MD};
 
 /// The tray's `p-0.5`, and the `spacing={0.5}` between items.
@@ -60,7 +62,8 @@ impl<T: Copy + PartialEq + 'static> SegmentedControl<T> {
         self
     }
 
-    /// Called with an item's value when it is clicked. Never called while disabled.
+    /// Called with an item's value when it is clicked, or pressed with Space or Enter while focused. Never called while
+    /// disabled.
     #[allow(dead_code, reason = "the preview mode is disabled until opening images lands")]
     pub fn on_change(mut self, handler: impl Fn(&T, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(handler));
@@ -69,13 +72,17 @@ impl<T: Copy + PartialEq + 'static> SegmentedControl<T> {
 }
 
 impl<T: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let disabled = self.disabled;
+        // Each item's focus handle, kept under the control's id and the item's index.
+        let focus: Vec<FocusHandle> = (0..self.segments.len())
+            .map(|index| {
+                focus_handle(&ElementId::NamedChild(self.id.clone().into(), index.to_string().into()), window, cx)
+            })
+            .collect();
+        let theme = cx.theme();
 
-        div()
-            .id(self.id)
-            .role(accesskit::Role::RadioGroup)
+        ToggleGroup::new(self.id)
             .flex()
             .flex_none()
             .items_center()
@@ -84,28 +91,32 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
             .p(INSET)
             .rounded(RADIUS_LG)
             .bg(theme.secondary)
-            .children(self.segments.into_iter().enumerate().map(|(index, segment)| {
+            .children(self.segments.into_iter().zip(focus).enumerate().map(|(index, (segment, focus))| {
                 let chosen = self.selected == Some(segment.value);
-                let handler = self.on_change.clone().filter(|_| !disabled);
+                let ring = keyboard_focused(&focus, window);
                 let value = segment.value;
 
-                div()
-                    .id(index)
-                    .role(accesskit::Role::RadioButton)
-                    .aria_selected(chosen)
-                    .aria_label(segment.label)
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                let item = Toggle::new(index)
+                    .pressed(chosen)
+                    .disabled(disabled)
+                    .track_focus(&focus)
+                    .accessibility_label(segment.label)
+                    .when_some(self.on_change.clone(), |this, handler| {
+                        this.on_change(move |_, _, window, cx| handler(&value, window, cx))
+                    })
                     .w(ITEM_WIDTH)
                     .h(ITEM_HEIGHT)
                     .rounded(RADIUS_MD)
-                    .text_color(if chosen { theme.foreground } else { theme.muted_foreground })
-                    .when(chosen, |this| this.bg(theme.input))
-                    .when(disabled, |this| this.opacity(DISABLED_OPACITY))
+                    .text_color(theme.muted_foreground)
+                    .styles(|styles| {
+                        styles
+                            .pressed(|style| style.bg(theme.input).text_color(theme.foreground))
+                            .disabled(|style| style.opacity(DISABLED_OPACITY))
+                    })
                     .when(!disabled, |this| this.hover(|style| style.text_color(theme.foreground)))
-                    .when_some(handler, |this, handler| this.on_click(move |_, window, cx| handler(&value, window, cx)))
-                    .child(Icon::default().path(segment.icon).size(ICON))
+                    .child(Icon::default().path(segment.icon).size(ICON));
+
+                focus_ring(item, ring, theme.transparent, window, cx)
             }))
     }
 }
@@ -116,7 +127,10 @@ mod tests {
     use std::rc::Rc;
 
     use gpui_kit as gpui;
-    use gpui_kit::{Context, IntoElement, Modifiers, ParentElement, Render, TestAppContext, Window, div, point, px};
+    use gpui_kit::{
+        Context, IntoElement, Modifiers, ParentElement, Render, TestAppContext, VisualTestContext, Window, div, point,
+        px,
+    };
 
     use super::{Segment, SegmentedControl};
     use crate::assets::icon;
@@ -146,8 +160,7 @@ mod tests {
         }
     }
 
-    /// Clicks the middle of the second item: 2px inset, one 44px item, a 2px gap, then half an item.
-    fn click_second(disabled: bool, cx: &mut TestAppContext) -> Vec<u8> {
+    fn harness(disabled: bool, cx: &mut TestAppContext) -> (Rc<RefCell<Vec<u8>>>, &mut VisualTestContext) {
         cx.update(crate::ui::test_init);
         let reported = Rc::new(RefCell::new(Vec::new()));
         let (_, cx) = cx.add_window_view({
@@ -155,6 +168,12 @@ mod tests {
             move |_, _| Harness { disabled, reported }
         });
         cx.run_until_parked();
+        (reported, cx)
+    }
+
+    /// Clicks the middle of the second item: 2px inset, one 44px item, a 2px gap, then half an item.
+    fn click_second(disabled: bool, cx: &mut TestAppContext) -> Vec<u8> {
+        let (reported, cx) = harness(disabled, cx);
         cx.simulate_click(point(px(2.0 + 44.0 + 2.0 + 22.0), px(16.0)), Modifiers::default());
         reported.take()
     }
@@ -167,5 +186,21 @@ mod tests {
     #[gpui::test]
     fn a_disabled_control_reports_nothing(cx: &mut TestAppContext) {
         assert_eq!(click_second(true, cx), Vec::<u8>::new());
+    }
+
+    #[gpui::test]
+    fn tab_reaches_each_item_in_turn_and_space_chooses_it(cx: &mut TestAppContext) {
+        let (reported, cx) = harness(false, cx);
+        crate::ui::test_tab(cx);
+        crate::ui::test_tab(cx);
+        crate::ui::test_press("space", cx);
+        assert_eq!(reported.take(), [2]);
+    }
+
+    #[gpui::test]
+    fn tab_skips_a_disabled_control(cx: &mut TestAppContext) {
+        let (_, cx) = harness(true, cx);
+        crate::ui::test_tab(cx);
+        assert!(cx.update(|window, cx| window.focused(cx).is_none()), "Tab reached a disabled item");
     }
 }

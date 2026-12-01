@@ -45,6 +45,10 @@ impl Shell {
             // The dialog is derived from the status; it has no "is open" flag of its own.
             if setup.read(cx).status().shows_dialog() {
                 this.dialog_focus.focus(window, cx);
+            } else if this.dialog_focus.is_focused(window) {
+                // Gone with the dialog, as Radix gives focus back when its dialog closes: a handle that is no longer
+                // drawn keeps every key, Tab included, from reaching the window.
+                window.blur(cx);
             }
             cx.notify();
         });
@@ -100,11 +104,14 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let actions = self.failure_actions(cx);
-        let theme = cx.theme();
-        let setup = self.setup.read(cx);
+        let setup = self.setup.clone();
         // Last, so it is drawn over everything, the navbar included.
-        let setup_dialog =
-            setup.status().shows_dialog().then(|| dialog::overlay(setup, &self.dialog_focus, actions, cx));
+        let setup_dialog = setup
+            .read(cx)
+            .status()
+            .shows_dialog()
+            .then(|| cx.update_entity(&setup, |setup, cx| dialog::overlay(setup, &self.dialog_focus, actions, cx)));
+        let theme = cx.theme();
 
         div()
             .size_full()
@@ -143,7 +150,7 @@ mod tests {
     use std::time::Duration;
 
     use gpui_kit as gpui;
-    use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
+    use gpui_kit::{AppContext, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
 
     use super::{COPIED_FOR, Shell};
     use crate::drawer::DRAWER_BLEEDING;
@@ -161,6 +168,28 @@ mod tests {
         let (shell, cx) = cx.add_window_view(Shell::new);
         cx.simulate_resize(size(px(1280.0), px(720.0)));
         cx.run_until_parked();
+        (shell, cx)
+    }
+
+    /// The shell inside Kit's `Root`, as `gpui_kit::open_window` puts it: the root is what turns Tab into a focus move
+    /// and keeps it inside a focus trap.
+    fn shell_in_root(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            crate::ui::test_init(cx);
+            settings::init_in(cx, None);
+        });
+        let shell = Rc::new(RefCell::new(None));
+        let (_, cx) = cx.add_window_view({
+            let shell = shell.clone();
+            move |window, cx| {
+                let view = cx.new(|cx| Shell::new(window, cx));
+                *shell.borrow_mut() = Some(view.clone());
+                gpui_kit::base::Root::new(view, window, cx)
+            }
+        });
+        cx.simulate_resize(size(px(1280.0), px(720.0)));
+        cx.run_until_parked();
+        let shell = shell.take().expect("the shell is built");
         (shell, cx)
     }
 
@@ -306,6 +335,41 @@ mod tests {
         cx.simulate_click(switch.center(), Modifiers::default());
         cx.run_until_parked();
         assert_eq!(cx.update(|_, cx| settings::get(cx).autopilot), autopilot, "the click reached the switch");
+    }
+
+    #[gpui::test]
+    fn the_dialog_gives_focus_back_when_it_closes_so_tab_moves_through_the_frame(cx: &mut TestAppContext) {
+        let (shell, cx) = shell_in_root(cx);
+        replay(&shell, Status::Running, vec![plan()], cx);
+        assert!(cx.update(|window, cx| shell.read(cx).dialog_focus.is_focused(window)), "the dialog holds focus");
+
+        replay(&shell, Status::Ready, vec![], cx);
+        assert!(!cx.update(|window, cx| shell.read(cx).dialog_focus.is_focused(window)), "the dialog kept focus");
+
+        crate::ui::test_press("tab", cx);
+        let first = cx.update(|window, cx| window.focused(cx));
+        crate::ui::test_press("tab", cx);
+        let second = cx.update(|window, cx| window.focused(cx));
+        assert!(first.is_some() && first != second, "Tab does not move through the frame");
+    }
+
+    #[gpui::test]
+    fn the_keyboard_cannot_reach_the_switch_behind_the_setup_dialog(cx: &mut TestAppContext) {
+        let (shell, cx) = shell_in_root(cx);
+        replay(&shell, Status::Running, vec![plan(), progress("NVIDIA CUDA", RowState::Downloading, 0.4)], cx);
+        let autopilot = cx.update(|_, cx| settings::get(cx).autopilot);
+
+        for _ in 0..3 {
+            crate::ui::test_press("tab", cx);
+            crate::ui::test_press("space", cx);
+        }
+        cx.run_until_parked();
+
+        assert_eq!(cx.update(|_, cx| settings::get(cx).autopilot), autopilot, "a key reached the switch");
+        assert!(
+            cx.update(|window, cx| shell.read(cx).dialog_focus.contains_focused(window, cx)),
+            "Tab took focus out of the dialog"
+        );
     }
 
     #[gpui::test]

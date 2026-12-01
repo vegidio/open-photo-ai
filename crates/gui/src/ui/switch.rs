@@ -1,13 +1,15 @@
-//! `gui_tauri`'s `components/ui/switch.tsx`, in raw GPUI: Kit's switch comes only in 28×16 and 36×20, and the
-//! reference's is 32×18.4.
+//! `gui_tauri`'s `components/ui/switch.tsx`, on Kit's base `Switch` > `SwitchTrack` > `SwitchThumb`: Kit's styled
+//! switch comes only in 28×16 and 36×20, and the reference's is 32×18.4. The primitive brings the role, the toggled
+//! state, focus and Space/Enter; the sizes and colours are set here.
 
 use std::rc::Rc;
 
+use gpui_kit::base::{Switch as BaseSwitch, SwitchThumb, SwitchTrack};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::DISABLED_OPACITY;
+use super::{DISABLED_OPACITY, focus_handle, focus_ring, keyboard_focused};
 
 /// `w-8`.
 const TRACK_WIDTH: Pixels = px(32.0);
@@ -75,7 +77,8 @@ impl Switch {
         self
     }
 
-    /// Called with the new value when the switch is clicked. Never called while disabled.
+    /// Called with the new value when the switch is clicked, or pressed with Space or Enter while focused. Never called
+    /// while disabled.
     pub fn on_change(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(handler));
         self
@@ -83,20 +86,17 @@ impl Switch {
 }
 
 impl RenderOnce for Switch {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = focus_handle(&self.id, window, cx);
+        let ring = keyboard_focused(&focus, window);
         let theme = cx.theme();
-        let track = if self.checked {
-            self.on_color.unwrap_or(theme.primary)
-        } else {
-            self.off_color.unwrap_or(theme.input)
-        };
-        let checked = self.checked;
+        let on = self.on_color.unwrap_or(theme.primary);
+        let off = self.off_color.unwrap_or(theme.input);
+        let (checked, disabled) = (self.checked, self.disabled);
 
-        div()
-            .id(self.id)
-            .role(accesskit::Role::Switch)
-            .aria_toggled(if checked { accesskit::Toggled::True } else { accesskit::Toggled::False })
-            .when_some(self.label, |this, label| this.aria_label(label))
+        let track = SwitchTrack::new((self.id.clone(), "track"))
+            .checked(checked)
+            .disabled(disabled)
             .flex()
             .flex_none()
             .items_center()
@@ -105,23 +105,32 @@ impl RenderOnce for Switch {
             .rounded_full()
             .border_1()
             .border_color(theme.transparent)
-            .bg(track)
-            .when(self.disabled, |this| this.opacity(DISABLED_OPACITY))
-            .when_some(self.on_change.filter(|_| !self.disabled), |this, handler| {
-                this.on_click(move |_, window, cx| {
-                    // The switch's own click, so a clickable row it sits in (a `<label>` in the reference) does not
-                    // toggle it a second time.
-                    cx.stop_propagation();
-                    handler(&!checked, window, cx);
-                })
-            })
+            .bg(off)
+            .styles(|styles| styles.checked(|style| style.bg(on)))
             .child(
-                div()
+                SwitchThumb::new(checked)
                     .size(THUMB)
                     .rounded_full()
                     .bg(theme.background)
-                    .when(checked, |this| this.ml(THUMB_TRAVEL)),
-            )
+                    .styles(|styles| styles.checked(|style| style.ml(THUMB_TRAVEL))),
+            );
+
+        BaseSwitch::new(self.id)
+            .checked(checked)
+            .disabled(disabled)
+            .track_focus(&focus)
+            .when_some(self.label, |this, label| this.accessibility_label(label))
+            .when_some(self.on_change, |this, handler| {
+                this.on_change(move |value, _, window, cx| {
+                    // The switch's own click, so a clickable row it sits in (a `<label>` in the reference) does not
+                    // toggle it a second time.
+                    cx.stop_propagation();
+                    handler(&value, window, cx);
+                })
+            })
+            .flex_none()
+            .styles(|styles| styles.disabled(|style| style.opacity(DISABLED_OPACITY)))
+            .child(focus_ring(track, ring, theme.transparent, window, cx))
     }
 }
 
@@ -131,7 +140,10 @@ mod tests {
     use std::rc::Rc;
 
     use gpui_kit as gpui;
-    use gpui_kit::{Context, IntoElement, Modifiers, ParentElement, Render, TestAppContext, Window, div, point, px};
+    use gpui_kit::{
+        Context, IntoElement, Modifiers, ParentElement, Render, TestAppContext, VisualTestContext, Window, div, point,
+        px,
+    };
 
     use super::Switch;
 
@@ -152,7 +164,7 @@ mod tests {
         }
     }
 
-    fn click(disabled: bool, cx: &mut TestAppContext) -> Vec<bool> {
+    fn harness(disabled: bool, cx: &mut TestAppContext) -> (Rc<RefCell<Vec<bool>>>, &mut VisualTestContext) {
         cx.update(crate::ui::test_init);
         let reported = Rc::new(RefCell::new(Vec::new()));
         let (_, cx) = cx.add_window_view({
@@ -160,6 +172,11 @@ mod tests {
             move |_, _| Harness { disabled, reported }
         });
         cx.run_until_parked();
+        (reported, cx)
+    }
+
+    fn click(disabled: bool, cx: &mut TestAppContext) -> Vec<bool> {
+        let (reported, cx) = harness(disabled, cx);
         cx.simulate_click(point(px(10.0), px(8.0)), Modifiers::default());
         reported.take()
     }
@@ -172,5 +189,22 @@ mod tests {
     #[gpui::test]
     fn clicking_a_disabled_switch_reports_nothing(cx: &mut TestAppContext) {
         assert_eq!(click(true, cx), Vec::<bool>::new());
+    }
+
+    #[gpui::test]
+    fn tab_reaches_the_switch_and_space_toggles_it(cx: &mut TestAppContext) {
+        let (reported, cx) = harness(false, cx);
+        crate::ui::test_tab(cx);
+        assert!(cx.update(|window, cx| window.focused(cx).is_some()), "Tab did not reach the switch");
+
+        crate::ui::test_press("space", cx);
+        assert_eq!(reported.take(), [false]);
+    }
+
+    #[gpui::test]
+    fn tab_skips_a_disabled_switch(cx: &mut TestAppContext) {
+        let (_, cx) = harness(true, cx);
+        crate::ui::test_tab(cx);
+        assert!(cx.update(|window, cx| window.focused(cx).is_none()), "Tab reached a disabled switch");
     }
 }

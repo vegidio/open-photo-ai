@@ -4,6 +4,7 @@
 //! Drawn over the canvas's 48px bottom inset. Folded, only its header shows; the body, the unfold and the click-away
 //! fold arrive with the drawer's own change.
 
+use gpui_kit::base::slider::SliderState;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -25,6 +26,9 @@ pub const DRAWER_HEIGHT: Pixels = px(128.0);
 
 /// The zoom's range: `ZOOM_MIN` and `ZOOM_MAX`.
 const ZOOM: std::ops::RangeInclusive<f32> = 1.0..=8.0;
+
+/// The zoom slider's `step={0.1}`.
+const ZOOM_STEP: f32 = 0.1;
 
 /// The three preview comparisons, in the order the design draws them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,8 +99,16 @@ struct DrawerHeader {
 }
 
 impl RenderOnce for DrawerHeader {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let disabled = Availability::new(self.has_image);
+        // Created on the first frame and kept while the header is drawn, so the zoom's value survives renders.
+        let zoom = window.use_keyed_state("drawer-zoom", cx, |_, _| {
+            SliderState::new()
+                .min(*ZOOM.start())
+                .max(*ZOOM.end())
+                .step(ZOOM_STEP)
+                .default_value(*ZOOM.start())
+        });
         let theme = gpui_kit::component::ActiveTheme::theme(cx);
         let segment = |value, icon, key: &str| Segment { value, icon, label: t!(key).to_string().into() };
 
@@ -182,11 +194,10 @@ impl RenderOnce for DrawerHeader {
                             .disabled(disabled.zoom_out),
                     )
                     .child(
-                        div().flex_1().min_w_0().child(
-                            Slider::new("drawer-zoom", *ZOOM.start(), ZOOM)
-                                .label(t!("drawer.zoom").to_string())
-                                .disabled(disabled.zoom),
-                        ),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Slider::new(&zoom).label(t!("drawer.zoom").to_string()).disabled(disabled.zoom)),
                     )
                     .child(
                         Button::new("drawer-zoom-in")
