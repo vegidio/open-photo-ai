@@ -83,3 +83,10 @@ toasts:
 menu:
   file:
     options: "%{name} 的文件选项"
+appMenu:
+  quit: "退出"
+  edit: "编辑"
+  cut: "剪切"
+  copy: "拷贝"
+  paste: "粘贴"
+  selectAll: "全选"
