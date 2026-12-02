@@ -16,6 +16,7 @@ preview:
   pane:
     original: "Asli"
     enhanced: "Ditingkatkan"
+  divider: "Pembatas"
 common:
   or: "ATAU"
   "yes": "Ya"

@@ -16,6 +16,7 @@ preview:
   pane:
     original: "Originale"
     enhanced: "Migliorata"
+  divider: "Divisore"
 common:
   or: "OPPURE"
   "yes": "Sì"

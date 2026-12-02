@@ -16,6 +16,7 @@ preview:
   pane:
     original: "Оригинал"
     enhanced: "Улучшенное"
+  divider: "Разделитель"
 common:
   or: "ИЛИ"
   "yes": "Да"

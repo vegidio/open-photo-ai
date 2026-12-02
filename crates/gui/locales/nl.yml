@@ -16,6 +16,7 @@ preview:
   pane:
     original: "Origineel"
     enhanced: "Verbeterd"
+  divider: "Scheidingslijn"
 common:
   or: "OF"
   "yes": "Ja"

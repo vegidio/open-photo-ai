@@ -224,6 +224,16 @@ pub(crate) fn test_frame(
     (scripted, cx)
 }
 
+/// The canvas of the window [`test_frame`] opened, for a test that reads or sets its own state.
+#[cfg(test)]
+pub(crate) fn test_preview(cx: &mut VisualTestContext) -> Entity<Preview> {
+    cx.update(|window, cx| {
+        let shell = gpui_kit::base::Root::read(window, cx).view().clone();
+        let shell = shell.downcast::<Shell>().unwrap_or_else(|_| panic!("the root draws the shell"));
+        shell.read(cx).preview.clone()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;

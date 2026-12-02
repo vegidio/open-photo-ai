@@ -60,6 +60,7 @@ pub fn run(prepared: Result<(), opai::InitError>) {
         // Before the theme, which names the faces, and before the window, so its first frame is already in Geist.
         fonts::register(cx);
         theme::apply(cx);
+        ui::tooltip::init(cx);
         i18n::init();
         #[cfg(target_os = "macos")]
         app_menu::init(cx);

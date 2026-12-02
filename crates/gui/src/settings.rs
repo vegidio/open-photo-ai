@@ -1,9 +1,9 @@
 //! The GUI's own preferences, in `gui-settings.json` in the application's configuration directory.
 //!
 //! `gui_tauri` kept these in the webview's `localStorage`, which has no GPUI equivalent. They are GUI preferences - the
-//! CLI takes `--autopilot` per invocation and stores nothing - so the file is this crate's, not `opai`'s. Autopilot and
-//! the processor are stored so far; later slices add the background, the language and the rest of the Settings dialog's
-//! fields.
+//! CLI takes `--autopilot` per invocation and stores nothing - so the file is this crate's, not `opai`'s. Autopilot, the
+//! processor and the canvas's comparison are stored so far; later slices add the background, the language and the rest
+//! of the Settings dialog's fields.
 //!
 //! The file also records whether the TensorRT question was answered. That record is not a preference: it sits beside
 //! [`Settings`] in [`Stored`] rather than inside it, so what a future Settings dialog drafts and resets cannot clear it.
@@ -12,8 +12,9 @@
 //!
 //! Reading is tolerant: a missing file is the defaults, an unreadable or malformed one is logged and is the defaults
 //! (and is left alone until the user next changes a setting), and unknown fields are ignored so a file written by a
-//! newer build still loads. Writing is atomic: a temp file in the same directory is renamed over the target, so a
-//! crash mid-write cannot leave a truncated file.
+//! newer build still loads. So is an unknown comparison: a fourth mode a newer build stores reads as Side by Side
+//! rather than costing the file's other settings. Writing is atomic: a temp file in the same directory is renamed over
+//! the target, so a crash mid-write cannot leave a truncated file.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -21,7 +22,9 @@ use std::sync::Mutex;
 
 use gpui_kit::{App, AppContext, Context, Global, Subscription, Window};
 use opai::ExecutionProvider;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::preview::PreviewMode;
 
 /// The file's name, inside [`opai::app_dir`].
 pub const FILE: &str = "gui-settings.json";
@@ -35,16 +38,32 @@ pub struct Settings {
     /// The processor the AI models are asked to run on. The automatic choice unless the user picked one, or answered
     /// No to the TensorRT question. Stored in `rust-sak`'s stable spelling (`"Auto"`, `"CUDA"`, ...).
     pub processor: ExecutionProvider,
+    /// How the canvas compares the current image. Side by Side unless the user chose another. Read leniently: see
+    /// [`lenient_preview_mode`].
+    #[serde(deserialize_with = "lenient_preview_mode")]
+    pub preview_mode: PreviewMode,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { autopilot: true, processor: ExecutionProvider::Auto }
+        Self { autopilot: true, processor: ExecutionProvider::Auto, preview_mode: PreviewMode::default() }
     }
 }
 
+/// Reads the stored comparison, answering anything it does not recognise with the default and a warning.
+///
+/// A plain field would fail the whole file on an unknown value and drop Autopilot, the processor and the TensorRT
+/// record with it, so a file written by a newer build with a fourth comparison would re-ask the TensorRT question.
+fn lenient_preview_mode<'de, D: Deserializer<'de>>(deserializer: D) -> Result<PreviewMode, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(PreviewMode::deserialize(&value).unwrap_or_else(|error| {
+        tracing::warn!(%value, %error, "unknown preview mode in the GUI settings; using side by side");
+        PreviewMode::default()
+    }))
+}
+
 /// The file's shape: the preferences, flattened, beside the record of the TensorRT question. `gui-settings.json` stays
-/// one flat object, `{ "autopilot": .., "processor": .., "tensorrt_asked": .. }`.
+/// one flat object, `{ "autopilot": .., "processor": .., "preview_mode": .., "tensorrt_asked": .. }`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Stored {
@@ -174,6 +193,11 @@ pub fn observe<V: 'static>(cx: &mut Context<V>) -> Subscription {
     cx.observe_global::<Store>(|_, cx| cx.notify())
 }
 
+/// Calls `f` whenever the settings change, by whichever writer.
+pub fn observe_with<V: 'static>(cx: &mut Context<V>, f: impl FnMut(&mut V, &mut Context<V>) + 'static) -> Subscription {
+    cx.observe_global::<Store>(f)
+}
+
 /// Calls `f` whenever the settings change, by whichever writer, with the window the view is drawn in.
 pub fn observe_in<V: 'static>(
     window: &mut Window,
@@ -288,7 +312,11 @@ mod tests {
     fn the_file_is_one_flat_object_in_rust_saks_spellings() {
         let dir = temp_dir();
         let stored = Stored {
-            settings: Settings { autopilot: false, processor: ExecutionProvider::Cuda },
+            settings: Settings {
+                autopilot: false,
+                processor: ExecutionProvider::Cuda,
+                preview_mode: PreviewMode::Split,
+            },
             tensorrt_asked: true,
         };
 
@@ -296,7 +324,74 @@ mod tests {
         assert_eq!(read(dir.path()).unwrap(), stored);
 
         let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
-        assert_eq!(json, serde_json::json!({ "autopilot": false, "processor": "CUDA", "tensorrt_asked": true }));
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "autopilot": false,
+                "processor": "CUDA",
+                "preview_mode": "split",
+                "tensorrt_asked": true
+            })
+        );
+    }
+
+    #[test]
+    fn each_comparison_is_written_and_read_in_the_references_spelling() {
+        let dir = temp_dir();
+
+        for (mode, spelling) in
+            [(PreviewMode::Full, "full"), (PreviewMode::Side, "side"), (PreviewMode::Split, "split")]
+        {
+            let stored =
+                Stored { settings: Settings { preview_mode: mode, ..Settings::default() }, ..Stored::default() };
+            write(dir.path(), &stored).unwrap();
+
+            let json: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+            assert_eq!(json["preview_mode"], spelling);
+            assert_eq!(read(dir.path()).unwrap().settings.preview_mode, mode, "{spelling} did not read back");
+        }
+    }
+
+    #[test]
+    fn a_file_that_predates_the_comparison_reads_side_by_side() {
+        let dir = temp_dir();
+        std::fs::write(dir.path().join(FILE), br#"{"autopilot": false, "processor": "CUDA"}"#).unwrap();
+
+        let stored = read(dir.path()).unwrap();
+        assert_eq!(stored.settings.preview_mode, PreviewMode::Side);
+        assert!(!stored.settings.autopilot);
+        assert_eq!(stored.settings.processor, ExecutionProvider::Cuda);
+    }
+
+    #[test]
+    fn an_unknown_comparison_reads_side_by_side_and_keeps_the_other_settings() {
+        let dir = temp_dir();
+        std::fs::write(
+            dir.path().join(FILE),
+            br#"{"autopilot": false, "processor": "CUDA", "preview_mode": "zoom", "tensorrt_asked": true}"#,
+        )
+        .unwrap();
+
+        let _serial = LOAD_WARNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let warnings = Warnings::default();
+        let stored = tracing::subscriber::with_default(warnings.clone(), || {
+            tracing::callsite::rebuild_interest_cache();
+            read(dir.path()).unwrap()
+        });
+
+        assert_eq!(
+            stored,
+            Stored {
+                settings: Settings {
+                    autopilot: false,
+                    processor: ExecutionProvider::Cuda,
+                    preview_mode: PreviewMode::Side,
+                },
+                tensorrt_asked: true,
+            }
+        );
+        assert_eq!(warnings.0.load(Ordering::SeqCst), 1, "the unknown comparison was not reported");
     }
 
     #[test]

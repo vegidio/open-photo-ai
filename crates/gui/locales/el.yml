@@ -16,6 +16,7 @@ preview:
   pane:
     original: "Αρχική"
     enhanced: "Βελτιωμένη"
+  divider: "Διαχωριστικό"
 common:
   or: "Ή"
   "yes": "Ναι"
