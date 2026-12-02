@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, Weak};
 
 use gpui_kit::{App, Global, RenderImage, SharedString, Task};
 
@@ -26,8 +26,23 @@ pub trait Backend: 'static {
     /// Describes `paths` off the main thread, ordered by path.
     fn describe(&self, paths: Vec<PathBuf>, cx: &mut App) -> Task<Vec<ImageRecord>>;
 
-    /// The photograph at `path` reduced to `rendition`'s bound, or `None` where it could not be read or decoded.
-    fn render(&self, path: PathBuf, rendition: Rendition, cx: &mut App) -> Task<Option<Arc<RenderImage>>>;
+    /// The photograph at `path` reduced to `rendition`'s bound, or `None` where it could not be read or decoded. `keep`
+    /// says whether a decode made for it is kept for the next request.
+    fn render(&self, path: PathBuf, rendition: Rendition, keep: Keep, cx: &mut App) -> Task<Option<Arc<RenderImage>>>;
+}
+
+/// Whether a render keeps the photograph it had to decode.
+///
+/// The decoded cache holds a few entries, sized for the canvas and the miniature sharing one decode. A strip of
+/// thumbnails scrolled past would evict that decode many times over, so its reads are *passing*: served from a decode
+/// that is already held, and otherwise decoded and let go. Said by the caller rather than inferred from the bound,
+/// since the miniature's bound is small too and it must share the canvas's decode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keep {
+    /// Keep the decode: the canvas and the miniature.
+    Decoded,
+    /// Keep nothing it decoded itself: the drawer's thumbnails.
+    Passing,
 }
 
 /// The installed [`Backend`].
@@ -87,7 +102,7 @@ impl Backend for Native {
         })
     }
 
-    fn render(&self, path: PathBuf, rendition: Rendition, cx: &mut App) -> Task<Option<Arc<RenderImage>>> {
+    fn render(&self, path: PathBuf, rendition: Rendition, keep: Keep, cx: &mut App) -> Task<Option<Arc<RenderImage>>> {
         let handle = match runtime::handle(cx) {
             Ok(handle) => handle,
             Err(reason) => {
@@ -96,9 +111,13 @@ impl Backend for Native {
             }
         };
         let pipeline = self.pipeline.clone();
-        let rendering = handle.spawn_blocking(move || pipeline.render_blocking(&path, &rendition));
+        // Alive while the returned task is: a passing render still queued when its task is dropped is not decoded.
+        let wanted = Arc::new(());
+        let still_wanted = Arc::downgrade(&wanted);
+        let rendering = handle.spawn_blocking(move || pipeline.render_blocking(&path, &rendition, keep, &still_wanted));
 
         cx.spawn(async move |cx| {
+            let _wanted = wanted;
             let (image, evicted) = rendering.await.unwrap_or_else(|error| {
                 tracing::error!(%error, "the photograph could not be drawn");
                 (None, Vec::new())
@@ -113,24 +132,115 @@ impl Backend for Native {
     }
 }
 
+/// How many passing decodes run at once. Each is a whole photograph in memory (a 45-megapixel RAW developed to 16 bits
+/// is 270 MB) while it is reduced, and a strip lays out about ten thumbnails at a time, so without a bound a page of
+/// RAWs is ten full decodes side by side.
+const PASSING_DECODES: usize = 2;
+
+/// How often a passing render queued for a slot looks whether it is still wanted.
+const RECHECK: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// The decoded cache and the rendition cache, shared with the threads that fill them.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Pipeline {
     decoded: Decoded,
     renditions: Renditions,
+    /// The slots passing decodes take turns in.
+    passing: Slots,
+}
+
+impl Default for Pipeline {
+    fn default() -> Self {
+        Self {
+            decoded: Decoded::default(),
+            renditions: Renditions::default(),
+            passing: Slots::new(PASSING_DECODES),
+        }
+    }
+}
+
+/// A counting gate: at most `limit` holders at once, the rest blocked until one leaves.
+#[derive(Debug)]
+struct Slots {
+    taken: Mutex<usize>,
+    freed: Condvar,
+    limit: usize,
+}
+
+/// One taken slot, given back when dropped.
+struct Slot<'a>(&'a Slots);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        *self.0.lock() -= 1;
+        self.0.freed.notify_one();
+    }
+}
+
+impl Slots {
+    fn new(limit: usize) -> Self {
+        Self { taken: Mutex::new(0), freed: Condvar::new(), limit: limit.max(1) }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, usize> {
+        self.taken.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Takes a slot, blocking until one is free, unless `wanted` is gone first: then `None`, without waiting any longer.
+    ///
+    /// A waiter cannot be woken by its token being dropped, so it looks again every [`RECHECK`]. A render that stopped
+    /// being wanted while it queued therefore gives its thread back within that, rather than once a slot comes free.
+    fn take_while_wanted(&self, wanted: &Weak<()>) -> Option<Slot<'_>> {
+        let mut taken = self.lock();
+        loop {
+            if wanted.strong_count() == 0 {
+                // A slot may have been freed for this waiter: pass the wake-up on to one that still wants it.
+                self.freed.notify_one();
+                return None;
+            }
+            if *taken < self.limit {
+                *taken += 1;
+                return Some(Slot(self));
+            }
+            taken = self.freed.wait_timeout(taken, RECHECK).unwrap_or_else(std::sync::PoisonError::into_inner).0;
+        }
+    }
 }
 
 impl Pipeline {
     /// The rendition of the file at `path`, and what the cache evicted to keep it. Blocking.
-    fn render_blocking(&self, path: &Path, rendition: &Rendition) -> (Option<Arc<RenderImage>>, Vec<Arc<RenderImage>>) {
+    ///
+    /// A passing render takes one of [`PASSING_DECODES`] slots for its decode and reduction, and gives it back once the
+    /// photograph is let go. One whose `still_wanted` goes while it queues, because the thumbnail that asked scrolled
+    /// away, leaves the queue and decodes nothing.
+    fn render_blocking(
+        &self,
+        path: &Path,
+        rendition: &Rendition,
+        keep: Keep,
+        still_wanted: &Weak<()>,
+    ) -> (Option<Arc<RenderImage>>, Vec<Arc<RenderImage>>) {
         let job = match self.renditions.claim(rendition) {
             Claim::Ready(image) => return (Some(image), Vec::new()),
             Claim::Produce(job) => job,
         };
 
+        // Declared before the photograph, so it is given back after the photograph is dropped.
+        let _slot = match keep {
+            Keep::Decoded => None,
+            Keep::Passing => match self.passing.take_while_wanted(still_wanted) {
+                Some(slot) => Some(slot),
+                None => return (None, Vec::new()),
+            },
+        };
+
         // A failure is `opai`'s to record, which names the file and the reason. The job drops unsettled, so nothing is
         // kept and the next request tries again.
-        let Ok(picture) = self.decoded.load_blocking(&rendition.identity, path) else {
+        let decoded = match keep {
+            Keep::Decoded => self.decoded.load_blocking(&rendition.identity, path),
+            Keep::Passing => self.decoded.load_passing_blocking(&rendition.identity, path),
+        };
+        let Ok(picture) = decoded else {
             return (None, Vec::new());
         };
 
@@ -142,6 +252,7 @@ impl Pipeline {
         }
 
         let image = render_image(reduce(picture.pixels(), rendition.bound));
+        drop(picture);
         let evicted = job.keep(&image);
         (Some(image), evicted)
     }
@@ -183,7 +294,7 @@ pub(crate) mod scripted {
     use gpui_kit::{App, RenderImage, SharedString, Task};
     use image::RgbaImage;
 
-    use super::{Backend, Rendition};
+    use super::{Backend, Keep, Rendition};
     use crate::images::ImageRecord;
     use crate::images::pixels::render_image;
 
@@ -206,8 +317,8 @@ pub(crate) mod scripted {
         pub described: RefCell<Vec<Vec<PathBuf>>>,
         /// Renders asked for and not yet answered.
         pub pending: RefCell<Vec<(Rendition, Answer)>>,
-        /// Every render asked for, in order.
-        pub asked: RefCell<Vec<Rendition>>,
+        /// Every render asked for, in order, with whether it keeps its decode.
+        pub asked: RefCell<Vec<(Rendition, Keep)>>,
     }
 
     impl Scripted {
@@ -279,9 +390,9 @@ pub(crate) mod scripted {
             Task::ready(records)
         }
 
-        fn render(&self, _: PathBuf, rendition: Rendition, cx: &mut App) -> Task<Option<Arc<RenderImage>>> {
+        fn render(&self, _: PathBuf, rendition: Rendition, keep: Keep, cx: &mut App) -> Task<Option<Arc<RenderImage>>> {
             let (answer, landed) = async_channel::bounded(1);
-            self.0.asked.borrow_mut().push(rendition.clone());
+            self.0.asked.borrow_mut().push((rendition.clone(), keep));
             self.0.pending.borrow_mut().push((rendition, answer));
             cx.foreground_executor().spawn(async move { landed.recv().await.ok().flatten() })
         }
@@ -290,7 +401,69 @@ pub(crate) mod scripted {
 
 #[cfg(test)]
 mod tests {
-    use super::picker_extensions;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::{Keep, Pipeline, Slots, picker_extensions};
+    use crate::images::Rendition;
+
+    #[test]
+    fn no_more_than_the_limit_hold_a_slot_at_once() {
+        let slots = Slots::new(2);
+        let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+
+        let wanted = Arc::new(());
+        let token = Arc::downgrade(&wanted);
+
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    let _slot = slots.take_while_wanted(&token).expect("still wanted");
+                    let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(now, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    running.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+
+        assert_eq!(most.load(Ordering::SeqCst), 2, "the gate let more through, or never filled");
+        assert_eq!(*slots.lock(), 0, "a slot outlived its holder");
+    }
+
+    #[test]
+    fn a_waiter_no_longer_wanted_gives_up_without_a_slot_coming_free() {
+        let slots = Slots::new(1);
+        let holder = Arc::new(());
+        let _held = slots.take_while_wanted(&Arc::downgrade(&holder)).expect("the gate is empty");
+
+        let wanted = Arc::new(());
+        let token = Arc::downgrade(&wanted);
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| slots.take_while_wanted(&token).is_some());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            drop(wanted);
+            assert!(!waiter.join().expect("the waiter ran"), "a waiter no longer wanted took a slot");
+        });
+        assert_eq!(*slots.lock(), 1, "the waiter took the held slot");
+    }
+
+    #[test]
+    fn a_passing_render_no_longer_wanted_decodes_nothing() {
+        let dir = crate::images::record::tests::temp_dir();
+        let path = crate::images::record::tests::write_image(dir.path(), "a.png", 8, 6, opai::ImageFormat::Png);
+        let identity = opai::image::identity_blocking(&path).expect("readable");
+        let rendition = Rendition { identity, bound: 384 };
+        let pipeline = Pipeline::default();
+
+        let gone = Arc::downgrade(&Arc::new(()));
+        assert!(pipeline.render_blocking(&path, &rendition, Keep::Passing, &gone).0.is_none());
+
+        let wanted = Arc::new(());
+        let (image, _) = pipeline.render_blocking(&path, &rendition, Keep::Passing, &Arc::downgrade(&wanted));
+        assert!(image.is_some(), "a wanted render was skipped");
+        assert_eq!(*pipeline.passing.lock(), 0, "the render kept its slot");
+    }
 
     #[test]
     fn the_linux_picker_matches_every_casing_of_an_extension() {

@@ -105,6 +105,23 @@ impl Decoded {
         Ok(picture)
     }
 
+    /// The photograph `identity` names, served from a held decode if there is one and otherwise decoded from `path`
+    /// and not kept: a *passing* read, for thumbnails. Blocking.
+    ///
+    /// A hit is not moved to the front, so a strip of thumbnails never changes what the cache would evict next. A miss
+    /// takes no claim and waits for none: a decode that is never kept has nothing to share.
+    ///
+    /// # Errors
+    ///
+    /// The loader's, for a file that could not be read or decoded.
+    pub fn load_passing_blocking(&self, identity: &str, path: &Path) -> Result<Picture, ImageIoError> {
+        let held = self.lock().held.iter().find(|picture| picture.identity() == identity).cloned();
+        match held {
+            Some(picture) => Ok(picture),
+            None => opai::image::load_blocking(path),
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -199,6 +216,35 @@ mod tests {
 
         decoded.keep(&picture("b", 5, 5));
         assert_eq!(held(&decoded), ["b"], "two pictures over the byte budget were both kept");
+    }
+
+    #[test]
+    fn a_passing_read_is_served_from_a_held_decode_without_reordering_it() {
+        let decoded = Decoded::default();
+        let kept = picture("a", 4, 4);
+        decoded.keep(&kept);
+        decoded.keep(&picture("b", 4, 4));
+
+        // A path that does not exist: only the held decode can answer.
+        let hit = decoded.load_passing_blocking("a", std::path::Path::new("/nonexistent/a.jpg")).expect("held");
+
+        assert!(Arc::ptr_eq(&hit.shared_pixels(), &kept.shared_pixels()), "the held decode was not shared");
+        assert_eq!(held(&decoded), ["b", "a"], "a passing read changed what is evicted next");
+    }
+
+    #[test]
+    fn a_passing_read_keeps_nothing_it_decoded_itself() {
+        let dir = crate::images::record::tests::temp_dir();
+        let path = crate::images::record::tests::write_image(dir.path(), "a.png", 8, 6, opai::ImageFormat::Png);
+        let identity = opai::image::identity_blocking(&path).expect("readable");
+        let decoded = Decoded::default();
+        decoded.keep(&picture("canvas", 4, 4));
+
+        let read = decoded.load_passing_blocking(&identity, &path).expect("decodable");
+
+        assert_eq!(read.identity(), identity);
+        assert_eq!(held(&decoded), ["canvas"], "the passing decode was kept, or evicted the canvas's");
+        assert!(decoded.lock().decoding.is_empty(), "a passing read left a claim");
     }
 
     #[test]

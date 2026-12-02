@@ -47,7 +47,6 @@ impl Files {
     }
 
     /// Makes the record at `index` current. Changes nothing else; an index past the end is ignored.
-    #[allow(dead_code, reason = "the drawer's strip, which offers the choice in slice 2")]
     pub fn set_current(&mut self, index: usize) {
         if index < self.records.len() {
             self.current = index;
@@ -55,7 +54,6 @@ impl Files {
     }
 
     /// Picks an open image that was not picked, or unpicks one that was. A path that is not open is ignored.
-    #[allow(dead_code, reason = "the drawer's per-file checkbox, in slice 2")]
     pub fn toggle_picked(&mut self, path: &Path) {
         if !self.records.iter().any(|record| record.path == path) {
             return;
@@ -66,19 +64,16 @@ impl Files {
     }
 
     /// Picks every open image.
-    #[allow(dead_code, reason = "the drawer's Select all, in slice 2")]
     pub fn pick_all(&mut self) {
         self.picked = self.records.iter().map(|record| record.path.clone()).collect();
     }
 
     /// Unpicks every open image.
-    #[allow(dead_code, reason = "the drawer's Unselect all, in slice 2")]
     pub fn unpick_all(&mut self) {
         self.picked.clear();
     }
 
     /// Every open image, in the order opened.
-    #[allow(dead_code, reason = "the drawer's strip, in slice 2")]
     pub fn records(&self) -> &[ImageRecord] {
         &self.records
     }
@@ -99,7 +94,6 @@ impl Files {
     }
 
     /// Whether the image at `path` is picked.
-    #[allow(dead_code, reason = "the drawer's per-file checkbox, in slice 2")]
     pub fn is_picked(&self, path: &Path) -> bool {
         self.picked.contains(path)
     }

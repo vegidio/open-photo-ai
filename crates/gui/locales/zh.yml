@@ -23,6 +23,8 @@ common:
 drawer:
   addImages: "添加图片"
   selectAll: "全选"
+  unselectAll: "取消全选"
+  selectImage: "选择 %{name}"
   showImages: "显示图片"
   hideImages: "隐藏图片"
   preview:

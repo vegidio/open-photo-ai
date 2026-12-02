@@ -23,6 +23,8 @@ common:
 drawer:
   addImages: "Lägg till bilder"
   selectAll: "Markera alla"
+  unselectAll: "Avmarkera alla"
+  selectImage: "Markera %{name}"
   showImages: "Visa bilder"
   hideImages: "Dölj bilder"
   preview:

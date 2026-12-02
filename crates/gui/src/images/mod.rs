@@ -38,18 +38,21 @@ pub fn test_admit(records: Vec<ImageRecord>, cx: &mut gpui_kit::VisualTestContex
     cx.run_until_parked();
 }
 
-/// Installs the window's empty [`Files`], the native [`Backend`](backend::Backend), and the notices' place above the folded drawer.
+/// Installs the window's empty [`Files`], the folded drawer's state that follows it, the native
+/// [`Backend`](backend::Backend), and the notices' place above the folded drawer.
 pub fn init(cx: &mut gpui_kit::App) {
     files::init(cx);
+    crate::drawer::state::init(cx);
     backend::install(std::rc::Rc::new(backend::Native::default()), cx);
     opening::place_notices(false, cx);
 }
 
-/// What a GPUI test of a region needs: the window's empty [`Files`], a scripted [`Backend`](backend::Backend) it controls, and the
-/// notices placed.
+/// What a GPUI test of a region needs: the window's empty [`Files`], the folded drawer's state, a scripted
+/// [`Backend`](backend::Backend) it controls, and the notices placed.
 #[cfg(test)]
 pub fn test_init(cx: &mut gpui_kit::App) -> backend::scripted::Scripted {
     files::init(cx);
+    crate::drawer::state::init(cx);
     opening::place_notices(false, cx);
     backend::scripted::Scripted::install(cx)
 }

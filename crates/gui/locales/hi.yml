@@ -23,6 +23,8 @@ common:
 drawer:
   addImages: "छवियाँ जोड़ें"
   selectAll: "सभी चुनें"
+  unselectAll: "चयन हटाएँ"
+  selectImage: "%{name} चुनें"
   showImages: "छवियाँ दिखाएँ"
   hideImages: "छवियाँ छिपाएँ"
   preview:

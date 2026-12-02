@@ -26,6 +26,8 @@ common:
 drawer:
   addImages: "Añadir imágenes"
   selectAll: "Seleccionar todas"
+  unselectAll: "Deseleccionar todas"
+  selectImage: "Seleccionar %{name}"
   showImages: "Mostrar imágenes"
   hideImages: "Ocultar imágenes"
   preview:
