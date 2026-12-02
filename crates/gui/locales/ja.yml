@@ -23,6 +23,8 @@ common:
 drawer:
   addImages: "画像を追加"
   selectAll: "すべて選択"
+  unselectAll: "選択をすべて解除"
+  selectImage: "%{name} を選択"
   showImages: "画像を表示"
   hideImages: "画像を非表示"
   preview:

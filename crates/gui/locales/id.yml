@@ -23,6 +23,8 @@ common:
 drawer:
   addImages: "Tambah gambar"
   selectAll: "Pilih semua"
+  unselectAll: "Batalkan semua pilihan"
+  selectImage: "Pilih %{name}"
   showImages: "Tampilkan gambar"
   hideImages: "Sembunyikan gambar"
   preview:

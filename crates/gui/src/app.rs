@@ -13,7 +13,6 @@ use gpui_kit::*;
 use opai::SupportedProviders;
 
 use crate::drawer::Drawer;
-use crate::images::files;
 use crate::navbar::Navbar;
 use crate::preview::Preview;
 use crate::settings;
@@ -54,6 +53,7 @@ impl Modal {
 pub struct Shell {
     navbar: Entity<Navbar>,
     preview: Entity<Preview>,
+    drawer: Entity<Drawer>,
     sidebar: Entity<Sidebar>,
     /// The application's start-up, which this view starts and draws the setup dialog for.
     setup: Entity<Setup>,
@@ -65,8 +65,6 @@ pub struct Shell {
     _setup: Subscription,
     /// Answering the TensorRT question is a settings change, which takes its dialog down.
     _settings: Subscription,
-    /// Redraws the shell, and so the drawer it draws, when what the window has open changes.
-    _files: Subscription,
 }
 
 impl Shell {
@@ -76,18 +74,17 @@ impl Shell {
         let subscription = cx.observe_in(&setup, window, |this, _, window, cx| this.follow_modal(window, cx));
         let settings = settings::observe_in(window, cx, |this, window, cx| this.follow_modal(window, cx));
         setup.update(cx, |setup, cx| setup.start(cx));
-        let files_changed = cx.observe(&files::files(cx), |_, _, cx| cx.notify());
 
         Self {
             navbar: cx.new(Navbar::new),
             preview: cx.new(Preview::new),
+            drawer: cx.new(Drawer::new),
             sidebar: cx.new(|cx| Sidebar::new(window, cx)),
             setup,
             dialog_focus: cx.focus_handle(),
             copied: None,
             _setup: subscription,
             _settings: settings,
-            _files: files_changed,
         }
     }
 
@@ -183,7 +180,7 @@ impl Render for Shell {
                             .min_w_0()
                             .overflow_hidden()
                             .child(self.preview.clone())
-                            .child(Drawer),
+                            .child(self.drawer.clone()),
                     )
                     .child(self.sidebar.clone()),
             )

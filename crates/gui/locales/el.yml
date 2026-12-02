@@ -23,6 +23,8 @@ common:
 drawer:
   addImages: "Προσθήκη εικόνων"
   selectAll: "Επιλογή όλων"
+  unselectAll: "Αποεπιλογή όλων"
+  selectImage: "Επιλογή %{name}"
   showImages: "Εμφάνιση εικόνων"
   hideImages: "Απόκρυψη εικόνων"
   preview:

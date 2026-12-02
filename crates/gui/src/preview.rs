@@ -15,6 +15,7 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 use crate::assets::icon;
+use crate::drawer::state::{DrawerState, drawer_state};
 use crate::drawer::{DRAWER_BLEEDING, DRAWER_HEIGHT};
 use crate::images::showing::{Showing, fit_inside};
 use crate::images::{Files, files, opening, pixels};
@@ -58,12 +59,13 @@ pub struct Preview {
     /// derived from. Zero until the first layout.
     measured: Size<Pixels>,
     scale: f32,
-    /// Whether the drawer's body is unfolded over the canvas. Always folded until the drawer's own change.
-    drawer_open: bool,
+    /// Whether the drawer's body is unfolded over the canvas, which the labels and the drop region stand clear of.
+    drawer: Entity<DrawerState>,
     /// When a drag of files came over the region that takes a drop, while it is over it: what draws the mark, and
     /// where its shine's cycle starts.
     dragged_over: Option<Instant>,
     _files: Subscription,
+    _drawer: Subscription,
 }
 
 impl Preview {
@@ -73,15 +75,18 @@ impl Preview {
             this.follow(cx);
             cx.notify();
         });
+        let drawer = drawer_state(cx);
+        let drawer_changed = cx.observe(&drawer, |_, _, cx| cx.notify());
 
         Self {
             files,
             showing: Showing::default(),
             measured: Size::default(),
             scale: 1.0,
-            drawer_open: false,
+            drawer,
             dragged_over: None,
             _files: subscription,
+            _drawer: drawer_changed,
         }
     }
 
@@ -137,8 +142,9 @@ impl Render for Preview {
             self.dragged_over = None;
         }
         let has_image = self.files.read(cx).has_images();
+        let drawer_open = self.drawer.read(cx).is_open();
         // How much of the canvas the drawer's body stands on: the region that takes a drop stops at the drawer's top.
-        let covered = if self.drawer_open { DRAWER_HEIGHT } else { px(0.0) };
+        let covered = if drawer_open { DRAWER_HEIGHT } else { px(0.0) };
         let entity = cx.entity().downgrade();
         let shine = [cx.app_theme().success_bright, cx.app_theme().activity];
 
@@ -172,7 +178,9 @@ impl Render for Preview {
                         .absolute()
                         .size_full(),
                     )
-                    .map(|this| if has_image { this.child(self.side_by_side(cx)) } else { this.child(empty(cx)) }),
+                    .map(|this| {
+                        if has_image { this.child(self.side_by_side(drawer_open, cx)) } else { this.child(empty(cx)) }
+                    }),
             )
             // The region that takes a drop, and the mark drawn on it while a drag is over it: `gui_tauri`'s shine, two
             // colours sweeping around its border. On the region's own edge, so what is offered is what is taken.
@@ -204,21 +212,21 @@ impl Render for Preview {
 impl Preview {
     /// The current image in two panes, the source on the left and the result on the right. With nothing enhanced, both
     /// draw the source and both are labelled Original, as `gui_tauri` labels them: a pane is named for what it draws.
-    fn side_by_side(&self, cx: &Context<Self>) -> impl IntoElement {
+    fn side_by_side(&self, drawer_open: bool, cx: &Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .flex()
             .flex_row()
             .gap(INSET)
             .p(INSET)
-            .child(self.pane(Side::Original, t!("preview.pane.original").to_string(), cx))
+            .child(self.pane(Side::Original, t!("preview.pane.original").to_string(), drawer_open, cx))
             // `preview.pane.enhanced` labels this pane once it draws an enhancement's result, as `gui_tauri`'s
             // `PreviewImage.tsx` does; until enhancing exists it draws the source, so it is named Original.
-            .child(self.pane(Side::Enhanced, t!("preview.pane.original").to_string(), cx))
+            .child(self.pane(Side::Enhanced, t!("preview.pane.original").to_string(), drawer_open, cx))
     }
 
     /// One pane: the plate, the photograph fitted whole at its own ratio, and the pane's label.
-    fn pane(&self, side: Side, label: String, cx: &Context<Self>) -> impl IntoElement {
+    fn pane(&self, side: Side, label: String, drawer_open: bool, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let pane = pane_size(self.measured);
         let plate = self.showing.shown().map(|shown| {
@@ -245,7 +253,7 @@ impl Preview {
                 div()
                     .debug_selector(move || format!("preview-label-{}", side.name()))
                     .absolute()
-                    .bottom(label_bottom(self.drawer_open))
+                    .bottom(label_bottom(drawer_open))
                     .map(|this| match side {
                         Side::Original => this.left(px(10.0)),
                         Side::Enhanced => this.right(px(10.0)),
@@ -566,6 +574,58 @@ mod tests {
         assert!(original.right() < enhanced.left(), "the labels are not in their own corners");
         // Unfolded, they ride above the drawer's 128px body: 138px.
         assert_eq!(label_bottom(true), px(138.0));
+    }
+
+    /// Unfolds or folds the drawer, and draws the frame.
+    fn set_drawer(open: bool, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| {
+            crate::drawer::state::drawer_state(cx).update(cx, |state, cx| state.set_open(open, cx));
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn unfolding_the_drawer_lifts_the_labels_the_drop_region_and_a_notice_already_up(cx: &mut TestAppContext) {
+        use crate::drawer::{DRAWER_BLEEDING, DRAWER_HEIGHT};
+
+        let (scripted, cx) = test_frame(cx);
+        scripted.know([test_record("/photos/a.jpg", 40, 30)]);
+        let window = cx.update(|window, _| window.viewport_size());
+        // Raised while folded: one file refused, one opened, so the drawer stays folded.
+        drop_at(canvas_centre(cx), &["/photos/a.jpg", "/photos/notes.txt"], cx);
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        let folded = cx.debug_bounds("unsupported-files-notice").expect("the notice is up");
+        assert!(folded.bottom() <= window.height - DRAWER_BLEEDING);
+        assert!(folded.bottom() > window.height - DRAWER_BLEEDING - DRAWER_HEIGHT, "the notice is already high");
+
+        set_drawer(true, cx);
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+
+        for (pane, label) in [
+            ("preview-pane-original", "preview-label-original"),
+            ("preview-pane-enhanced", "preview-label-enhanced"),
+        ] {
+            let pane = cx.debug_bounds(pane).expect("the pane is drawn");
+            let label = cx.debug_bounds(label).expect("the label is drawn");
+            assert_eq!(pane.bottom() - label.bottom(), px(138.0));
+        }
+        let region = cx.debug_bounds("preview-drop-region").expect("the drop region is drawn");
+        assert_eq!(
+            region.bottom(),
+            window.height - DRAWER_BLEEDING - DRAWER_HEIGHT,
+            "the region runs under the body"
+        );
+        let unfolded = cx.debug_bounds("unsupported-files-notice").expect("the notice is still up");
+        assert!(
+            unfolded.bottom() <= window.height - DRAWER_BLEEDING - DRAWER_HEIGHT,
+            "the notice stayed over the unfolded body"
+        );
+
+        set_drawer(false, cx);
+        let region = cx.debug_bounds("preview-drop-region").unwrap();
+        assert_eq!(region.bottom(), window.height - DRAWER_BLEEDING);
     }
 
     #[gpui::test]

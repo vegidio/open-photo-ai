@@ -77,7 +77,8 @@ impl Showing {
         }
 
         self.wanted = Some(rendition.clone());
-        let rendering = backend::backend(cx).render(path, rendition.clone(), cx);
+        // The canvas and the miniature follow the same photograph, and share one decode of it.
+        let rendering = backend::backend(cx).render(path, rendition.clone(), backend::Keep::Decoded, cx);
         self.rendering = Some(cx.spawn(async move |view, cx| {
             let image = rendering.await;
             let _ = view.update(cx, |view, cx| {

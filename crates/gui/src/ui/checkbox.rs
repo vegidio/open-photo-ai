@@ -2,6 +2,10 @@
 //! border-input`, filled `primary` with a tick when checked, and a dash on the bare box when indeterminate (Radix's
 //! `data-state` is then not `checked`). Kit's styled checkbox draws its own box; the primitive brings the role, the
 //! three states, focus and Space, and the sizes and colours are set here.
+//!
+//! The drawer's thumbnails draw it larger and over a photograph (`DrawerItem.tsx`: `size-[18px] border-white/70
+//! bg-background/55`): [`Checkbox::size`] and [`Checkbox::overlay`], the same primitive with the application's other
+//! size and colours rather than a second checkbox.
 
 use std::rc::Rc;
 
@@ -30,15 +34,24 @@ pub struct Checkbox {
     disabled: bool,
     label: Option<SharedString>,
     on_change: Option<OnChange>,
+    size: Pixels,
+    overlay: bool,
 }
 
 impl Checkbox {
     pub fn new(id: impl Into<ElementId>) -> Self {
-        Self { id: id.into(), state: CheckboxState::Unchecked, disabled: false, label: None, on_change: None }
+        Self {
+            id: id.into(),
+            state: CheckboxState::Unchecked,
+            disabled: false,
+            label: None,
+            on_change: None,
+            size: BOX,
+            overlay: false,
+        }
     }
 
     /// What the checkbox shows. `Unchecked` unless set; `Indeterminate` is Radix's some-but-not-all.
-    #[allow(dead_code, reason = "select-all is unchecked until opening images lands")]
     pub fn state(mut self, state: CheckboxState) -> Self {
         self.state = state;
         self
@@ -56,9 +69,21 @@ impl Checkbox {
     }
 
     /// Called when the checkbox is clicked, or pressed with Space or Enter while focused. Never called while disabled.
-    #[allow(dead_code, reason = "select-all is disabled until opening images lands")]
     pub fn on_change(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(handler));
+        self
+    }
+
+    /// The box's side, when it is not the reference's `size-4`. The mark inside keeps its own size.
+    pub fn size(mut self, size: Pixels) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// Drawn over a photograph rather than a surface: a `white/70` border, on `background/55` while not checked, so it
+    /// reads against whatever is behind it. Checked, it is filled `primary` as anywhere else.
+    pub fn overlay(mut self, overlay: bool) -> Self {
+        self.overlay = overlay;
         self
     }
 }
@@ -79,7 +104,13 @@ impl RenderOnce for Checkbox {
             }
             CheckboxState::Indeterminate => Some(Icon::default().path(icon::MINUS).text_color(theme.foreground)),
         };
-        let border = if state == CheckboxState::Checked { theme.primary } else { theme.input };
+        // The overlay's border is the design's `white/70` in every state, as the reference's class replaces the
+        // border colour outright.
+        let border = match (self.overlay, state) {
+            (true, _) => white().opacity(0.7),
+            (false, CheckboxState::Checked) => theme.primary,
+            (false, _) => theme.input,
+        };
 
         let checkbox = BaseCheckbox::new(self.id)
             .state(state)
@@ -93,10 +124,11 @@ impl RenderOnce for Checkbox {
             .flex_none()
             .items_center()
             .justify_center()
-            .size(BOX)
+            .size(self.size)
             .rounded(RADIUS_SM)
             .border_1()
             .border_color(border)
+            .when(self.overlay, |this| this.bg(theme.background.opacity(0.55)))
             .styles(|styles| {
                 styles
                     .checked(|style| style.bg(theme.primary))
@@ -113,7 +145,9 @@ impl RenderOnce for Checkbox {
 #[cfg(test)]
 mod tests {
     use gpui_kit as gpui;
-    use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, point, px};
+    use gpui_kit::{
+        InteractiveElement, Modifiers, ParentElement, Styled, TestAppContext, VisualTestContext, point, px,
+    };
 
     use super::Checkbox;
     use crate::ui::Reported;
@@ -149,6 +183,25 @@ mod tests {
         assert!(cx.update(|window, cx| window.focused(cx).is_some()), "Tab did not reach the checkbox");
 
         crate::ui::test_press("space", cx);
+        assert_eq!(reported.take(), [true]);
+    }
+
+    #[gpui::test]
+    fn the_overlay_checkbox_is_eighteen_pixels_and_still_asks_to_check(cx: &mut TestAppContext) {
+        let (reported, cx) = crate::ui::test_harness(cx, |reported: Reported<bool>| {
+            gpui_kit::div().flex().child(
+                gpui_kit::div().debug_selector(|| "overlay-box".into()).child(
+                    Checkbox::new("overlay")
+                        .size(px(18.0))
+                        .overlay(true)
+                        .on_change(move |value, _, _| reported.borrow_mut().push(*value)),
+                ),
+            )
+        });
+
+        let bounds = cx.debug_bounds("overlay-box").expect("the checkbox is drawn");
+        assert_eq!((bounds.size.width, bounds.size.height), (px(18.0), px(18.0)));
+        cx.simulate_click(bounds.center(), Modifiers::default());
         assert_eq!(reported.take(), [true]);
     }
 

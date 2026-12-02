@@ -52,7 +52,7 @@ fn focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandl
 }
 
 /// Whether `handle` has focus that came from the keyboard: CSS's `:focus-visible`, so a click never shows the ring.
-fn keyboard_focused(handle: &FocusHandle, window: &Window) -> bool {
+pub(crate) fn keyboard_focused(handle: &FocusHandle, window: &Window) -> bool {
     handle.is_focused(window) && window.last_input_was_keyboard()
 }
 
