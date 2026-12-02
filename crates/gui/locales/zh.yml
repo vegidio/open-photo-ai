@@ -9,6 +9,27 @@ navbar:
     output: "输出"
 settings:
   title: "设置"
+  reset: "恢复默认设置"
+  pages:
+    general:
+      title: "常规"
+      description: "语言、预览区域和应用诊断。"
+  app:
+    language:
+      title: "语言"
+      description: "点击保存后生效。"
+    analytics:
+      title: "使用分析"
+      description: "发送匿名使用数据。绝不会收集图像或个人数据。"
+    background:
+      title: "预览背景"
+      description: "显示在预览区域中的图像后方。"
+      particles: "粒子"
+      dotted: "点阵"
+    logs:
+      title: "日志"
+      description: "报告问题时很有用。"
+      button: "显示日志"
 preview:
   empty:
     title: "拖放图片\n即可开始编辑"
@@ -21,6 +42,9 @@ common:
   or: "或"
   "yes": "是"
   "no": "否"
+  cancel: "取消"
+  save: "保存"
+  close: "关闭"
 drawer:
   addImages: "添加图片"
   selectAll: "全选"
@@ -91,3 +115,5 @@ appMenu:
   copy: "拷贝"
   paste: "粘贴"
   selectAll: "全选"
+errors:
+  showLogsFailed: "无法打开日志文件。你可以在应用的配置文件夹中找到它。"

@@ -12,6 +12,27 @@ navbar:
     output: "Salida"
 settings:
   title: "Ajustes"
+  reset: "Restablecer valores predeterminados"
+  pages:
+    general:
+      title: "General"
+      description: "Idioma, el área de vista previa y el diagnóstico de la aplicación."
+  app:
+    language:
+      title: "Idioma"
+      description: "Se aplica al hacer clic en Guardar."
+    analytics:
+      title: "Estadísticas"
+      description: "Enviar datos de uso anónimos. Nunca se recopilan imágenes ni datos personales."
+    background:
+      title: "Fondo de la vista previa"
+      description: "Se muestra detrás de las imágenes en el área de vista previa."
+      particles: "Partículas"
+      dotted: "Puntos"
+    logs:
+      title: "Registros"
+      description: "Útiles para informar de un problema."
+      button: "Mostrar registros"
 preview:
   empty:
     title: "Arrastra y suelta imágenes\npara empezar a editarlas"
@@ -24,6 +45,9 @@ common:
   or: "O"
   "yes": "Sí"
   "no": "No"
+  cancel: "Cancelar"
+  save: "Guardar"
+  close: "Cerrar"
 drawer:
   addImages: "Añadir imágenes"
   selectAll: "Seleccionar todas"
@@ -100,3 +124,5 @@ appMenu:
   copy: "Copiar"
   paste: "Pegar"
   selectAll: "Seleccionar todo"
+errors:
+  showLogsFailed: "No se pudo abrir el archivo de registro. Lo encontrarás en la carpeta de configuración de la app."

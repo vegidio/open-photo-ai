@@ -9,6 +9,27 @@ navbar:
     output: "Sortie"
 settings:
   title: "Paramètres"
+  reset: "Rétablir les valeurs par défaut"
+  pages:
+    general:
+      title: "Général"
+      description: "Langue, zone d'aperçu et diagnostics de l'application."
+  app:
+    language:
+      title: "Langue"
+      description: "Appliquée lorsque vous cliquez sur Enregistrer."
+    analytics:
+      title: "Statistiques"
+      description: "Envoyer des données d'utilisation anonymes. Aucune image ni donnée personnelle n'est jamais collectée."
+    background:
+      title: "Arrière-plan de l'aperçu"
+      description: "Affiché derrière les images dans la zone d'aperçu."
+      particles: "Particules"
+      dotted: "Pointillé"
+    logs:
+      title: "Journaux"
+      description: "Utiles pour signaler un problème."
+      button: "Afficher les journaux"
 preview:
   empty:
     title: "Glissez-déposez des images\npour commencer à les modifier"
@@ -21,6 +42,9 @@ common:
   or: "OU"
   "yes": "Oui"
   "no": "Non"
+  cancel: "Annuler"
+  save: "Enregistrer"
+  close: "Fermer"
 drawer:
   addImages: "Ajouter des images"
   selectAll: "Tout sélectionner"
@@ -97,3 +121,5 @@ appMenu:
   copy: "Copier"
   paste: "Coller"
   selectAll: "Tout sélectionner"
+errors:
+  showLogsFailed: "Impossible d'ouvrir le fichier journal. Vous le trouverez dans le dossier de configuration de l'application."

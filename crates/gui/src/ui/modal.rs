@@ -1,27 +1,48 @@
-//! What every dialog that must be answered is drawn on: the backdrop, the card surface and the close-less title bar.
+//! What every dialog is drawn on: the backdrop, the card surface and the title bar.
 //!
 //! **On Kit's base `Dialog`, controlled by the caller** (`gui-kit-base-primitives`, D5). The caller draws it only while
-//! its own state says the dialog is up, so it has no "is open" flag beside that state, and it cannot be dismissed:
-//! Escape and a press on the backdrop are both turned off. The backdrop is `black/50` over the whole window, occluding
+//! its own state says the dialog is up, so it has no "is open" flag beside that state. A dialog that must be answered
+//! cannot be dismissed: Escape and a press on the backdrop are both turned off. A dismissible one
+//! ([`Dismiss::Escape`]) routes Escape, and its title bar's close control, to the caller; a press on the backdrop is
+//! ignored either way, as `gui_tauri`'s Settings dialog ignores it. The backdrop is `black/50` over the whole window, occluding
 //! the mouse (the navbar, so the window does not drag, as in `gui_tauri`, and the Autopilot switch included), and the
 //! dialog traps focus, so neither a click nor a key, Tab included, reaches anything behind it. The backdrop and the card
 //! keep Radix's 200ms fade in; the dialog adds no motion of its own. Kit's *styled* `Dialog` stays rejected: it is
 //! opened and closed imperatively and brings a surface the reference does not have.
 
+use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::base::DialogTitle;
-use gpui_kit::component::ActiveTheme;
+use gpui_kit::base::{DialogChangeReason, DialogTitle};
+use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::theme::{ActiveAppTheme, RADIUS_XL};
+use rust_i18n::t;
+
+use crate::assets::icon;
+use crate::theme::{ActiveAppTheme, RADIUS_MD, RADIUS_XL};
 
 /// Radix's `duration-200` on the overlay's and the card's `fade-in-0`.
 const FADE: Duration = Duration::from_millis(200);
 
 /// `DialogTitleBar`'s `h-12`.
 pub const TITLE_BAR: Pixels = px(48.0);
+
+/// The close control's `size-7`.
+const CLOSE: Pixels = px(28.0);
+
+/// What a dismissal calls.
+pub type OnDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What closes a dialog other than its own answers.
+#[derive(Clone)]
+pub enum Dismiss {
+    /// Nothing: the dialog must be answered.
+    None,
+    /// Escape calls this, as does the title bar's close control ([`closable_title_bar`]).
+    Escape(OnDismiss),
+}
 
 /// The backdrop and `card` on it, for a view to draw last while its dialog is up. `name` prefixes the debug selectors
 /// (`<name>-overlay`) and the animations; `label` is the dialog's accessible name, its title where it has one.
@@ -30,6 +51,7 @@ pub fn overlay(
     focus: &FocusHandle,
     label: Option<SharedString>,
     card: Div,
+    dismiss: Dismiss,
     cx: &mut App,
 ) -> AnyElement {
     let overlay = SharedString::from(format!("{name}-overlay"));
@@ -38,8 +60,23 @@ pub fn overlay(
         .focus_handle(focus.clone())
         // The caller draws the overlay only while its dialog is up.
         .open(true)
-        .close_on_escape(false)
+        .close_on_escape(matches!(dismiss, Dismiss::Escape(_)))
         .close_on_backdrop_press(false)
+        .when_some(
+            match dismiss {
+                Dismiss::Escape(on_dismiss) => Some(on_dismiss),
+                Dismiss::None => None,
+            },
+            |dialog, on_dismiss| {
+                // Only Escape reaches here: the backdrop never closes, and the dialog has no trigger or Confirm of its
+                // own to close it.
+                dialog.on_open_change(move |open, reason, window, cx| {
+                    if !open && reason == DialogChangeReason::Cancel {
+                        on_dismiss(window, cx);
+                    }
+                })
+            },
+        )
         .when_some(label, |dialog, label| dialog.accessibility_label(label))
         .backdrop(
             div()
@@ -84,7 +121,7 @@ pub fn surface(name: &'static str, width: Pixels, cx: &App) -> Div {
 
 /// `DialogTitleBar` with `showCloseButton={false}`: the 48px bar with the `font-semibold text-sm` title at `pl-5`, over
 /// a `border-b` rule, and no close box, for a dialog that has to be answered rather than dismissed.
-pub fn title_bar(title: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+pub fn title_bar(title: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .flex()
         .flex_none()
@@ -104,4 +141,108 @@ pub fn title_bar(title: impl Into<SharedString>, cx: &App) -> impl IntoElement {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title.into()),
         )
+}
+
+/// `DialogTitleBar` with its close box: [`title_bar`] with a 28px ghost control on the right holding Lucide's `x` at
+/// 16px, `muted-foreground` turning `foreground` on `accent` under the pointer. `on_close` is what pressing it does,
+/// which for a dismissible dialog is what Escape does.
+pub fn closable_title_bar(
+    name: &'static str,
+    title: impl Into<SharedString>,
+    on_close: OnDismiss,
+    cx: &App,
+) -> impl IntoElement {
+    let theme = cx.theme();
+    let (muted, foreground, accent) = (theme.muted_foreground, theme.foreground, theme.accent);
+
+    title_bar(title, cx).child(
+        gpui_kit::base::Button::new(SharedString::from(format!("{name}-close")))
+            .debug_selector(move || format!("{name}-close"))
+            .accessibility_label(t!("common.close").to_string())
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(CLOSE)
+            .rounded(RADIUS_MD)
+            .text_color(muted)
+            .hover(move |style| style.bg(accent).text_color(foreground))
+            .on_click(move |_, window, cx| on_close(window, cx))
+            .child(Icon::default().path(icon::X).size(px(16.0))),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui_kit as gpui;
+    use gpui_kit::{
+        AnyElement, Context, FocusHandle, IntoElement, Modifiers, ParentElement, Render, Styled, TestAppContext,
+        VisualTestContext, Window, div, point, px, size,
+    };
+
+    use super::{Dismiss, overlay, surface};
+
+    /// A window drawing one overlay, dismissible or not, that counts what reached its dismissal.
+    struct Harness {
+        focus: FocusHandle,
+        dismissible: bool,
+        dismissed: Rc<Cell<usize>>,
+    }
+
+    impl Render for Harness {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let dismissed = self.dismissed.clone();
+            let dismiss = if self.dismissible {
+                Dismiss::Escape(Rc::new(move |_, _| dismissed.set(dismissed.get() + 1)))
+            } else {
+                Dismiss::None
+            };
+            let card = surface("test", px(200.0), cx).h(px(100.0)).child(div().child("card"));
+            let overlay: AnyElement = overlay("test", &self.focus, None, card, dismiss, cx);
+            div().size_full().child(overlay)
+        }
+    }
+
+    fn harness(dismissible: bool, cx: &mut TestAppContext) -> (Rc<Cell<usize>>, &mut VisualTestContext) {
+        cx.update(crate::ui::test_init);
+        let dismissed = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let dismissed = dismissed.clone();
+            move |window, cx| {
+                let focus = cx.focus_handle();
+                focus.focus(window, cx);
+                Harness { focus, dismissible, dismissed }
+            }
+        });
+        cx.simulate_resize(size(px(800.0), px(600.0)));
+        cx.run_until_parked();
+        (dismissed, cx)
+    }
+
+    #[gpui::test]
+    fn escape_reaches_a_dismissible_overlay(cx: &mut TestAppContext) {
+        let (dismissed, cx) = harness(true, cx);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(dismissed.get(), 1);
+    }
+
+    #[gpui::test]
+    fn escape_does_nothing_to_an_overlay_that_must_be_answered(cx: &mut TestAppContext) {
+        let (dismissed, cx) = harness(false, cx);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(dismissed.get(), 0);
+        assert!(cx.debug_bounds("test-overlay").is_some());
+    }
+
+    #[gpui::test]
+    fn a_backdrop_press_never_dismisses(cx: &mut TestAppContext) {
+        for dismissible in [true, false] {
+            let (dismissed, cx) = harness(dismissible, cx);
+            cx.simulate_click(point(px(10.0), px(10.0)), Modifiers::default());
+            assert_eq!(dismissed.get(), 0, "dismissible: {dismissible}");
+        }
+    }
 }

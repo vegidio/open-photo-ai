@@ -9,6 +9,27 @@ navbar:
     output: "Ausgabe"
 settings:
   title: "Einstellungen"
+  reset: "Auf Standard zurücksetzen"
+  pages:
+    general:
+      title: "Allgemein"
+      description: "Sprache, Vorschaubereich und App-Diagnose."
+  app:
+    language:
+      title: "Sprache"
+      description: "Wird beim Klick auf Speichern übernommen."
+    analytics:
+      title: "Analyse"
+      description: "Anonyme Nutzungsdaten senden. Bilder oder persönliche Daten werden nie erfasst."
+    background:
+      title: "Vorschauhintergrund"
+      description: "Wird im Vorschaubereich hinter Bildern angezeigt."
+      particles: "Partikel"
+      dotted: "Punktraster"
+    logs:
+      title: "Protokolle"
+      description: "Hilfreich beim Melden eines Problems."
+      button: "Protokolle anzeigen"
 preview:
   empty:
     title: "Bilder hierher ziehen und ablegen,\num sie zu bearbeiten"
@@ -21,6 +42,9 @@ common:
   or: "ODER"
   "yes": "Ja"
   "no": "Nein"
+  cancel: "Abbrechen"
+  save: "Speichern"
+  close: "Schließen"
 drawer:
   addImages: "Bilder hinzufügen"
   selectAll: "Alle auswählen"
@@ -94,3 +118,5 @@ appMenu:
   copy: "Kopieren"
   paste: "Einsetzen"
   selectAll: "Alles auswählen"
+errors:
+  showLogsFailed: "Die Protokolldatei konnte nicht geöffnet werden. Sie befindet sich im Konfigurationsordner der App."

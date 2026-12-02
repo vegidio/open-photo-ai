@@ -13,9 +13,10 @@ use gpui_kit::*;
 use opai::SupportedProviders;
 
 use crate::drawer::Drawer;
-use crate::navbar::Navbar;
+use crate::navbar::{Navbar, OpenSettings};
 use crate::preview::Preview;
 use crate::settings;
+use crate::settings::dialog::{Closed, SettingsDialog};
 use crate::setup::state::Status;
 use crate::setup::{Setup, dialog};
 use crate::sidebar::Sidebar;
@@ -31,6 +32,8 @@ enum Modal {
     Setup,
     /// Screen 03: the once-only TensorRT question.
     TensorRt,
+    /// Screen 17: the Settings dialog, while the user has it open.
+    Settings,
 }
 
 impl Modal {
@@ -39,13 +42,21 @@ impl Modal {
     ///
     /// The setup dialog while installing or failed. The TensorRT question only once ready, on a machine that offers
     /// TensorRT, until it is answered. So a failed setup never asks, a retry that succeeds asks as a first attempt would,
-    /// and the two are never up together.
-    fn of(status: Status, providers: Option<&SupportedProviders>, tensorrt_asked: bool) -> Option<Self> {
+    /// and the two are never up together. The Settings dialog last, while it is open and neither of the others is up.
+    fn of(
+        status: Status,
+        providers: Option<&SupportedProviders>,
+        tensorrt_asked: bool,
+        settings_open: bool,
+    ) -> Option<Self> {
         if status.shows_dialog() {
             return Some(Self::Setup);
         }
         let offers_tensorrt = providers.is_some_and(|providers| providers.tensorrt);
-        (status == Status::Ready && offers_tensorrt && !tensorrt_asked).then_some(Self::TensorRt)
+        if status == Status::Ready && offers_tensorrt && !tensorrt_asked {
+            return Some(Self::TensorRt);
+        }
+        settings_open.then_some(Self::Settings)
     }
 }
 
@@ -62,6 +73,10 @@ pub struct Shell {
     /// The timer that takes the failure dialog's "Copied!" down, while it is up. View state, not setup state: dropping
     /// it cancels the timer, which is what Try again does.
     copied: Option<Task<()>>,
+    /// The Settings dialog while it is open, which holds its draft; dropped when it closes.
+    settings: Option<(Entity<SettingsDialog>, Subscription)>,
+    /// The navbar's Settings button.
+    _open_settings: Subscription,
     _setup: Subscription,
     /// Answering the TensorRT question is a settings change, which takes its dialog down.
     _settings: Subscription,
@@ -75,14 +90,20 @@ impl Shell {
         let settings = settings::observe_in(window, cx, |this, window, cx| this.follow_modal(window, cx));
         setup.update(cx, |setup, cx| setup.start(cx));
 
+        let navbar = cx.new(Navbar::new);
+        let open_settings =
+            cx.subscribe_in(&navbar, window, |this, _, _: &OpenSettings, window, cx| this.open_settings(window, cx));
+
         Self {
-            navbar: cx.new(Navbar::new),
+            navbar,
             preview: cx.new(Preview::new),
             drawer: cx.new(Drawer::new),
             sidebar: cx.new(|cx| Sidebar::new(window, cx)),
             setup,
             dialog_focus: cx.focus_handle(),
             copied: None,
+            settings: None,
+            _open_settings: open_settings,
             _setup: subscription,
             _settings: settings,
         }
@@ -91,14 +112,32 @@ impl Shell {
     /// The dialog that is up, if any.
     fn modal(&self, cx: &App) -> Option<Modal> {
         let setup = self.setup.read(cx);
-        Modal::of(setup.status(), setup.providers(), settings::tensorrt_asked(cx))
+        Modal::of(setup.status(), setup.providers(), settings::tensorrt_asked(cx), self.settings.is_some())
+    }
+
+    /// Opens the Settings dialog with a fresh draft, on its first page. Not over another dialog: those have to be
+    /// answered first.
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal(cx).is_some() {
+            return;
+        }
+        let dialog = cx.new(SettingsDialog::new);
+        let closed = cx.subscribe_in(&dialog, window, |this, _, _: &Closed, window, cx| {
+            this.settings = None;
+            this.follow_modal(window, cx);
+        });
+        self.settings = Some((dialog, closed));
+        self.follow_modal(window, cx);
     }
 
     /// Moves focus with the dialogs, which have no "is open" flag of their own: into whichever is up, and out when the
     /// last goes.
     fn follow_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.modal(cx).is_some() {
-            self.dialog_focus.focus(window, cx);
+            // Not taken back from a control inside the dialog that already has it.
+            if !self.dialog_focus.contains_focused(window, cx) {
+                self.dialog_focus.focus(window, cx);
+            }
         } else if self.dialog_focus.contains_focused(window, cx) {
             // Gone with the dialog, as Radix gives focus back when its dialog closes: a handle that is no longer drawn
             // keeps every key, Tab included, from reaching the window. Also when a control inside it had focus, as
@@ -155,6 +194,10 @@ impl Render for Shell {
                 cx.update_entity(&setup, |setup, cx| dialog::overlay(setup, &self.dialog_focus, actions, cx))
             }
             Modal::TensorRt => tensorrt::overlay(&self.dialog_focus, cx),
+            Modal::Settings => match &self.settings {
+                Some((dialog, _)) => settings::dialog::overlay(dialog, &self.dialog_focus, cx),
+                None => div().into_any_element(),
+            },
         });
         let theme = cx.theme();
 
@@ -701,19 +744,24 @@ mod tests {
         for providers in [None, Some(&none), Some(&cuda_only), Some(&rtx())] {
             for asked in [false, true] {
                 // Installing or failed: the setup dialog, whatever else is true.
-                assert_eq!(Modal::of(Status::Running, providers, asked), Some(Modal::Setup));
-                assert_eq!(Modal::of(Status::Failed, providers, asked), Some(Modal::Setup));
-                // Before anything has reported work: nothing.
-                assert_eq!(Modal::of(Status::Idle, providers, asked), None);
+                for settings_open in [false, true] {
+                    assert_eq!(Modal::of(Status::Running, providers, asked, settings_open), Some(Modal::Setup));
+                    assert_eq!(Modal::of(Status::Failed, providers, asked, settings_open), Some(Modal::Setup));
+                }
+                // Before anything has reported work: nothing but Settings, if it is open.
+                assert_eq!(Modal::of(Status::Idle, providers, asked, false), None);
+                assert_eq!(Modal::of(Status::Idle, providers, asked, true), Some(Modal::Settings));
             }
         }
 
-        // Ready: the question only where TensorRT is offered and it has not been answered.
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false), Some(Modal::TensorRt));
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true), None);
-        assert_eq!(Modal::of(Status::Ready, Some(&cuda_only), false), None);
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false), None);
-        assert_eq!(Modal::of(Status::Ready, None, false), None);
+        // Ready: the question only where TensorRT is offered and it has not been answered, over Settings.
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, true), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, false), None);
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, true), Some(Modal::Settings));
+        assert_eq!(Modal::of(Status::Ready, Some(&cuda_only), false, false), None);
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false), None);
+        assert_eq!(Modal::of(Status::Ready, None, false, false), None);
     }
 
     #[gpui::test]
@@ -822,5 +870,245 @@ mod tests {
         assert!(cx.debug_bounds("setup-overlay").is_none());
         assert!(tensorrt_up(cx));
         assert!(dialog_holds_focus(&shell, cx), "the question does not hold focus");
+    }
+
+    /// The shell in Kit's `Root`, set up on a machine without TensorRT, with its settings in `dir` (or this session's
+    /// only).
+    fn settings_shell(
+        dir: Option<std::path::PathBuf>,
+        cx: &mut TestAppContext,
+    ) -> (Entity<Shell>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            crate::ui::test_init(cx);
+            settings::init_in(cx, dir);
+            crate::images::test_init(cx);
+        });
+        let shell = Rc::new(RefCell::new(None));
+        let (_, cx) = cx.add_window_view({
+            let shell = shell.clone();
+            move |window, cx| {
+                let view = cx.new(|cx| Shell::new(window, cx));
+                *shell.borrow_mut() = Some(view.clone());
+                gpui_kit::base::Root::new(view, window, cx)
+            }
+        });
+        cx.simulate_resize(size(px(1280.0), px(720.0)));
+        let shell = shell.take().expect("the shell is built");
+        ready(&shell, SupportedProviders::detect(false, false), cx);
+        (shell, cx)
+    }
+
+    fn settings_up(cx: &mut VisualTestContext) -> bool {
+        cx.debug_bounds("settings-overlay").is_some()
+    }
+
+    fn press(selector: &'static str, cx: &mut VisualTestContext) {
+        let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not drawn")).center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    /// The open dialog's draft, edited with every preference General holds away from its default.
+    fn edit_general(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+        let dialog = cx.update(|_, cx| shell.read(cx).settings.as_ref().expect("the dialog is open").0.clone());
+        cx.update(|_, cx| {
+            dialog.update(cx, |dialog, cx| {
+                dialog.edit(
+                    |draft| {
+                        draft.language = crate::i18n::Language::from_tag("de");
+                        draft.background = settings::Background::Dotted;
+                        draft.analytics = false;
+                    },
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_settings_button_opens_the_dialog_on_general(cx: &mut TestAppContext) {
+        let (shell, cx) = settings_shell(None, cx);
+        assert!(!settings_up(cx));
+
+        press("navbar-settings", cx);
+
+        assert!(settings_up(cx), "the button did not open the dialog");
+        let card = cx.debug_bounds("settings-card").expect("the card is drawn");
+        assert_eq!(card.size, size(super::settings::dialog::WIDTH, super::settings::dialog::HEIGHT));
+        assert!(
+            cx.debug_bounds("settings-page-title").is_some() && cx.debug_bounds("settings-page-description").is_some()
+        );
+        assert!(cx.debug_bounds("settings-language-trigger").is_some(), "General is not the page showing");
+        assert!(dialog_holds_focus(&shell, cx), "the dialog does not hold focus");
+    }
+
+    #[gpui::test]
+    fn a_backdrop_press_leaves_the_dialog_up_and_escape_and_the_close_control_discard_it(cx: &mut TestAppContext) {
+        let (shell, cx) = settings_shell(None, cx);
+
+        press("navbar-settings", cx);
+        edit_general(&shell, cx);
+        cx.simulate_click(point(px(10.0), px(360.0)), Modifiers::default());
+        cx.run_until_parked();
+        assert!(settings_up(cx), "a backdrop press closed the dialog");
+
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!settings_up(cx), "Escape did not close the dialog");
+        assert_eq!(cx.update(|_, cx| settings::get(cx)), settings::Settings::default(), "Escape kept the draft");
+        assert!(!dialog_holds_focus(&shell, cx), "the closed dialog kept focus");
+
+        press("navbar-settings", cx);
+        edit_general(&shell, cx);
+        press("settings-close", cx);
+        assert!(!settings_up(cx), "the close control did not close the dialog");
+        assert_eq!(cx.update(|_, cx| settings::get(cx)), settings::Settings::default(), "closing kept the draft");
+    }
+
+    #[gpui::test]
+    fn reopening_starts_on_general_with_a_fresh_draft(cx: &mut TestAppContext) {
+        let (shell, cx) = settings_shell(None, cx);
+        press("navbar-settings", cx);
+        edit_general(&shell, cx);
+        press("settings-cancel", cx);
+
+        press("navbar-settings", cx);
+        let dialog = cx.update(|_, cx| shell.read(cx).settings.as_ref().unwrap().0.clone());
+        assert_eq!(cx.update(|_, cx| dialog.read(cx).draft()), settings::Settings::default());
+    }
+
+    #[gpui::test]
+    fn cancel_after_changing_all_three_leaves_the_store_and_the_file_unchanged(cx: &mut TestAppContext) {
+        let _serial = settings::test_ordered_writes();
+        let dir = rust_sak::fs::mk_temp_dir("gui-settings-cancel").unwrap();
+        let (shell, cx) = settings_shell(Some(dir.path().to_path_buf()), cx);
+
+        press("navbar-settings", cx);
+        edit_general(&shell, cx);
+        press("settings-cancel", cx);
+
+        assert!(!settings_up(cx));
+        assert_eq!(cx.update(|_, cx| settings::get(cx)), settings::Settings::default());
+        assert!(!dir.path().join(settings::FILE).exists(), "Cancel wrote the settings file");
+    }
+
+    #[gpui::test]
+    fn save_writes_all_three_and_switches_the_interface_language(cx: &mut TestAppContext) {
+        let _serial = settings::test_ordered_writes();
+        // Recorded rather than switched to: the locale is process-wide, and the tests beside this one draw in it.
+        // `i18n`'s own tests check that applying a language switches what `t!` returns.
+        crate::i18n::test_capture_applied();
+        let dir = rust_sak::fs::mk_temp_dir("gui-settings-save").unwrap();
+        let (shell, cx) = settings_shell(Some(dir.path().to_path_buf()), cx);
+
+        press("navbar-settings", cx);
+        edit_general(&shell, cx);
+        press("settings-save", cx);
+
+        assert!(!settings_up(cx), "Save did not close the dialog");
+        let saved = cx.update(|_, cx| settings::get(cx));
+        assert_eq!(saved.language.map(crate::i18n::Language::tag), Some("de"));
+        assert_eq!(saved.background, settings::Background::Dotted);
+        assert!(!saved.analytics);
+        assert_eq!(
+            crate::i18n::test_applied(),
+            crate::i18n::Language::from_tag("de").into_iter().collect::<Vec<_>>(),
+            "the interface was not switched to German"
+        );
+
+        let written: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join(settings::FILE)).unwrap()).unwrap();
+        assert_eq!(written["language"], "de");
+        assert_eq!(written["background"], "dotted");
+        assert_eq!(written["analytics"], false);
+    }
+
+    #[gpui::test]
+    fn save_keeps_a_preference_outside_the_surface_that_changed_while_it_was_open(cx: &mut TestAppContext) {
+        let (shell, cx) = settings_shell(None, cx);
+        press("navbar-settings", cx);
+        edit_general(&shell, cx);
+
+        // Autopilot, behind the dialog, changed by another writer.
+        cx.update(|_, cx| settings::update(cx, |settings| settings.autopilot = false));
+        press("settings-save", cx);
+
+        assert!(!cx.update(|_, cx| settings::get(cx).autopilot), "the stale draft overwrote Autopilot");
+    }
+
+    #[gpui::test]
+    fn the_canvas_draws_the_particle_field_by_default_and_the_dots_when_chosen(cx: &mut TestAppContext) {
+        let (_, cx) = settings_shell(None, cx);
+        assert!(cx.debug_bounds("preview-particles").is_some(), "the default is not the particle field");
+        assert!(cx.debug_bounds("preview-dotted").is_none());
+
+        cx.update(|_, cx| settings::update(cx, |settings| settings.background = settings::Background::Dotted));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("preview-dotted").is_some(), "Dotted does not draw the dots");
+        assert!(cx.debug_bounds("preview-particles").is_none());
+    }
+
+    #[gpui::test]
+    fn the_canvas_keeps_its_surface_until_save(cx: &mut TestAppContext) {
+        let (_, cx) = settings_shell(None, cx);
+        press("navbar-settings", cx);
+
+        press("settings-background-dotted", cx);
+        assert!(cx.debug_bounds("preview-particles").is_some(), "the canvas followed the draft");
+
+        press("settings-save", cx);
+        assert!(cx.debug_bounds("preview-dotted").is_some(), "the canvas did not follow Save");
+    }
+
+    #[gpui::test]
+    fn the_stored_background_is_chosen_when_the_dialog_opens(cx: &mut TestAppContext) {
+        let (shell, cx) = settings_shell(None, cx);
+        cx.update(|_, cx| settings::update(cx, |settings| settings.background = settings::Background::Dotted));
+
+        press("navbar-settings", cx);
+        let dialog = cx.update(|_, cx| shell.read(cx).settings.as_ref().unwrap().0.clone());
+        assert_eq!(cx.update(|_, cx| dialog.read(cx).draft().background), settings::Background::Dotted);
+    }
+
+    #[gpui::test]
+    fn escape_closes_the_language_menu_without_closing_the_dialog(cx: &mut TestAppContext) {
+        let (_, cx) = settings_shell(None, cx);
+        press("navbar-settings", cx);
+        press("settings-language-trigger", cx);
+        assert!(cx.debug_bounds("settings-language-menu").is_some(), "the menu did not open");
+        for index in 0..14 {
+            let item: &'static str = Box::leak(format!("settings-language-item-{index}").into_boxed_str());
+            assert!(cx.debug_bounds(item).is_some(), "language {index} is not listed");
+        }
+
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-language-menu").is_none(), "Escape left the menu open");
+        assert!(settings_up(cx), "Escape on the menu closed the dialog");
+    }
+
+    #[gpui::test]
+    fn the_settings_dialog_never_opens_over_the_setup_dialog_or_the_tensorrt_question(cx: &mut TestAppContext) {
+        let (shell, cx) = shell_in_root(cx);
+        let open = |cx: &mut VisualTestContext| {
+            let navbar = cx.update(|_, cx| shell.read(cx).navbar.clone());
+            cx.update(|_, cx| navbar.update(cx, |_, cx| cx.emit(crate::navbar::OpenSettings)));
+            cx.run_until_parked();
+        };
+
+        replay(&shell, Status::Running, downloading_cuda(), cx);
+        open(cx);
+        assert!(!settings_up(cx), "opened over the setup dialog");
+
+        ready(&shell, rtx(), cx);
+        open(cx);
+        assert!(!settings_up(cx), "opened over the TensorRT question");
+
+        cx.update(|_, cx| settings::answer_tensorrt(cx, true));
+        cx.run_until_parked();
+        assert!(!settings_up(cx), "a refused open came up later");
+        open(cx);
+        assert!(settings_up(cx), "Settings did not open once nothing else was up");
     }
 }

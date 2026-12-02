@@ -9,6 +9,27 @@ navbar:
     output: "Output"
 settings:
   title: "Settings"
+  reset: "Reset to defaults"
+  pages:
+    general:
+      title: "General"
+      description: "Language, the preview area and app diagnostics."
+  app:
+    language:
+      title: "Language"
+      description: "Applied when you click Save."
+    analytics:
+      title: "Analytics"
+      description: "Send anonymous usage data. No images or personal data are ever collected."
+    background:
+      title: "Preview background"
+      description: "Shown behind images in the preview area."
+      particles: "Particles"
+      dotted: "Dotted"
+    logs:
+      title: "Logs"
+      description: "Useful when reporting a problem."
+      button: "Show logs"
 preview:
   empty:
     title: "Drag and drop images\nto start editing them"
@@ -21,6 +42,9 @@ common:
   or: "OR"
   "yes": "Yes"
   "no": "No"
+  cancel: "Cancel"
+  save: "Save"
+  close: "Close"
 drawer:
   addImages: "Add images"
   selectAll: "Select all"
@@ -94,3 +118,5 @@ appMenu:
   copy: "Copy"
   paste: "Paste"
   selectAll: "Select All"
+errors:
+  showLogsFailed: "Couldn't open the log file. You can find it in the app's configuration folder."

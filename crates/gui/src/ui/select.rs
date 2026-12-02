@@ -1,0 +1,499 @@
+//! `gui_tauri`'s `SettingsSelect` (`features/settings/rows.tsx` over `components/ui/select.tsx`), on Kit's base
+//! `Select`.
+//!
+//! Kit's styled `Select` was tried first: its trigger and menu draw in `input` and `popover`, its sizes come from its own
+//! size scale, and its hover lifts the trigger, which are exactly the things the reference pins (a 180×34 well on
+//! `background` in every state, hover and open included, and a menu on the same `background`). The base primitive brings
+//! the combobox role, keyboard opening and dismissal, and the focus hand-off between the trigger and the menu; the
+//! trigger, the menu and the items are drawn here.
+//!
+//! The menu opens the way Radix's `item-aligned` content does: the chosen item laid over the trigger with its text on
+//! the trigger's, and the menu clamped into the window, scrolled so the chosen item stays over the trigger where
+//! clamping moved it. Kit's positioner has no such placement, so the menu is placed at a corner computed here. Radix's
+//! scroll arrows at the menu's ends are not drawn; the menu scrolls with the wheel and the keyboard.
+//!
+//! Generic over its items, so the Enhancements page's per-family model choice can use it too.
+
+use std::rc::Rc;
+
+use gpui_kit::base::actions::{SelectDown, SelectUp};
+use gpui_kit::base::{POPUP_PRIORITY, Positioner, Select as BaseSelect};
+use gpui_kit::component::{ActiveTheme, Icon};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+use super::{DISABLED_OPACITY, focus_ring, keyboard_focused};
+use crate::assets::icon;
+use crate::theme::{RADIUS_MD, RADIUS_SM};
+
+/// The settings rows' control column: `h-[34px] w-[180px]`.
+pub const WIDTH: Pixels = px(180.0);
+/// `h-[34px]`.
+pub const HEIGHT: Pixels = px(34.0);
+/// The trigger's `text-[13px]`.
+const TEXT: Pixels = px(13.0);
+/// The menu's `min-w-32`.
+const MENU_MIN_WIDTH: Pixels = px(128.0);
+/// An item's height: `py-1.5` around `text-sm`'s 20px line.
+const ITEM_HEIGHT: Pixels = px(32.0);
+/// From the menu's outer edge to its first item: the 1px border and the viewport's `p-1`.
+const MENU_INSET: Pixels = px(5.0);
+/// The least room Radix keeps between the menu and the window's edge (`CONTENT_MARGIN`).
+const MENU_MARGIN: Pixels = px(10.0);
+
+/// One choice: the value reported when it is chosen, and the text drawn for it.
+pub struct SelectItem<T> {
+    pub value: T,
+    pub label: SharedString,
+}
+
+type OnChange<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
+
+/// Chooses the option at an index.
+type Choose = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// What the select keeps across frames: whether its menu is open, which item the keyboard or pointer is on, where its
+/// trigger was laid out, and the two focus handles the base primitive hands focus between.
+struct State {
+    open: bool,
+    highlighted: usize,
+    trigger: Bounds<Pixels>,
+    trigger_focus: FocusHandle,
+    menu_focus: FocusHandle,
+    menu_scroll: ScrollHandle,
+    /// Set when the menu opens, until its first frame has scrolled the chosen item over the trigger.
+    align_scroll: bool,
+}
+
+/// Where an item-aligned menu goes: its top edge, its height, and how far it is scrolled, for `count` items with the
+/// one at `chosen` laid over a trigger at `trigger` in a window `viewport` high.
+///
+/// Radix's arithmetic: the chosen item's middle sits on the trigger's middle, the menu reaches as far above and below
+/// that line as its items need or the window allows (less [`MENU_MARGIN`]), and what is cut off above is scrolled past.
+fn menu_geometry(trigger: Bounds<Pixels>, chosen: usize, count: usize, viewport: Pixels) -> (Pixels, Pixels, Pixels) {
+    let content = ITEM_HEIGHT * count as f32 + MENU_INSET * 2.0;
+    let middle = trigger.center().y;
+    let needed_above = MENU_INSET + ITEM_HEIGHT * chosen as f32 + ITEM_HEIGHT / 2.0;
+    let needed_below = content - needed_above;
+
+    let above = needed_above.min(middle - MENU_MARGIN).max(px(0.0));
+    let below = needed_below.min(viewport - MENU_MARGIN - middle).max(px(0.0));
+    (middle - above, above + below, needed_above - above)
+}
+
+#[derive(IntoElement)]
+pub struct Select<T: Copy + PartialEq + 'static> {
+    id: ElementId,
+    items: Vec<SelectItem<T>>,
+    selected: Option<T>,
+    label: Option<SharedString>,
+    disabled: bool,
+    on_change: Option<OnChange<T>>,
+}
+
+impl<T: Copy + PartialEq + 'static> Select<T> {
+    pub fn new(id: impl Into<ElementId>, items: Vec<SelectItem<T>>) -> Self {
+        Self { id: id.into(), items, selected: None, label: None, disabled: false, on_change: None }
+    }
+
+    /// The chosen value, which the trigger shows.
+    pub fn selected(mut self, selected: Option<T>) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// The trigger's accessible name: a Radix trigger announces its value and nothing else, so without one every select
+    /// on a page would sound alike.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    #[allow(dead_code, reason = "the language select is never disabled; the Enhancements page's are")]
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Called with an item's value when it is chosen by a click, or by Enter or Space on the highlighted item.
+    pub fn on_change(mut self, handler: impl Fn(&T, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Rc::new(handler));
+        self
+    }
+}
+
+/// Sets the menu open or closed, highlighting the chosen item as it opens.
+fn set_open(state: &Entity<State>, open: bool, chosen: usize, cx: &mut App) {
+    state.update(cx, |state, cx| {
+        state.open = open;
+        if open {
+            state.highlighted = chosen;
+            state.align_scroll = true;
+        }
+        cx.notify();
+    });
+}
+
+impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| State {
+            open: false,
+            highlighted: 0,
+            trigger: Bounds::default(),
+            trigger_focus: cx.focus_handle(),
+            menu_focus: cx.focus_handle(),
+            menu_scroll: ScrollHandle::new(),
+            align_scroll: false,
+        });
+        let (open, highlighted, trigger_bounds, trigger_focus, menu_focus, menu_scroll, align_scroll) = {
+            let state = state.read(cx);
+            (
+                state.open,
+                state.highlighted,
+                state.trigger,
+                state.trigger_focus.clone(),
+                state.menu_focus.clone(),
+                state.menu_scroll.clone(),
+                state.align_scroll,
+            )
+        };
+        let open = open && !self.disabled;
+        let count = self.items.len();
+        let chosen = self.items.iter().position(|item| Some(item.value) == self.selected).unwrap_or(0);
+        let (menu_top, menu_height, menu_offset) =
+            menu_geometry(trigger_bounds, chosen, count, window.viewport_size().height);
+        // The menu's first frame since it opened: scrolled so the chosen item is over the trigger.
+        if open && align_scroll {
+            menu_scroll.set_offset(point(px(0.0), -menu_offset));
+            state.update(cx, |state, _| state.align_scroll = false);
+        }
+        let current = self.items.iter().find(|item| Some(item.value) == self.selected).map(|item| item.label.clone());
+        let values: Rc<Vec<T>> = Rc::new(self.items.iter().map(|item| item.value).collect());
+        let ring = keyboard_focused(&trigger_focus, window);
+        let theme = cx.theme();
+        let (background, input, border, accent) = (theme.background, theme.input, theme.border, theme.accent);
+        let foreground = theme.foreground;
+
+        // Chooses the item at `index`, closes the menu and gives focus back to the trigger.
+        let choose: Choose = Rc::new({
+            let (state, values, on_change, trigger_focus) =
+                (state.clone(), values.clone(), self.on_change.clone(), trigger_focus.clone());
+            move |index, window, cx| {
+                set_open(&state, false, 0, cx);
+                trigger_focus.focus(window, cx);
+                if let (Some(value), Some(handler)) = (values.get(index), on_change.as_ref()) {
+                    handler(value, window, cx);
+                }
+            }
+        });
+
+        let trigger = div()
+            .id((self.id.clone(), "trigger"))
+            // The positioning context of the canvas below that measures it.
+            .relative()
+            .debug_selector({
+                let id = self.id.clone();
+                move || format!("{id}-trigger")
+            })
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .w(WIDTH)
+            .h(HEIGHT)
+            .px_3()
+            .rounded(RADIUS_MD)
+            .border_1()
+            .border_color(input)
+            .bg(background)
+            .shadow_xs()
+            .text_size(TEXT)
+            .line_height(px(20.0))
+            .whitespace_nowrap()
+            .when(!self.disabled, |this| {
+                let (state, menu_focus) = (state.clone(), menu_focus.clone());
+                this.on_click(move |_, window, cx| {
+                    let opening = !state.read(cx).open;
+                    set_open(&state, opening, chosen, cx);
+                    if opening {
+                        menu_focus.focus(window, cx);
+                    }
+                })
+            })
+            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().children(current.clone()))
+            .child(Icon::default().path(icon::CHEVRON_DOWN).size(px(16.0)).text_color(foreground.opacity(0.5)))
+            // Measures the trigger, which the menu is placed under.
+            .child({
+                let state = state.clone();
+                canvas(
+                    move |bounds, _, cx| {
+                        if state.read(cx).trigger != bounds {
+                            state.update(cx, |state, _| state.trigger = bounds);
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                // Over the whole trigger, border included: an absolute child's insets are measured inside the border.
+                .absolute()
+                .top(-px(1.0))
+                .left(-px(1.0))
+                .right(-px(1.0))
+                .bottom(-px(1.0))
+            });
+
+        let menu = open.then(|| {
+            let items = self.items.into_iter().enumerate().map(|(index, item)| {
+                let is_highlighted = index == highlighted;
+                let is_chosen = Some(item.value) == self.selected;
+                div()
+                    .id((self.id.clone(), format!("item-{index}")))
+                    .debug_selector({
+                        let id = self.id.clone();
+                        move || format!("{id}-item-{index}")
+                    })
+                    .relative()
+                    .flex()
+                    .w_full()
+                    .items_center()
+                    .py(px(6.0))
+                    .pl_2()
+                    .pr_8()
+                    .rounded(RADIUS_SM)
+                    .text_sm()
+                    .line_height(px(20.0))
+                    .whitespace_nowrap()
+                    .when(is_highlighted, |this| this.bg(accent))
+                    .on_hover({
+                        let state = state.clone();
+                        move |hovered, _, cx| {
+                            if *hovered && state.read(cx).highlighted != index {
+                                state.update(cx, |state, cx| {
+                                    state.highlighted = index;
+                                    cx.notify();
+                                });
+                            }
+                        }
+                    })
+                    .on_click({
+                        let choose = choose.clone();
+                        move |_, window, cx| choose(index, window, cx)
+                    })
+                    .child(item.label)
+                    .when(is_chosen, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .right_2()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(px(14.0))
+                                .child(Icon::default().path(icon::CHECK_ITEM).size(px(16.0))),
+                        )
+                    })
+            });
+
+            let surface = div()
+                .id((self.id.clone(), "menu"))
+                .debug_selector({
+                    let id = self.id.clone();
+                    move || format!("{id}-menu")
+                })
+                .track_focus(&menu_focus)
+                .occlude()
+                .flex()
+                .flex_col()
+                .min_w(MENU_MIN_WIDTH.max(trigger_bounds.size.width))
+                .h(menu_height)
+                .track_scroll(&menu_scroll)
+                .overflow_y_scroll()
+                .p_1()
+                .rounded(RADIUS_MD)
+                .border_1()
+                .border_color(border)
+                .bg(background)
+                .text_color(foreground)
+                .shadow_md()
+                .on_action({
+                    let state = state.clone();
+                    move |_: &SelectUp, _, cx| {
+                        state.update(cx, |state, cx| {
+                            state.highlighted = state.highlighted.saturating_sub(1);
+                            state.menu_scroll.scroll_to_item(state.highlighted);
+                            cx.notify();
+                        });
+                    }
+                })
+                .on_action({
+                    let state = state.clone();
+                    move |_: &SelectDown, _, cx| {
+                        state.update(cx, |state, cx| {
+                            state.highlighted = (state.highlighted + 1).min(count.saturating_sub(1));
+                            state.menu_scroll.scroll_to_item(state.highlighted);
+                            cx.notify();
+                        });
+                    }
+                })
+                // A press anywhere else closes the menu, as Radix's does. A press on the trigger is left to the
+                // trigger's own toggle, or the two would close and reopen it.
+                .on_mouse_down_out({
+                    let state = state.clone();
+                    move |event, _, cx| {
+                        if !state.read(cx).trigger.contains(&event.position) {
+                            set_open(&state, false, 0, cx);
+                        }
+                    }
+                })
+                .children(items);
+
+            // The left edges line up, and so do the item's text and the trigger's: the trigger's 1px border and `px-3`
+            // against the menu's border, `p-1` and the item's `pl-2`.
+            deferred(
+                Positioner::corner(Anchor::TopLeft, point(trigger_bounds.left(), menu_top))
+                    .margin(MENU_MARGIN)
+                    .occlude()
+                    .child(surface),
+            )
+            .with_priority(POPUP_PRIORITY)
+        });
+
+        BaseSelect::new(self.id)
+            .open(open)
+            .disabled(self.disabled)
+            .focus_handle(&trigger_focus)
+            .content_focus_handle(&menu_focus)
+            .when_some(self.label, |this, label| this.accessibility_label(label))
+            .when_some(current, |this, value| this.accessibility_value(value))
+            .on_open_change({
+                let state = state.clone();
+                move |open, _, cx| set_open(&state, open, chosen, cx)
+            })
+            .on_confirm({
+                let state = state.clone();
+                move |window, cx| {
+                    let index = state.read(cx).highlighted;
+                    choose(index, window, cx);
+                }
+            })
+            .flex_none()
+            .rounded(RADIUS_MD)
+            .when(self.disabled, |this| this.opacity(DISABLED_OPACITY))
+            .child(focus_ring(trigger, ring, input, window, cx))
+            .children(menu)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit as gpui;
+    use gpui_kit::{Bounds, Modifiers, ParentElement, Styled, TestAppContext, VisualTestContext, div, point, px, size};
+
+    use super::{Select, SelectItem, menu_geometry};
+    use crate::ui::Reported;
+
+    fn harness(cx: &mut TestAppContext) -> (Reported<u8>, &mut VisualTestContext) {
+        crate::ui::test_harness(cx, move |reported: Reported<u8>| {
+            let item = |value: u8, label: &'static str| SelectItem { value, label: label.into() };
+            // Clear of the window's edges, which the menu keeps its distance from.
+            div().pl(px(40.0)).pt(px(100.0)).child(
+                Select::new("select", vec![item(1, "One"), item(2, "Two"), item(3, "Three")])
+                    .selected(Some(1))
+                    .label("Number")
+                    .on_change(move |value, _, _| reported.borrow_mut().push(*value)),
+            )
+        })
+    }
+
+    fn open(cx: &mut VisualTestContext) {
+        let trigger = cx.debug_bounds("select-trigger").expect("the trigger is drawn");
+        cx.simulate_click(trigger.center(), Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn opening_lists_every_item(cx: &mut TestAppContext) {
+        let (_, cx) = harness(cx);
+        assert!(cx.debug_bounds("select-menu").is_none(), "the menu is open before it is asked to be");
+
+        open(cx);
+        assert!(cx.debug_bounds("select-menu").is_some(), "the menu did not open");
+        for item in ["select-item-0", "select-item-1", "select-item-2"] {
+            assert!(cx.debug_bounds(item).is_some(), "{item} is not listed");
+        }
+        // Item-aligned, as Radix places it: the chosen item over the trigger, the left edges together.
+        let (menu, trigger) = (cx.debug_bounds("select-menu").unwrap(), cx.debug_bounds("select-trigger").unwrap());
+        let chosen = cx.debug_bounds("select-item-0").unwrap();
+        assert_eq!(menu.left(), trigger.left(), "the menu is not aligned with the trigger");
+        assert!(
+            (chosen.center().y - trigger.center().y).abs() <= px(0.5),
+            "the chosen item is not over the trigger"
+        );
+    }
+
+    #[gpui::test]
+    fn choosing_an_item_reports_it_and_closes_the_menu(cx: &mut TestAppContext) {
+        let (reported, cx) = harness(cx);
+        open(cx);
+
+        let item = cx.debug_bounds("select-item-2").unwrap();
+        cx.simulate_click(item.center(), Modifiers::default());
+        cx.run_until_parked();
+
+        assert_eq!(reported.take(), [3]);
+        assert!(cx.debug_bounds("select-menu").is_none(), "the menu stayed open");
+    }
+
+    #[gpui::test]
+    fn the_keyboard_moves_the_highlight_and_enter_chooses_it(cx: &mut TestAppContext) {
+        let (reported, cx) = harness(cx);
+        crate::ui::test_tab(cx);
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("select-menu").is_some(), "Down did not open the menu");
+
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        assert_eq!(reported.take(), [2]);
+    }
+
+    #[gpui::test]
+    fn escape_closes_the_menu_and_goes_no_further(cx: &mut TestAppContext) {
+        let (reported, cx) = harness(cx);
+        open(cx);
+
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("select-menu").is_none(), "Escape left the menu open");
+        assert!(reported.take().is_empty());
+    }
+
+    #[test]
+    fn a_menu_that_fits_puts_the_chosen_item_over_the_trigger_unscrolled() {
+        let trigger = Bounds::new(point(px(100.0), px(400.0)), size(px(180.0), px(34.0)));
+        let (top, height, scroll) = menu_geometry(trigger, 2, 4, px(720.0));
+
+        // The third item's top is 5 + 64 into the menu, 1px below the trigger's top.
+        assert_eq!(top + px(5.0) + px(64.0), px(401.0));
+        assert_eq!((height, scroll), (px(32.0 * 4.0 + 10.0), px(0.0)));
+    }
+
+    #[test]
+    fn a_menu_that_would_leave_the_window_is_clamped_and_scrolled_to_keep_the_chosen_item_over_the_trigger() {
+        // Svenska, the ninth of fourteen, from a trigger near the top of a 720px window.
+        let trigger = Bounds::new(point(px(100.0), px(190.0)), size(px(180.0), px(34.0)));
+        let (top, height, scroll) = menu_geometry(trigger, 8, 14, px(720.0));
+
+        assert_eq!(top, px(10.0), "the menu is not kept inside the window");
+        assert_eq!(height, px(197.0 + 181.0), "the menu is not cut to the room above and what is below");
+        assert_eq!(top + px(5.0) + px(8.0 * 32.0) - scroll, px(191.0), "the chosen item is not over the trigger");
+    }
+
+    #[test]
+    fn a_menu_taller_than_the_window_is_cut_to_it() {
+        let trigger = Bounds::new(point(px(0.0), px(100.0)), size(px(180.0), px(34.0)));
+        let (top, height, _) = menu_geometry(trigger, 0, 40, px(400.0));
+
+        assert_eq!((top, height), (px(96.0), px(21.0 + 273.0)));
+    }
+}

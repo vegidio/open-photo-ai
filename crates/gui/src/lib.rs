@@ -61,10 +61,11 @@ pub fn run(prepared: Result<(), opai::InitError>) {
         fonts::register(cx);
         theme::apply(cx);
         ui::tooltip::init(cx);
-        i18n::init();
+        // The settings first: the language they hold, if the user chose one, is the one the interface starts in.
+        settings::init(cx);
+        i18n::init(settings::get(cx).language);
         #[cfg(target_os = "macos")]
         app_menu::init(cx);
-        settings::init(cx);
         images::init(cx);
 
         // Kit leaves quitting to the application. One window, so closing it ends the application on every platform,

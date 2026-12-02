@@ -36,7 +36,7 @@ pub mod image {
 }
 
 /// Every icon under [`PREFIX`].
-const ICONS: [Embedded; 21] = [
+const ICONS: [Embedded; 25] = [
     ("chevrons-up.svg", include_bytes!("../assets/icons/chevrons-up.svg")),
     ("chevrons-down.svg", include_bytes!("../assets/icons/chevrons-down.svg")),
     ("plus.svg", include_bytes!("../assets/icons/plus.svg")),
@@ -58,6 +58,10 @@ const ICONS: [Embedded; 21] = [
     ("ellipsis.svg", include_bytes!("../assets/icons/ellipsis.svg")),
     ("maximize-2.svg", include_bytes!("../assets/icons/maximize-2.svg")),
     ("chevrons-left-right.svg", include_bytes!("../assets/icons/chevrons-left-right.svg")),
+    ("sliders-horizontal.svg", include_bytes!("../assets/icons/sliders-horizontal.svg")),
+    ("x.svg", include_bytes!("../assets/icons/x.svg")),
+    ("chevron-down.svg", include_bytes!("../assets/icons/chevron-down.svg")),
+    ("check-item.svg", include_bytes!("../assets/icons/check-item.svg")),
 ];
 
 /// The names of the icons this application draws, as paths for Kit's `Icon::path`.
@@ -106,6 +110,16 @@ pub mod icon {
     pub const MAXIMIZE_2: &str = "icons/app/maximize-2.svg";
     /// Lucide's `chevrons-left-right`, at stroke 1.5: the split comparison's divider handle.
     pub const CHEVRONS_LEFT_RIGHT: &str = "icons/app/chevrons-left-right.svg";
+    /// Lucide's `sliders-horizontal`, at stroke 1.5: the General page's.
+    pub const SLIDERS_HORIZONTAL: &str = "icons/app/sliders-horizontal.svg";
+    /// Lucide's `x`, at stroke 1.75: a dialog's close control, which `gui_tauri`'s `DialogTitleBar` draws heavier than
+    /// the rest.
+    pub const X: &str = "icons/app/x.svg";
+    /// Lucide's `chevron-down`, at stroke 1.5: a select's trigger.
+    pub const CHEVRON_DOWN: &str = "icons/app/chevron-down.svg";
+    /// Lucide's `check`, at stroke 1.5: the chosen item of a select's menu. A second file because the setup row's is
+    /// drawn at 1.75.
+    pub const CHECK_ITEM: &str = "icons/app/check-item.svg";
 }
 
 /// The application's own files, each prefix with what it serves.
@@ -181,6 +195,10 @@ mod tests {
             icon::TRIANGLE_ALERT_ROW,
             icon::ROTATE_CCW,
             icon::CHEVRONS_LEFT_RIGHT,
+            icon::SLIDERS_HORIZONTAL,
+            icon::X,
+            icon::CHEVRON_DOWN,
+            icon::CHECK_ITEM,
         ] {
             let bytes = AppAssets.load(path).unwrap().unwrap_or_else(|| panic!("{path} is not served"));
             assert!(renderer.parse_svg(&bytes).is_ok(), "{path} does not parse as SVG");
@@ -255,10 +273,15 @@ mod tests {
             ("ellipsis.svg", "2.75"),
             ("maximize-2.svg", "1.5"),
             ("chevrons-left-right.svg", "1.5"),
+            ("sliders-horizontal.svg", "1.5"),
+            ("x.svg", "1.75"),
+            ("chevron-down.svg", "1.5"),
+            // The select's copy of `check`, under its own name.
+            ("check-item.svg", "1.5"),
         ] {
             let ours =
                 String::from_utf8(AppAssets.load(&format!("{PREFIX}{file}")).unwrap().unwrap().into_owned()).unwrap();
-            let kit_file = file.replace("-row", "");
+            let kit_file = file.replace("-row", "").replace("-item", "");
             let kit = gpui_kit::assets::AllAssets.load(&format!("icons/{kit_file}")).unwrap().unwrap();
             let kit = String::from_utf8(kit.into_owned()).unwrap();
 

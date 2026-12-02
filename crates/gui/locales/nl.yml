@@ -9,6 +9,27 @@ navbar:
     output: "Uitvoer"
 settings:
   title: "Instellingen"
+  reset: "Standaardwaarden herstellen"
+  pages:
+    general:
+      title: "Algemeen"
+      description: "Taal, het voorbeeldgebied en app-diagnostiek."
+  app:
+    language:
+      title: "Taal"
+      description: "Wordt toegepast wanneer je op Opslaan klikt."
+    analytics:
+      title: "Analyse"
+      description: "Anonieme gebruiksgegevens verzenden. Er worden nooit afbeeldingen of persoonsgegevens verzameld."
+    background:
+      title: "Achtergrond van voorbeeld"
+      description: "Wordt achter afbeeldingen in het voorbeeldgebied getoond."
+      particles: "Deeltjes"
+      dotted: "Stippen"
+    logs:
+      title: "Logboeken"
+      description: "Handig bij het melden van een probleem."
+      button: "Logboeken tonen"
 preview:
   empty:
     title: "Sleep afbeeldingen hierheen\nom ze te bewerken"
@@ -21,6 +42,9 @@ common:
   or: "OF"
   "yes": "Ja"
   "no": "Nee"
+  cancel: "Annuleren"
+  save: "Opslaan"
+  close: "Sluiten"
 drawer:
   addImages: "Afbeeldingen toevoegen"
   selectAll: "Alles selecteren"
@@ -94,3 +118,5 @@ appMenu:
   copy: "Kopieer"
   paste: "Plak"
   selectAll: "Selecteer alles"
+errors:
+  showLogsFailed: "Kan het logbestand niet openen. Je vindt het in de configuratiemap van de app."

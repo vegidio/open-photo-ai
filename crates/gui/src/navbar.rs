@@ -32,6 +32,11 @@ const CARD_GAP: Pixels = px(20.5);
 /// The file options control's box: `FILE_MENU_GLYPH`, the glyph's own size, so the control is the glyph.
 const FILE_MENU_GLYPH: Pixels = px(15.0);
 
+/// What the Settings button asks of the shell, which owns the dialogs.
+pub struct OpenSettings;
+
+impl EventEmitter<OpenSettings> for Navbar {}
+
 /// The navbar, which remembers whether a press on it may still become a window move.
 pub struct Navbar {
     files: Entity<Files>,
@@ -95,13 +100,16 @@ impl Render for Navbar {
             .children(current.as_ref().map(|file| current_file(file, cx)))
             .child(div().flex_1())
             .children(current.as_ref().and_then(|file| dimensions(file, &trigger_width, cx)))
-            // Inert until their dialogs land. Kit's button prevents the default on press, so pressing one never starts a
-            // window move.
+            // Kit's button prevents the default on press, so pressing one never starts a window move. About is inert
+            // until its dialog lands.
             .child(
-                Button::new("navbar-settings")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .label(t!("settings.title").to_string()),
+                div().debug_selector(|| "navbar-settings".into()).child(
+                    Button::new("navbar-settings")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .label(t!("settings.title").to_string())
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenSettings))),
+                ),
             )
             .child(
                 Button::new("navbar-about")

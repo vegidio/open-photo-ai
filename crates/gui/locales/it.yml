@@ -9,6 +9,27 @@ navbar:
     output: "Risultato"
 settings:
   title: "Impostazioni"
+  reset: "Ripristina predefiniti"
+  pages:
+    general:
+      title: "Generali"
+      description: "Lingua, area di anteprima e diagnostica dell'app."
+  app:
+    language:
+      title: "Lingua"
+      description: "Applicata quando fai clic su Salva."
+    analytics:
+      title: "Statistiche"
+      description: "Invia dati di utilizzo anonimi. Immagini e dati personali non vengono mai raccolti."
+    background:
+      title: "Sfondo dell'anteprima"
+      description: "Mostrato dietro le immagini nell'area di anteprima."
+      particles: "Particelle"
+      dotted: "Punteggiato"
+    logs:
+      title: "Log"
+      description: "Utili per segnalare un problema."
+      button: "Mostra log"
 preview:
   empty:
     title: "Trascina qui le immagini\nper iniziare a modificarle"
@@ -21,6 +42,9 @@ common:
   or: "OPPURE"
   "yes": "Sì"
   "no": "No"
+  cancel: "Annulla"
+  save: "Salva"
+  close: "Chiudi"
 drawer:
   addImages: "Aggiungi immagini"
   selectAll: "Seleziona tutto"
@@ -97,3 +121,5 @@ appMenu:
   copy: "Copia"
   paste: "Incolla"
   selectAll: "Seleziona tutto"
+errors:
+  showLogsFailed: "Impossibile aprire il file di log. Puoi trovarlo nella cartella di configurazione dell'app."
