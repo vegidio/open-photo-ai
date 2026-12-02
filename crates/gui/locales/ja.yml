@@ -3,12 +3,19 @@
 navbar:
   about: "このアプリについて"
   version: "v%{version}"
+  dimensions:
+    title: "サイズ"
+    original: "元画像"
+    output: "出力"
 settings:
   title: "設定"
 preview:
   empty:
     title: "画像をドラッグ＆ドロップして\n編集を始めましょう"
     browse: "画像を選ぶ"
+  pane:
+    original: "元画像"
+    enhanced: "補正後"
 common:
   or: "または"
   "yes": "はい"
@@ -66,3 +73,11 @@ dialogs:
     optimization: "TensorRT を有効にすると、まずモデルグラフを TensorRT が扱える形式に最適化する必要があります。<b>この最適化には初回のみ数分かかることがあります</b>。2 回目以降はかなり高速になります。"
     question: "TensorRT を有効にしますか？"
     footer: "ここでどちらを選んでも、<b>設定</b>ダイアログの <u>AI プロセッサ</u> でいつでも変更できます。"
+  native:
+    selectImage: "画像を選択"
+    imagesFilter: "画像"
+toasts:
+  unsupportedFiles_other: "%{count} 件のファイルは対応していません：%{names}"
+menu:
+  file:
+    options: "%{name} のファイルオプション"

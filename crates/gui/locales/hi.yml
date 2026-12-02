@@ -3,12 +3,19 @@
 navbar:
   about: "परिचय"
   version: "v%{version}"
+  dimensions:
+    title: "आयाम"
+    original: "मूल"
+    output: "आउटपुट"
 settings:
   title: "सेटिंग्स"
 preview:
   empty:
     title: "छवियाँ खींचकर यहाँ छोड़ें\nऔर संपादन शुरू करें"
     browse: "छवियाँ ब्राउज़ करें"
+  pane:
+    original: "मूल"
+    enhanced: "सुधारी गई"
 common:
   or: "या"
   "yes": "हाँ"
@@ -68,3 +75,12 @@ dialogs:
     optimization: "TensorRT सक्षम होने पर उसे पहले मॉडल ग्राफ़ को अपने समझने योग्य फ़ॉर्मेट में अनुकूलित करना पड़ता है। <b>पहली बार चलाने पर इस अनुकूलन चरण में कुछ मिनट लग सकते हैं</b>; इसके बाद के रन कहीं तेज़ होंगे।"
     question: "क्या आप TensorRT सक्षम करना चाहेंगे?"
     footer: "आप अभी जो भी चुनें, अपना निर्णय कभी भी <b>सेटिंग्स</b> डायलॉग में <u>AI प्रोसेसर</u> के अंतर्गत बदल सकते हैं।"
+  native:
+    selectImage: "छवि चुनें"
+    imagesFilter: "छवियाँ"
+toasts:
+  unsupportedFiles_one: "फ़ाइल \"%{names}\" समर्थित नहीं है।"
+  unsupportedFiles_other: "%{count} फ़ाइलें समर्थित नहीं हैं: %{names}"
+menu:
+  file:
+    options: "%{name} के लिए फ़ाइल विकल्प"

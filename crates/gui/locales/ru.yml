@@ -3,12 +3,19 @@
 navbar:
   about: "О программе"
   version: "v%{version}"
+  dimensions:
+    title: "Размеры"
+    original: "Оригинал"
+    output: "Результат"
 settings:
   title: "Настройки"
 preview:
   empty:
     title: "Перетащите изображения сюда,\nчтобы начать их редактировать"
     browse: "Выбрать изображения"
+  pane:
+    original: "Оригинал"
+    enhanced: "Улучшенное"
 common:
   or: "ИЛИ"
   "yes": "Да"
@@ -72,3 +79,14 @@ dialogs:
     optimization: "При включённом TensorRT граф модели сначала нужно оптимизировать в понятный ему формат. <b>Этот этап оптимизации может занять несколько минут при первом запуске</b>; последующие запуски будут гораздо быстрее."
     question: "Включить TensorRT?"
     footer: "Независимо от того, что вы выберете сейчас, вы можете изменить своё решение в любой момент в диалоге <b>Настройки</b>, в разделе <u>ИИ-процессор</u>."
+  native:
+    selectImage: "Выберите изображение"
+    imagesFilter: "Изображения"
+toasts:
+  unsupportedFiles_one: "Файл «%{names}» не поддерживается."
+  unsupportedFiles_few: "%{count} файла не поддерживаются: %{names}"
+  unsupportedFiles_many: "%{count} файлов не поддерживаются: %{names}"
+  unsupportedFiles_other: "%{count} файлов не поддерживаются: %{names}"
+menu:
+  file:
+    options: "Параметры файла %{name}"

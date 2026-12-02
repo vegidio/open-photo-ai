@@ -21,7 +21,6 @@ use crate::ui::{
 pub const DRAWER_BLEEDING: Pixels = px(48.0);
 
 /// The body's height, which unfolding slides over the canvas: `DRAWER_HEIGHT` in `lib/constants.ts`.
-#[allow(dead_code, reason = "the drawer's body, which arrives with the drawer's own change")]
 pub const DRAWER_HEIGHT: Pixels = px(128.0);
 
 /// The zoom's range: `ZOOM_MIN` and `ZOOM_MAX`.
@@ -38,20 +37,14 @@ pub enum PreviewMode {
     Split,
 }
 
-/// The folded drawer.
+/// The folded drawer. It reads what is open from the window's [`Files`](crate::images::Files), so its owner only has
+/// to redraw it when that changes.
 #[derive(IntoElement)]
-pub struct Drawer {
-    has_image: bool,
-}
-
-impl Drawer {
-    pub fn new(has_image: bool) -> Self {
-        Self { has_image }
-    }
-}
+pub struct Drawer;
 
 impl RenderOnce for Drawer {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let has_image = crate::images::files::files(cx).read(cx).has_images();
         div()
             .absolute()
             .left_0()
@@ -59,12 +52,29 @@ impl RenderOnce for Drawer {
             .bottom_0()
             .h(DRAWER_BLEEDING)
             .bg(cx.app_theme().card)
-            .child(DrawerHeader { has_image: self.has_image })
+            .child(DrawerHeader { has_image })
     }
 }
 
-/// Which of the header's controls are disabled: the one place the rule "shown, and unavailable until an image is open"
-/// is written down.
+/// Which of the header's controls have their behaviour yet, each switched on by the change that brings it. A control
+/// that is not live stays disabled with an image open; one that is live is available as soon as an image is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Live {
+    /// The fold toggle: the drawer's body, in slice 2.
+    fold: bool,
+    /// Select all: the selection's checkboxes, in slice 2.
+    select_all: bool,
+    /// The comparison control: Full and Split, in slice 3.
+    preview_mode: bool,
+    /// The zoom buttons and slider: zoom and pan, in their own change.
+    zoom: bool,
+}
+
+/// What is live in this slice: nothing in the header but Add images, which is always available.
+const LIVE: Live = Live { fold: false, select_all: false, preview_mode: false, zoom: false };
+
+/// Which of the header's controls are disabled: the one place the rule "shown, and unavailable until an image is open
+/// and until the control's behaviour exists" is written down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Availability {
     fold: bool,
@@ -78,16 +88,16 @@ struct Availability {
 }
 
 impl Availability {
-    fn new(has_image: bool) -> Self {
-        let disabled = !has_image;
+    fn new(has_image: bool, live: Live) -> Self {
+        let disabled = |live: bool| !(has_image && live);
         Self {
-            fold: disabled,
+            fold: disabled(live.fold),
             add_images: false,
-            select_all: disabled,
-            preview_mode: disabled,
-            zoom_out: disabled,
-            zoom: disabled,
-            zoom_in: disabled,
+            select_all: disabled(live.select_all),
+            preview_mode: disabled(live.preview_mode),
+            zoom_out: disabled(live.zoom),
+            zoom: disabled(live.zoom),
+            zoom_in: disabled(live.zoom),
         }
     }
 }
@@ -100,7 +110,7 @@ struct DrawerHeader {
 
 impl RenderOnce for DrawerHeader {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let disabled = Availability::new(self.has_image);
+        let disabled = Availability::new(self.has_image, LIVE);
         // Created on the first frame and kept while the header is drawn, so the zoom's value survives renders.
         let zoom = window.use_keyed_state("drawer-zoom", cx, |_, _| {
             SliderState::new()
@@ -131,15 +141,17 @@ impl RenderOnce for DrawerHeader {
                     .disabled(disabled.fold),
             )
             .child(vertical_separator(px(20.0), cx))
-            // Inert until opening images lands.
             .child(
-                Button::new("drawer-add-images")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .font_weight(FontWeight::NORMAL)
-                    .icon(Icon::default().path(icon::PLUS).size(px(18.0)))
-                    .label(t!("drawer.addImages").to_string())
-                    .disabled(disabled.add_images),
+                div().debug_selector(|| "drawer-add-images".into()).child(
+                    Button::new("drawer-add-images")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .font_weight(FontWeight::NORMAL)
+                        .icon(Icon::default().path(icon::PLUS).size(px(18.0)))
+                        .label(t!("drawer.addImages").to_string())
+                        .disabled(disabled.add_images)
+                        .on_click(|_, _, cx| crate::images::opening::browse(cx)),
+                ),
             )
             .child(vertical_separator(px(20.0), cx))
             // The label fades with its checkbox (`has-[:disabled]:opacity-50`), on top of the checkbox's own fade.
@@ -160,7 +172,9 @@ impl RenderOnce for DrawerHeader {
                     .child(t!("drawer.selectAll").to_string()),
             )
             .child(div().flex_1())
-            // Nothing chosen while nothing is open, so the tray claims no comparison for an image that does not exist.
+            // Nothing chosen while nothing is open, so the tray claims no comparison for an image that does not exist. With
+            // one open it shows the comparison the canvas draws, which is the persisted default until slice 3 makes the
+            // choice live.
             .child(
                 SegmentedControl::new(
                     "drawer-preview-mode",
@@ -170,7 +184,7 @@ impl RenderOnce for DrawerHeader {
                         segment(PreviewMode::Split, icon::PREVIEW_SPLIT, "drawer.preview.split"),
                     ],
                 )
-                .selected(None)
+                .selected(self.has_image.then_some(PreviewMode::Side))
                 .disabled(disabled.preview_mode),
             )
             .child(vertical_separator(px(20.0), cx).mx(px(6.0)))
@@ -215,35 +229,47 @@ mod tests {
     use gpui_kit as gpui;
     use gpui_kit::{Context, IntoElement, ParentElement, Render, Styled, TestAppContext, Window, div, px};
 
-    use super::{Availability, DRAWER_BLEEDING, Drawer};
+    use super::{Availability, DRAWER_BLEEDING, Drawer, LIVE, Live};
 
     struct Harness;
 
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().relative().w(px(1024.0)).h(px(300.0)).child(Drawer::new(false))
+            div().relative().w(px(1024.0)).h(px(300.0)).child(Drawer)
         }
     }
 
+    /// Every control but Add images, disabled.
+    const ONLY_ADD_IMAGES: Availability = Availability {
+        fold: true,
+        add_images: false,
+        select_all: true,
+        preview_mode: true,
+        zoom_out: true,
+        zoom: true,
+        zoom_in: true,
+    };
+
     #[test]
     fn with_no_image_every_control_but_add_images_is_disabled() {
+        let every = Live { fold: true, select_all: true, preview_mode: true, zoom: true };
+
+        assert_eq!(Availability::new(false, LIVE), ONLY_ADD_IMAGES);
         assert_eq!(
-            Availability::new(false),
-            Availability {
-                fold: true,
-                add_images: false,
-                select_all: true,
-                preview_mode: true,
-                zoom_out: true,
-                zoom: true,
-                zoom_in: true,
-            }
+            Availability::new(false, every),
+            ONLY_ADD_IMAGES,
+            "a live control was available with nothing open"
         );
     }
 
     #[test]
-    fn with_an_image_every_control_is_available() {
-        let available = Availability::new(true);
+    fn opening_an_image_enables_nothing_in_the_header_but_add_images_in_this_slice() {
+        assert_eq!(Availability::new(true, LIVE), ONLY_ADD_IMAGES);
+    }
+
+    #[test]
+    fn a_live_control_is_available_once_an_image_is_open() {
+        let available = Availability::new(true, Live { fold: true, select_all: true, preview_mode: true, zoom: true });
 
         assert!(
             [
@@ -258,11 +284,16 @@ mod tests {
             .iter()
             .all(|disabled| !disabled)
         );
+        let comparison_only = Availability::new(true, Live { preview_mode: true, ..LIVE });
+        assert_eq!(comparison_only, Availability { preview_mode: false, ..ONLY_ADD_IMAGES });
     }
 
     #[gpui::test]
     fn the_folded_drawer_draws_its_disabled_header(cx: &mut TestAppContext) {
-        cx.update(crate::ui::test_init);
+        cx.update(|cx| {
+            crate::ui::test_init(cx);
+            crate::images::test_init(cx);
+        });
         let (_, cx) = cx.add_window_view(|_, _| Harness);
         cx.run_until_parked();
 

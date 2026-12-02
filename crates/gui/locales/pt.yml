@@ -1,16 +1,24 @@
 # Copied from crates/gui_tauri/frontend/i18n/locales/pt.json, never retranslated: `{{x}}` became `%{x}` and
 # `<br/>` became `\n`. Plural suffixes are i18next's CLDR categories, resolved by `i18n::t_plural`.
-# `sidebar.exportImage_many` and `setup.installed_many` are not in pt.json: CLDR gives pt a `many` category
-# (exact millions) the i18next catalogue lacks, so each carries this file's own `_other` text, as fr and it already do.
+# `sidebar.exportImage_many`, `setup.installed_many` and `toasts.unsupportedFiles_many` are not in pt.json: CLDR
+# gives pt a `many` category (exact millions) the i18next catalogue lacks, so each carries this file's own `_other`
+# text, as fr and it already do.
 navbar:
   about: "Sobre"
   version: "v%{version}"
+  dimensions:
+    title: "Dimensões"
+    original: "Original"
+    output: "Saída"
 settings:
   title: "Configurações"
 preview:
   empty:
     title: "Arraste e solte imagens\npara começar a editá-las"
     browse: "Procurar imagens"
+  pane:
+    original: "Original"
+    enhanced: "Melhorada"
 common:
   or: "OU"
   "yes": "Sim"
@@ -72,3 +80,13 @@ dialogs:
     optimization: "Quando o TensorRT está ativado, ele precisa primeiro otimizar o grafo do modelo para um formato que entende. <b>Essa otimização pode levar alguns minutos na primeira execução</b>; nas execuções seguintes será muito mais rápido."
     question: "Deseja ativar o TensorRT?"
     footer: "Independentemente do que você escolher agora, pode mudar essa opção a qualquer momento na janela de <b>Configurações</b>, em <u>Processador de IA</u>."
+  native:
+    selectImage: "Selecionar imagem"
+    imagesFilter: "Imagens"
+toasts:
+  unsupportedFiles_one: "O arquivo \"%{names}\" não é compatível."
+  unsupportedFiles_many: "%{count} arquivos não são compatíveis: %{names}"
+  unsupportedFiles_other: "%{count} arquivos não são compatíveis: %{names}"
+menu:
+  file:
+    options: "Opções de arquivo de %{name}"

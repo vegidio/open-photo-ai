@@ -1,0 +1,137 @@
+//! A view's hold on the photograph it draws: it keeps what it shows until the next photograph can be painted, and then
+//! changes in one step.
+//!
+//! `gui_tauri`'s `useSettledFile`, re-derived for the canvas and the sidebar's miniature. The canvas sizes its plates from
+//! what it shows, never from the record that is now current, so the old photograph is never drawn to the new one's shape
+//! while the new one is being decoded.
+
+use std::sync::Arc;
+
+use gpui_kit::{Context, RenderImage, Task};
+
+use super::{ImageRecord, Rendition, backend};
+
+/// What a view is drawing: the rendition, its pixels, and the photograph's own dimensions, which all change together.
+#[derive(Clone)]
+pub struct Shown {
+    pub rendition: Rendition,
+    pub image: Arc<RenderImage>,
+    /// The photograph's dimensions, from its record's header: what the plate's shape comes from.
+    pub dimensions: (u32, u32),
+}
+
+/// What a view shows and what it is waiting for.
+#[derive(Default)]
+pub struct Showing {
+    shown: Option<Shown>,
+    /// The rendition asked for and not yet landed. A result for anything else is dropped.
+    wanted: Option<Rendition>,
+    rendering: Option<Task<()>>,
+}
+
+impl Showing {
+    /// What is drawn now.
+    pub fn shown(&self) -> Option<&Shown> {
+        self.shown.as_ref()
+    }
+
+    /// Follows `record` at `bound`: asks for its rendition and keeps drawing what is shown until the result lands.
+    ///
+    /// - No record, or one with no identity or no dimensions (its bytes or its header could not be read), clears at
+    ///   once: the view is empty, with no stale photograph and no spinner, as `gui_tauri` draws it.
+    /// - A record already shown at this bound or larger asks for nothing, and drops anything else in flight, so choosing
+    ///   one image and back while the other decodes draws the one chosen last.
+    /// - A result that is not the one last asked for is dropped. A failed render clears.
+    ///
+    /// `slot` finds this hold inside the view `V`, for the result to land in.
+    pub fn follow<V: 'static>(
+        &mut self,
+        record: Option<&ImageRecord>,
+        bound: u32,
+        slot: fn(&mut V) -> &mut Self,
+        cx: &mut Context<V>,
+    ) {
+        let target =
+            record.and_then(|record| Some((record.path.clone(), record.identity.clone()?, record.dimensions?)));
+        let Some((path, identity, dimensions)) = target else {
+            if self.shown.is_some() || self.wanted.is_some() {
+                *self = Self::default();
+                cx.notify();
+            }
+            return;
+        };
+
+        if self
+            .shown
+            .as_ref()
+            .is_some_and(|shown| shown.rendition.identity == identity && shown.rendition.bound >= bound)
+        {
+            self.wanted = None;
+            self.rendering = None;
+            return;
+        }
+
+        let rendition = Rendition { identity, bound };
+        if self.wanted.as_ref() == Some(&rendition) {
+            return;
+        }
+
+        self.wanted = Some(rendition.clone());
+        let rendering = backend::backend(cx).render(path, rendition.clone(), cx);
+        self.rendering = Some(cx.spawn(async move |view, cx| {
+            let image = rendering.await;
+            let _ = view.update(cx, |view, cx| {
+                let this = slot(view);
+                if this.wanted.as_ref() != Some(&rendition) {
+                    return;
+                }
+                this.wanted = None;
+                this.shown = image.map(|image| Shown { rendition, image, dimensions });
+                cx.notify();
+            });
+        }));
+    }
+}
+
+/// The largest size `image` can be drawn at inside `container`, at its own ratio. Enlarged to fill it when `enlarge`,
+/// as the canvas's plates are; never past its own size otherwise, as the miniature's `max-h-36 max-w-full` is. Zero for
+/// an empty container or image.
+pub fn fit_inside(container: (f32, f32), image: (u32, u32), enlarge: bool) -> (f32, f32) {
+    let (width, height) = (image.0 as f32, image.1 as f32);
+    if container.0 <= 0.0 || container.1 <= 0.0 || width <= 0.0 || height <= 0.0 {
+        return (0.0, 0.0);
+    }
+
+    let scale = (container.0 / width).min(container.1 / height);
+    let scale = if enlarge { scale } else { scale.min(1.0) };
+    (width * scale, height * scale)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_inside;
+
+    /// `fit_inside`, to a thousandth of a pixel.
+    fn fit(container: (f32, f32), image: (u32, u32), enlarge: bool) -> (f32, f32) {
+        let (width, height) = fit_inside(container, image, enlarge);
+        ((width * 1000.0).round() / 1000.0, (height * 1000.0).round() / 1000.0)
+    }
+
+    #[test]
+    fn a_wide_photograph_fills_the_width_and_a_tall_one_the_height() {
+        assert_eq!(fit((400.0, 300.0), (3000, 1000), true), (400.0, 133.333));
+        assert_eq!(fit((400.0, 300.0), (1000, 3000), true), (100.0, 300.0));
+    }
+
+    #[test]
+    fn a_small_photograph_is_enlarged_only_when_asked() {
+        assert_eq!(fit_inside((400.0, 300.0), (40, 30), true), (400.0, 300.0));
+        assert_eq!(fit_inside((400.0, 300.0), (40, 30), false), (40.0, 30.0));
+    }
+
+    #[test]
+    fn nothing_to_fit_is_nothing_drawn() {
+        assert_eq!(fit_inside((0.0, 300.0), (40, 30), true), (0.0, 0.0));
+        assert_eq!(fit_inside((400.0, 300.0), (0, 30), true), (0.0, 0.0));
+    }
+}

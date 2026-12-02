@@ -36,7 +36,7 @@ pub mod image {
 }
 
 /// Every icon under [`PREFIX`].
-const ICONS: [Embedded; 18] = [
+const ICONS: [Embedded; 20] = [
     ("chevrons-up.svg", include_bytes!("../assets/icons/chevrons-up.svg")),
     ("chevrons-down.svg", include_bytes!("../assets/icons/chevrons-down.svg")),
     ("plus.svg", include_bytes!("../assets/icons/plus.svg")),
@@ -55,6 +55,8 @@ const ICONS: [Embedded; 18] = [
     ("triangle-alert.svg", include_bytes!("../assets/icons/triangle-alert.svg")),
     ("triangle-alert-row.svg", include_bytes!("../assets/icons/triangle-alert-row.svg")),
     ("rotate-ccw.svg", include_bytes!("../assets/icons/rotate-ccw.svg")),
+    ("ellipsis.svg", include_bytes!("../assets/icons/ellipsis.svg")),
+    ("maximize-2.svg", include_bytes!("../assets/icons/maximize-2.svg")),
 ];
 
 /// The names of the icons this application draws, as paths for Kit's `Icon::path`.
@@ -97,6 +99,10 @@ pub mod icon {
     pub const TRIANGLE_ALERT_ROW: &str = "icons/app/triangle-alert-row.svg";
     /// Lucide's `rotate-ccw`, at stroke 1.75: the failure dialog's Try again.
     pub const ROTATE_CCW: &str = "icons/app/rotate-ccw.svg";
+    /// Lucide's `ellipsis`, at stroke 2.75: the file options control `gui_tauri`'s `FileMenuTrigger` draws.
+    pub const ELLIPSIS: &str = "icons/app/ellipsis.svg";
+    /// Lucide's `maximize-2`, at stroke 1.5: the head of the navbar's dimensions comparison.
+    pub const MAXIMIZE_2: &str = "icons/app/maximize-2.svg";
 }
 
 /// The application's own files, each prefix with what it serves.
@@ -242,6 +248,8 @@ mod tests {
             ("triangle-alert.svg", "1.5"),
             ("triangle-alert-row.svg", "1.75"),
             ("rotate-ccw.svg", "1.75"),
+            ("ellipsis.svg", "2.75"),
+            ("maximize-2.svg", "1.5"),
         ] {
             let ours =
                 String::from_utf8(AppAssets.load(&format!("{PREFIX}{file}")).unwrap().unwrap().into_owned()).unwrap();

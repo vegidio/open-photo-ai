@@ -3,12 +3,19 @@
 navbar:
   about: "À propos"
   version: "v%{version}"
+  dimensions:
+    title: "Dimensions"
+    original: "Original"
+    output: "Sortie"
 settings:
   title: "Paramètres"
 preview:
   empty:
     title: "Glissez-déposez des images\npour commencer à les modifier"
     browse: "Parcourir les images"
+  pane:
+    original: "Original"
+    enhanced: "Améliorée"
 common:
   or: "OU"
   "yes": "Oui"
@@ -70,3 +77,13 @@ dialogs:
     optimization: "Lorsque TensorRT est activé, il doit d'abord optimiser le graphe du modèle dans un format qui lui est propre. <b>Cette étape d'optimisation peut prendre quelques minutes la première fois</b> ; les exécutions suivantes seront bien plus rapides."
     question: "Souhaitez-vous activer TensorRT ?"
     footer: "Quel que soit votre choix maintenant, vous pourrez le modifier à tout moment dans la fenêtre <b>Paramètres</b>, sous <u>Processeur IA</u>."
+  native:
+    selectImage: "Sélectionner une image"
+    imagesFilter: "Images"
+toasts:
+  unsupportedFiles_one: "Le fichier « %{names} » n'est pas pris en charge."
+  unsupportedFiles_many: "%{count} fichiers ne sont pas pris en charge : %{names}"
+  unsupportedFiles_other: "%{count} fichiers ne sont pas pris en charge : %{names}"
+menu:
+  file:
+    options: "Options de fichier pour %{name}"

@@ -69,6 +69,17 @@ serde_json = "1.0.150"
 # mid-write cannot leave a truncated file. Pinned to the same tag `opai` uses so the two resolve to one copy.
 rust-sak = { git = "https://github.com/vegidio/rust-sak", tag = "26.11.0", features = ["fs"] }
 
+# The platform's own file picker (`NSOpenPanel`, `IFileOpenDialog`, the XDG portal), filtered by extension, which GPUI's
+# `prompt_for_paths` cannot do. Already in the lock file at this version through `gui_tauri`'s dialog plugin, which wraps
+# it. Its default features are its proven Linux backend (the XDG portal, on its own async-io executor, so it needs no
+# runtime of ours); GPUI links no GTK, so `gtk3` is not taken.
+rfd = "0.16.0"
+
+# The pixel type GPUI draws (`image::Frame` inside a `RenderImage`) and the one `opai` decodes into (`DynamicImage`):
+# one version in the graph, shared by both, which is what lets a reduced photograph become GPUI's frame without a copy.
+# No default features: nothing here decodes or encodes a file, it only resizes and converts what `opai` decoded.
+image = { version = "0.25.10", default-features = false }
+
 # This crate emits records; it does not configure where they go. `opai::logging::init` installs the sink, as it does
 # for every front end. No `tracing-subscriber`: a front end that built its own subscriber would be deciding the format
 # of a file `opai` owns.

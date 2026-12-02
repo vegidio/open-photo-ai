@@ -3,12 +3,19 @@
 navbar:
   about: "关于"
   version: "v%{version}"
+  dimensions:
+    title: "尺寸"
+    original: "原图"
+    output: "输出"
 settings:
   title: "设置"
 preview:
   empty:
     title: "拖放图片\n即可开始编辑"
     browse: "浏览图片"
+  pane:
+    original: "原图"
+    enhanced: "增强后"
 common:
   or: "或"
   "yes": "是"
@@ -66,3 +73,11 @@ dialogs:
     optimization: "启用 TensorRT 后，它必须先把模型图优化成自身可识别的格式。<b>首次运行时，这一优化步骤可能需要几分钟</b>；之后的运行会快得多。"
     question: "要启用 TensorRT 吗？"
     footer: "无论现在如何选择，你都可以随时在<b>设置</b>对话框的 <u>AI 处理器</u>中修改。"
+  native:
+    selectImage: "选择图片"
+    imagesFilter: "图片"
+toasts:
+  unsupportedFiles_other: "有 %{count} 个文件不受支持：%{names}"
+menu:
+  file:
+    options: "%{name} 的文件选项"

@@ -104,10 +104,6 @@ pub const RADIUS_MD: Pixels = px(6.0);
 /// `--radius-lg`: `--radius`. Kit's `radius_lg`.
 pub const RADIUS_LG: Pixels = px(8.0);
 /// `--radius-xl`: `--radius` + 4px.
-#[allow(
-    dead_code,
-    reason = "the scale is carried whole; nothing in the empty frame draws at this radius"
-)]
 pub const RADIUS_XL: Pixels = px(12.0);
 
 /// The tokens Kit's [`Theme`] has no field for, read by this crate's views as `cx.app_theme()`.

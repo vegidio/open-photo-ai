@@ -3,12 +3,19 @@
 navbar:
   about: "Over"
   version: "v%{version}"
+  dimensions:
+    title: "Afmetingen"
+    original: "Origineel"
+    output: "Uitvoer"
 settings:
   title: "Instellingen"
 preview:
   empty:
     title: "Sleep afbeeldingen hierheen\nom ze te bewerken"
     browse: "Afbeeldingen zoeken"
+  pane:
+    original: "Origineel"
+    enhanced: "Verbeterd"
 common:
   or: "OF"
   "yes": "Ja"
@@ -68,3 +75,12 @@ dialogs:
     optimization: "Wanneer TensorRT is ingeschakeld, moet het de modelgraaf eerst omzetten naar een eigen formaat. <b>Deze optimalisatiestap kan de eerste keer een paar minuten duren</b>; daaropvolgende runs zijn veel sneller."
     question: "Wil je TensorRT inschakelen?"
     footer: "Wat je nu ook kiest, je kunt je keuze altijd aanpassen in het dialoogvenster <b>Instellingen</b>, onder <u>AI-processor</u>."
+  native:
+    selectImage: "Afbeelding selecteren"
+    imagesFilter: "Afbeeldingen"
+toasts:
+  unsupportedFiles_one: "Het bestand \"%{names}\" wordt niet ondersteund."
+  unsupportedFiles_other: "%{count} bestanden worden niet ondersteund: %{names}"
+menu:
+  file:
+    options: "Bestandsopties voor %{name}"
