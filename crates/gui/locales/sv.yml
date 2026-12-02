@@ -14,6 +14,37 @@ settings:
     general:
       title: "Allmänt"
       description: "Språk, förhandsvisningsytan och appdiagnostik."
+    performance:
+      title: "Prestanda"
+      description: "Välj vilken processor som kör AI-modellerna."
+    enhancements:
+      title: "Förbättringar"
+      description: "Modellen varje förbättring börjar med, och om autopiloten får föreslå den. Det som är avstängt kan fortfarande läggas till för hand."
+  performance:
+    aiProcessor:
+      title: "AI-processor"
+      auto: "Auto"
+    processor:
+      auto:
+        description: "Identifierar hårdvaran i den här datorn och använder den snabbaste processor den stöder."
+      tensorrt:
+        description: "Det snabbaste alternativet på NVIDIA-GPU:er. Första gången varje modell körs byggs en optimerad motor, vilket tar några minuter; senare körningar startar direkt."
+      cuda:
+        description: "Kör modellerna på NVIDIA-GPU:n utan byggsteg. Långsammare än TensorRT när dess motorer väl är byggda."
+      coreml:
+        description: "Kör modellerna på Apple Neural Engine och GPU:n. Mycket snabbare än CPU:n, och det snabbaste alternativet på Mac-datorer med Apple Silicon."
+      webgpu:
+        description: "Kör modellerna på valfri modern GPU, oavsett tillverkare. Mycket snabbare än CPU:n, men oftast långsammare än ett tillverkarspecifikt alternativ."
+      cpu:
+        description: "Fungerar på alla datorer utan en GPU som stöds. Räkna med att förbättringar tar betydligt längre tid."
+    experimental: "Experimentell"
+    recommended: "Rekommenderas"
+  enhancements:
+    columns:
+      enhancement: "Förbättring"
+      model: "Standardmodell"
+      autopilot: "Autopilot"
+    autopilotLabel: "Autopilot: %{name}"
   app:
     language:
       title: "Språk"
@@ -67,6 +98,20 @@ sidebar:
   exportImage_other: "Exportera bilder"
 enhancements:
   add: "Lägg till förbättring"
+  denoise:
+    name: "Brusreducering"
+  faceRecovery:
+    name: "Ansiktsåterställning"
+  colorization:
+    name: "Kolorering"
+  lightAdjustment:
+    name: "Ljusjustering"
+  colorBalance:
+    name: "Färgbalans"
+  sharpen:
+    name: "Skärpa"
+  upscale:
+    name: "Uppskalning"
 setup:
   title: "Ställer in %{app}"
   components: "Laddar ner komponenterna som kör AI-modellerna."
@@ -120,3 +165,8 @@ appMenu:
   selectAll: "Markera alla"
 errors:
   showLogsFailed: "Det gick inte att öppna loggfilen. Du hittar den i appens konfigurationsmapp."
+models:
+  label: "%{model} %{quality}"
+  quality:
+    hd: "HD"
+    md: "SD"

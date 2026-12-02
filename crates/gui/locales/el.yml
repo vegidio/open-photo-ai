@@ -14,6 +14,37 @@ settings:
     general:
       title: "Γενικά"
       description: "Γλώσσα, περιοχή προεπισκόπησης και διαγνωστικά εφαρμογής."
+    performance:
+      title: "Απόδοση"
+      description: "Επιλέξτε ποιος επεξεργαστής εκτελεί τα μοντέλα AI."
+    enhancements:
+      title: "Βελτιώσεις"
+      description: "Το μοντέλο με το οποίο ξεκινά κάθε βελτίωση και αν ο αυτόματος πιλότος μπορεί να την προτείνει. Ό,τι είναι απενεργοποιημένο μπορεί ακόμη να προστεθεί χειροκίνητα."
+  performance:
+    aiProcessor:
+      title: "Επεξεργαστής AI"
+      auto: "Αυτόματα"
+    processor:
+      auto:
+        description: "Εντοπίζει το υλικό αυτού του υπολογιστή και χρησιμοποιεί τον ταχύτερο επεξεργαστή που υποστηρίζει."
+      tensorrt:
+        description: "Η ταχύτερη επιλογή σε GPU της NVIDIA. Την πρώτη φορά που εκτελείται κάθε μοντέλο δημιουργείται μια βελτιστοποιημένη μηχανή, κάτι που διαρκεί λίγα λεπτά· οι επόμενες εκτελέσεις ξεκινούν αμέσως."
+      cuda:
+        description: "Εκτελεί τα μοντέλα στη GPU της NVIDIA χωρίς βήμα δημιουργίας. Πιο αργό από το TensorRT μόλις δημιουργηθούν οι μηχανές του."
+      coreml:
+        description: "Εκτελεί τα μοντέλα στο Apple Neural Engine και στη GPU. Πολύ ταχύτερο από τη CPU και η ταχύτερη επιλογή σε Mac με Apple Silicon."
+      webgpu:
+        description: "Εκτελεί τα μοντέλα σε κάθε σύγχρονη GPU. Πολύ ταχύτερο από τη CPU, αλλά συνήθως πιο αργό από την επιλογή του κατασκευαστή."
+      cpu:
+        description: "Λειτουργεί σε κάθε υπολογιστή χωρίς υποστηριζόμενη GPU. Οι βελτιώσεις θα διαρκούν πολύ περισσότερο."
+    experimental: "Πειραματικό"
+    recommended: "Προτείνεται"
+  enhancements:
+    columns:
+      enhancement: "Βελτίωση"
+      model: "Προεπιλεγμένο μοντέλο"
+      autopilot: "Αυτόματος πιλότος"
+    autopilotLabel: "Αυτόματος πιλότος: %{name}"
   app:
     language:
       title: "Γλώσσα"
@@ -67,6 +98,20 @@ sidebar:
   exportImage_other: "Εξαγωγή εικόνων"
 enhancements:
   add: "Προσθήκη βελτίωσης"
+  denoise:
+    name: "Μείωση θορύβου"
+  faceRecovery:
+    name: "Διόρθωση προσώπων"
+  colorization:
+    name: "Επιχρωματισμός"
+  lightAdjustment:
+    name: "Ρύθμιση φωτισμού"
+  colorBalance:
+    name: "Ισορροπία χρωμάτων"
+  sharpen:
+    name: "Όξυνση"
+  upscale:
+    name: "Μεγέθυνση"
 setup:
   title: "Ρύθμιση του %{app}"
   components: "Γίνεται λήψη των στοιχείων που εκτελούν τα μοντέλα AI."
@@ -120,3 +165,8 @@ appMenu:
   selectAll: "Επιλογή όλων"
 errors:
   showLogsFailed: "Δεν ήταν δυνατό το άνοιγμα του αρχείου καταγραφής. Θα το βρείτε στον φάκελο ρυθμίσεων της εφαρμογής."
+models:
+  label: "%{model} %{quality}"
+  quality:
+    hd: "HD"
+    md: "SD"

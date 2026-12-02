@@ -14,6 +14,37 @@ settings:
     general:
       title: "Algemeen"
       description: "Taal, het voorbeeldgebied en app-diagnostiek."
+    performance:
+      title: "Prestaties"
+      description: "Kies welke processor de AI-modellen uitvoert."
+    enhancements:
+      title: "Verbeteringen"
+      description: "Het model waarmee elke verbetering begint, en of Autopilot deze mag voorstellen. Wat is uitgeschakeld, kan nog steeds handmatig worden toegevoegd."
+  performance:
+    aiProcessor:
+      title: "AI-processor"
+      auto: "Automatisch"
+    processor:
+      auto:
+        description: "Detecteert de hardware van deze computer en gebruikt de snelste processor die deze ondersteunt."
+      tensorrt:
+        description: "De snelste optie op NVIDIA-GPU's. De eerste keer dat elk model draait, wordt een geoptimaliseerde engine gebouwd, wat enkele minuten duurt; latere runs starten direct."
+      cuda:
+        description: "Voert de modellen uit op de NVIDIA-GPU zonder bouwstap. Langzamer dan TensorRT zodra diens engines zijn gebouwd."
+      coreml:
+        description: "Voert de modellen uit op de Apple Neural Engine en de GPU. Veel sneller dan de CPU, en de snelste optie op Macs met Apple Silicon."
+      webgpu:
+        description: "Voert de modellen uit op elke moderne GPU, van elke fabrikant. Veel sneller dan de CPU, maar meestal langzamer dan een fabrikantspecifieke optie."
+      cpu:
+        description: "Werkt op elke computer zonder ondersteunde GPU. Verbeteringen duren een stuk langer."
+    experimental: "Experimenteel"
+    recommended: "Aanbevolen"
+  enhancements:
+    columns:
+      enhancement: "Verbetering"
+      model: "Standaardmodel"
+      autopilot: "Autopilot"
+    autopilotLabel: "Autopilot: %{name}"
   app:
     language:
       title: "Taal"
@@ -67,6 +98,20 @@ sidebar:
   exportImage_other: "Afbeeldingen exporteren"
 enhancements:
   add: "Toevoegen"
+  denoise:
+    name: "Ruisonderdrukking"
+  faceRecovery:
+    name: "Gezichtsherstel"
+  colorization:
+    name: "Inkleuren"
+  lightAdjustment:
+    name: "Lichtaanpassing"
+  colorBalance:
+    name: "Kleurbalans"
+  sharpen:
+    name: "Verscherpen"
+  upscale:
+    name: "Opschalen"
 setup:
   title: "%{app} wordt ingesteld"
   components: "De componenten die de AI-modellen uitvoeren worden gedownload."
@@ -120,3 +165,8 @@ appMenu:
   selectAll: "Selecteer alles"
 errors:
   showLogsFailed: "Kan het logbestand niet openen. Je vindt het in de configuratiemap van de app."
+models:
+  label: "%{model} %{quality}"
+  quality:
+    hd: "HD"
+    md: "SD"

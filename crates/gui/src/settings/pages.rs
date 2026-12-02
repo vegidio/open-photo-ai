@@ -12,9 +12,10 @@ use crate::assets::icon;
 pub enum PageId {
     /// Screen 17: the language and analytics, the preview background, and the logs.
     General,
-    /// A second page for the tests that move between pages, which this slice's table has only one of.
-    #[cfg(test)]
-    Test,
+    /// Screen 17b: the processor the AI models run on.
+    Performance,
+    /// Screen 17c: each enhancement's default model, and whether Autopilot may suggest it.
+    Enhancements,
 }
 
 /// One page: what the nav draws for it, what its header says, and the preferences it holds.
@@ -32,24 +33,27 @@ pub struct Page {
 }
 
 /// The pages, in the order the nav lists them. The surface opens on the first.
-pub const PAGES: &[Page] = &[Page {
-    id: PageId::General,
-    icon: icon::SLIDERS_HORIZONTAL,
-    title: "settings.pages.general.title",
-    description: "settings.pages.general.description",
-    fields: &[Field::Language, Field::Background, Field::Analytics],
-}];
-
-/// [`PAGES`] with a second, empty page after General, for the tests that move between pages.
-#[cfg(test)]
-pub const TEST_PAGES: &[Page] = &[
-    PAGES[0],
+pub const PAGES: &[Page] = &[
     Page {
-        id: PageId::Test,
+        id: PageId::General,
         icon: icon::SLIDERS_HORIZONTAL,
-        title: "settings.title",
-        description: "settings.title",
-        fields: &[],
+        title: "settings.pages.general.title",
+        description: "settings.pages.general.description",
+        fields: &[Field::Language, Field::Background, Field::Analytics],
+    },
+    Page {
+        id: PageId::Performance,
+        icon: icon::CPU,
+        title: "settings.pages.performance.title",
+        description: "settings.pages.performance.description",
+        fields: &[Field::Processor],
+    },
+    Page {
+        id: PageId::Enhancements,
+        icon: icon::SPARKLES,
+        title: "settings.pages.enhancements.title",
+        description: "settings.pages.enhancements.description",
+        fields: &[Field::Models, Field::AutopilotExcluded],
     },
 ];
 
@@ -60,12 +64,22 @@ pub enum Field {
     Language,
     Background,
     Analytics,
+    Processor,
+    Models,
+    AutopilotExcluded,
 }
 
 impl Field {
     /// Every field, for the check that each is on exactly one page.
     #[cfg(test)]
-    pub const ALL: [Self; 3] = [Self::Language, Self::Background, Self::Analytics];
+    pub const ALL: [Self; 6] = [
+        Self::Language,
+        Self::Background,
+        Self::Analytics,
+        Self::Processor,
+        Self::Models,
+        Self::AutopilotExcluded,
+    ];
 
     /// Puts this field of `settings` back to its default.
     pub fn reset(self, settings: &mut Settings) {
@@ -78,14 +92,17 @@ impl Field {
             Self::Language => to.language = from.language,
             Self::Background => to.background = from.background,
             Self::Analytics => to.analytics = from.analytics,
+            Self::Processor => to.processor = from.processor,
+            Self::Models => to.models = from.models,
+            Self::AutopilotExcluded => to.autopilot_excluded = from.autopilot_excluded,
         }
     }
 }
 
 /// `applied` with every field the surface holds taken from `draft`, and nothing else.
 ///
-/// So a preference outside the surface that changed while the dialog was open (Autopilot, which the TensorRT question
-/// can also change) is not overwritten by the stale copy the draft was taken from.
+/// So a preference outside the surface that changed while the dialog was open (Autopilot, or the comparison the canvas
+/// keeps) is not overwritten by the stale copy the draft was taken from.
 pub fn merge(applied: Settings, draft: &Settings) -> Settings {
     PAGES.iter().flat_map(|page| page.fields).fold(applied, |mut merged, field| {
         field.copy(draft, &mut merged);
@@ -93,22 +110,28 @@ pub fn merge(applied: Settings, draft: &Settings) -> Settings {
     })
 }
 
-/// The page with `id` in `pages`, or the first if it is not there.
-pub fn page(pages: &'static [Page], id: PageId) -> &'static Page {
-    pages.iter().find(|page| page.id == id).unwrap_or(&pages[0])
+/// The page with `id`.
+pub fn page(id: PageId) -> &'static Page {
+    PAGES.iter().find(|page| page.id == id).unwrap_or(&PAGES[0])
 }
 
 #[cfg(test)]
 mod tests {
-    use opai::ExecutionProvider;
+    use opai::{ExecutionProvider, Family};
 
     use super::*;
     use crate::i18n::Language;
     use crate::preview::PreviewMode;
     use crate::settings::Background;
+    use crate::settings::enhancements::{AutopilotExcluded, ModelChoices, default_model};
 
     /// Settings with every field away from its default.
     fn changed() -> Settings {
+        let mut models = ModelChoices::default();
+        models.set(Family::Sharpen, default_model(Family::Sharpen));
+        let mut autopilot_excluded = AutopilotExcluded::default();
+        autopilot_excluded.set(Family::Upscale, true);
+
         Settings {
             autopilot: false,
             processor: ExecutionProvider::Cuda,
@@ -116,7 +139,17 @@ mod tests {
             language: Language::from_tag("de"),
             background: Background::Dotted,
             analytics: false,
+            models,
+            autopilot_excluded,
         }
+    }
+
+    /// `settings` with `page`'s fields reset.
+    fn reset(page_id: PageId, mut settings: Settings) -> Settings {
+        for field in page(page_id).fields {
+            field.reset(&mut settings);
+        }
+        settings
     }
 
     #[test]
@@ -128,31 +161,53 @@ mod tests {
     }
 
     #[test]
-    fn the_surface_opens_on_general() {
-        assert_eq!(PAGES[0].id, PageId::General);
+    fn the_surface_opens_on_general_then_lists_performance_and_enhancements() {
+        assert_eq!(
+            PAGES.iter().map(|page| page.id).collect::<Vec<_>>(),
+            [PageId::General, PageId::Performance, PageId::Enhancements]
+        );
     }
 
     #[test]
     fn resetting_general_restores_its_defaults_and_nothing_else() {
-        let mut settings = changed();
-        for field in page(PAGES, PageId::General).fields {
-            field.reset(&mut settings);
-        }
-
         assert_eq!(
-            settings,
+            reset(PageId::General, changed()),
             Settings { language: None, background: Background::Particles, analytics: true, ..changed() }
         );
     }
 
     #[test]
-    fn merge_copies_only_the_surfaces_fields() {
+    fn resetting_performance_restores_only_the_automatic_processor() {
+        assert_eq!(
+            reset(PageId::Performance, changed()),
+            Settings { processor: ExecutionProvider::Auto, ..changed() }
+        );
+    }
+
+    #[test]
+    fn resetting_enhancements_restores_only_the_empty_models_and_exclusions() {
+        assert_eq!(
+            reset(PageId::Enhancements, changed()),
+            Settings { models: ModelChoices::default(), autopilot_excluded: AutopilotExcluded::default(), ..changed() }
+        );
+    }
+
+    #[test]
+    fn merge_copies_exactly_the_six_surface_fields() {
         let draft = changed();
         let applied = Settings::default();
 
         assert_eq!(
             merge(applied, &draft),
-            Settings { language: draft.language, background: draft.background, analytics: draft.analytics, ..applied }
+            Settings {
+                language: draft.language,
+                background: draft.background,
+                analytics: draft.analytics,
+                processor: draft.processor,
+                models: draft.models,
+                autopilot_excluded: draft.autopilot_excluded,
+                ..applied
+            }
         );
     }
 }

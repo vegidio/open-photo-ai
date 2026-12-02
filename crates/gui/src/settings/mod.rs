@@ -2,8 +2,9 @@
 //!
 //! `gui_tauri` kept these in the webview's `localStorage`, which has no GPUI equivalent. They are GUI preferences - the
 //! CLI takes `--autopilot` per invocation and stores nothing - so the file is this crate's, not `opai`'s. Autopilot, the
-//! processor, the canvas's comparison, the language, the canvas's background and the analytics choice are stored so far;
-//! later slices add the rest of the Settings dialog's fields.
+//! processor, the canvas's comparison, the language, the canvas's background, the analytics choice, each enhancement's
+//! default model and the Autopilot exclusions are stored so far; later slices add the rest of the Settings dialog's
+//! fields.
 //!
 //! The Settings dialog edits a draft of these ([`dialog`]), which reaches this store only through [`update`] on Save.
 //!
@@ -14,8 +15,8 @@
 //!
 //! Reading is tolerant: a missing file is the defaults, an unreadable or malformed one is logged and is the defaults
 //! (and is left alone until the user next changes a setting), and unknown fields are ignored so a file written by a
-//! newer build still loads. So is an unknown comparison, language, background or analytics value: each reads as its
-//! default rather than costing the file's other settings. Writing is atomic: a temp file in the same directory is renamed over
+//! newer build still loads. So is an unknown processor, comparison, language, background, analytics value, model choice
+//! or Autopilot exclusion: each reads as its default rather than costing the file's other settings. Writing is atomic: a temp file in the same directory is renamed over
 //! the target, so a crash mid-write cannot leave a truncated file.
 
 use std::io::{self, Write};
@@ -26,12 +27,15 @@ use gpui_kit::{App, AppContext, Context, Global, Subscription, Window};
 use opai::ExecutionProvider;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use self::enhancements::{AutopilotExcluded, ModelChoices};
 use crate::i18n::Language;
 use crate::preview::PreviewMode;
 
 pub mod dialog;
+pub mod enhancements;
 mod general;
 pub mod pages;
+pub mod performance;
 mod rows;
 
 /// The file's name, inside [`opai::app_dir`].
@@ -44,7 +48,15 @@ pub struct Settings {
     /// Whether Autopilot suggests enhancements for each image. On unless the user turned it off.
     pub autopilot: bool,
     /// The processor the AI models are asked to run on. The automatic choice unless the user picked one, or answered
-    /// No to the TensorRT question. Stored in `rust-sak`'s stable spelling (`"Auto"`, `"CUDA"`, ...).
+    /// No to the TensorRT question. Stored in `rust-sak`'s stable spelling (`"Auto"`, `"CUDA"`, ...), and read
+    /// leniently: see [`lenient_processor`].
+    ///
+    /// **What the user stored, not what runs.** A processor this machine no longer offers (a driver removed, a file
+    /// copied from another machine) is kept here, so it comes back when the machine offers it again, and is shown and
+    /// used as the automatic choice meanwhile. Every reader therefore resolves it through
+    /// [`performance::shown`](crate::settings::performance::shown) against the providers setup reported, never reads
+    /// the field raw.
+    #[serde(deserialize_with = "lenient_processor")]
     pub processor: ExecutionProvider,
     /// How the canvas compares the current image. Side by Side unless the user chose another. Read leniently: see
     /// [`lenient_preview_mode`].
@@ -61,6 +73,21 @@ pub struct Settings {
     /// yet: the `gui-analytics` port reads this when it starts telemetry.
     #[serde(deserialize_with = "lenient_analytics")]
     pub analytics: bool,
+    /// The model each enhancement starts with, where the user chose one; a family never chosen reads as
+    /// [`enhancements::default_model`]. Read through [`enhancements::resolved`]. Nothing reads it yet: the
+    /// add-enhancement port does.
+    #[serde(
+        deserialize_with = "enhancements::lenient_models",
+        skip_serializing_if = "ModelChoices::is_empty"
+    )]
+    pub models: ModelChoices,
+    /// The enhancements the user switched Autopilot off for; every one is allowed unless switched off here. Nothing
+    /// reads it yet: the port of the Autopilot analysis does.
+    #[serde(
+        deserialize_with = "enhancements::lenient_excluded",
+        skip_serializing_if = "AutopilotExcluded::is_empty"
+    )]
+    pub autopilot_excluded: AutopilotExcluded,
 }
 
 impl Default for Settings {
@@ -72,6 +99,8 @@ impl Default for Settings {
             language: None,
             background: Background::default(),
             analytics: true,
+            models: ModelChoices::default(),
+            autopilot_excluded: AutopilotExcluded::default(),
         }
     }
 }
@@ -101,6 +130,17 @@ fn lenient_preview_mode<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Pr
     Ok(PreviewMode::deserialize(&value).unwrap_or_else(|error| {
         tracing::warn!(%value, %error, "unknown preview mode in the GUI settings; using side by side");
         PreviewMode::default()
+    }))
+}
+
+/// Reads the stored processor, answering anything `rust-sak` does not spell with the automatic choice and a warning.
+///
+/// A plain field would fail the whole file on a spelling a newer build added, and drop the TensorRT record with it.
+fn lenient_processor<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ExecutionProvider, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(ExecutionProvider::deserialize(&value).unwrap_or_else(|error| {
+        tracing::warn!(%value, %error, "unknown processor in the GUI settings; using the automatic choice");
+        ExecutionProvider::Auto
     }))
 }
 
@@ -139,7 +179,8 @@ fn lenient_analytics<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool,
 
 /// The file's shape: the preferences, flattened, beside the record of the TensorRT question. `gui-settings.json` stays
 /// one flat object, `{ "autopilot": .., "processor": .., "preview_mode": .., "language": .., "background": ..,
-/// "analytics": .., "tensorrt_asked": .. }`.
+/// "analytics": .., "models": {..}, "autopilot_excluded": [..], "tensorrt_asked": .. }`, the last two preferences
+/// written only while they hold something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Stored {
@@ -398,6 +439,7 @@ mod tests {
                 language: Language::from_tag("pt"),
                 background: Background::Dotted,
                 analytics: false,
+                ..Settings::default()
             },
             tensorrt_asked: true,
         };
@@ -508,6 +550,7 @@ mod tests {
                 language,
                 background,
                 analytics,
+                ..Settings::default()
             },
             tensorrt_asked: true,
         }
@@ -600,18 +643,99 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_processor_is_malformed_and_gives_the_defaults() {
+    fn a_missing_unknown_or_mistyped_processor_is_automatic_and_keeps_the_rest() {
+        // `OTHERS` spells the processor as CUDA, so each case here writes the file without it.
+        let others = r#""autopilot": false, "preview_mode": "split", "language": "de", "background": "dotted", "analytics": false, "tensorrt_asked": true"#;
+        for (field, warned) in [
+            ("", 0),
+            (r#", "processor": "Abacus""#, 1),
+            (r#", "processor": 7"#, 1),
+            (r#", "processor": null"#, 1),
+        ] {
+            let dir = temp_dir();
+            std::fs::write(dir.path().join(FILE), format!("{{{others}{field}}}")).unwrap();
+
+            let _serial = LOAD_WARNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let warnings = Warnings::default();
+            let stored = tracing::subscriber::with_default(warnings.clone(), || {
+                tracing::callsite::rebuild_interest_cache();
+                read(dir.path()).unwrap()
+            });
+
+            assert_eq!(
+                stored,
+                Stored {
+                    settings: Settings {
+                        autopilot: false,
+                        processor: ExecutionProvider::Auto,
+                        preview_mode: PreviewMode::Split,
+                        language: Language::from_tag("de"),
+                        background: Background::Dotted,
+                        analytics: false,
+                        ..Settings::default()
+                    },
+                    tensorrt_asked: true,
+                },
+                "{field}"
+            );
+            assert_eq!(warnings.0.load(Ordering::SeqCst), warned, "{field}");
+        }
+    }
+
+    #[test]
+    fn unreadable_model_choices_and_exclusions_keep_the_rest_of_the_file() {
+        use opai::{Family, Precision};
+
+        let others = r#""autopilot": false, "processor": "CUDA", "preview_mode": "split", "language": "de", "background": "dotted", "analytics": false, "tensorrt_asked": true"#;
         let dir = temp_dir();
         std::fs::write(
             dir.path().join(FILE),
-            br#"{"autopilot": false, "processor": "Abacus", "tensorrt_asked": true}"#,
+            format!(
+                r#"{{{others}, "models": {{"denoise": "gothenburg_fp16", "sharpen": "abacus_fp32", "detection": "newyork_fp32"}}, "autopilot_excluded": ["upscale", "detection", 7]}}"#
+            ),
         )
         .unwrap();
 
-        assert_eq!(read(dir.path()).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        let stored = read(dir.path()).unwrap();
+        let settings = stored.settings;
+        assert_eq!(
+            (settings.autopilot, settings.processor, settings.preview_mode, settings.language),
+            (false, ExecutionProvider::Cuda, PreviewMode::Split, Language::from_tag("de"))
+        );
+        assert_eq!(
+            (settings.background, settings.analytics, stored.tensorrt_asked),
+            (Background::Dotted, false, true)
+        );
 
-        let _serial = LOAD_WARNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        assert_eq!(load(dir.path()), Stored::default());
+        let denoise = settings.models.get(Family::Denoise).expect("the readable choice was dropped");
+        assert_eq!((denoise.codename, denoise.precision), ("gothenburg", Precision::Fp16));
+        assert_eq!(settings.models.get(Family::Sharpen), None);
+        assert_eq!(settings.autopilot_excluded.iter().collect::<Vec<_>>(), [Family::Upscale]);
+
+        // And a field of the wrong shape costs only itself.
+        std::fs::write(
+            dir.path().join(FILE),
+            format!(r#"{{{others}, "models": ["denoise"], "autopilot_excluded": "upscale"}}"#),
+        )
+        .unwrap();
+        let stored = read(dir.path()).unwrap();
+        assert!(stored.settings.models.is_empty() && stored.settings.autopilot_excluded.is_empty());
+        assert_eq!((stored.settings.processor, stored.tensorrt_asked), (ExecutionProvider::Cuda, true));
+    }
+
+    #[test]
+    fn every_processor_round_trips_in_its_stable_spelling() {
+        let dir = temp_dir();
+
+        for processor in ExecutionProvider::ALL {
+            let stored = Stored { settings: Settings { processor, ..Settings::default() }, ..Stored::default() };
+            write(dir.path(), &stored).unwrap();
+
+            let json: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+            assert_eq!(json["processor"], processor.as_str(), "{processor:?}");
+            assert_eq!(read(dir.path()).unwrap(), stored, "{processor:?}");
+        }
     }
 
     #[test]

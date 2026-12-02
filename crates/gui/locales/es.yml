@@ -17,6 +17,37 @@ settings:
     general:
       title: "General"
       description: "Idioma, el área de vista previa y el diagnóstico de la aplicación."
+    performance:
+      title: "Rendimiento"
+      description: "Elige qué procesador ejecuta los modelos de IA."
+    enhancements:
+      title: "Mejoras"
+      description: "El modelo con el que empieza cada mejora y si el piloto automático puede sugerirla. Lo que esté desactivado se puede seguir añadiendo a mano."
+  performance:
+    aiProcessor:
+      title: "Procesador de IA"
+      auto: "Automático"
+    processor:
+      auto:
+        description: "Detecta el hardware de este equipo y usa el procesador más rápido que admita."
+      tensorrt:
+        description: "La opción más rápida en GPU de NVIDIA. La primera vez que se ejecuta cada modelo se genera un motor optimizado, lo que tarda unos minutos; las ejecuciones posteriores empiezan de inmediato."
+      cuda:
+        description: "Ejecuta los modelos en la GPU de NVIDIA sin paso de compilación. Más lento que TensorRT una vez generados sus motores."
+      coreml:
+        description: "Ejecuta los modelos en el Apple Neural Engine y la GPU. Mucho más rápido que la CPU, y la opción más rápida en Macs con Apple Silicon."
+      webgpu:
+        description: "Ejecuta los modelos en cualquier GPU moderna. Mucho más rápido que la CPU, pero suele ser más lento que la opción del fabricante."
+      cpu:
+        description: "Funciona en cualquier equipo sin una GPU compatible. Las mejoras tardarán bastante más."
+    experimental: "Experimental"
+    recommended: "Recomendado"
+  enhancements:
+    columns:
+      enhancement: "Mejora"
+      model: "Modelo predeterminado"
+      autopilot: "Piloto automático"
+    autopilotLabel: "Piloto automático: %{name}"
   app:
     language:
       title: "Idioma"
@@ -71,6 +102,20 @@ sidebar:
   exportImage_other: "Exportar imágenes"
 enhancements:
   add: "Añadir mejora"
+  denoise:
+    name: "Reducción de ruido"
+  faceRecovery:
+    name: "Recuperación de rostros"
+  colorization:
+    name: "Colorización"
+  lightAdjustment:
+    name: "Ajuste de luz"
+  colorBalance:
+    name: "Balance de color"
+  sharpen:
+    name: "Enfoque"
+  upscale:
+    name: "Escalado"
 setup:
   title: "Configurando %{app}"
   components: "Descargando los componentes que ejecutan los modelos de IA."
@@ -126,3 +171,8 @@ appMenu:
   selectAll: "Seleccionar todo"
 errors:
   showLogsFailed: "No se pudo abrir el archivo de registro. Lo encontrarás en la carpeta de configuración de la app."
+models:
+  label: "%{model} %{quality}"
+  quality:
+    hd: "HD"
+    md: "SD"

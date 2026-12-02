@@ -14,6 +14,37 @@ settings:
     general:
       title: "Umum"
       description: "Bahasa, area pratinjau, dan diagnostik aplikasi."
+    performance:
+      title: "Performa"
+      description: "Pilih prosesor yang menjalankan model AI."
+    enhancements:
+      title: "Peningkatan"
+      description: "Model awal setiap peningkatan, dan apakah Autopilot boleh menyarankannya. Yang dimatikan tetap bisa ditambahkan secara manual."
+  performance:
+    aiProcessor:
+      title: "Prosesor AI"
+      auto: "Otomatis"
+    processor:
+      auto:
+        description: "Mendeteksi perangkat keras mesin ini dan menggunakan prosesor tercepat yang didukungnya."
+      tensorrt:
+        description: "Opsi tercepat pada GPU NVIDIA. Saat setiap model pertama kali dijalankan, mesin yang dioptimalkan dibuat, yang memakan waktu beberapa menit; proses berikutnya langsung dimulai."
+      cuda:
+        description: "Menjalankan model di GPU NVIDIA tanpa langkah build. Lebih lambat daripada TensorRT setelah mesinnya dibuat."
+      coreml:
+        description: "Menjalankan model di Apple Neural Engine dan GPU. Jauh lebih cepat daripada CPU, dan pilihan tercepat di Mac dengan Apple Silicon."
+      webgpu:
+        description: "Menjalankan model di GPU modern apa pun, dari produsen mana pun. Jauh lebih cepat daripada CPU, meski biasanya lebih lambat daripada opsi khusus produsen."
+      cpu:
+        description: "Berfungsi di mesin apa pun tanpa GPU yang didukung. Peningkatan akan memakan waktu jauh lebih lama."
+    experimental: "Eksperimental"
+    recommended: "Disarankan"
+  enhancements:
+    columns:
+      enhancement: "Peningkatan"
+      model: "Model bawaan"
+      autopilot: "Autopilot"
+    autopilotLabel: "Autopilot: %{name}"
   app:
     language:
       title: "Bahasa"
@@ -66,6 +97,20 @@ sidebar:
   exportImage_other: "Ekspor gambar"
 enhancements:
   add: "Tambah peningkatan"
+  denoise:
+    name: "Reduksi Noise"
+  faceRecovery:
+    name: "Pemulihan Wajah"
+  colorization:
+    name: "Pewarnaan"
+  lightAdjustment:
+    name: "Penyesuaian Cahaya"
+  colorBalance:
+    name: "Keseimbangan Warna"
+  sharpen:
+    name: "Penajaman"
+  upscale:
+    name: "Perbesaran"
 setup:
   title: "Menyiapkan %{app}"
   components: "Mengunduh komponen yang menjalankan model AI."
@@ -117,3 +162,8 @@ appMenu:
   selectAll: "Pilih Semua"
 errors:
   showLogsFailed: "Tidak dapat membuka file log. Anda bisa menemukannya di folder konfigurasi aplikasi."
+models:
+  label: "%{model} %{quality}"
+  quality:
+    hd: "HD"
+    md: "SD"

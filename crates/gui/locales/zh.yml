@@ -14,6 +14,37 @@ settings:
     general:
       title: "常规"
       description: "语言、预览区域和应用诊断。"
+    performance:
+      title: "性能"
+      description: "选择运行 AI 模型的处理器。"
+    enhancements:
+      title: "增强"
+      description: "每项增强默认使用的模型，以及自动优化是否可以建议它。关闭的项目仍可手动添加。"
+  performance:
+    aiProcessor:
+      title: "AI 处理器"
+      auto: "自动"
+    processor:
+      auto:
+        description: "检测本机硬件并使用其支持的最快处理器。"
+      tensorrt:
+        description: "NVIDIA GPU 上最快的选项。每个模型首次运行时会构建优化引擎，需要几分钟；之后的运行会立即开始。"
+      cuda:
+        description: "在 NVIDIA GPU 上运行模型，无需构建步骤。引擎构建完成后比 TensorRT 慢。"
+      coreml:
+        description: "在 Apple 神经网络引擎和 GPU 上运行模型。比 CPU 快得多，也是搭载 Apple 芯片的 Mac 上最快的选项。"
+      webgpu:
+        description: "在任何厂商的现代 GPU 上运行模型。比 CPU 快得多，但通常比厂商专用选项慢。"
+      cpu:
+        description: "适用于任何没有受支持 GPU 的机器。增强所需时间会长得多。"
+    experimental: "实验性"
+    recommended: "推荐"
+  enhancements:
+    columns:
+      enhancement: "增强"
+      model: "默认模型"
+      autopilot: "自动优化"
+    autopilotLabel: "自动优化：%{name}"
   app:
     language:
       title: "语言"
@@ -66,6 +97,20 @@ sidebar:
   exportImage_other: "导出图像"
 enhancements:
   add: "添加增强"
+  denoise:
+    name: "降噪"
+  faceRecovery:
+    name: "人脸修复"
+  colorization:
+    name: "上色"
+  lightAdjustment:
+    name: "光线调整"
+  colorBalance:
+    name: "色彩平衡"
+  sharpen:
+    name: "锐化"
+  upscale:
+    name: "放大"
 setup:
   title: "正在设置 %{app}"
   components: "正在下载运行 AI 模型所需的组件。"
@@ -117,3 +162,8 @@ appMenu:
   selectAll: "全选"
 errors:
   showLogsFailed: "无法打开日志文件。你可以在应用的配置文件夹中找到它。"
+models:
+  label: "%{model} %{quality}"
+  quality:
+    hd: "HD"
+    md: "SD"

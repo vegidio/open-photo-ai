@@ -36,7 +36,7 @@ pub mod image {
 }
 
 /// Every icon under [`PREFIX`].
-const ICONS: [Embedded; 25] = [
+const ICONS: [Embedded; 33] = [
     ("chevrons-up.svg", include_bytes!("../assets/icons/chevrons-up.svg")),
     ("chevrons-down.svg", include_bytes!("../assets/icons/chevrons-down.svg")),
     ("plus.svg", include_bytes!("../assets/icons/plus.svg")),
@@ -62,6 +62,14 @@ const ICONS: [Embedded; 25] = [
     ("x.svg", include_bytes!("../assets/icons/x.svg")),
     ("chevron-down.svg", include_bytes!("../assets/icons/chevron-down.svg")),
     ("check-item.svg", include_bytes!("../assets/icons/check-item.svg")),
+    ("cpu.svg", include_bytes!("../assets/icons/cpu.svg")),
+    ("sparkles.svg", include_bytes!("../assets/icons/sparkles.svg")),
+    ("waves-horizontal.svg", include_bytes!("../assets/icons/waves-horizontal.svg")),
+    ("scan-face.svg", include_bytes!("../assets/icons/scan-face.svg")),
+    ("paintbrush.svg", include_bytes!("../assets/icons/paintbrush.svg")),
+    ("sun.svg", include_bytes!("../assets/icons/sun.svg")),
+    ("palette.svg", include_bytes!("../assets/icons/palette.svg")),
+    ("triangle.svg", include_bytes!("../assets/icons/triangle.svg")),
 ];
 
 /// The names of the icons this application draws, as paths for Kit's `Icon::path`.
@@ -120,6 +128,23 @@ pub mod icon {
     /// Lucide's `check`, at stroke 1.5: the chosen item of a select's menu. A second file because the setup row's is
     /// drawn at 1.75.
     pub const CHECK_ITEM: &str = "icons/app/check-item.svg";
+    /// Lucide's `cpu`, at stroke 1.5: the Performance page's.
+    pub const CPU: &str = "icons/app/cpu.svg";
+    /// Lucide's `sparkles`, at stroke 1.5: the Enhancements page's.
+    pub const SPARKLES: &str = "icons/app/sparkles.svg";
+    /// Lucide's `waves`, at stroke 1.5: Denoise's. `lucide-react`'s `Waves` is an alias of `waves-horizontal`, the
+    /// name Kit ships it under.
+    pub const WAVES: &str = "icons/app/waves-horizontal.svg";
+    /// Lucide's `scan-face`, at stroke 1.5: Face Recovery's.
+    pub const SCAN_FACE: &str = "icons/app/scan-face.svg";
+    /// Lucide's `paintbrush`, at stroke 1.5: Colorization's.
+    pub const PAINTBRUSH: &str = "icons/app/paintbrush.svg";
+    /// Lucide's `sun`, at stroke 1.5: Light Adjustment's.
+    pub const SUN: &str = "icons/app/sun.svg";
+    /// Lucide's `palette`, at stroke 1.5: Color Balance's.
+    pub const PALETTE: &str = "icons/app/palette.svg";
+    /// Lucide's `triangle`, at stroke 1.5: Sharpen's.
+    pub const TRIANGLE: &str = "icons/app/triangle.svg";
 }
 
 /// The application's own files, each prefix with what it serves.
@@ -199,6 +224,14 @@ mod tests {
             icon::X,
             icon::CHEVRON_DOWN,
             icon::CHECK_ITEM,
+            icon::CPU,
+            icon::SPARKLES,
+            icon::WAVES,
+            icon::SCAN_FACE,
+            icon::PAINTBRUSH,
+            icon::SUN,
+            icon::PALETTE,
+            icon::TRIANGLE,
         ] {
             let bytes = AppAssets.load(path).unwrap().unwrap_or_else(|| panic!("{path} is not served"));
             assert!(renderer.parse_svg(&bytes).is_ok(), "{path} does not parse as SVG");
@@ -278,6 +311,14 @@ mod tests {
             ("chevron-down.svg", "1.5"),
             // The select's copy of `check`, under its own name.
             ("check-item.svg", "1.5"),
+            ("cpu.svg", "1.5"),
+            ("sparkles.svg", "1.5"),
+            ("waves-horizontal.svg", "1.5"),
+            ("scan-face.svg", "1.5"),
+            ("paintbrush.svg", "1.5"),
+            ("sun.svg", "1.5"),
+            ("palette.svg", "1.5"),
+            ("triangle.svg", "1.5"),
         ] {
             let ours =
                 String::from_utf8(AppAssets.load(&format!("{PREFIX}{file}")).unwrap().unwrap().into_owned()).unwrap();
