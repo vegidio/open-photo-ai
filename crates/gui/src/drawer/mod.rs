@@ -8,11 +8,12 @@
 pub mod state;
 mod strip;
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::base::CheckboxState;
 use gpui_kit::base::motion::{Easing, ReducedMotion, Transition, transition};
-use gpui_kit::base::slider::SliderState;
+use gpui_kit::base::slider::{SliderEvent, SliderState};
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -21,6 +22,7 @@ use rust_i18n::t;
 use self::state::{DrawerState, drawer_state};
 use self::strip::Strip;
 use crate::assets::icon;
+use crate::images::views::{self, ZOOM_BUTTON_STEP, ZOOM_MAX, ZOOM_MIN};
 use crate::images::{Files, files};
 use crate::preview::PreviewMode;
 use crate::settings;
@@ -35,9 +37,6 @@ pub const DRAWER_BLEEDING: Pixels = px(48.0);
 
 /// The body's height, which unfolding slides over the canvas: `DRAWER_HEIGHT` in `lib/constants.ts`.
 pub const DRAWER_HEIGHT: Pixels = px(128.0);
-
-/// The zoom's range: `ZOOM_MIN` and `ZOOM_MAX`.
-const ZOOM: std::ops::RangeInclusive<f32> = 1.0..=8.0;
 
 /// The zoom slider's `step={0.1}`.
 const ZOOM_STEP: f32 = 0.1;
@@ -56,12 +55,20 @@ pub struct Drawer {
     files: Entity<Files>,
     state: Entity<DrawerState>,
     strip: Strip,
+    /// The zoom slider's value, which follows the current image's view and writes it when the user moves it.
+    zoom: Entity<SliderState>,
+    /// The zoom slider's place in the tab order.
+    zoom_focus: FocusHandle,
+    /// The current image's magnification when last drawn: a change of view redraws the drawer only when it moves this.
+    scale: f32,
     /// How many times it was drawn, for the test that the particle field redraws nothing around it.
     #[cfg(test)]
     pub(crate) renders: usize,
     _files: Subscription,
     _state: Subscription,
     _settings: Subscription,
+    _views: Subscription,
+    _zoom: Subscription,
 }
 
 impl Drawer {
@@ -75,16 +82,52 @@ impl Drawer {
         let state_changed = cx.observe(&state, |_, _, cx| cx.notify());
         // The comparison control shows the stored comparison, whoever changed it.
         let settings_changed = settings::observe(cx);
+        // A pan writes the view at frame rate and moves no slider, so only a change of magnification redraws.
+        let views_changed = cx.observe(&views::views(cx), |this: &mut Self, _, cx| {
+            if this.current_scale(cx) != this.scale {
+                cx.notify();
+            }
+        });
+        let zoom = cx.new(|_| SliderState::new().min(ZOOM_MIN).max(ZOOM_MAX).step(ZOOM_STEP).default_value(ZOOM_MIN));
+        // Only the user's moves are heard: the value the drawer sets from the view emits nothing.
+        let zoom_changed = cx.subscribe(&zoom, |this, _, event: &SliderEvent, cx| {
+            if let SliderEvent::Change(value) = event {
+                this.zoom_to(value.end(), cx);
+            }
+        });
 
         Self {
             files,
             state,
             strip: Strip::default(),
+            zoom,
+            zoom_focus: cx.focus_handle().tab_stop(true),
+            scale: ZOOM_MIN,
             #[cfg(test)]
             renders: 0,
             _files: files_changed,
             _state: state_changed,
             _settings: settings_changed,
+            _views: views_changed,
+            _zoom: zoom_changed,
+        }
+    }
+
+    /// The current image's path and magnification: fitted while nothing is open.
+    fn current_view(&self, cx: &App) -> (Option<PathBuf>, f32) {
+        let path = self.files.read(cx).current().map(|record| record.path.clone());
+        let scale = path.as_deref().map_or(ZOOM_MIN, |path| views::views(cx).read(cx).get(path).scale);
+        (path, scale)
+    }
+
+    fn current_scale(&self, cx: &App) -> f32 {
+        self.current_view(cx).1
+    }
+
+    /// Magnifies the current image to `scale` about the middle of the pane, as the slider does.
+    fn zoom_to(&mut self, scale: f32, cx: &mut Context<Self>) {
+        if let (Some(path), _) = self.current_view(cx) {
+            views::update(cx, |views| views.zoom_to(&path, scale));
         }
     }
 
@@ -101,13 +144,21 @@ impl Render for Drawer {
             self.renders += 1;
         }
         let open = self.state.read(cx).is_open();
+        // The slider follows the current image's view: a wheel zoom, and each image's own zoom when another is chosen.
+        let (path, scale) = self.current_view(cx);
+        self.scale = scale;
+        if (self.zoom.read(cx).value().end() - scale).abs() > f32::EPSILON {
+            self.zoom.update(cx, |zoom, cx| zoom.set_value(scale, window, cx));
+        }
+        let zoom = Zoom { state: self.zoom.clone(), focus: self.zoom_focus.clone(), path, scale };
         let files = self.files.read(cx);
         let (has_image, selection) = (files.has_images(), Selection::of(files));
         // `translateY(128px)` while folded, as an offset: GPUI has no layout-free transform for a subtree. Kit's
         // transition carries on from wherever the body is, so folding during an unfold turns back rather than jumping.
         let folded = px(0.0) - DRAWER_HEIGHT;
         let bottom = transition("drawer-slide", if open { px(0.0) } else { folded }, slide(), window, cx);
-        let header = DrawerHeader { has_image, open, selection, state: self.state.clone(), files: self.files.clone() };
+        let header =
+            DrawerHeader { has_image, open, selection, state: self.state.clone(), files: self.files.clone(), zoom };
 
         // The place [`place`] gives is the whole region, so the drawer can slide inside it. It draws nothing and takes no
         // input of its own, so the canvas under it is still pressed and dropped on.
@@ -123,6 +174,8 @@ impl Render for Drawer {
                 .flex()
                 .flex_col()
                 .bg(cx.app_theme().card)
+                // The canvas under the unfolded body is not pressed, panned or zoomed through it.
+                .occlude()
                 // A press, not a click, outside it folds it: a drag that starts on a thumbnail and drifts off must not.
                 // Attached only while unfolded, so a folded drawer costs nothing. A press inside a thumbnail's menu,
                 // which rises above the drawer, is a press inside the drawer.
@@ -177,7 +230,7 @@ struct Live {
     select_all: bool,
     /// The comparison control: Full and Split, in `gui-images` slice 3.
     preview_mode: bool,
-    /// The zoom buttons and slider: zoom and pan, in their own change.
+    /// The zoom buttons and slider: zoom and pan, in `gui-zoom`.
     zoom: bool,
 }
 
@@ -187,9 +240,9 @@ pub fn place() -> StyleRefinement {
     StyleRefinement::default().absolute().inset_0()
 }
 
-/// What is live so far: the fold toggle, Select all and the comparison control, beside Add images, which is always
-/// available.
-const LIVE: Live = Live { fold: true, select_all: true, preview_mode: true, zoom: false };
+/// What is live so far: the fold toggle, Select all, the comparison control and the zoom, beside Add images, which is
+/// always available.
+const LIVE: Live = Live { fold: true, select_all: true, preview_mode: true, zoom: true };
 
 /// Which of the header's controls are disabled: the one place the rule "shown, and unavailable until an image is open
 /// and until the control's behaviour exists" is written down.
@@ -225,6 +278,35 @@ fn fold_face(open: bool) -> (&'static str, &'static str) {
     }
 }
 
+/// What the zoom row draws and writes: the slider's state, its focus, and the current image's path and magnification.
+struct Zoom {
+    state: Entity<SliderState>,
+    focus: FocusHandle,
+    path: Option<PathBuf>,
+    scale: f32,
+}
+
+impl Zoom {
+    /// What the − or + button does: steps the current image by `step`, held at either end. A step that changes nothing
+    /// writes nothing.
+    fn step(&self, step: f32) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let (path, scale) = (self.path.clone(), self.scale);
+        move |_, _, cx| {
+            if let Some(path) = &path {
+                views::update(cx, |views| views.zoom_to(path, scale + step));
+            }
+        }
+    }
+}
+
+/// How the zoom reads in the slider's bubble: `drawer.zoomScale` at one decimal, a whole magnification without one, as
+/// the reference trims it ("4x", "2.4x").
+fn zoom_label(scale: f32) -> SharedString {
+    let rounded = (scale * 10.0).round() / 10.0;
+    let scale = if rounded.fract() == 0.0 { format!("{rounded:.0}") } else { format!("{rounded:.1}") };
+    t!("drawer.zoomScale", scale = scale).to_string().into()
+}
+
 /// The 48px strip that stays visible when the drawer is folded. Every `disabled` comes from [`Availability`].
 #[derive(IntoElement)]
 struct DrawerHeader {
@@ -233,19 +315,13 @@ struct DrawerHeader {
     selection: Selection,
     state: Entity<DrawerState>,
     files: Entity<Files>,
+    zoom: Zoom,
 }
 
 impl RenderOnce for DrawerHeader {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let disabled = Availability::new(self.has_image, LIVE);
-        // Created on the first frame and kept while the header is drawn, so the zoom's value survives renders.
-        let zoom = window.use_keyed_state("drawer-zoom", cx, |_, _| {
-            SliderState::new()
-                .min(*ZOOM.start())
-                .max(*ZOOM.end())
-                .step(ZOOM_STEP)
-                .default_value(*ZOOM.start())
-        });
+        let zoom = self.zoom;
         let theme = gpui_kit::component::ActiveTheme::theme(cx);
         let select_all_label =
             t!(if self.selection == Selection::All { "drawer.unselectAll" } else { "drawer.selectAll" }).to_string();
@@ -363,13 +439,17 @@ impl RenderOnce for DrawerHeader {
                             .size(ButtonSize::IconSm)
                             .icon(Icon::default().path(icon::MINUS).size(px(18.0)))
                             .accessibility_label(t!("drawer.zoomOut").to_string())
-                            .disabled(disabled.zoom),
+                            .disabled(disabled.zoom)
+                            .on_click(zoom.step(-ZOOM_BUTTON_STEP)),
                     )
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Slider::new(&zoom).label(t!("drawer.zoom").to_string()).disabled(disabled.zoom)),
+                        div().debug_selector(|| "drawer-zoom".into()).flex_1().min_w_0().child(
+                            Slider::new(&zoom.state)
+                                .label(t!("drawer.zoom").to_string())
+                                .focus(&zoom.focus)
+                                .value_label(zoom_label)
+                                .disabled(disabled.zoom),
+                        ),
                     )
                     .child(
                         Button::new("drawer-zoom-in")
@@ -377,7 +457,8 @@ impl RenderOnce for DrawerHeader {
                             .size(ButtonSize::IconSm)
                             .icon(Icon::default().path(icon::PLUS).size(px(18.0)))
                             .accessibility_label(t!("drawer.zoomIn").to_string())
-                            .disabled(disabled.zoom),
+                            .disabled(disabled.zoom)
+                            .on_click(zoom.step(ZOOM_BUTTON_STEP)),
                     ),
             )
     }
@@ -507,10 +588,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn opening_an_image_enables_the_fold_toggle_select_all_and_the_comparison() {
+    fn opening_an_image_enables_every_control() {
         assert_eq!(
             Availability::new(true, LIVE),
-            Availability { fold: false, select_all: false, preview_mode: false, ..ONLY_ADD_IMAGES }
+            Availability { fold: false, select_all: false, preview_mode: false, zoom: false }
         );
     }
 
@@ -802,5 +883,197 @@ pub(crate) mod tests {
             hover(mode, cx);
             assert!(cx.debug_bounds("tooltip").is_none(), "a disabled {mode:?} item showed a tooltip");
         }
+    }
+
+    // ── The zoom ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    use crate::images::views::{self, View};
+
+    fn scale_of(path: &str, cx: &mut VisualTestContext) -> f32 {
+        cx.update(|_, cx| views::views(cx).read(cx).get(std::path::Path::new(path)).scale)
+    }
+
+    fn set_scale(path: &str, scale: f32, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| views::update(cx, |views| views.zoom_to(std::path::Path::new(path), scale)));
+        cx.run_until_parked();
+    }
+
+    fn slider_value(drawer: &Entity<Drawer>, cx: &mut VisualTestContext) -> f32 {
+        cx.update(|_, cx| drawer.read(cx).zoom.read(cx).value().end())
+    }
+
+    /// Clicks a zoom button: they are Kit buttons, found by their accessible name's place in the row.
+    fn click_zoom(button: &str, cx: &mut VisualTestContext) {
+        let row = cx.debug_bounds("drawer-zoom").expect("the zoom slider is drawn");
+        let at = match button {
+            "out" => gpui_kit::point(row.left() - px(10.0) - px(16.0), row.center().y),
+            _ => gpui_kit::point(row.right() + px(10.0) + px(16.0), row.center().y),
+        };
+        press(at, cx);
+    }
+
+    #[gpui::test]
+    fn the_zoom_row_is_enabled_with_an_image_open_and_disabled_with_none(cx: &mut TestAppContext) {
+        let (_, drawer, cx) = drawer_frame(cx);
+        let path = "/photos/000.jpg";
+        let thumb = cx.debug_bounds("slider-thumb").expect("the thumb is drawn");
+        // Nothing open: a drag of the slider and a press of + move nothing.
+        cx.simulate_mouse_down(thumb.center(), gpui_kit::MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(
+            thumb.center() + gpui_kit::point(px(60.0), px(0.0)),
+            gpui_kit::MouseButton::Left,
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_up(thumb.center(), gpui_kit::MouseButton::Left, Modifiers::default());
+        click_zoom("in", cx);
+        assert_eq!(slider_value(&drawer, cx), 1.0);
+
+        test_admit(records(1), cx);
+        click_zoom("in", cx);
+        assert_eq!(scale_of(path, cx), 1.5, "+ did not step by 0.5");
+        assert_eq!(slider_value(&drawer, cx), 1.5, "the slider did not follow");
+        click_zoom("out", cx);
+        assert_eq!(scale_of(path, cx), 1.0);
+    }
+
+    #[gpui::test]
+    fn the_slider_follows_a_wheel_zoom_and_each_images_own_zoom(cx: &mut TestAppContext) {
+        let (_, drawer, cx) = drawer_frame(cx);
+        test_admit(records(2), cx);
+        let (first, second) = ("/photos/000.jpg", "/photos/001.jpg");
+
+        // The first is current: a write to its view, as a wheel makes, moves the slider.
+        set_scale(first, 3.4, cx);
+        assert_eq!(slider_value(&drawer, cx), 3.4);
+        set_scale(second, 6.0, cx);
+        assert_eq!(slider_value(&drawer, cx), 3.4, "another image's zoom moved the slider");
+
+        cx.update(|_, cx| {
+            files::files(cx).update(cx, |files, cx| {
+                files.set_current(1);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(slider_value(&drawer, cx), 6.0, "the slider did not show the chosen image's zoom");
+    }
+
+    #[gpui::test]
+    fn the_buttons_hold_at_either_end_and_write_nothing_there(cx: &mut TestAppContext) {
+        let (_, _, cx) = drawer_frame(cx);
+        test_admit(records(1), cx);
+        let path = "/photos/000.jpg";
+        let writes = Rc::new(RefCell::new(0));
+        let _counting = cx.update(|_, cx| {
+            let writes = writes.clone();
+            cx.observe(&views::views(cx), move |_, _| *writes.borrow_mut() += 1)
+        });
+
+        click_zoom("out", cx);
+        assert_eq!(scale_of(path, cx), 1.0);
+        assert_eq!(*writes.borrow(), 0, "− at 1x wrote a view");
+
+        set_scale(path, 7.8, cx);
+        click_zoom("in", cx);
+        assert_eq!(scale_of(path, cx), 8.0, "+ did not hold at the end");
+        *writes.borrow_mut() = 0;
+        click_zoom("in", cx);
+        assert_eq!(*writes.borrow(), 0, "+ at 8x wrote a view");
+    }
+
+    #[gpui::test]
+    fn zooming_from_the_drawer_keeps_the_panes_middle_point_fixed(cx: &mut TestAppContext) {
+        let (scripted, cx) = test_frame(cx);
+        cx.update(|_, cx| settings::update(cx, |settings| settings.preview_mode = PreviewMode::Full));
+        let record = test_record("/photos/fills.jpg", 2040, 1240);
+        test_admit(vec![record.clone()], cx);
+        scripted.land(record.identity.as_deref().unwrap(), Some((1024, 622)));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            views::update(cx, |views| {
+                views.set(
+                    std::path::Path::new("/photos/fills.jpg"),
+                    View { scale: 2.0, centre: gpui_kit::point(0.3, 0.6) },
+                )
+            })
+        });
+        cx.run_until_parked();
+        let middle = cx.debug_bounds("preview-pane-enhanced").expect("the pane is drawn").center();
+        let on_plate = |cx: &mut VisualTestContext| {
+            let plate = cx.debug_bounds("preview-plate-enhanced").expect("the plate is drawn");
+            ((middle.x - plate.left()) / plate.size.width, (middle.y - plate.top()) / plate.size.height)
+        };
+        let before = on_plate(cx);
+
+        click_zoom("in", cx);
+
+        assert_eq!(scale_of("/photos/fills.jpg", cx), 2.5);
+        let after = on_plate(cx);
+        assert!(
+            (after.0 - before.0).abs() < 1e-3 && (after.1 - before.1).abs() < 1e-3,
+            "the middle of the pane moved on the photograph: {before:?} -> {after:?}"
+        );
+    }
+
+    fn hover_thumb(cx: &mut VisualTestContext) {
+        let thumb = cx.debug_bounds("slider-thumb").expect("the thumb is drawn");
+        cx.simulate_mouse_move(thumb.center(), None, Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn hovering_the_thumb_shows_the_zoom_in_words_and_nothing_otherwise(cx: &mut TestAppContext) {
+        let (_, _, cx) = drawer_frame(cx);
+        hover_thumb(cx);
+        assert!(cx.debug_bounds("slider-bubble").is_none(), "a disabled zoom showed its value");
+        cx.simulate_mouse_move(gpui_kit::point(px(10.0), px(10.0)), None, Modifiers::default());
+
+        test_admit(records(1), cx);
+        assert!(cx.debug_bounds("slider-bubble").is_none(), "the bubble is up without a hover");
+        hover_thumb(cx);
+        assert!(cx.debug_bounds("slider-bubble:1x").is_some(), "the fitted zoom does not read 1x");
+        let (thumb, bubble) = (cx.debug_bounds("slider-thumb").unwrap(), cx.debug_bounds("slider-bubble").unwrap());
+        // The bubble, then its 10px arrow box, ends 6px above the thumb.
+        assert_eq!(thumb.top() - bubble.bottom(), px(16.0), "the bubble is not 6px over its arrow above the thumb");
+        assert!(
+            (bubble.center().x - thumb.center().x).abs() <= px(0.5),
+            "the bubble is not centred on the thumb"
+        );
+
+        set_scale("/photos/000.jpg", 2.4, cx);
+        hover_thumb(cx);
+        assert!(cx.debug_bounds("slider-bubble:2.4x").is_some(), "2.4 does not read 2.4x");
+
+        cx.simulate_mouse_move(gpui_kit::point(px(10.0), px(10.0)), None, Modifiers::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("slider-bubble").is_none(), "the bubble outlived the hover");
+    }
+
+    #[test]
+    fn the_zoom_reads_at_one_decimal_and_whole_without_one() {
+        assert_eq!(super::zoom_label(1.0), "1x");
+        assert_eq!(super::zoom_label(2.4), "2.4x");
+        assert_eq!(super::zoom_label(1.05), "1.1x");
+        assert_eq!(super::zoom_label(3.9999), "4x");
+    }
+
+    #[gpui::test]
+    fn tab_reaches_the_zoom_slider_with_an_image_open(cx: &mut TestAppContext) {
+        let (_, drawer, cx) = drawer_frame(cx);
+        let focus = cx.update(|_, cx| drawer.read(cx).zoom_focus.clone());
+        let focused = |cx: &mut VisualTestContext| cx.update(|window, _| focus.is_focused(window));
+        for _ in 0..32 {
+            crate::ui::test_tab(cx);
+            assert!(!focused(cx), "Tab reached a disabled zoom");
+        }
+
+        test_admit(records(1), cx);
+        let reached = (0..32).any(|_| {
+            crate::ui::test_tab(cx);
+            focused(cx)
+        });
+        assert!(reached, "Tab never reached the zoom slider");
+        crate::ui::test_press("right", cx);
+        assert_eq!(scale_of("/photos/000.jpg", cx), 1.1, "the arrow key did not zoom");
     }
 }

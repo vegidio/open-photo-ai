@@ -5,6 +5,7 @@
 //! what it shows, never from the record that is now current, so the old photograph is never drawn to the new one's shape
 //! while the new one is being decoded.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{Context, RenderImage, Task};
@@ -18,6 +19,9 @@ pub struct Shown {
     pub image: Arc<RenderImage>,
     /// The photograph's dimensions, from its record's header: what the plate's shape comes from.
     pub dimensions: (u32, u32),
+    /// The open image it is a rendition of, whose [`View`](super::views::View) the canvas draws it at, so a photograph
+    /// still shown while the next one decodes keeps its own magnification.
+    pub path: PathBuf,
 }
 
 /// What a view shows and what it is waiting for.
@@ -78,7 +82,7 @@ impl Showing {
 
         self.wanted = Some(rendition.clone());
         // The canvas and the miniature follow the same photograph, and share one decode of it.
-        let rendering = backend::backend(cx).render(path, rendition.clone(), backend::Keep::Decoded, cx);
+        let rendering = backend::backend(cx).render(path.clone(), rendition.clone(), backend::Keep::Decoded, cx);
         self.rendering = Some(cx.spawn(async move |view, cx| {
             let image = rendering.await;
             let _ = view.update(cx, |view, cx| {
@@ -87,7 +91,7 @@ impl Showing {
                     return;
                 }
                 this.wanted = None;
-                this.shown = image.map(|image| Shown { rendition, image, dimensions });
+                this.shown = image.map(|image| Shown { rendition, image, dimensions, path });
                 cx.notify();
             });
         }));

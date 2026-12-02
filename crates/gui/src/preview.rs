@@ -9,6 +9,7 @@
 //! element for both, so what is offered and what is taken are the same rectangle.
 
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,7 @@ use crate::assets::icon;
 use crate::drawer::state::{DrawerState, drawer_state};
 use crate::drawer::{DRAWER_BLEEDING, DRAWER_HEIGHT};
 use crate::images::showing::{Showing, fit_inside};
+use crate::images::views::{self, View, Viewport, Views, ZOOM_WHEEL_STEP};
 use crate::images::{Files, files, opening, pixels};
 use crate::settings::Background;
 use crate::theme::{ActiveAppTheme, RADIUS_XL};
@@ -58,6 +60,31 @@ const HANDLE_ICON: Pixels = px(16.0);
 /// What a drag of the split's divider carries: nothing, since the canvas holds where the divider is. Its type is what
 /// the comparison listens for, so no other drag moves the divider.
 struct DividerDrag;
+
+/// What a drag of a pane carries: nothing, since the canvas holds the pan in progress. Its type is what the comparison
+/// listens for, as [`DividerDrag`]'s is, so a pan and a move of the divider never answer each other's drag.
+struct PanDrag;
+
+/// A pan in progress, from the press on a pane that started it to the release.
+struct Pan {
+    /// The photograph being moved.
+    path: PathBuf,
+    /// Where the press was, in the window.
+    press: Point<Pixels>,
+    /// The view when it was pressed, which each move is measured from, as the reference measures from the press.
+    from: View,
+    /// The view the last move asked for and not yet written: moves are written once a frame, as the reference coalesces
+    /// them to one store write per animation frame, since each write redraws both panes.
+    pending: Option<View>,
+}
+
+/// What the canvas draws a view of: the photograph it shows, its size fitted whole in a pane, and the pane's size, in
+/// pixels. What [`views`]' geometry takes.
+struct Geometry {
+    path: PathBuf,
+    fitted: Size<f32>,
+    pane: Size<f32>,
+}
 
 /// The three ways the canvas compares the current image, in the order the control offers them: `gui_tauri`'s
 /// `PREVIEW_MODES`. Stored in the settings file in the reference's own spellings, `"full"`, `"side"` and `"split"`.
@@ -118,7 +145,12 @@ pub struct Preview {
     /// When a drag of files came over the region that takes a drop, while it is over it: what draws the mark, and
     /// where its shine's cycle starts.
     dragged_over: Option<Instant>,
+    /// How closely each open image is looked at, which both panes draw the shown photograph at.
+    views: Entity<Views>,
+    /// The pan in progress, from the press on a pane to the release: what draws the closed hand.
+    panning: Option<Pan>,
     _files: Subscription,
+    _views: Subscription,
     _drawer: Subscription,
     _settings: Subscription,
 }
@@ -133,6 +165,12 @@ impl Preview {
         });
         let drawer = drawer_state(cx);
         let drawer_changed = cx.observe(&drawer, |_, _, cx| cx.notify());
+        // A change of view moves the plates, and a new zoom level asks for a larger rendition.
+        let views = views::views(cx);
+        let views_changed = cx.observe(&views, |this, _, cx| {
+            this.follow(cx);
+            cx.notify();
+        });
         // A change of comparison changes the pane's size, and so the bound its pixels are asked for at, as a resize does.
         let settings_changed = settings::observe_with(cx, |this, cx| {
             this.follow(cx);
@@ -150,14 +188,18 @@ impl Preview {
             divider_focus: cx.focus_handle().tab_stop(true),
             drawer,
             dragged_over: None,
+            views,
+            panning: None,
             _files: subscription,
+            _views: views_changed,
             _drawer: drawer_changed,
             _settings: settings_changed,
         }
     }
 
-    /// Asks for the current image at the size the canvas draws it, once the canvas has a size. A bound no larger than
-    /// the photograph already shown asks for nothing, so returning to a smaller pane never decodes.
+    /// Asks for the current image at the size the canvas draws it at its zoom level, once the canvas has a size: one
+    /// rung of [`pixels::ladder_bound`]'s whole levels. A bound no larger than the photograph already shown asks for
+    /// nothing, so returning to a smaller pane, or zooming out, never decodes.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let record = self.files.read(cx).current().cloned();
         let pane = pane_size(self.measured, settings::get(cx).preview_mode);
@@ -165,8 +207,117 @@ impl Preview {
             return;
         }
 
-        let bound = pixels::canvas_bound(f32::from(pane.width.max(pane.height)) * self.scale);
+        let (scale, photo) = record.as_ref().map_or((1.0, (0, 0)), |record| {
+            (self.views.read(cx).get(&record.path).scale, record.dimensions.unwrap_or_default())
+        });
+        let bound = pixels::ladder_bound(f32::from(pane.width.max(pane.height)) * self.scale, scale, photo);
         self.showing.follow(record.as_ref(), bound, |this: &mut Self| &mut this.showing, cx);
+    }
+
+    /// What a pane draws a view of in `mode`: the shown photograph and its fitted size, once the canvas has a size.
+    fn geometry(&self, mode: PreviewMode) -> Option<Geometry> {
+        let shown = self.showing.shown()?;
+        let pane = pane_size(self.measured, mode);
+        let pane = size(f32::from(pane.width), f32::from(pane.height));
+        let (width, height) = fit_inside((pane.width, pane.height), shown.dimensions, true);
+        (width > 0.0 && height > 0.0).then(|| Geometry { path: shown.path.clone(), fitted: size(width, height), pane })
+    }
+
+    /// Reports what is drawn into [`Views`]: the shown photograph's view as clamped to this pane, which the drawer zooms
+    /// from, and the part of it in view, for the sidebar's miniature to outline. Both panes are the same size in every
+    /// comparison, so one clamp and one viewport serve both, and the enhanced pane's is the one reported, as the
+    /// reference's is.
+    ///
+    /// The stored view is never rewritten here: a centre a smaller pane clamped comes back when the pane grows again, as
+    /// in the reference, where a resize writes nothing. Deferred, since it is found while drawing, and written only when
+    /// it changed, so the write it causes draws nothing new.
+    fn settle(&self, mode: PreviewMode, cx: &mut Context<Self>) {
+        let published = self.geometry(mode).map(|geometry| {
+            let drawn = views::clamp(self.views.read(cx).get(&geometry.path), geometry.fitted, geometry.pane);
+            let bounds = views::viewport(drawn, geometry.fitted, geometry.pane);
+            Viewport { path: geometry.path, bounds, drawn }
+        });
+        if self.views.read(cx).viewport() == published.as_ref() {
+            return;
+        }
+
+        let views = self.views.clone();
+        cx.defer(move |cx| {
+            views.update(cx, |views, cx| {
+                if views.publish(published) {
+                    cx.notify();
+                }
+            });
+        });
+    }
+
+    /// Where `side`'s pane sits in the window in `mode`: inside the canvas's padding, and past the original's pane and
+    /// the gap side by side.
+    fn pane_origin(&self, side: Side, mode: PreviewMode) -> Point<Pixels> {
+        let inset = self.origin + point(INSET, INSET);
+        match (mode, side) {
+            (PreviewMode::Side, Side::Enhanced) => inset + point(pane_size(self.measured, mode).width + INSET, px(0.0)),
+            _ => inset,
+        }
+    }
+
+    /// One wheel or pinch event at `position` over `side`'s pane: the shown photograph magnified by one
+    /// [`ZOOM_WHEEL_STEP`] in the direction of `delta`'s sign, whatever its size, about the point under the pointer. Up
+    /// and a pinch out zoom in. An event that moves neither way changes nothing.
+    fn zoom_by(&mut self, delta: f32, position: Point<Pixels>, side: Side, cx: &mut Context<Self>) {
+        if delta == 0.0 || !delta.is_finite() {
+            return;
+        }
+        let mode = settings::get(cx).preview_mode;
+        let Some(geometry) = self.geometry(mode) else { return };
+
+        let origin = self.pane_origin(side, mode);
+        let anchor = point(f32::from(position.x - origin.x), f32::from(position.y - origin.y));
+        let view = views::clamp(self.views.read(cx).get(&geometry.path), geometry.fitted, geometry.pane);
+        let scale = view.scale + delta.signum() * ZOOM_WHEEL_STEP;
+        let next = views::zoom_about(view, scale, anchor, geometry.fitted, geometry.pane);
+        views::update(cx, |views| views.set(&geometry.path, next));
+    }
+
+    /// A press on a pane: the start of a pan of the shown photograph, from its view now. The closed hand is drawn from
+    /// here, before the drag starts, so the drag carries it.
+    fn press_pane(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(geometry) = self.geometry(settings::get(cx).preview_mode) else { return };
+        let from = views::clamp(self.views.read(cx).get(&geometry.path), geometry.fitted, geometry.pane);
+        self.panning = Some(Pan { path: geometry.path, press: position, from, pending: None });
+        cx.notify();
+    }
+
+    /// A move of a pan to `position`: the photograph follows the pointer from where it was pressed, kept inside the
+    /// pane, written on the next frame with any later move of this one.
+    fn pan_to(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(geometry) = self.geometry(settings::get(cx).preview_mode) else { return };
+        let Some(pan) = self.panning.as_mut().filter(|pan| pan.path == geometry.path) else { return };
+
+        let delta = point(f32::from(position.x - pan.press.x), f32::from(position.y - pan.press.y));
+        let scheduled = pan.pending.is_some();
+        pan.pending = Some(views::pan(pan.from, delta, geometry.fitted, geometry.pane));
+        if !scheduled {
+            cx.on_next_frame(window, |this, _, cx| this.flush_pan(cx));
+        }
+    }
+
+    /// Writes the pan's last move, if one is waiting.
+    fn flush_pan(&mut self, cx: &mut Context<Self>) {
+        if let Some(pan) = self.panning.as_mut()
+            && let Some(view) = pan.pending.take()
+        {
+            let path = pan.path.clone();
+            views::update(cx, |views| views.set(&path, view));
+        }
+    }
+
+    /// The release that ends a pan, wherever the pointer is: its last move is written at once rather than dropped.
+    fn end_pan(&mut self, cx: &mut Context<Self>) {
+        self.flush_pan(cx);
+        if self.panning.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// Records where the canvas was laid out, and follows the current image again if its size changed.
@@ -343,6 +494,7 @@ impl Render for Preview {
         let has_image = self.files.read(cx).has_images();
         let drawer_open = self.drawer.read(cx).is_open();
         let mode = settings::get(cx).preview_mode;
+        self.settle(mode, cx);
         // How much of the canvas the drawer's body stands on: the region that takes a drop stops at the drawer's top.
         let covered = if drawer_open { DRAWER_HEIGHT } else { px(0.0) };
         let entity = cx.entity().downgrade();
@@ -422,8 +574,13 @@ impl Preview {
     /// With nothing enhanced the result is the source, and both panes are labelled Original, as `gui_tauri` labels
     /// them: a pane is named for what it draws. `preview.pane.enhanced` labels the right-hand pane once it draws an
     /// enhancement's result.
+    ///
+    /// Both panes draw the shown photograph at its one [`View`], so they are looked at together. A drag that starts on
+    /// either pans it, and its moves and release are heard here, wherever the pointer goes.
     fn comparison(&self, mode: PreviewMode, drawer_open: bool, cx: &Context<Self>) -> impl IntoElement {
         let original = || t!("preview.pane.original").to_string();
+        let geometry = self.geometry(mode);
+        let geometry = geometry.as_ref();
 
         div()
             .debug_selector(|| "preview-comparison".into())
@@ -434,10 +591,10 @@ impl Preview {
             .gap(INSET)
             .p(INSET)
             .when(mode != PreviewMode::Full, |this| {
-                this.child(self.pane(Side::Original, original(), mode, drawer_open, cx).flex_1().h_full())
+                this.child(self.pane(Side::Original, original(), drawer_open, geometry, cx).flex_1().h_full())
             })
             .map(|this| {
-                let enhanced = self.pane(Side::Enhanced, original(), mode, drawer_open, cx);
+                let enhanced = self.pane(Side::Enhanced, original(), drawer_open, geometry, cx);
                 match mode {
                     PreviewMode::Split => this.child(self.split_overlay(enhanced)).child(self.divider(cx)),
                     PreviewMode::Full | PreviewMode::Side => this.child(enhanced.flex_1().h_full()),
@@ -448,12 +605,18 @@ impl Preview {
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<DividerDrag>, _, cx| {
                 this.point_divider(event.event.position.x, event.bounds, cx);
             }))
+            // The same for a pan, heard once here rather than by each pane, and ended by the release wherever it is.
+            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<PanDrag>, window, cx| {
+                this.pan_to(event.event.position, window, cx);
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_pan(cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_pan(cx)))
     }
 
     /// The enhanced pane in Split, over the box the panes are laid out in (`absolute inset-0.5`, the container's own
     /// padding, so it covers exactly the original rather than being a second half-width copy), and shown only from the
     /// divider rightwards. Laid out at the box's full width inside a clip box whose left edge is the divider.
-    fn split_overlay(&self, enhanced: Div) -> impl IntoElement {
+    fn split_overlay(&self, enhanced: Stateful<Div>) -> impl IntoElement {
         let inset = Bounds::new(point(INSET, INSET), pane_size(self.measured, PreviewMode::Split));
         let (clip, offset) = split_clip(inset, self.divider);
 
@@ -501,6 +664,8 @@ impl Preview {
             .bg(theme.background.opacity(0.75))
             .text_color(theme.foreground)
             .cursor(CursorStyle::ResizeLeftRight)
+            // A press here is the divider's, not a pan of the pane under it; the wheel still reaches the pane.
+            .block_mouse_except_scroll()
             // A press on the handle is a press on the divider: it takes the focus the line would, and starts a drag.
             .on_mouse_down(
                 MouseButton::Left,
@@ -541,6 +706,7 @@ impl Preview {
             .w(DIVIDER_WIDTH)
             .bg(theme.foreground)
             .cursor(CursorStyle::ResizeLeftRight)
+            .block_mouse_except_scroll()
             // The handle is centred on the line by laying it out in it: a flex item wider than its box overflows both
             // sides equally.
             .flex()
@@ -554,26 +720,64 @@ impl Preview {
             .child(handle)
     }
 
-    /// One pane: the plate, the photograph fitted whole at its own ratio, and the pane's label. The caller places it.
-    fn pane(&self, side: Side, label: String, mode: PreviewMode, drawer_open: bool, cx: &Context<Self>) -> Div {
+    /// One pane: the plate, the shown photograph at its view, and the pane's label. The caller places it.
+    ///
+    /// The plate is `fitted × scale`, at [`views::offset`] of the view clamped to the pane: centred at 1x, and with no
+    /// edge inside the pane once magnified. Until a larger rendition arrives, the one shown is drawn at the new size.
+    ///
+    /// The pane zooms on the wheel and the pinch, about the pointer, and a press on it starts a pan, with the reference's
+    /// `grab` and `grabbing` cursors.
+    fn pane(
+        &self,
+        side: Side,
+        label: String,
+        drawer_open: bool,
+        geometry: Option<&Geometry>,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let theme = cx.theme();
-        let pane = pane_size(self.measured, mode);
-        let plate = self.showing.shown().map(|shown| {
-            let (width, height) = fit_inside((f32::from(pane.width), f32::from(pane.height)), shown.dimensions, true);
+        let plate = self.showing.shown().zip(geometry).map(|(shown, geometry)| {
+            let view = views::clamp(self.views.read(cx).get(&geometry.path), geometry.fitted, geometry.pane);
+            let at = views::offset(view, geometry.fitted, geometry.pane);
             img(ImageSource::Render(shown.image.clone()))
                 .debug_selector(move || format!("preview-plate-{}", side.name()))
-                .w(px(width))
-                .h(px(height))
+                .absolute()
+                .left(at.x)
+                .top(at.y)
+                .w(px(geometry.fitted.width * view.scale))
+                .h(px(geometry.fitted.height * view.scale))
         });
+        let cursor = if self.panning.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand };
 
         div()
+            .id(match side {
+                Side::Original => "preview-pane-original",
+                Side::Enhanced => "preview-pane-enhanced",
+            })
             .debug_selector(move || format!("preview-pane-{}", side.name()))
             .relative()
             .min_w_0()
             .overflow_hidden()
-            .flex()
-            .items_center()
-            .justify_center()
+            .cursor(cursor)
+            // Every event zooms by one step, whatever its size, as the reference's wheel does: a two-finger scroll on a
+            // trackpad magnifies too. Stopped here, so in Split the pane beneath does not zoom a second time.
+            .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
+                let delta = match event.delta {
+                    ScrollDelta::Pixels(delta) => f32::from(delta.y),
+                    ScrollDelta::Lines(delta) => delta.y,
+                };
+                this.zoom_by(delta, event.position, side, cx);
+                cx.stop_propagation();
+            }))
+            .on_pinch(cx.listener(move |this, event: &PinchEvent, _, cx| {
+                this.zoom_by(event.delta, event.position, side, cx);
+                cx.stop_propagation();
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| this.press_pane(event.position, cx)),
+            )
+            .on_drag(PanDrag, |_, _, _, cx| cx.new(|_| EmptyView))
             .children(plate)
             // `rounded-full border border-border bg-background/80 px-2 py-0.5 text-[11px]`.
             .child(
@@ -1498,5 +1702,309 @@ mod tests {
             crate::ui::test_tab(cx);
             assert!(!divider_focused(cx), "Tab reached a divider that is not drawn");
         }
+    }
+
+    // ── Zoom and pan ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    use crate::images::views::{self, View, ZOOM_WHEEL_STEP};
+
+    /// Writes `view` for the image at `path`, as the drawer or a wheel would, and draws the frame.
+    fn set_view(path: &str, view: View, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| views::update(cx, |views| views.set(std::path::Path::new(path), view)));
+        cx.run_until_parked();
+    }
+
+    fn view_of(path: &str, cx: &mut VisualTestContext) -> View {
+        cx.update(|_, cx| views::views(cx).read(cx).get(std::path::Path::new(path)))
+    }
+
+    fn zoomed(scale: f32, x: f32, y: f32) -> View {
+        View { scale, centre: gpui_kit::point(x, y) }
+    }
+
+    /// A window in `mode` with `path`, `width` x `height`, open and landed.
+    fn opened<'a>(
+        mode: PreviewMode,
+        path: &str,
+        width: u32,
+        height: u32,
+        cx: &'a mut TestAppContext,
+    ) -> (crate::images::backend::scripted::Scripted, &'a mut VisualTestContext) {
+        let (scripted, cx) = test_frame(cx);
+        set_mode(mode, cx);
+        let record = test_record(path, width, height);
+        test_admit(vec![record.clone()], cx);
+        scripted.land(record.identity.as_deref().unwrap(), Some((1024, 1024 * height / width)));
+        cx.run_until_parked();
+        (scripted, cx)
+    }
+
+    fn bounds_of(selector: &'static str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+        cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is drawn"))
+    }
+
+    #[track_caller]
+    fn assert_near(actual: Point<Pixels>, expected: Point<Pixels>, what: &str) {
+        let off = actual - expected;
+        assert!(off.x.abs() <= px(0.5) && off.y.abs() <= px(0.5), "{what}: {actual:?}, expected {expected:?}");
+    }
+
+    /// Where `at` falls on the enhanced plate, as fractions of it.
+    fn on_plate(at: Point<Pixels>, cx: &mut VisualTestContext) -> (f32, f32) {
+        let plate = bounds_of("preview-plate-enhanced", cx);
+        ((at.x - plate.left()) / plate.size.width, (at.y - plate.top()) / plate.size.height)
+    }
+
+    #[gpui::test]
+    fn at_1x_the_plate_is_fitted_and_centred_in_its_pane(cx: &mut TestAppContext) {
+        let (_, cx) = opened(PreviewMode::Side, "/photos/wide.jpg", 3000, 1000, cx);
+
+        for side in ["original", "enhanced"] {
+            assert_plate(plate(side, cx), (509.0, 169.67), side);
+        }
+        let pane = bounds_of("preview-pane-enhanced", cx);
+        assert_near(bounds_of("preview-plate-enhanced", cx).center(), pane.center(), "the plate is not centred");
+    }
+
+    #[gpui::test]
+    fn a_write_of_2x_draws_the_plate_twice_the_fitted_size_and_centred(cx: &mut TestAppContext) {
+        let (_, cx) = opened(PreviewMode::Side, "/photos/wide.jpg", 3000, 1000, cx);
+
+        set_view("/photos/wide.jpg", zoomed(2.0, 0.5, 0.5), cx);
+
+        for side in ["original", "enhanced"] {
+            assert_plate(plate(side, cx), (1018.0, 339.33), side);
+        }
+        let pane = bounds_of("preview-pane-original", cx);
+        assert_near(bounds_of("preview-plate-original", cx).center(), pane.center(), "the plate is not centred");
+    }
+
+    #[gpui::test]
+    fn both_panes_draw_the_same_view_side_by_side_and_split(cx: &mut TestAppContext) {
+        let (_, cx) = opened(PreviewMode::Side, "/photos/square.jpg", 2000, 2000, cx);
+        set_view("/photos/square.jpg", zoomed(3.0, 0.3, 0.6), cx);
+
+        for mode in [PreviewMode::Side, PreviewMode::Split] {
+            set_mode(mode, cx);
+            let relative = |side: &str, cx: &mut VisualTestContext| {
+                let pane = cx.debug_bounds(format!("preview-pane-{side}").leak()).expect("the pane is drawn");
+                let plate = cx.debug_bounds(format!("preview-plate-{side}").leak()).expect("the plate is drawn");
+                plate.origin - pane.origin
+            };
+            let (original, enhanced) = (relative("original", cx), relative("enhanced", cx));
+            assert_near(enhanced, original, &format!("{mode:?}'s panes disagree"));
+            assert_ne!(original, Point::default(), "{mode:?} drew the photograph fitted");
+        }
+        // The view carried across the change of comparison.
+        assert_eq!(view_of("/photos/square.jpg", cx).scale, 3.0);
+    }
+
+    /// A wheel event at `at`, up (zooming in) for a positive `y`.
+    fn wheel(at: Point<Pixels>, y: f32, cx: &mut VisualTestContext) {
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position: at,
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.0), px(y))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_wheel_up_zooms_one_step_and_keeps_the_point_under_the_pointer(cx: &mut TestAppContext) {
+        // Full's pane is 1020 x 620: this photograph fills it, so both axes overflow from the first step.
+        let (_, cx) = opened(PreviewMode::Full, "/photos/fills.jpg", 2040, 1240, cx);
+        let pane = bounds_of("preview-pane-enhanced", cx);
+        let at = pane.origin + gpui_kit::point(px(700.0), px(200.0));
+        let before = on_plate(at, cx);
+
+        wheel(at, 12.0, cx);
+
+        assert_eq!(view_of("/photos/fills.jpg", cx).scale, 1.0 + ZOOM_WHEEL_STEP);
+        let after = on_plate(at, cx);
+        assert!(
+            (after.0 - before.0).abs() < 1e-3 && (after.1 - before.1).abs() < 1e-3,
+            "the photograph moved under the pointer: {before:?} -> {after:?}"
+        );
+
+        // Whatever its size, one event is one step.
+        wheel(at, 400.0, cx);
+        assert_eq!(view_of("/photos/fills.jpg", cx).scale, 1.1);
+    }
+
+    #[gpui::test]
+    fn a_wheel_down_at_1x_stays_at_1x_and_a_pinch_zooms_by_one_step(cx: &mut TestAppContext) {
+        let (_, cx) = opened(PreviewMode::Side, "/photos/wide.jpg", 3000, 1000, cx);
+        let at = bounds_of("preview-pane-original", cx).center();
+
+        wheel(at, -10.0, cx);
+        assert_eq!(view_of("/photos/wide.jpg", cx), View::FITTED);
+
+        for (delta, expected) in [(0.3, 1.05), (0.01, 1.1), (-0.2, 1.05)] {
+            cx.simulate_event(gpui_kit::PinchEvent { position: at, delta, ..Default::default() });
+            cx.run_until_parked();
+            assert_eq!(view_of("/photos/wide.jpg", cx).scale, expected, "after a pinch of {delta}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_wheel_over_the_drawer_or_the_sidebar_changes_nothing(cx: &mut TestAppContext) {
+        let (_, cx) = opened(PreviewMode::Side, "/photos/wide.jpg", 3000, 1000, cx);
+        // A second image unfolds the drawer over the canvas; the first is made current again.
+        test_admit(vec![test_record("/photos/other.jpg", 3000, 1000)], cx);
+        cx.update(|_, cx| {
+            files::files(cx).update(cx, |files, cx| {
+                files.set_current(0);
+                cx.notify();
+            })
+        });
+        crate::drawer::tests::settle(cx);
+        let canvas = bounds_of("preview", cx);
+        let drawer = bounds_of("drawer", cx);
+        assert!(drawer.top() < canvas.bottom(), "the drawer is not over the canvas");
+
+        let over_drawer = gpui_kit::point(canvas.center().x, canvas.bottom() - px(40.0));
+        let over_sidebar = gpui_kit::point(canvas.right() + px(100.0), px(300.0));
+        for at in [over_drawer, over_sidebar] {
+            // Hovering is what GPUI hit-tests a wheel and a pinch against, so the pointer is moved there first.
+            cx.simulate_mouse_move(at, None, Modifiers::default());
+            wheel(at, 10.0, cx);
+            cx.simulate_event(gpui_kit::PinchEvent { position: at, delta: 0.2, ..Default::default() });
+            cx.run_until_parked();
+        }
+
+        assert_eq!(view_of("/photos/wide.jpg", cx), View::FITTED);
+        assert_eq!(view_of("/photos/other.jpg", cx), View::FITTED);
+    }
+
+    #[gpui::test]
+    fn dragging_a_magnified_image_moves_the_plate_by_the_drag(cx: &mut TestAppContext) {
+        let (_, cx) = opened(PreviewMode::Full, "/photos/fills.jpg", 2040, 1240, cx);
+        set_view("/photos/fills.jpg", zoomed(2.0, 0.5, 0.5), cx);
+        let before = bounds_of("preview-plate-enhanced", cx).origin;
+        let from = bounds_of("preview-pane-enhanced", cx).center();
+        let to = from + gpui_kit::point(px(-60.0), px(40.0));
+
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        // The first move past GPUI's threshold starts the drag; the next is the first it reports.
+        cx.simulate_mouse_move(from + gpui_kit::point(px(-10.0), px(0.0)), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        let preview = test_preview(cx);
+        assert!(cx.update(|_, cx| preview.read(cx).panning.is_some()), "a press did not start a pan");
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+
+        assert!(cx.update(|_, cx| preview.read(cx).panning.is_none()), "the release did not end the pan");
+        assert_near(bounds_of("preview-plate-enhanced", cx).origin, before + (to - from), "the plate");
+    }
+
+    #[gpui::test]
+    fn dragging_past_an_edge_stops_at_it(cx: &mut TestAppContext) {
+        let (_, cx) = opened(PreviewMode::Full, "/photos/fills.jpg", 2040, 1240, cx);
+        set_view("/photos/fills.jpg", zoomed(2.0, 0.5, 0.5), cx);
+        let pane = bounds_of("preview-pane-enhanced", cx);
+
+        drag(pane.center(), pane.center() + gpui_kit::point(px(900.0), px(-900.0)), cx);
+
+        let plate = bounds_of("preview-plate-enhanced", cx);
+        assert_near(
+            gpui_kit::point(plate.left(), plate.bottom()),
+            gpui_kit::point(pane.left(), pane.bottom()),
+            "edges",
+        );
+    }
+
+    #[gpui::test]
+    fn dragging_a_fitted_image_leaves_it_centred(cx: &mut TestAppContext) {
+        let (_, cx) = opened(PreviewMode::Side, "/photos/wide.jpg", 3000, 1000, cx);
+        let before = bounds_of("preview-plate-original", cx);
+        let at = bounds_of("preview-pane-original", cx).center();
+
+        drag(at, at + gpui_kit::point(px(120.0), px(80.0)), cx);
+
+        assert_eq!(bounds_of("preview-plate-original", cx), before);
+        assert_eq!(view_of("/photos/wide.jpg", cx), View::FITTED);
+    }
+
+    #[gpui::test]
+    fn dragging_the_divider_of_a_magnified_image_moves_no_plate(cx: &mut TestAppContext) {
+        let (_, cx) = split(cx);
+        set_view("/photos/wide.jpg", zoomed(3.0, 0.4, 0.5), cx);
+        let before = plates(cx);
+        let handle = cx.debug_bounds("preview-divider-handle").unwrap().center();
+
+        drag(handle, handle + gpui_kit::point(px(-150.0), px(30.0)), cx);
+
+        assert!(divider(cx) < 0.5, "the divider did not move");
+        assert_eq!(plates(cx), before, "a drag of the divider panned the photograph");
+        assert_eq!(view_of("/photos/wide.jpg", cx), zoomed(3.0, 0.4, 0.5));
+    }
+
+    #[gpui::test]
+    fn a_centre_a_smaller_pane_clamped_comes_back_when_the_pane_grows(cx: &mut TestAppContext) {
+        // Full's 1020 x 620 pane at 2x: 0.3 down is inside the 0.25..0.75 the pane allows.
+        let (_, cx) = opened(PreviewMode::Full, "/photos/fills.jpg", 2040, 1240, cx);
+        set_view("/photos/fills.jpg", zoomed(2.0, 0.5, 0.3), cx);
+        let relative = |cx: &mut VisualTestContext| {
+            bounds_of("preview-plate-enhanced", cx).origin - bounds_of("preview-pane-enhanced", cx).origin
+        };
+        let before = relative(cx);
+
+        // Side by side the photograph is drawn under 620 tall at 2x, so its height fits and it is centred.
+        set_mode(PreviewMode::Side, cx);
+        let pane = bounds_of("preview-pane-enhanced", cx);
+        assert_near(
+            gpui_kit::point(pane.center().x, bounds_of("preview-plate-enhanced", cx).center().y),
+            pane.center(),
+            "side by side did not centre the photograph down",
+        );
+        assert_eq!(view_of("/photos/fills.jpg", cx), zoomed(2.0, 0.5, 0.3), "the clamp was written back");
+
+        set_mode(PreviewMode::Full, cx);
+        assert_near(relative(cx), before, "the centre the smaller pane clamped did not come back");
+    }
+
+    // ── Renditions on the zoom ladder ───────────────────────────────────────────────────────────────────────────────
+
+    #[gpui::test]
+    fn zooming_asks_once_per_new_level_and_never_when_zooming_out(cx: &mut TestAppContext) {
+        let (scripted, cx) = test_frame(cx);
+        set_mode(PreviewMode::Full, cx);
+        let large = test_record("/photos/large.jpg", 12_000, 8_000);
+        let identity = large.identity.clone().unwrap();
+        let base = bound_in(PreviewMode::Full, cx);
+        let levels = [base, base * 2, base * 3];
+        test_admit(vec![large.clone()], cx);
+        scripted.land(&identity, Some((base, base * 2 / 3)));
+        cx.run_until_parked();
+        assert_eq!(canvas_asks(&identity, &scripted, &levels), [base]);
+
+        let path = "/photos/large.jpg";
+        let fitted = plate("enhanced", cx).expect("the fitted plate is drawn");
+        set_view(path, zoomed(1.05, 0.5, 0.5), cx);
+        assert_eq!(canvas_asks(&identity, &scripted, &levels), [base, base * 2], "level 2 was not asked for");
+        // Waiting: the level 1 rendition is still the one drawn, at the new size.
+        assert!(scripted.waiting().contains(&identity));
+        let preview = test_preview(cx);
+        let shown = cx.update(|_, cx| preview.read(cx).showing.shown().map(|shown| shown.rendition.bound));
+        assert_eq!(shown, Some(base), "the level 1 rendition was dropped while level 2 is pending");
+        assert_plate(plate("enhanced", cx), (fitted.0 * 1.05, fitted.1 * 1.05), "the waiting plate");
+        scripted.land(&identity, Some((base * 2, base * 4 / 3)));
+        cx.run_until_parked();
+
+        for scale in [1.5, 2.0] {
+            set_view(path, zoomed(scale, 0.5, 0.5), cx);
+        }
+        assert_eq!(canvas_asks(&identity, &scripted, &levels).len(), 2, "a level already made was asked for again");
+
+        set_view(path, zoomed(2.05, 0.5, 0.5), cx);
+        scripted.land(&identity, Some((base * 3, base * 2)));
+        cx.run_until_parked();
+        for scale in [1.4, 1.0] {
+            set_view(path, zoomed(scale, 0.5, 0.5), cx);
+        }
+
+        assert_eq!(canvas_asks(&identity, &scripted, &levels), levels, "zooming out asked for something");
+        assert!(!scripted.waiting().contains(&identity));
     }
 }

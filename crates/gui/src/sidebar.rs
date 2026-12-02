@@ -11,6 +11,7 @@ use rust_i18n::t;
 use crate::assets::icon;
 use crate::i18n::t_plural;
 use crate::images::showing::{Showing, fit_inside};
+use crate::images::views::{self, Viewport};
 use crate::images::{Files, files};
 use crate::settings;
 use crate::theme::{ActiveAppTheme, TEXT_13};
@@ -51,6 +52,8 @@ impl Availability {
 pub struct Sidebar {
     files: Entity<Files>,
     miniature: Showing,
+    /// What the canvas last reported it shows, which the miniature outlines.
+    viewport: Option<Viewport>,
     /// The window's scale factor when the miniature was last asked for, which its bound is in.
     scale: f32,
     /// How many times it was drawn, for the test that the particle field redraws nothing around it.
@@ -58,6 +61,7 @@ pub struct Sidebar {
     pub(crate) renders: usize,
     _settings: Subscription,
     _files: Subscription,
+    _views: Subscription,
 }
 
 impl Sidebar {
@@ -67,14 +71,25 @@ impl Sidebar {
             this.follow(window.scale_factor(), cx);
             cx.notify();
         });
+        let views = views::views(cx);
+        // Only the reported viewport is drawn here, so a change of anything else in the views draws nothing.
+        let views_changed = cx.observe(&views, |this: &mut Self, views, cx| {
+            let viewport = views.read(cx).viewport();
+            if this.viewport.as_ref() != viewport {
+                this.viewport = viewport.cloned();
+                cx.notify();
+            }
+        });
         Self {
             files,
             miniature: Showing::default(),
+            viewport: views.read(cx).viewport().cloned(),
             scale: window.scale_factor(),
             #[cfg(test)]
             renders: 0,
             _settings: settings::observe(cx),
             _files: subscription,
+            _views: views_changed,
         }
     }
 
@@ -136,11 +151,36 @@ impl Render for Sidebar {
                             // than that drawn at its own size rather than enlarged.
                             let area = (f32::from(WIDTH) - 1.0, f32::from(MINIATURE_HEIGHT) - 1.0);
                             let (width, height) = fit_inside(area, shown.dimensions, false);
+                            // The part the canvas is showing, `gui_tauri`'s `border-2 border-white` box: the whole
+                            // miniature when fitted. Only while the canvas reports the photograph drawn here, not one
+                            // it still shows while this one decodes.
+                            let outline = self
+                                .viewport
+                                .as_ref()
+                                .filter(|viewport| viewport.path == shown.path)
+                                .map(|viewport| viewport.bounds);
                             this.child(
-                                img(ImageSource::Render(shown.image.clone()))
-                                    .debug_selector(|| "sidebar-miniature".into())
+                                div()
+                                    .relative()
                                     .w(px(width))
-                                    .h(px(height)),
+                                    .h(px(height))
+                                    .child(
+                                        img(ImageSource::Render(shown.image.clone()))
+                                            .debug_selector(|| "sidebar-miniature".into())
+                                            .size_full(),
+                                    )
+                                    // Box-sized, as GPUI's borders are, and taking no presses.
+                                    .children(outline.map(|bounds| {
+                                        div()
+                                            .debug_selector(|| "sidebar-viewport".into())
+                                            .absolute()
+                                            .left(px(width * bounds.origin.x))
+                                            .top(px(height * bounds.origin.y))
+                                            .w(px(width * bounds.size.width))
+                                            .h(px(height * bounds.size.height))
+                                            .border_2()
+                                            .border_color(white())
+                                    })),
                             )
                         }
                         (true, None) => this,
@@ -318,5 +358,83 @@ mod tests {
     fn with_no_image_add_enhancement_and_export_are_disabled() {
         assert_eq!(Availability::new(false, 0), Availability { add_enhancement: true, export: true });
         assert_eq!(Availability::new(true, 1), Availability { add_enhancement: false, export: false });
+    }
+
+    // ── The outline ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+    use crate::images::views::{self, View};
+    use crate::preview::PreviewMode;
+
+    fn set_view(path: &str, scale: f32, x: f32, y: f32, cx: &mut VisualTestContext) {
+        let view = View { scale, centre: gpui_kit::point(x, y) };
+        cx.update(|_, cx| views::update(cx, |views| views.set(std::path::Path::new(path), view)));
+        cx.run_until_parked();
+    }
+
+    /// Asserts the outline is at `expected` (left, top, width, height) fractions of the miniature, to the half pixel
+    /// layout snaps to.
+    #[track_caller]
+    fn assert_outline(expected: (f32, f32, f32, f32), cx: &mut VisualTestContext) {
+        let miniature = cx.debug_bounds("sidebar-miniature").expect("the miniature is drawn");
+        let outline = cx.debug_bounds("sidebar-viewport").expect("the outline is drawn");
+        let (width, height) = (miniature.size.width, miniature.size.height);
+        let expected = (
+            miniature.left() + width * expected.0,
+            miniature.top() + height * expected.1,
+            width * expected.2,
+            height * expected.3,
+        );
+        let actual = (outline.left(), outline.top(), outline.size.width, outline.size.height);
+        let near = |a: gpui_kit::Pixels, b: gpui_kit::Pixels| (a - b).abs() <= px(0.5);
+        assert!(
+            near(actual.0, expected.0)
+                && near(actual.1, expected.1)
+                && near(actual.2, expected.2)
+                && near(actual.3, expected.3),
+            "the outline is {actual:?}, expected {expected:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn the_outline_surrounds_the_miniature_when_fitted_and_follows_the_view(cx: &mut TestAppContext) {
+        let (scripted, cx) = crate::app::test_frame(cx);
+        let [wide, other] = [test_record("/photos/wide.jpg", 3000, 1000), test_record("/photos/other.jpg", 2000, 2000)];
+        test_admit(vec![wide.clone(), other.clone()], cx);
+        scripted.land(wide.identity.as_deref().unwrap(), Some((512, 171)));
+        cx.run_until_parked();
+        assert_eq!(
+            cx.debug_bounds("sidebar-viewport"),
+            cx.debug_bounds("sidebar-miniature"),
+            "the fitted outline is not the miniature"
+        );
+
+        // Side by side, the 509px pane draws the photograph 1018 wide at 2x: the middle half across, all of it down.
+        set_view("/photos/wide.jpg", 2.0, 0.5, 0.5, cx);
+        assert_outline((0.25, 0.0, 0.5, 1.0), cx);
+
+        // A pan.
+        set_view("/photos/wide.jpg", 2.0, 0.6, 0.5, cx);
+        assert_outline((0.35, 0.0, 0.5, 1.0), cx);
+
+        // A change of comparison: Full's 1020 x 620 pane draws it 2040 x 680 at 2x, so it overflows down as well.
+        cx.update(|_, cx| crate::settings::update(cx, |settings| settings.preview_mode = PreviewMode::Full));
+        cx.run_until_parked();
+        let down = 620.0 / 680.0;
+        assert_outline((0.35, (1.0 - down) / 2.0, 0.5, down), cx);
+        assert_eq!(
+            cx.update(|_, cx| views::views(cx).read(cx).get(std::path::Path::new("/photos/wide.jpg")).centre.x),
+            0.6
+        );
+
+        // A change of image: the other one is fitted.
+        cx.update(|_, cx| {
+            crate::images::files::files(cx).update(cx, |files, cx| {
+                files.set_current(1);
+                cx.notify();
+            })
+        });
+        scripted.land(other.identity.as_deref().unwrap(), Some((512, 512)));
+        cx.run_until_parked();
+        assert_outline((0.0, 0.0, 1.0, 1.0), cx);
     }
 }

@@ -1,6 +1,7 @@
 //! The images the window has open, how they arrive, and how their pixels reach the screen.
 //!
 //! - [`files`]: what the window holds (the open images, the current one, the picked ones), as one GPUI entity.
+//! - [`views`]: how closely each open image is looked at and which part of it is in view, one view per image.
 //! - [`reveal`]: showing an open image in the platform's file manager, guarded by membership and existence.
 //! - [`opening`]: the picker and the drop, both describing through the [`Backend`](backend::Backend) and admitting into [`Files`].
 //! - [`backend`]: the seam to the platform: `rfd`'s picker, and describing and rendering on the tokio runtime.
@@ -21,6 +22,7 @@ mod record;
 pub mod renditions;
 pub mod reveal;
 pub mod showing;
+pub mod views;
 
 pub use files::Files;
 pub use record::ImageRecord;
@@ -41,20 +43,22 @@ pub fn test_admit(records: Vec<ImageRecord>, cx: &mut gpui_kit::VisualTestContex
     cx.run_until_parked();
 }
 
-/// Installs the window's empty [`Files`], the folded drawer's state that follows it, the native
+/// Installs the window's empty [`Files`] and the [`Views`](views::Views) beside it, the folded drawer's state that follows it, the native
 /// [`Backend`](backend::Backend), and the notices' place above the folded drawer.
 pub fn init(cx: &mut gpui_kit::App) {
     files::init(cx);
+    views::init(cx);
     crate::drawer::state::init(cx);
     backend::install(std::rc::Rc::new(backend::Native::default()), cx);
     opening::place_notices(false, cx);
 }
 
-/// What a GPUI test of a region needs: the window's empty [`Files`], the folded drawer's state, a scripted
+/// What a GPUI test of a region needs: the window's empty [`Files`] and its [`Views`](views::Views), the folded drawer's state, a scripted
 /// [`Backend`](backend::Backend) it controls, and the notices placed.
 #[cfg(test)]
 pub fn test_init(cx: &mut gpui_kit::App) -> backend::scripted::Scripted {
     files::init(cx);
+    views::init(cx);
     crate::drawer::state::init(cx);
     opening::place_notices(false, cx);
     backend::scripted::Scripted::install(cx)
