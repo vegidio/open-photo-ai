@@ -8,6 +8,11 @@
 //!
 //! The arrow keys move the choice between options, as Radix's group does; the base group leaves that to the
 //! application.
+//!
+//! Two layouts: the options in columns, each with an optional tile above it (the General page's backgrounds), or
+//! [`RadioGroup::cards`], each option a bordered card holding its radio, its name, an optional badge and a description
+//! (the Performance page's processors, `PerformancePage.tsx`'s `<label data-slot="processor-card">`). The roles, the
+//! focus and the keyboard are the same in both.
 
 use std::rc::Rc;
 
@@ -17,18 +22,31 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::{focus_handle, focus_ring, keyboard_focused};
-use crate::theme::ActiveAppTheme;
+use crate::theme::{ActiveAppTheme, RADIUS_LG};
 
 /// The radio's `size-4`.
 const RADIO: Pixels = px(16.0);
 /// The indicator's `size-2`.
 const DOT: Pixels = px(8.0);
 
-/// One option: its value, its label, and the tile drawn above it, if any.
+/// One option: its value, its label, and what else is drawn with it.
 pub struct RadioOption<T> {
     pub value: T,
+    /// The option's name, and its radio's accessible name: the description and the badge are not part of it.
     pub label: SharedString,
+    /// Drawn above the option in the column layout. Not drawn on a card.
     pub tile: Option<AnyElement>,
+    /// The sentence under the name on a card: what choosing it means. Not drawn in the column layout.
+    pub description: Option<SharedString>,
+    /// Drawn after the name on a card. Not drawn in the column layout.
+    pub badge: Option<AnyElement>,
+}
+
+impl<T> RadioOption<T> {
+    /// An option named `label`, with nothing else drawn.
+    pub fn new(value: T, label: impl Into<SharedString>) -> Self {
+        Self { value, label: label.into(), tile: None, description: None, badge: None }
+    }
 }
 
 type OnChange<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
@@ -44,12 +62,13 @@ pub struct RadioGroup<T: Copy + PartialEq + 'static> {
     selected: Option<T>,
     label: Option<SharedString>,
     columns: u16,
+    cards: bool,
     on_change: Option<OnChange<T>>,
 }
 
 impl<T: Copy + PartialEq + 'static> RadioGroup<T> {
     pub fn new(id: impl Into<ElementId>, options: Vec<RadioOption<T>>) -> Self {
-        Self { id: id.into(), options, selected: None, label: None, columns: 1, on_change: None }
+        Self { id: id.into(), options, selected: None, label: None, columns: 1, cards: false, on_change: None }
     }
 
     pub fn selected(mut self, selected: Option<T>) -> Self {
@@ -69,8 +88,16 @@ impl<T: Copy + PartialEq + 'static> RadioGroup<T> {
         self
     }
 
-    /// Called with an option's value when it is chosen: by a press on its radio, its tile or its label, by Space or
-    /// Enter on its radio, or by an arrow key moving the choice to it.
+    /// Lays the options out as a column of cards, `flex flex-col gap-2.5`, rather than in columns. Each card is
+    /// `items-start gap-3 rounded-lg border px-4 py-3.5`, in `primary` on a `primary/6` fill while chosen and in
+    /// `border` otherwise, and the whole card is the hit target.
+    pub fn cards(mut self) -> Self {
+        self.cards = true;
+        self
+    }
+
+    /// Called with an option's value when it is chosen: by a press on its radio, its tile, its label or its card, by
+    /// Space or Enter on its radio, or by an arrow key moving the choice to it.
     pub fn on_change(mut self, handler: impl Fn(&T, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(handler));
         self
@@ -88,8 +115,9 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for RadioGroup<T> {
         let values: Vec<T> = self.options.iter().map(|option| option.value).collect();
         let chosen = values.iter().position(|value| Some(*value) == self.selected);
         let theme = cx.theme();
-        let (primary, transparent) = (theme.primary, theme.transparent);
-        let faint = cx.app_theme().foreground_faint;
+        let (primary, transparent, border) = (theme.primary, theme.transparent, theme.border);
+        let (faint, dim) = (cx.app_theme().foreground_faint, cx.app_theme().foreground_dim);
+        let cards = self.cards;
 
         // Chooses `index` and gives its radio focus, so the keyboard carries on from there.
         let choose: Choose = Rc::new({
@@ -124,7 +152,11 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for RadioGroup<T> {
                     .set_position(index + 1, count)
                     .on_change({
                         let pick = pick.clone();
-                        move |_, event, window, cx| pick(event, window, cx)
+                        move |_, event, window, cx| {
+                            // The radio's own press, so the card it sits in does not choose it a second time.
+                            cx.stop_propagation();
+                            pick(event, window, cx)
+                        }
                     })
                     .flex()
                     .flex_none()
@@ -136,8 +168,64 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for RadioGroup<T> {
                     .border_color(faint)
                     .shadow_xs()
                     .styles(|styles| styles.checked(|style| style.border_color(primary)))
-                    .when(checked, |this| this.child(div().size(DOT).rounded_full().bg(primary)));
+                    .when(checked, |this| {
+                        this.child(
+                            div()
+                                .debug_selector({
+                                    let id = self.id.clone();
+                                    move || format!("{id}-dot-{index}")
+                                })
+                                .size(DOT)
+                                .rounded_full()
+                                .bg(primary),
+                        )
+                    });
                 let radio = focus_ring(radio, ring, if checked { primary } else { faint }, window, cx);
+
+                if cards {
+                    // `text-sm` beside the badge, and the description at `text-xs leading-[1.55]`.
+                    let name = div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_sm()
+                        .line_height(px(20.0))
+                        .child(div().child(option.label))
+                        .children(option.badge);
+                    let description = option.description.map(|description| {
+                        div()
+                            .debug_selector({
+                                let id = self.id.clone();
+                                move || format!("{id}-description-{index}")
+                            })
+                            .text_xs()
+                            .line_height(relative(1.55))
+                            .text_color(dim)
+                            .child(description)
+                    });
+
+                    return div()
+                        .id((self.id.clone(), format!("card-{index}")))
+                        .debug_selector({
+                            let id = self.id.clone();
+                            move || format!("{id}-card-{index}")
+                        })
+                        .flex()
+                        .items_start()
+                        .gap_3()
+                        .rounded(RADIUS_LG)
+                        .border_1()
+                        .border_color(if checked { primary } else { border })
+                        .when(checked, |this| this.bg(primary.opacity(0.06)))
+                        .px_4()
+                        .py(px(14.0))
+                        .cursor_pointer()
+                        .when(!checked, |this| this.on_click(pick))
+                        // `mt-0.5`: the radio's middle on the name's.
+                        .child(div().flex_none().mt(px(2.0)).child(radio))
+                        .child(div().flex().flex_col().min_w_0().gap_1().child(name).children(description))
+                        .into_any_element();
+                }
 
                 div()
                     .flex()
@@ -173,6 +261,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for RadioGroup<T> {
                                 .child(option.label),
                         ),
                     )
+                    .into_any_element()
             })
             .collect::<Vec<_>>();
 
@@ -184,7 +273,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for RadioGroup<T> {
         };
 
         BaseRadioGroup::new(self.id)
-            .axis(if self.columns > 1 { Axis::Horizontal } else { Axis::Vertical })
+            .axis(if self.columns > 1 && !cards { Axis::Horizontal } else { Axis::Vertical })
             .when_some(self.label, |this, label| this.aria_label(label))
             .on_key_down(move |event, window, cx| {
                 let delta = match event.keystroke.key.as_str() {
@@ -195,9 +284,13 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for RadioGroup<T> {
                 cx.stop_propagation();
                 step(delta, window, cx);
             })
-            .grid()
-            .grid_cols(self.columns)
-            .gap_3()
+            .map(|this| {
+                if cards {
+                    this.flex().flex_col().gap(px(10.0))
+                } else {
+                    this.grid().grid_cols(self.columns).gap_3()
+                }
+            })
             .bg(transparent)
             .children(options)
     }
@@ -214,9 +307,8 @@ mod tests {
     fn harness(cx: &mut TestAppContext) -> (Reported<u8>, &mut VisualTestContext) {
         crate::ui::test_harness(cx, move |reported: Reported<u8>| {
             let option = |value: u8, label: &'static str| RadioOption {
-                value,
-                label: label.into(),
                 tile: Some(div().h(px(52.0)).w_full().into_any_element()),
+                ..RadioOption::new(value, label)
             };
             div().w(px(400.0)).child(
                 RadioGroup::new("group", vec![option(1, "One"), option(2, "Two"), option(3, "Three")])
@@ -259,6 +351,59 @@ mod tests {
         cx.simulate_keystrokes("right");
         cx.simulate_keystrokes("left");
         cx.simulate_keystrokes("left");
+
+        assert_eq!(reported.take(), [2, 1, 3]);
+    }
+
+    fn cards(cx: &mut TestAppContext) -> (Reported<u8>, &mut VisualTestContext) {
+        crate::ui::test_harness(cx, move |reported: Reported<u8>| {
+            let option = |value: u8, label: &'static str| RadioOption {
+                description: Some(format!("What choosing {label} means.").into()),
+                badge: (value == 1).then(|| div().child("Badge").into_any_element()),
+                ..RadioOption::new(value, label)
+            };
+            div().w(px(400.0)).child(
+                RadioGroup::new("cards", vec![option(1, "One"), option(2, "Two"), option(3, "Three")])
+                    .selected(Some(1))
+                    .label("Numbers")
+                    .cards()
+                    .on_change(move |value, _, _| reported.borrow_mut().push(*value)),
+            )
+        })
+    }
+
+    #[gpui::test]
+    fn cards_are_stacked_and_only_the_chosen_one_shows_its_dot(cx: &mut TestAppContext) {
+        let (_, cx) = cards(cx);
+
+        let (first, second) = (cx.debug_bounds("cards-card-0").unwrap(), cx.debug_bounds("cards-card-1").unwrap());
+        assert_eq!(second.top() - first.bottom(), px(10.0), "the cards are not a gap-2.5 column");
+        assert_eq!(first.left(), second.left());
+        assert!(cx.debug_bounds("cards-dot-0").is_some(), "the chosen card shows no dot");
+        assert!(cx.debug_bounds("cards-dot-1").is_none());
+    }
+
+    #[gpui::test]
+    fn a_press_on_a_cards_description_or_its_radio_chooses_it_once(cx: &mut TestAppContext) {
+        let (reported, cx) = cards(cx);
+
+        let description = cx.debug_bounds("cards-description-1").expect("the description is drawn");
+        cx.simulate_click(description.center(), Modifiers::default());
+        let card = cx.debug_bounds("cards-card-2").unwrap();
+        // The radio: `px-4` in, `py-3.5` and `mt-0.5` down, 16px across.
+        cx.simulate_click(card.origin + gpui_kit::point(px(17.0 + 8.0), px(15.0 + 2.0 + 8.0)), Modifiers::default());
+
+        assert_eq!(reported.take(), [2, 3]);
+    }
+
+    #[gpui::test]
+    fn arrow_keys_move_the_choice_between_cards(cx: &mut TestAppContext) {
+        let (reported, cx) = cards(cx);
+        crate::ui::test_tab(cx);
+
+        cx.simulate_keystrokes("down");
+        cx.simulate_keystrokes("up");
+        cx.simulate_keystrokes("up");
 
         assert_eq!(reported.take(), [2, 1, 3]);
     }

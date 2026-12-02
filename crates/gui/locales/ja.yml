@@ -14,6 +14,37 @@ settings:
     general:
       title: "一般"
       description: "言語、プレビュー領域、アプリの診断。"
+    performance:
+      title: "パフォーマンス"
+      description: "AI モデルを実行するプロセッサを選択します。"
+    enhancements:
+      title: "補正"
+      description: "各補正が最初に使うモデルと、自動補正がそれを提案してよいかどうか。オフにしたものも手動で追加できます。"
+  performance:
+    aiProcessor:
+      title: "AI プロセッサ"
+      auto: "自動"
+    processor:
+      auto:
+        description: "このマシンのハードウェアを検出し、対応する最速のプロセッサを使用します。"
+      tensorrt:
+        description: "NVIDIA GPU で最速の選択肢です。各モデルの初回実行時に最適化されたエンジンが構築されるため数分かかりますが、以降はすぐに開始します。"
+      cuda:
+        description: "ビルド手順なしで NVIDIA GPU 上でモデルを実行します。エンジン構築後の TensorRT よりは遅くなります。"
+      coreml:
+        description: "Apple Neural Engine と GPU でモデルを実行します。CPU よりはるかに高速で、Apple シリコン搭載 Mac では最速の選択肢です。"
+      webgpu:
+        description: "メーカーを問わず、最新のあらゆる GPU でモデルを実行します。CPU よりはるかに高速ですが、通常はメーカー専用のオプションより低速です。"
+      cpu:
+        description: "対応 GPU のないどのマシンでも動作します。補正にはかなり時間がかかります。"
+    experimental: "実験的"
+    recommended: "推奨"
+  enhancements:
+    columns:
+      enhancement: "補正"
+      model: "既定のモデル"
+      autopilot: "自動補正"
+    autopilotLabel: "自動補正: %{name}"
   app:
     language:
       title: "言語"
@@ -66,6 +97,20 @@ sidebar:
   exportImage_other: "画像を書き出す"
 enhancements:
   add: "補正を追加"
+  denoise:
+    name: "ノイズ除去"
+  faceRecovery:
+    name: "顔の復元"
+  colorization:
+    name: "カラー化"
+  lightAdjustment:
+    name: "明るさ調整"
+  colorBalance:
+    name: "カラーバランス"
+  sharpen:
+    name: "シャープ"
+  upscale:
+    name: "アップスケール"
 setup:
   title: "%{app} をセットアップしています"
   components: "AI モデルを実行するコンポーネントをダウンロードしています。"
@@ -117,3 +162,8 @@ appMenu:
   selectAll: "すべてを選択"
 errors:
   showLogsFailed: "ログファイルを開けませんでした。アプリの設定フォルダー内にあります。"
+models:
+  label: "%{model} %{quality}"
+  quality:
+    hd: "HD"
+    md: "SD"

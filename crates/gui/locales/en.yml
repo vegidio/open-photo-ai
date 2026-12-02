@@ -14,6 +14,37 @@ settings:
     general:
       title: "General"
       description: "Language, the preview area and app diagnostics."
+    performance:
+      title: "Performance"
+      description: "Choose which processor runs the AI models."
+    enhancements:
+      title: "Enhancements"
+      description: "The model each enhancement starts with, and whether Autopilot may suggest it. Anything switched off can still be added by hand."
+  performance:
+    aiProcessor:
+      title: "AI Processor"
+      auto: "Auto"
+    processor:
+      auto:
+        description: "Detects the hardware in this machine and uses the fastest processor it supports."
+      tensorrt:
+        description: "The fastest option on NVIDIA GPUs. The first time each model runs, an optimised engine is built, which takes a few minutes; later runs start immediately."
+      cuda:
+        description: "Runs the models on the NVIDIA GPU with no build step. Slower than TensorRT once its engines are built."
+      coreml:
+        description: "Runs the models on the Apple Neural Engine and GPU. Much faster than the CPU, and the fastest option on Apple Silicon Macs."
+      webgpu:
+        description: "Runs the models on any modern GPU, from any vendor. Much faster than the CPU, though usually slower than a vendor-specific option."
+      cpu:
+        description: "Works on any machine without a supported GPU. Expect enhancements to take much longer."
+    experimental: "Experimental"
+    recommended: "Recommended"
+  enhancements:
+    columns:
+      enhancement: "Enhancement"
+      model: "Default model"
+      autopilot: "Autopilot"
+    autopilotLabel: "Autopilot: %{name}"
   app:
     language:
       title: "Language"
@@ -67,6 +98,20 @@ sidebar:
   exportImage_other: "Export images"
 enhancements:
   add: "Add enhancement"
+  denoise:
+    name: "Denoise"
+  faceRecovery:
+    name: "Face Recovery"
+  colorization:
+    name: "Colorization"
+  lightAdjustment:
+    name: "Light Adjustment"
+  colorBalance:
+    name: "Color Balance"
+  sharpen:
+    name: "Sharpen"
+  upscale:
+    name: "Upscale"
 setup:
   title: "Setting up %{app}"
   components: "Downloading the components that run the AI models."
@@ -120,3 +165,8 @@ appMenu:
   selectAll: "Select All"
 errors:
   showLogsFailed: "Couldn't open the log file. You can find it in the app's configuration folder."
+models:
+  label: "%{model} %{quality}"
+  quality:
+    hd: "HD"
+    md: "SD"

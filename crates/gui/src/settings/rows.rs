@@ -6,6 +6,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 
 use crate::theme::{ActiveAppTheme, RADIUS_LG};
+use crate::ui::Switch;
 
 /// The control column, `h-[34px] w-[180px]`: what the select draws at, and what an action in the column is sized to.
 pub const CONTROL: Size<Pixels> = size(crate::ui::SELECT_WIDTH, crate::ui::SELECT_HEIGHT);
@@ -43,6 +44,12 @@ pub fn heading(label: impl Into<SharedString>, description: impl Into<SharedStri
                 .text_color(cx.app_theme().foreground_dim)
                 .child(description.into()),
         )
+}
+
+/// `SettingsSwitch`: the switch the settings pages draw, its off track on `input` and its thumb on `foreground` in both
+/// states, where `background` on the accent track would read as a hole rather than a knob.
+pub fn switch(id: impl Into<ElementId>, cx: &App) -> Switch {
+    Switch::new(id).thumb_color(cx.theme().foreground)
 }
 
 /// `SettingsRow`: `px-4 py-3.5` with `gap-6`, the [`heading`] on the left and the control on the right.

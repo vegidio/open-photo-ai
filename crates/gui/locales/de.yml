@@ -14,6 +14,37 @@ settings:
     general:
       title: "Allgemein"
       description: "Sprache, Vorschaubereich und App-Diagnose."
+    performance:
+      title: "Leistung"
+      description: "Wählen Sie, welcher Prozessor die KI-Modelle ausführt."
+    enhancements:
+      title: "Verbesserungen"
+      description: "Das Modell, mit dem jede Verbesserung startet, und ob der Autopilot sie vorschlagen darf. Ausgeschaltetes kann weiterhin von Hand hinzugefügt werden."
+  performance:
+    aiProcessor:
+      title: "KI-Prozessor"
+      auto: "Automatisch"
+    processor:
+      auto:
+        description: "Erkennt die Hardware dieses Rechners und nutzt den schnellsten Prozessor, den sie unterstützt."
+      tensorrt:
+        description: "Die schnellste Option auf NVIDIA-GPUs. Beim ersten Ausführen jedes Modells wird eine optimierte Engine erstellt, was einige Minuten dauert; spätere Läufe starten sofort."
+      cuda:
+        description: "Führt die Modelle ohne Build-Schritt auf der NVIDIA-GPU aus. Langsamer als TensorRT, sobald dessen Engines erstellt sind."
+      coreml:
+        description: "Führt die Modelle auf der Apple Neural Engine und der GPU aus. Viel schneller als die CPU und die schnellste Option auf Macs mit Apple Silicon."
+      webgpu:
+        description: "Führt die Modelle auf jeder modernen GPU aus, unabhängig vom Hersteller. Viel schneller als die CPU, meist aber langsamer als eine herstellerspezifische Option."
+      cpu:
+        description: "Funktioniert auf jedem Rechner ohne unterstützte GPU. Verbesserungen dauern deutlich länger."
+    experimental: "Experimentell"
+    recommended: "Empfohlen"
+  enhancements:
+    columns:
+      enhancement: "Verbesserung"
+      model: "Standardmodell"
+      autopilot: "Autopilot"
+    autopilotLabel: "Autopilot: %{name}"
   app:
     language:
       title: "Sprache"
@@ -67,6 +98,20 @@ sidebar:
   exportImage_other: "Bilder exportieren"
 enhancements:
   add: "Hinzufügen"
+  denoise:
+    name: "Rauschreduzierung"
+  faceRecovery:
+    name: "Gesichtswiederherstellung"
+  colorization:
+    name: "Kolorierung"
+  lightAdjustment:
+    name: "Lichtanpassung"
+  colorBalance:
+    name: "Farbbalance"
+  sharpen:
+    name: "Schärfen"
+  upscale:
+    name: "Hochskalieren"
 setup:
   title: "%{app} wird eingerichtet"
   components: "Die Komponenten, die die KI-Modelle ausführen, werden heruntergeladen."
@@ -120,3 +165,8 @@ appMenu:
   selectAll: "Alles auswählen"
 errors:
   showLogsFailed: "Die Protokolldatei konnte nicht geöffnet werden. Sie befindet sich im Konfigurationsordner der App."
+models:
+  label: "%{model} %{quality}"
+  quality:
+    hd: "HD"
+    md: "SD"

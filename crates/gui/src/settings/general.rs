@@ -12,12 +12,12 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 use super::dialog::SettingsDialog;
-use super::rows::{CONTROL, CONTROL_TEXT, card, heading, row};
+use super::rows::{CONTROL, CONTROL_TEXT, card, heading, row, switch};
 use super::{Background, Settings};
 use crate::i18n::Language;
 use crate::surface;
 use crate::theme::{ActiveAppTheme, RADIUS_MD};
-use crate::ui::{Button, ButtonVariant, Particles, RadioGroup, RadioOption, Select, SelectItem, Switch};
+use crate::ui::{Button, ButtonVariant, Particles, RadioGroup, RadioOption, Select, SelectItem};
 
 /// A background tile's `h-13`.
 const TILE_HEIGHT: Pixels = px(52.0);
@@ -53,7 +53,7 @@ pub fn shown_language(chosen: Option<Language>) -> Language {
 fn language_items() -> Vec<SelectItem<Language>> {
     Language::by_endonym()
         .into_iter()
-        .map(|language| SelectItem { value: language, label: language.endonym().into() })
+        .map(|language| SelectItem { value: language, label: language.endonym().into(), separator_before: false })
         .collect()
 }
 
@@ -78,25 +78,20 @@ fn language_row(draft: &Settings, dialog: &WeakEntity<SettingsDialog>, cx: &App)
     row(title, t!("settings.app.language.description").to_string(), select, cx)
 }
 
-/// Whether anonymous usage analytics may be sent. The switch's off track is on `input` and its thumb on `foreground`
-/// in both states, as `SettingsSwitch` pins them.
+/// Whether anonymous usage analytics may be sent.
 fn analytics_row(draft: &Settings, dialog: &WeakEntity<SettingsDialog>, cx: &App) -> AnyElement {
     let title = t!("settings.app.analytics.title").to_string();
-    let switch = div().debug_selector(|| "settings-analytics".into()).child(
-        Switch::new("settings-analytics")
-            .checked(draft.analytics)
-            .thumb_color(cx.theme().foreground)
-            .label(title.clone())
-            .on_change({
-                let dialog = dialog.clone();
-                move |analytics, _, cx| {
-                    let analytics = *analytics;
-                    edit(&dialog, cx, |draft| draft.analytics = analytics);
-                }
-            }),
+    let control = div().debug_selector(|| "settings-analytics".into()).child(
+        switch("settings-analytics", cx).checked(draft.analytics).label(title.clone()).on_change({
+            let dialog = dialog.clone();
+            move |analytics, _, cx| {
+                let analytics = *analytics;
+                edit(&dialog, cx, |draft| draft.analytics = analytics);
+            }
+        }),
     );
 
-    row(title, t!("settings.app.analytics.description").to_string(), switch, cx)
+    row(title, t!("settings.app.analytics.description").to_string(), control, cx)
 }
 
 /// What a tile shows of its surface.
@@ -159,9 +154,8 @@ fn background_card(draft: &Settings, dialog: &WeakEntity<SettingsDialog>, cx: &A
     let options = Background::ALL
         .into_iter()
         .map(|background| RadioOption {
-            value: background,
-            label: t!(format!("settings.app.background.{}", name(background))).to_string().into(),
             tile: Some(tile(background, draft.background == background, cx)),
+            ..RadioOption::new(background, t!(format!("settings.app.background.{}", name(background))).to_string())
         })
         .collect();
 

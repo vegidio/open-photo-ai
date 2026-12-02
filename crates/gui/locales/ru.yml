@@ -14,6 +14,37 @@ settings:
     general:
       title: "Общие"
       description: "Язык, область предпросмотра и диагностика приложения."
+    performance:
+      title: "Производительность"
+      description: "Выберите, какой процессор выполняет ИИ-модели."
+    enhancements:
+      title: "Улучшения"
+      description: "Модель, с которой начинается каждое улучшение, и может ли автопилот его предлагать. Отключённое всё равно можно добавить вручную."
+  performance:
+    aiProcessor:
+      title: "ИИ-процессор"
+      auto: "Авто"
+    processor:
+      auto:
+        description: "Определяет оборудование этого компьютера и использует самый быстрый поддерживаемый процессор."
+      tensorrt:
+        description: "Самый быстрый вариант на GPU NVIDIA. При первом запуске каждой модели собирается оптимизированный движок, что занимает несколько минут; последующие запуски начинаются сразу."
+      cuda:
+        description: "Выполняет модели на GPU NVIDIA без этапа сборки. Медленнее TensorRT после сборки его движков."
+      coreml:
+        description: "Выполняет модели на Apple Neural Engine и GPU. Намного быстрее CPU и самый быстрый вариант на Mac с Apple Silicon."
+      webgpu:
+        description: "Запускает модели на любом современном GPU. Намного быстрее CPU, но обычно медленнее варианта от производителя."
+      cpu:
+        description: "Работает на любом компьютере без поддерживаемого GPU. Улучшения будут занимать заметно больше времени."
+    experimental: "Экспериментально"
+    recommended: "Рекомендуется"
+  enhancements:
+    columns:
+      enhancement: "Улучшение"
+      model: "Модель по умолчанию"
+      autopilot: "Автопилот"
+    autopilotLabel: "Автопилот: %{name}"
   app:
     language:
       title: "Язык"
@@ -69,6 +100,20 @@ sidebar:
   exportImage_other: "Экспортировать изображения"
 enhancements:
   add: "Добавить улучшение"
+  denoise:
+    name: "Шумоподавление"
+  faceRecovery:
+    name: "Восстановление лиц"
+  colorization:
+    name: "Колоризация"
+  lightAdjustment:
+    name: "Коррекция света"
+  colorBalance:
+    name: "Баланс цвета"
+  sharpen:
+    name: "Резкость"
+  upscale:
+    name: "Увеличение"
 setup:
   title: "Настройка %{app}"
   components: "Загружаются компоненты, которые выполняют ИИ-модели."
@@ -126,3 +171,8 @@ appMenu:
   selectAll: "Выбрать все"
 errors:
   showLogsFailed: "Не удалось открыть файл журнала. Он находится в папке конфигурации приложения."
+models:
+  label: "%{model} %{quality}"
+  quality:
+    hd: "HD"
+    md: "SD"

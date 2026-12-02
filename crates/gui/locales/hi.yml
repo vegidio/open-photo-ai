@@ -14,6 +14,37 @@ settings:
     general:
       title: "सामान्य"
       description: "भाषा, पूर्वावलोकन क्षेत्र और ऐप निदान।"
+    performance:
+      title: "प्रदर्शन"
+      description: "चुनें कि कौन-सा प्रोसेसर AI मॉडल चलाएगा।"
+    enhancements:
+      title: "सुधार"
+      description: "हर सुधार किस मॉडल से शुरू होता है, और क्या ऑटोपायलट उसे सुझा सकता है। जो बंद है, उसे अब भी हाथ से जोड़ा जा सकता है।"
+  performance:
+    aiProcessor:
+      title: "AI प्रोसेसर"
+      auto: "स्वतः"
+    processor:
+      auto:
+        description: "इस मशीन का हार्डवेयर पहचानता है और उसके द्वारा समर्थित सबसे तेज़ प्रोसेसर का उपयोग करता है।"
+      tensorrt:
+        description: "NVIDIA GPU पर सबसे तेज़ विकल्प। हर मॉडल के पहली बार चलने पर एक अनुकूलित इंजन बनाया जाता है, जिसमें कुछ मिनट लगते हैं; बाद के रन तुरंत शुरू होते हैं।"
+      cuda:
+        description: "बिना बिल्ड चरण के मॉडल को NVIDIA GPU पर चलाता है। इंजन बन जाने के बाद TensorRT से धीमा।"
+      coreml:
+        description: "मॉडल को Apple Neural Engine और GPU पर चलाता है। CPU से कहीं तेज़, और Apple Silicon वाले Mac पर सबसे तेज़ विकल्प।"
+      webgpu:
+        description: "मॉडल को किसी भी निर्माता के किसी भी आधुनिक GPU पर चलाता है। CPU से काफ़ी तेज़, हालाँकि आमतौर पर निर्माता-विशिष्ट विकल्प से धीमा।"
+      cpu:
+        description: "बिना समर्थित GPU वाली किसी भी मशीन पर काम करता है। सुधारों में काफ़ी अधिक समय लगेगा।"
+    experimental: "प्रायोगिक"
+    recommended: "अनुशंसित"
+  enhancements:
+    columns:
+      enhancement: "सुधार"
+      model: "डिफ़ॉल्ट मॉडल"
+      autopilot: "ऑटोपायलट"
+    autopilotLabel: "ऑटोपायलट: %{name}"
   app:
     language:
       title: "भाषा"
@@ -67,6 +98,20 @@ sidebar:
   exportImage_other: "छवियाँ निर्यात करें"
 enhancements:
   add: "सुधार जोड़ें"
+  denoise:
+    name: "नॉइज़ हटाना"
+  faceRecovery:
+    name: "चेहरा पुनर्स्थापन"
+  colorization:
+    name: "रंगीकरण"
+  lightAdjustment:
+    name: "प्रकाश समायोजन"
+  colorBalance:
+    name: "रंग संतुलन"
+  sharpen:
+    name: "शार्पन"
+  upscale:
+    name: "अपस्केल"
 setup:
   title: "%{app} सेट अप हो रहा है"
   components: "AI मॉडल चलाने वाले घटक डाउनलोड हो रहे हैं।"
@@ -120,3 +165,8 @@ appMenu:
   selectAll: "सभी चुनें"
 errors:
   showLogsFailed: "लॉग फ़ाइल नहीं खोली जा सकी। यह ऐप के कॉन्फ़िगरेशन फ़ोल्डर में मिलेगी।"
+models:
+  label: "%{model} %{quality}"
+  quality:
+    hd: "HD"
+    md: "SD"

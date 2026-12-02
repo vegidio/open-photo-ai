@@ -121,7 +121,9 @@ impl Shell {
         if self.modal(cx).is_some() {
             return;
         }
-        let dialog = cx.new(SettingsDialog::new);
+        // Setup has reported by now: the dialog cannot open before it is idle.
+        let providers = self.setup.read(cx).providers().copied();
+        let dialog = cx.new(|cx| SettingsDialog::new(providers, cx));
         let closed = cx.subscribe_in(&dialog, window, |this, _, _: &Closed, window, cx| {
             this.settings = None;
             this.follow_modal(window, cx);

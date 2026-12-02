@@ -40,11 +40,40 @@ const ITEM_HEIGHT: Pixels = px(32.0);
 const MENU_INSET: Pixels = px(5.0);
 /// The least room Radix keeps between the menu and the window's edge (`CONTENT_MARGIN`).
 const MENU_MARGIN: Pixels = px(10.0);
+/// A separator's `-mx-1 my-1 h-px`: the 1px rule and the 4px above and below it.
+const SEPARATOR_HEIGHT: Pixels = px(9.0);
 
-/// One choice: the value reported when it is chosen, and the text drawn for it.
+/// One choice: the value reported when it is chosen, the text drawn for it, and whether a rule is drawn above it.
 pub struct SelectItem<T> {
     pub value: T,
     pub label: SharedString,
+    /// Draws the reference's `SelectSeparator` above this item: a rule between groups. It is not an item: the pointer
+    /// and the keyboard pass over it.
+    pub separator_before: bool,
+}
+
+/// Where the menu's items sit: each one's top, measured from the first item's, and the height of them all with their
+/// separators.
+#[derive(Debug, Clone, PartialEq)]
+struct Rows {
+    tops: Vec<Pixels>,
+    height: Pixels,
+}
+
+impl Rows {
+    /// The rows of items with a separator above each one `separators` marks.
+    fn new(separators: impl IntoIterator<Item = bool>) -> Self {
+        let mut tops = Vec::new();
+        let mut y = px(0.0);
+        for separator in separators {
+            if separator {
+                y += SEPARATOR_HEIGHT;
+            }
+            tops.push(y);
+            y += ITEM_HEIGHT;
+        }
+        Self { tops, height: y }
+    }
 }
 
 type OnChange<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
@@ -65,15 +94,18 @@ struct State {
     align_scroll: bool,
 }
 
-/// Where an item-aligned menu goes: its top edge, its height, and how far it is scrolled, for `count` items with the
-/// one at `chosen` laid over a trigger at `trigger` in a window `viewport` high.
+/// Where an item-aligned menu goes: its top edge, its height, and how far it is scrolled, for items laid out as `rows`
+/// with the one at `chosen` laid over a trigger at `trigger` in a window `viewport` high.
 ///
 /// Radix's arithmetic: the chosen item's middle sits on the trigger's middle, the menu reaches as far above and below
 /// that line as its items need or the window allows (less [`MENU_MARGIN`]), and what is cut off above is scrolled past.
-fn menu_geometry(trigger: Bounds<Pixels>, chosen: usize, count: usize, viewport: Pixels) -> (Pixels, Pixels, Pixels) {
-    let content = ITEM_HEIGHT * count as f32 + MENU_INSET * 2.0;
+/// Read off the rows' offsets rather than an item count, so a separator above the chosen item moves it down by exactly
+/// the separator's height.
+fn menu_geometry(trigger: Bounds<Pixels>, rows: &Rows, chosen: usize, viewport: Pixels) -> (Pixels, Pixels, Pixels) {
+    let content = rows.height + MENU_INSET * 2.0;
     let middle = trigger.center().y;
-    let needed_above = MENU_INSET + ITEM_HEIGHT * chosen as f32 + ITEM_HEIGHT / 2.0;
+    let chosen_top = rows.tops.get(chosen).copied().unwrap_or_default();
+    let needed_above = MENU_INSET + chosen_top + ITEM_HEIGHT / 2.0;
     let needed_below = content - needed_above;
 
     let above = needed_above.min(middle - MENU_MARGIN).max(px(0.0));
@@ -87,13 +119,29 @@ pub struct Select<T: Copy + PartialEq + 'static> {
     items: Vec<SelectItem<T>>,
     selected: Option<T>,
     label: Option<SharedString>,
+    size: Size<Pixels>,
     disabled: bool,
     on_change: Option<OnChange<T>>,
 }
 
 impl<T: Copy + PartialEq + 'static> Select<T> {
     pub fn new(id: impl Into<ElementId>, items: Vec<SelectItem<T>>) -> Self {
-        Self { id: id.into(), items, selected: None, label: None, disabled: false, on_change: None }
+        Self {
+            id: id.into(),
+            items,
+            selected: None,
+            label: None,
+            size: size(WIDTH, HEIGHT),
+            disabled: false,
+            on_change: None,
+        }
+    }
+
+    /// The trigger's size, [`WIDTH`] × [`HEIGHT`] unless set: the Enhancements table draws it 32px high. The menu keeps
+    /// its own item metrics.
+    pub fn size(mut self, size: Size<Pixels>) -> Self {
+        self.size = size;
+        self
     }
 
     /// The chosen value, which the trigger shows.
@@ -160,8 +208,21 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
         let open = open && !self.disabled;
         let count = self.items.len();
         let chosen = self.items.iter().position(|item| Some(item.value) == self.selected).unwrap_or(0);
+        let rows = Rows::new(self.items.iter().map(|item| item.separator_before));
         let (menu_top, menu_height, menu_offset) =
-            menu_geometry(trigger_bounds, chosen, count, window.viewport_size().height);
+            menu_geometry(trigger_bounds, &rows, chosen, window.viewport_size().height);
+        // Each item's place among the menu's children, which the separators are too: what scrolling to it asks for.
+        let children: Rc<Vec<usize>> = Rc::new(
+            self.items
+                .iter()
+                .scan(0, |separators, item| {
+                    *separators += usize::from(item.separator_before);
+                    Some(*separators)
+                })
+                .enumerate()
+                .map(|(index, separators)| index + separators)
+                .collect(),
+        );
         // The menu's first frame since it opened: scrolled so the chosen item is over the trigger.
         if open && align_scroll {
             menu_scroll.set_offset(point(px(0.0), -menu_offset));
@@ -200,8 +261,8 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
             .items_center()
             .justify_between()
             .gap_2()
-            .w(WIDTH)
-            .h(HEIGHT)
+            .w(self.size.width)
+            .h(self.size.height)
             .px_3()
             .rounded(RADIUS_MD)
             .border_1()
@@ -243,10 +304,14 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
             });
 
         let menu = open.then(|| {
-            let items = self.items.into_iter().enumerate().map(|(index, item)| {
+            let items = self.items.into_iter().enumerate().flat_map(|(index, item)| {
                 let is_highlighted = index == highlighted;
                 let is_chosen = Some(item.value) == self.selected;
-                div()
+                // The reference's `SelectSeparator`: `-mx-1 my-1 h-px bg-border`, out to the menu's padding.
+                let separator = item
+                    .separator_before
+                    .then(|| div().flex_none().h(px(1.0)).my_1().mx(-px(4.0)).bg(border).into_any_element());
+                let item = div()
                     .id((self.id.clone(), format!("item-{index}")))
                     .debug_selector({
                         let id = self.id.clone();
@@ -291,7 +356,8 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
                                 .size(px(14.0))
                                 .child(Icon::default().path(icon::CHECK_ITEM).size(px(16.0))),
                         )
-                    })
+                    });
+                separator.into_iter().chain([item.into_any_element()])
             });
 
             let surface = div()
@@ -316,21 +382,21 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
                 .text_color(foreground)
                 .shadow_md()
                 .on_action({
-                    let state = state.clone();
+                    let (state, children) = (state.clone(), children.clone());
                     move |_: &SelectUp, _, cx| {
                         state.update(cx, |state, cx| {
                             state.highlighted = state.highlighted.saturating_sub(1);
-                            state.menu_scroll.scroll_to_item(state.highlighted);
+                            state.menu_scroll.scroll_to_item(children[state.highlighted]);
                             cx.notify();
                         });
                     }
                 })
                 .on_action({
-                    let state = state.clone();
+                    let (state, children) = (state.clone(), children.clone());
                     move |_: &SelectDown, _, cx| {
                         state.update(cx, |state, cx| {
                             state.highlighted = (state.highlighted + 1).min(count.saturating_sub(1));
-                            state.menu_scroll.scroll_to_item(state.highlighted);
+                            state.menu_scroll.scroll_to_item(children[state.highlighted]);
                             cx.notify();
                         });
                     }
@@ -389,15 +455,19 @@ mod tests {
     use gpui_kit as gpui;
     use gpui_kit::{Bounds, Modifiers, ParentElement, Styled, TestAppContext, VisualTestContext, div, point, px, size};
 
-    use super::{Select, SelectItem, menu_geometry};
+    use super::{Rows, Select, SelectItem, menu_geometry};
     use crate::ui::Reported;
 
     fn harness(cx: &mut TestAppContext) -> (Reported<u8>, &mut VisualTestContext) {
         crate::ui::test_harness(cx, move |reported: Reported<u8>| {
-            let item = |value: u8, label: &'static str| SelectItem { value, label: label.into() };
+            let item = |value: u8, label: &'static str, separator_before| SelectItem {
+                value,
+                label: label.into(),
+                separator_before,
+            };
             // Clear of the window's edges, which the menu keeps its distance from.
             div().pl(px(40.0)).pt(px(100.0)).child(
-                Select::new("select", vec![item(1, "One"), item(2, "Two"), item(3, "Three")])
+                Select::new("select", vec![item(1, "One", false), item(2, "Two", true), item(3, "Three", false)])
                     .selected(Some(1))
                     .label("Number")
                     .on_change(move |value, _, _| reported.borrow_mut().push(*value)),
@@ -471,7 +541,7 @@ mod tests {
     #[test]
     fn a_menu_that_fits_puts_the_chosen_item_over_the_trigger_unscrolled() {
         let trigger = Bounds::new(point(px(100.0), px(400.0)), size(px(180.0), px(34.0)));
-        let (top, height, scroll) = menu_geometry(trigger, 2, 4, px(720.0));
+        let (top, height, scroll) = menu_geometry(trigger, &Rows::new([false; 4]), 2, px(720.0));
 
         // The third item's top is 5 + 64 into the menu, 1px below the trigger's top.
         assert_eq!(top + px(5.0) + px(64.0), px(401.0));
@@ -482,7 +552,7 @@ mod tests {
     fn a_menu_that_would_leave_the_window_is_clamped_and_scrolled_to_keep_the_chosen_item_over_the_trigger() {
         // Svenska, the ninth of fourteen, from a trigger near the top of a 720px window.
         let trigger = Bounds::new(point(px(100.0), px(190.0)), size(px(180.0), px(34.0)));
-        let (top, height, scroll) = menu_geometry(trigger, 8, 14, px(720.0));
+        let (top, height, scroll) = menu_geometry(trigger, &Rows::new([false; 14]), 8, px(720.0));
 
         assert_eq!(top, px(10.0), "the menu is not kept inside the window");
         assert_eq!(height, px(197.0 + 181.0), "the menu is not cut to the room above and what is below");
@@ -492,8 +562,45 @@ mod tests {
     #[test]
     fn a_menu_taller_than_the_window_is_cut_to_it() {
         let trigger = Bounds::new(point(px(0.0), px(100.0)), size(px(180.0), px(34.0)));
-        let (top, height, _) = menu_geometry(trigger, 0, 40, px(400.0));
+        let (top, height, _) = menu_geometry(trigger, &Rows::new([false; 40]), 0, px(400.0));
 
         assert_eq!((top, height), (px(96.0), px(21.0 + 273.0)));
+    }
+
+    #[test]
+    fn a_separator_above_the_chosen_item_keeps_it_over_the_trigger() {
+        // Two models of two precisions each, with a rule between them, and the second model's first chosen.
+        let trigger = Bounds::new(point(px(100.0), px(400.0)), size(px(180.0), px(32.0)));
+        let rows = Rows::new([false, false, true, false]);
+        assert_eq!(rows.tops, [px(0.0), px(32.0), px(73.0), px(105.0)]);
+        assert_eq!(rows.height, px(137.0));
+
+        let (top, height, scroll) = menu_geometry(trigger, &rows, 2, px(720.0));
+        assert_eq!(top + px(5.0) + px(73.0) + px(16.0), trigger.center().y, "the chosen item is not centred");
+        assert_eq!((height, scroll), (px(137.0 + 10.0), px(0.0)));
+    }
+
+    #[gpui::test]
+    fn the_keyboard_crosses_a_separator_onto_the_next_item(cx: &mut TestAppContext) {
+        let (reported, cx) = harness(cx);
+        crate::ui::test_tab(cx);
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        assert_eq!(reported.take(), [2], "Down did not reach the item below the separator");
+    }
+
+    #[gpui::test]
+    fn a_separator_is_drawn_between_the_items_and_the_chosen_one_stays_over_the_trigger(cx: &mut TestAppContext) {
+        let (_, cx) = harness(cx);
+        open(cx);
+
+        let (first, second) = (cx.debug_bounds("select-item-0").unwrap(), cx.debug_bounds("select-item-1").unwrap());
+        assert_eq!(second.top() - first.bottom(), px(9.0), "no separator's room between the two items");
+        let (third, trigger) = (cx.debug_bounds("select-item-2").unwrap(), cx.debug_bounds("select-trigger").unwrap());
+        assert_eq!(third.top(), second.bottom(), "a separator was drawn where none was asked for");
+        assert!((first.center().y - trigger.center().y).abs() <= px(0.5));
     }
 }
