@@ -212,6 +212,11 @@ toasts:
 menu:
   file:
     options: "Filalternativ för %{name}"
+    close: "Stäng bild"
+    closeAll: "Stäng alla bilder"
+    showIn: "Visa i filhanteraren"
+    showIn_darwin: "Visa i Finder"
+    showIn_windows: "Visa i Utforskaren"
 appMenu:
   quit: "Avsluta"
   edit: "Redigera"
@@ -221,6 +226,7 @@ appMenu:
   selectAll: "Markera alla"
 errors:
   showLogsFailed: "Det gick inte att öppna loggfilen. Du hittar den i appens konfigurationsmapp."
+  revealFileFailed: "Det gick inte att öppna filhanteraren."
 models:
   label: "%{model} %{quality}"
   quality:

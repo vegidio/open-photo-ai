@@ -212,6 +212,11 @@ toasts:
 menu:
   file:
     options: "%{name} के लिए फ़ाइल विकल्प"
+    close: "छवि बंद करें"
+    closeAll: "सभी छवियाँ बंद करें"
+    showIn: "फ़ाइल मैनेजर में दिखाएँ"
+    showIn_darwin: "Finder में दिखाएँ"
+    showIn_windows: "Explorer में दिखाएँ"
 appMenu:
   quit: "बंद करें"
   edit: "संपादित करें"
@@ -221,6 +226,7 @@ appMenu:
   selectAll: "सभी चुनें"
 errors:
   showLogsFailed: "लॉग फ़ाइल नहीं खोली जा सकी। यह ऐप के कॉन्फ़िगरेशन फ़ोल्डर में मिलेगी।"
+  revealFileFailed: "फ़ाइल मैनेजर नहीं खोला जा सका।"
 models:
   label: "%{model} %{quality}"
   quality:

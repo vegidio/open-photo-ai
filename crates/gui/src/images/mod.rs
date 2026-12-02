@@ -1,6 +1,7 @@
 //! The images the window has open, how they arrive, and how their pixels reach the screen.
 //!
 //! - [`files`]: what the window holds (the open images, the current one, the picked ones), as one GPUI entity.
+//! - [`reveal`]: showing an open image in the platform's file manager, guarded by membership and existence.
 //! - [`opening`]: the picker and the drop, both describing through the [`Backend`](backend::Backend) and admitting into [`Files`].
 //! - [`backend`]: the seam to the platform: `rfd`'s picker, and describing and rendering on the tokio runtime.
 //! - the pipeline behind [`Backend::render`](backend::Backend::render): decode through `opai`, reduce off the main thread to the size drawn, hand
@@ -18,6 +19,7 @@ pub mod opening;
 pub mod pixels;
 mod record;
 pub mod renditions;
+pub mod reveal;
 pub mod showing;
 
 pub use files::Files;

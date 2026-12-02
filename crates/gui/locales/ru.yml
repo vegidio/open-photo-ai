@@ -224,6 +224,11 @@ toasts:
 menu:
   file:
     options: "Параметры файла %{name}"
+    close: "Закрыть изображение"
+    closeAll: "Закрыть все изображения"
+    showIn: "Показать в файловом менеджере"
+    showIn_darwin: "Показать в Finder"
+    showIn_windows: "Показать в Проводнике"
 appMenu:
   quit: "Выйти"
   edit: "Правка"
@@ -233,6 +238,7 @@ appMenu:
   selectAll: "Выбрать все"
 errors:
   showLogsFailed: "Не удалось открыть файл журнала. Он находится в папке конфигурации приложения."
+  revealFileFailed: "Не удалось открыть файловый менеджер."
 models:
   label: "%{model} %{quality}"
   quality:

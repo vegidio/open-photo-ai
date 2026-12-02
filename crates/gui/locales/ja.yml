@@ -206,6 +206,11 @@ toasts:
 menu:
   file:
     options: "%{name} のファイルオプション"
+    close: "画像を閉じる"
+    closeAll: "すべての画像を閉じる"
+    showIn: "ファイルマネージャーで表示"
+    showIn_darwin: "Finder で表示"
+    showIn_windows: "エクスプローラーで表示"
 appMenu:
   quit: "終了"
   edit: "編集"
@@ -215,6 +220,7 @@ appMenu:
   selectAll: "すべてを選択"
 errors:
   showLogsFailed: "ログファイルを開けませんでした。アプリの設定フォルダー内にあります。"
+  revealFileFailed: "ファイルマネージャーを開けませんでした。"
 models:
   label: "%{model} %{quality}"
   quality:

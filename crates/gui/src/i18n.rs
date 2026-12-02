@@ -100,11 +100,12 @@ fn resolve(stored: Option<Language>, preferred: impl IntoIterator<Item = impl As
 /// and when Settings saves a new language.
 pub fn apply(language: Language) {
     #[cfg(test)]
-    if APPLIED.with_borrow_mut(|applied| applied.as_mut().map(|applied| applied.push(language)).is_some()) {
-        return;
+    APPLIED.with_borrow_mut(|applied| applied.push(language));
+    #[cfg(not(test))]
+    {
+        gpui_kit::component::set_locale(language.tag());
+        tracing::debug!(language = language.tag(), "UI language");
     }
-    gpui_kit::component::set_locale(language.tag());
-    tracing::debug!(language = language.tag(), "UI language");
 }
 
 /// The first of `preferred` - the system's languages, most preferred first - whose base language the application
@@ -200,26 +201,17 @@ pub fn t_plural_with_in(language: &str, key: &str, count: usize, args: &[(&str, 
 
 #[cfg(test)]
 thread_local! {
-    /// While a test on this thread is capturing them, the languages [`apply`] was asked for, in place of switching the
-    /// process-wide locale - which every other test running beside it would draw in.
-    static APPLIED: std::cell::RefCell<Option<Vec<Language>>> = const { std::cell::RefCell::new(None) };
+    /// The languages [`apply`] was asked for on this thread, in place of switching to them. In a test it never switches:
+    /// the locale is process-wide, every test running beside it draws in it, and one left in German moves what those
+    /// tests measure.
+    static APPLIED: std::cell::RefCell<Vec<Language>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Makes [`apply`] on this thread record the language rather than switch to it, for the rest of the test.
-#[cfg(test)]
-pub fn test_capture_applied() {
-    APPLIED.set(Some(Vec::new()));
-}
-
-/// The languages [`apply`] has recorded on this thread since [`test_capture_applied`].
+/// The languages [`apply`] has been asked for on this thread, in order.
 #[cfg(test)]
 pub fn test_applied() -> Vec<Language> {
-    APPLIED.with_borrow(|applied| applied.clone().unwrap_or_default())
+    APPLIED.with_borrow(Vec::clone)
 }
-
-/// Serialises the tests that set the process-wide locale.
-#[cfg(test)]
-static LOCALE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 mod tests {
@@ -405,16 +397,10 @@ mod tests {
     }
 
     #[test]
-    fn locales_translate_through_rust_i18n_when_each_is_set() {
-        let _guard = LOCALE.lock().unwrap();
-        let before = rust_i18n::locale().to_string();
-
-        rust_i18n::set_locale("en");
-        assert_eq!(t!("preview.empty.browse"), "Browse images");
-        rust_i18n::set_locale("de");
-        assert_eq!(t!("preview.empty.browse"), "Bilder durchsuchen");
-
-        rust_i18n::set_locale(&before);
+    fn locales_translate_through_rust_i18n() {
+        // Named rather than set: setting the process-wide locale would switch every test running beside this one.
+        assert_eq!(t!("preview.empty.browse", locale = "en"), "Browse images");
+        assert_eq!(t!("preview.empty.browse", locale = "de"), "Bilder durchsuchen");
     }
 
     #[test]
@@ -517,13 +503,9 @@ mod tests {
 
     #[test]
     fn a_stored_german_starts_the_interface_in_german() {
-        let _guard = LOCALE.lock().unwrap();
-        let before = rust_i18n::locale().to_string();
-
         apply(resolve(Language::from_tag("de"), ["en-US"]));
-        assert_eq!(t!("preview.empty.browse"), "Bilder durchsuchen");
 
-        rust_i18n::set_locale(&before);
+        assert_eq!(super::test_applied(), Language::from_tag("de").into_iter().collect::<Vec<_>>());
     }
 
     #[test]

@@ -1005,9 +1005,8 @@ mod tests {
     #[gpui::test]
     fn save_writes_all_three_and_switches_the_interface_language(cx: &mut TestAppContext) {
         let _serial = settings::test_ordered_writes();
-        // Recorded rather than switched to: the locale is process-wide, and the tests beside this one draw in it.
-        // `i18n`'s own tests check that applying a language switches what `t!` returns.
-        crate::i18n::test_capture_applied();
+        // `apply` records rather than switches in a test: the locale is process-wide, and the tests beside this one draw
+        // in it.
         let dir = rust_sak::fs::mk_temp_dir("gui-settings-save").unwrap();
         let (shell, cx) = settings_shell(Some(dir.path().to_path_buf()), cx);
 

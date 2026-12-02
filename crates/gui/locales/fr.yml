@@ -218,6 +218,11 @@ toasts:
 menu:
   file:
     options: "Options de fichier pour %{name}"
+    close: "Fermer l'image"
+    closeAll: "Fermer toutes les images"
+    showIn: "Afficher dans le gestionnaire de fichiers"
+    showIn_darwin: "Afficher dans le Finder"
+    showIn_windows: "Afficher dans l'Explorateur"
 appMenu:
   quit: "Quitter"
   edit: "Édition"
@@ -227,6 +232,7 @@ appMenu:
   selectAll: "Tout sélectionner"
 errors:
   showLogsFailed: "Impossible d'ouvrir le fichier journal. Vous le trouverez dans le dossier de configuration de l'application."
+  revealFileFailed: "Impossible d'ouvrir le gestionnaire de fichiers."
 models:
   label: "%{model} %{quality}"
   quality:

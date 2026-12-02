@@ -19,6 +19,7 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 use super::{DRAWER_HEIGHT, Drawer};
+use crate::file_menu::{self, MenuAnchor, file_menu};
 use crate::images::backend::{self, Keep};
 use crate::images::{Files, ImageRecord, Rendition};
 use crate::theme::{ActiveAppTheme, RADIUS_LG};
@@ -177,6 +178,9 @@ impl Drawer {
             .flex_none()
             .h(DRAWER_HEIGHT)
             .bg(cx.theme().secondary)
+            // A thumbnail's menu is placed from where its trigger was laid out, so scrolling the strip from under it
+            // closes it, as Radix closes a menu when an ancestor of its trigger scrolls.
+            .on_scroll(|_, window, cx| file_menu::dismiss_drawer_menu(window, cx))
             .child(
                 h_virtual_list(cx.entity(), "drawer-strip-list", sizes, |this: &mut Self, range, window, cx| {
                     this.items(range, window, cx)
@@ -389,13 +393,15 @@ impl Drawer {
                             .truncate()
                             .child(name.clone()),
                     )
-                    // Drawn disabled until the file options menu arrives. It still takes its own presses, as the
-                    // reference's `pointer-events-auto` trigger does, so pressing it does not choose the image.
-                    .child(div().flex_none().block_mouse_except_scroll().child(crate::navbar::file_options_button(
-                        "drawer-item-options",
-                        &name,
-                        bar_text,
-                    ))),
+                    // Takes its own presses, as the reference's `pointer-events-auto` trigger does, so opening the menu
+                    // does not choose the image.
+                    .child(
+                        div()
+                            .debug_selector(move || format!("drawer-item-{index}-options"))
+                            .flex_none()
+                            .block_mouse_except_scroll()
+                            .child(file_menu("drawer-item-options", record, MenuAnchor::Thumbnail).color(bar_text)),
+                    ),
             )
             // Over the button, and taking its own presses, so picking a file does not also choose it.
             .child(
@@ -711,13 +717,12 @@ mod tests {
         }
         assert_eq!(focused(cx), Some(first), "Tab never reached the first thumbnail");
 
-        // Its checkbox, and then the next thumbnail.
-        crate::ui::test_tab(cx);
-        let between = focused(cx);
-        assert!(
-            between.is_some() && between != Some(handle(1, cx)),
-            "Tab skipped the first thumbnail's checkbox"
-        );
+        // Its file options control and its checkbox, in the reference's order, and then the next thumbnail.
+        for stop in ["file options control", "checkbox"] {
+            crate::ui::test_tab(cx);
+            let between = focused(cx);
+            assert!(between.is_some() && between != Some(handle(1, cx)), "Tab skipped the first thumbnail's {stop}");
+        }
         crate::ui::test_tab(cx);
         assert_eq!(focused(cx), Some(handle(1, cx)));
 
@@ -725,8 +730,9 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(current(cx), Some(paths[1].clone()), "Space did not choose the thumbnail");
 
-        crate::ui::test_tab(cx);
-        crate::ui::test_tab(cx);
+        for _ in 0..3 {
+            crate::ui::test_tab(cx);
+        }
         assert_eq!(focused(cx), Some(handle(2, cx)));
         crate::ui::test_press("enter", cx);
         cx.run_until_parked();
