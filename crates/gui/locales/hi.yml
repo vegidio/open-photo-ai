@@ -20,6 +20,9 @@ settings:
     enhancements:
       title: "सुधार"
       description: "हर सुधार किस मॉडल से शुरू होता है, और क्या ऑटोपायलट उसे सुझा सकता है। जो बंद है, उसे अब भी हाथ से जोड़ा जा सकता है।"
+    export:
+      title: "निर्यात"
+      description: "हानिपूर्ण फ़ॉर्मैट के लिए गुणवत्ता। कम मान छोटी फ़ाइलें बनाते हैं; अलग-अलग फ़ॉर्मैट के पैमाने तुलनीय नहीं हैं।"
   performance:
     aiProcessor:
       title: "AI प्रोसेसर"
@@ -45,6 +48,16 @@ settings:
       model: "डिफ़ॉल्ट मॉडल"
       autopilot: "ऑटोपायलट"
     autopilotLabel: "ऑटोपायलट: %{name}"
+  export:
+    avif:
+      title: "AVIF"
+    heic:
+      title: "HEIC"
+    jpeg:
+      title: "JPEG"
+    webp:
+      title: "WEBP"
+    valueLabel: "%{format} गुणवत्ता"
   app:
     language:
       title: "भाषा"

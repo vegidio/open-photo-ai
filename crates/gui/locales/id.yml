@@ -20,6 +20,9 @@ settings:
     enhancements:
       title: "Peningkatan"
       description: "Model awal setiap peningkatan, dan apakah Autopilot boleh menyarankannya. Yang dimatikan tetap bisa ditambahkan secara manual."
+    export:
+      title: "Ekspor"
+      description: "Kualitas untuk format lossy. Nilai lebih rendah menghasilkan file lebih kecil; skalanya tidak sebanding antarformat."
   performance:
     aiProcessor:
       title: "Prosesor AI"
@@ -45,6 +48,16 @@ settings:
       model: "Model bawaan"
       autopilot: "Autopilot"
     autopilotLabel: "Autopilot: %{name}"
+  export:
+    avif:
+      title: "AVIF"
+    heic:
+      title: "HEIC"
+    jpeg:
+      title: "JPEG"
+    webp:
+      title: "WEBP"
+    valueLabel: "Kualitas %{format}"
   app:
     language:
       title: "Bahasa"

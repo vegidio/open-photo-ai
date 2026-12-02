@@ -20,6 +20,7 @@ use rust_i18n::t;
 
 use opai::SupportedProviders;
 
+use super::export::{self, ExportControls};
 use super::pages::{self, Page, PageId};
 use super::{Settings, enhancements, general, performance};
 use crate::i18n;
@@ -51,6 +52,11 @@ pub struct SettingsDialog {
     /// What setup reported this machine offers, which the Performance page builds its cards from. A copy taken when
     /// the dialog opens: the report does not change during a session.
     providers: Option<SupportedProviders>,
+    /// The Export page's sliders and boxes, whose state outlives a render. They show the draft, and write to it.
+    export: ExportControls,
+    /// Where focus goes when a press inside the dialog lands on nothing focusable, so a box being typed in commits as
+    /// it would in the webview. Inside the overlay, so Escape still reaches the dialog from here.
+    focus: FocusHandle,
     scroll: ScrollHandle,
 }
 
@@ -59,14 +65,22 @@ impl EventEmitter<Closed> for SettingsDialog {}
 impl SettingsDialog {
     /// A dialog on the first page, its draft a copy of the settings in force, offering the processors `providers`
     /// names.
-    pub fn new(providers: Option<SupportedProviders>, cx: &mut Context<Self>) -> Self {
-        Self { draft: settings::get(cx), page: pages::PAGES[0].id, providers, scroll: ScrollHandle::new() }
+    pub fn new(providers: Option<SupportedProviders>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let draft = settings::get(cx);
+        let export = ExportControls::new(&draft, window, cx);
+        let focus = cx.focus_handle();
+        Self { draft, page: pages::PAGES[0].id, providers, export, focus, scroll: ScrollHandle::new() }
     }
 
     /// The draft as it stands.
-    #[cfg(test)]
     pub fn draft(&self) -> Settings {
         self.draft
+    }
+
+    /// The Export page's controls.
+    #[cfg(test)]
+    pub fn export_controls(&self) -> &ExportControls {
+        &self.export
     }
 
     /// Changes the draft. Nothing outside the dialog sees it.
@@ -77,6 +91,7 @@ impl SettingsDialog {
 
     /// Shows `page`, keeping the draft.
     fn show(&mut self, page: PageId, cx: &mut Context<Self>) {
+        self.export.flush(&mut self.draft, cx);
         self.page = page;
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         cx.notify();
@@ -84,6 +99,7 @@ impl SettingsDialog {
 
     /// Puts the current page's preferences back to their defaults, in the draft.
     fn reset(&mut self, cx: &mut Context<Self>) {
+        self.export.flush(&mut self.draft, cx);
         for field in pages::page(self.page).fields {
             field.reset(&mut self.draft);
         }
@@ -98,9 +114,11 @@ impl SettingsDialog {
     ///
     /// Not yet sent: `gui_tauri` tracks one event here, `settings_saved { changed }`, only when Save changed something.
     /// `changed` lists, sorted, the keys of the preferences that changed among `language`, `background`, `processor`,
-    /// `models` and `autopilotExcluded`; `analytics` is never listed. This crate has no analytics; the
+    /// `models`, `autopilotExcluded` and `quality`; `analytics` is never listed. This crate has no analytics; the
     /// `gui-analytics` port adds it.
     pub fn save(&mut self, cx: &mut Context<Self>) {
+        // A quality typed but not yet committed is kept, as leaving its box would keep it.
+        self.export.flush(&mut self.draft, cx);
         let before = settings::get(cx).language;
         let draft = self.draft;
         settings::update(cx, |settings| *settings = pages::merge(*settings, &draft));
@@ -139,7 +157,7 @@ pub fn overlay(dialog: &Entity<SettingsDialog>, focus: &FocusHandle, cx: &mut Ap
 }
 
 impl Render for SettingsDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = *pages::page(self.page);
         let this = cx.entity().downgrade();
         let theme = cx.theme();
@@ -151,6 +169,10 @@ impl Render for SettingsDialog {
                 performance::body(&self.draft, self.providers.as_ref(), &this, cx).into_any_element()
             }
             PageId::Enhancements => enhancements::body(&self.draft, &this, cx).into_any_element(),
+            PageId::Export => {
+                self.export.sync(&self.draft, window, cx);
+                export::body(&self.export, cx).into_any_element()
+            }
         };
 
         // Scrolls rather than clips when a page outgrows the pane, with Kit's thin scrollbar over it.
@@ -247,6 +269,9 @@ impl Render for SettingsDialog {
             );
 
         div()
+            // A press on anything not focusable in the dialog takes focus here, as GPUI gives it to the innermost tracked
+            // handle, so a box being typed in commits as it does in the webview. A focusable element pressed keeps it.
+            .track_focus(&self.focus)
             .size_full()
             .flex()
             .min_h_0()
@@ -315,7 +340,10 @@ mod tests {
 
     use super::{Closed, SettingsDialog};
     use crate::i18n::Language;
+    use opai::export::ExportFormat;
+
     use crate::settings::enhancements::{ENHANCEMENTS, model_options, resolved};
+    use crate::settings::export::{lossy, quality_for};
     use crate::settings::pages::{PAGES, PageId};
     use crate::settings::performance::test_report;
     use crate::settings::{self, Background, Settings};
@@ -346,6 +374,18 @@ mod tests {
         before: impl FnOnce(&mut App),
         cx: &mut TestAppContext,
     ) -> (Entity<SettingsDialog>, Rc<Cell<bool>>, &mut VisualTestContext) {
+        host(providers, dir, before, false, cx)
+    }
+
+    /// [`dialog_with`], the dialog drawn alone, or inside its overlay (`overlay`) as the shell draws it, where Escape
+    /// reaches it.
+    fn host(
+        providers: Option<SupportedProviders>,
+        dir: Option<PathBuf>,
+        before: impl FnOnce(&mut App),
+        overlay: bool,
+        cx: &mut TestAppContext,
+    ) -> (Entity<SettingsDialog>, Rc<Cell<bool>>, &mut VisualTestContext) {
         cx.update(|cx| {
             crate::ui::test_init(cx);
             settings::init_in(cx, dir);
@@ -353,26 +393,41 @@ mod tests {
         });
         cx.run_until_parked();
         let closed = Rc::new(Cell::new(false));
-        let dialog = cx.new(|cx| SettingsDialog::new(providers, cx));
+        let (host, cx) = cx.add_window_view(move |window, cx| {
+            let dialog = cx.new(|cx| SettingsDialog::new(providers, window, cx));
+            let focus = overlay.then(|| {
+                let focus = cx.focus_handle();
+                focus.focus(window, cx);
+                focus
+            });
+            Host { dialog, focus }
+        });
+        let dialog = cx.update(|_, cx| host.read(cx).dialog.clone());
         cx.update({
             let closed = closed.clone();
-            |cx| cx.subscribe(&dialog, move |_, _: &Closed, _| closed.set(true)).detach()
-        });
-        let (_, cx) = cx.add_window_view({
-            let dialog = dialog.clone();
-            move |_, _| Host(dialog)
+            |_, cx| cx.subscribe(&dialog, move |_, _: &Closed, _| closed.set(true)).detach()
         });
         cx.simulate_resize(gpui_kit::size(px(768.0), px(640.0)));
+        // Focus and blur, which the Export page's boxes commit on, are reported only in an active window.
+        cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         (dialog, closed, cx)
     }
 
-    struct Host(Entity<SettingsDialog>);
+    struct Host {
+        dialog: Entity<SettingsDialog>,
+        /// The overlay's focus, when the dialog is drawn inside it.
+        focus: Option<gpui_kit::FocusHandle>,
+    }
 
     impl gpui_kit::Render for Host {
-        fn render(&mut self, _: &mut gpui_kit::Window, _: &mut gpui_kit::Context<Self>) -> impl gpui_kit::IntoElement {
+        fn render(&mut self, _: &mut gpui_kit::Window, cx: &mut gpui_kit::Context<Self>) -> impl gpui_kit::IntoElement {
             use gpui_kit::{ParentElement, Styled};
-            gpui_kit::div().size_full().flex().child(self.0.clone())
+            let content = match &self.focus {
+                Some(focus) => super::overlay(&self.dialog, focus, cx),
+                None => gpui_kit::IntoElement::into_any_element(self.dialog.clone()),
+            };
+            gpui_kit::div().size_full().flex().child(content)
         }
     }
 
@@ -436,9 +491,10 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_nav_lists_three_pages_and_choosing_each_shows_it(cx: &mut TestAppContext) {
+    fn the_nav_lists_four_pages_and_choosing_each_shows_it(cx: &mut TestAppContext) {
         let (dialog, _, cx) = dialog(rtx(), cx);
-        assert!(cx.debug_bounds("settings-nav-3").is_none(), "a fourth page is listed");
+        assert!(cx.debug_bounds("settings-nav-3").is_some(), "Export is not listed");
+        assert!(cx.debug_bounds("settings-nav-4").is_none(), "a fifth page is listed");
 
         for (index, expected) in PAGES.iter().enumerate() {
             show(index, cx);
@@ -446,6 +502,9 @@ mod tests {
             assert!(cx.debug_bounds("settings-page-title").is_some(), "{:?} has no title", expected.id);
             assert!(cx.debug_bounds("settings-page-description").is_some(), "{:?} has no description", expected.id);
         }
+        assert_eq!(page(&dialog, cx), PageId::Export);
+        assert!(cx.debug_bounds("settings-quality-0").is_some(), "the Export body is not drawn");
+        show(2, cx);
         assert!(cx.debug_bounds("settings-enhancement-0").is_some(), "the Enhancements body is not drawn");
         show(1, cx);
         assert!(cx.debug_bounds("settings-processor-card-0").is_some(), "the Performance body is not drawn");
@@ -637,6 +696,303 @@ mod tests {
         assert!(draft.autopilot_excluded.contains(Family::Colorization));
         assert_eq!(draft.autopilot_excluded.iter().count(), 1);
         assert_eq!(cx.update(|_, cx| settings::get(cx)), Settings::default(), "an edit reached the store");
+    }
+
+    /// The Export page's row for JPEG: AVIF, HEIC, JPEG, WEBP.
+    const JPEG_ROW: usize = 2;
+
+    /// The value row `index`'s slider holds and the text its box holds.
+    fn shown(dialog: &Entity<SettingsDialog>, index: usize, cx: &mut VisualTestContext) -> (f32, String) {
+        cx.update(|_, cx| dialog.read(cx).export_controls().shown(index, cx))
+    }
+
+    fn jpeg(dialog: &Entity<SettingsDialog>, cx: &mut VisualTestContext) -> Option<u8> {
+        quality_for(&draft(dialog, cx).quality, ExportFormat::Jpeg)
+    }
+
+    /// Focuses row `index`'s box, as a click does, and replaces its text with `text`, typed.
+    fn type_into(dialog: &Entity<SettingsDialog>, index: usize, text: &str, cx: &mut VisualTestContext) {
+        let input = cx.update(|_, cx| dialog.read(cx).export_controls().input(index));
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.focus(window, cx);
+                input.select_all(window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        if text.is_empty() {
+            cx.simulate_keystrokes("backspace");
+        } else {
+            cx.simulate_input(text);
+        }
+        cx.run_until_parked();
+    }
+
+    /// Moves focus out of the box, as a click elsewhere does, and draws the frame that reports it.
+    fn leave(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.blur(cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_export_page_draws_avif_heic_jpeg_and_webp_each_at_its_default(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        show(3, cx);
+        assert_eq!(page(&dialog, cx), PageId::Export);
+
+        let rows: Vec<_> = (0..4)
+            .map(|index| bounds(&format!("settings-quality-{index}"), cx).expect("a row is missing"))
+            .collect();
+        assert!(cx.debug_bounds("settings-quality-4").is_none(), "a fifth row is drawn");
+        assert!(
+            rows.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()),
+            "the rows are not stacked in order"
+        );
+        assert!(rows.iter().all(|row| row.size.height == px(56.0)), "a row is not 56px high");
+        assert_eq!(lossy().map(|(format, _)| format).collect::<Vec<_>>(), {
+            use ExportFormat::*;
+            [Avif, Heic, Jpeg, Webp]
+        });
+
+        for (index, default) in [60_u8, 60, 90, 75].into_iter().enumerate() {
+            assert_eq!(shown(&dialog, index, cx), (f32::from(default), default.to_string()), "row {index}");
+        }
+        let jpeg_box = bounds("settings-quality-2-input", cx).unwrap();
+        assert_eq!(jpeg_box.size, gpui_kit::size(px(56.0), px(32.0)), "the box is not 56×32");
+    }
+
+    #[gpui::test]
+    fn an_edit_to_the_draft_reaches_the_slider_and_the_box_on_the_next_render(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        show(3, cx);
+
+        cx.update(|_, cx| {
+            dialog.update(cx, |dialog, cx| dialog.edit(|draft| draft.quality.set(ExportFormat::Jpeg, Some(33)), cx))
+        });
+        cx.run_until_parked();
+
+        assert_eq!(shown(&dialog, JPEG_ROW, cx), (33.0, "33".into()));
+    }
+
+    #[gpui::test]
+    fn a_drag_on_jpegs_slider_changes_only_jpegs_draft_and_box(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        show(3, cx);
+
+        let track = bounds("settings-quality-2-slider", cx).unwrap();
+        let (from, to) = (track.center(), gpui_kit::point(track.left() + track.size.width / 4.0, track.center().y));
+        // The first move starts the drag and the second is the first it follows, as a pointer's many moves would be.
+        cx.simulate_mouse_down(from, gpui_kit::MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(
+            gpui_kit::point(to.x + px(20.0), to.y),
+            gpui_kit::MouseButton::Left,
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_move(to, gpui_kit::MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(to, gpui_kit::MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+
+        let quality = jpeg(&dialog, cx).unwrap();
+        assert!(quality < 40, "the drag left JPEG at {quality}");
+        assert_eq!(shown(&dialog, JPEG_ROW, cx), (f32::from(quality), quality.to_string()));
+        let others = draft(&dialog, cx).quality;
+        assert_eq!(
+            [ExportFormat::Avif, ExportFormat::Heic, ExportFormat::Webp].map(|format| quality_for(&others, format)),
+            [Some(60), Some(60), Some(75)]
+        );
+        assert_eq!(cx.update(|_, cx| settings::get(cx)), Settings::default(), "the drag reached the store");
+    }
+
+    #[gpui::test]
+    fn typing_42_then_enter_makes_the_draft_and_the_slider_42(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        show(3, cx);
+
+        type_into(&dialog, JPEG_ROW, "42", cx);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+
+        assert_eq!(jpeg(&dialog, cx), Some(42));
+        assert_eq!(shown(&dialog, JPEG_ROW, cx), (42.0, "42".into()));
+    }
+
+    #[gpui::test]
+    fn typing_250_then_leaving_the_box_gives_100(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        show(3, cx);
+
+        type_into(&dialog, JPEG_ROW, "250", cx);
+        leave(cx);
+
+        assert_eq!(jpeg(&dialog, cx), Some(100));
+        assert_eq!(shown(&dialog, JPEG_ROW, cx), (100.0, "100".into()));
+    }
+
+    #[gpui::test]
+    fn clearing_the_box_or_typing_text_then_leaving_keeps_the_previous_value(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        show(3, cx);
+
+        for text in ["", "abc"] {
+            type_into(&dialog, JPEG_ROW, text, cx);
+            leave(cx);
+
+            assert_eq!(jpeg(&dialog, cx), Some(90), "{text:?}");
+            assert_eq!(shown(&dialog, JPEG_ROW, cx), (90.0, "90".into()), "{text:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn typing_4_without_committing_leaves_the_draft_and_the_slider(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        show(3, cx);
+
+        type_into(&dialog, JPEG_ROW, "4", cx);
+
+        assert_eq!(jpeg(&dialog, cx), Some(90));
+        assert_eq!(shown(&dialog, JPEG_ROW, cx), (90.0, "4".into()));
+    }
+
+    /// A press and release at `at`, drawing the frame that reports any focus change.
+    fn press_at(at: gpui_kit::Point<gpui_kit::Pixels>, cx: &mut VisualTestContext) {
+        cx.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(at, gpui_kit::MouseButton::Left, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn pressing_a_rows_name_while_typing_commits_the_box(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        show(3, cx);
+
+        type_into(&dialog, JPEG_ROW, "42", cx);
+        let row = bounds("settings-quality-2", cx).unwrap();
+        press_at(gpui_kit::point(row.left() + px(30.0), row.center().y), cx);
+
+        assert_eq!(jpeg(&dialog, cx), Some(42));
+        assert_eq!(shown(&dialog, JPEG_ROW, cx), (42.0, "42".into()));
+    }
+
+    #[gpui::test]
+    fn pressing_inside_the_box_being_typed_in_does_not_commit_it(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        show(3, cx);
+
+        type_into(&dialog, JPEG_ROW, "4", cx);
+        press_at(bounds("settings-quality-2-input", cx).unwrap().center(), cx);
+
+        assert_eq!(jpeg(&dialog, cx), Some(90));
+        assert_eq!(shown(&dialog, JPEG_ROW, cx).1, "4");
+    }
+
+    #[gpui::test]
+    fn focusing_a_box_and_leaving_it_untouched_records_no_choice(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        show(3, cx);
+
+        let input = cx.update(|_, cx| dialog.read(cx).export_controls().input(JPEG_ROW));
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| input.focus(window, cx));
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes("enter");
+        leave(cx);
+
+        assert!(draft(&dialog, cx).quality.is_empty(), "an untouched box recorded a choice");
+        assert_eq!(shown(&dialog, JPEG_ROW, cx), (90.0, "90".into()));
+    }
+
+    #[gpui::test]
+    fn reset_on_export_restores_jpeg_and_keeps_the_language(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        edit_all(&dialog, cx);
+        show(3, cx);
+        type_into(&dialog, JPEG_ROW, "42", cx);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(jpeg(&dialog, cx), Some(42));
+
+        click("settings-reset", cx);
+
+        assert_eq!(jpeg(&dialog, cx), Some(90));
+        // And with the box still being edited: the typed value does not come back once focus leaves it.
+        type_into(&dialog, JPEG_ROW, "55", cx);
+        click("settings-reset", cx);
+        leave(cx);
+        assert_eq!(jpeg(&dialog, cx), Some(90));
+        assert!(draft(&dialog, cx).quality.is_empty());
+        assert_eq!(shown(&dialog, JPEG_ROW, cx), (90.0, "90".into()));
+        assert_eq!(draft(&dialog, cx).language, Language::from_tag("de"), "Reset on Export reached the language");
+    }
+
+    /// Sets JPEG to 42 through its box and moves focus out of it.
+    fn change_jpeg(dialog: &Entity<SettingsDialog>, cx: &mut VisualTestContext) {
+        show(3, cx);
+        type_into(dialog, JPEG_ROW, "42", cx);
+        leave(cx);
+        assert_eq!(jpeg(dialog, cx), Some(42));
+    }
+
+    #[gpui::test]
+    fn save_after_changing_jpeg_writes_its_quality_and_nothing_for_the_others(cx: &mut TestAppContext) {
+        let _serial = settings::test_ordered_writes();
+        let dir = rust_sak::fs::mk_temp_dir("gui-settings-dialog-test").unwrap();
+        let (dialog, closed, cx) = dialog_with(rtx(), Some(dir.path().into()), |_| {}, cx);
+
+        change_jpeg(&dialog, cx);
+        click("settings-save", cx);
+
+        assert!(closed.get());
+        assert_eq!(written(&dir).expect("Save wrote nothing")["quality"], serde_json::json!({"jpeg": 42}));
+        assert_eq!(quality_for(&cx.update(|_, cx| settings::get(cx)).quality, ExportFormat::Jpeg), Some(42));
+    }
+
+    #[gpui::test]
+    fn save_with_jpegs_box_still_being_edited_saves_the_typed_value(cx: &mut TestAppContext) {
+        let _serial = settings::test_ordered_writes();
+        let dir = rust_sak::fs::mk_temp_dir("gui-settings-dialog-test").unwrap();
+        let (dialog, closed, cx) = dialog_with(rtx(), Some(dir.path().into()), |_| {}, cx);
+
+        show(3, cx);
+        type_into(&dialog, JPEG_ROW, "42", cx);
+        click("settings-save", cx);
+
+        assert!(closed.get());
+        assert_eq!(written(&dir).expect("Save wrote nothing")["quality"], serde_json::json!({"jpeg": 42}));
+    }
+
+    #[gpui::test]
+    fn cancel_after_changing_jpeg_leaves_the_settings_and_the_file(cx: &mut TestAppContext) {
+        let _serial = settings::test_ordered_writes();
+        let dir = rust_sak::fs::mk_temp_dir("gui-settings-dialog-test").unwrap();
+        let (dialog, closed, cx) = dialog_with(rtx(), Some(dir.path().into()), |_| {}, cx);
+
+        change_jpeg(&dialog, cx);
+        click("settings-cancel", cx);
+
+        assert!(closed.get());
+        assert_eq!(cx.update(|_, cx| settings::get(cx)), Settings::default());
+        assert_eq!(written(&dir), None, "Cancel wrote the file");
+    }
+
+    #[gpui::test]
+    fn escape_with_focus_in_jpegs_box_closes_the_dialog_and_writes_nothing(cx: &mut TestAppContext) {
+        let _serial = settings::test_ordered_writes();
+        let dir = rust_sak::fs::mk_temp_dir("gui-settings-dialog-test").unwrap();
+        let (dialog, closed, cx) = host(rtx(), Some(dir.path().into()), |_| {}, true, cx);
+
+        show(3, cx);
+        type_into(&dialog, JPEG_ROW, "42", cx);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+
+        assert!(closed.get(), "Escape in the box did not close the dialog");
+        assert_eq!(cx.update(|_, cx| settings::get(cx)), Settings::default());
+        assert_eq!(written(&dir), None, "Escape wrote the file");
     }
 
     /// What was written to `dir`'s settings file.

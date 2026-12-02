@@ -3,8 +3,8 @@
 //! `gui_tauri` kept these in the webview's `localStorage`, which has no GPUI equivalent. They are GUI preferences - the
 //! CLI takes `--autopilot` per invocation and stores nothing - so the file is this crate's, not `opai`'s. Autopilot, the
 //! processor, the canvas's comparison, the language, the canvas's background, the analytics choice, each enhancement's
-//! default model and the Autopilot exclusions are stored so far; later slices add the rest of the Settings dialog's
-//! fields.
+//! default model, the Autopilot exclusions and each lossy export format's quality are stored so far; later slices add
+//! the rest of the Settings dialog's fields.
 //!
 //! The Settings dialog edits a draft of these ([`dialog`]), which reaches this store only through [`update`] on Save.
 //!
@@ -15,9 +15,10 @@
 //!
 //! Reading is tolerant: a missing file is the defaults, an unreadable or malformed one is logged and is the defaults
 //! (and is left alone until the user next changes a setting), and unknown fields are ignored so a file written by a
-//! newer build still loads. So is an unknown processor, comparison, language, background, analytics value, model choice
-//! or Autopilot exclusion: each reads as its default rather than costing the file's other settings. Writing is atomic: a temp file in the same directory is renamed over
-//! the target, so a crash mid-write cannot leave a truncated file.
+//! newer build still loads. So is an unknown processor, comparison, language, background, analytics value, model choice,
+//! Autopilot exclusion or export quality: each reads as its default rather than costing the file's other settings.
+//! Writing is atomic: a temp file in the same directory is renamed over the target, so a crash mid-write cannot leave a
+//! truncated file.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -28,11 +29,13 @@ use opai::ExecutionProvider;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use self::enhancements::{AutopilotExcluded, ModelChoices};
+use self::export::ExportQualities;
 use crate::i18n::Language;
 use crate::preview::PreviewMode;
 
 pub mod dialog;
 pub mod enhancements;
+pub mod export;
 mod general;
 pub mod pages;
 pub mod performance;
@@ -88,6 +91,14 @@ pub struct Settings {
         skip_serializing_if = "AutopilotExcluded::is_empty"
     )]
     pub autopilot_excluded: AutopilotExcluded,
+    /// The quality each lossy export format is written at, where the user chose one; a format never chosen reads as
+    /// its published starting value. Read through [`export::quality_for`]. Nothing reads it yet: the `gui-export` port
+    /// does.
+    #[serde(
+        deserialize_with = "export::lenient_qualities",
+        skip_serializing_if = "ExportQualities::is_empty"
+    )]
+    pub quality: ExportQualities,
 }
 
 impl Default for Settings {
@@ -101,6 +112,7 @@ impl Default for Settings {
             analytics: true,
             models: ModelChoices::default(),
             autopilot_excluded: AutopilotExcluded::default(),
+            quality: ExportQualities::default(),
         }
     }
 }
@@ -179,8 +191,8 @@ fn lenient_analytics<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool,
 
 /// The file's shape: the preferences, flattened, beside the record of the TensorRT question. `gui-settings.json` stays
 /// one flat object, `{ "autopilot": .., "processor": .., "preview_mode": .., "language": .., "background": ..,
-/// "analytics": .., "models": {..}, "autopilot_excluded": [..], "tensorrt_asked": .. }`, the last two preferences
-/// written only while they hold something.
+/// "analytics": .., "models": {..}, "autopilot_excluded": [..], "quality": {..}, "tensorrt_asked": .. }`, the last
+/// three preferences written only while they hold something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Stored {
@@ -724,6 +736,60 @@ mod tests {
     }
 
     #[test]
+    fn export_qualities_round_trip_and_an_unusable_one_keeps_the_rest_of_the_file() {
+        use opai::export::ExportFormat;
+
+        let dir = temp_dir();
+        let mut stored = autopilot(false);
+        stored.settings.quality.set(ExportFormat::Jpeg, Some(42));
+        stored.tensorrt_asked = true;
+        write(dir.path(), &stored).unwrap();
+
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+        assert_eq!(json["quality"], serde_json::json!({"jpeg": 42}));
+        assert_eq!(read(dir.path()).unwrap(), stored);
+
+        let others = r#""autopilot": false, "processor": "CUDA", "language": "de", "tensorrt_asked": true"#;
+        for bad in [
+            r#""bogus": 50"#,
+            r#""png": 50"#,
+            r#""webp": "90""#,
+            r#""webp": 0"#,
+            r#""webp": 101"#,
+            r#""webp": -5"#,
+            r#""webp": null"#,
+        ] {
+            std::fs::write(dir.path().join(FILE), format!(r#"{{{others}, "quality": {{"jpeg": 42, {bad}}}}}"#))
+                .unwrap();
+
+            let stored = read(dir.path()).unwrap();
+            let settings = stored.settings;
+            assert_eq!(export::quality_for(&settings.quality, ExportFormat::Jpeg), Some(42), "{bad}");
+            assert_eq!(export::quality_for(&settings.quality, ExportFormat::Webp), Some(75), "{bad}");
+            assert_eq!(
+                (settings.autopilot, settings.processor, settings.language, stored.tensorrt_asked),
+                (false, ExecutionProvider::Cuda, Language::from_tag("de"), true),
+                "{bad}"
+            );
+        }
+
+        // A record of the wrong shape costs only itself.
+        std::fs::write(dir.path().join(FILE), format!(r#"{{{others}, "quality": [42]}}"#)).unwrap();
+        let stored = read(dir.path()).unwrap();
+        assert!(stored.settings.quality.is_empty());
+        assert_eq!((stored.settings.processor, stored.tensorrt_asked), (ExecutionProvider::Cuda, true));
+    }
+
+    #[test]
+    fn no_export_quality_chosen_writes_none() {
+        let dir = temp_dir();
+        write(dir.path(), &Stored::default()).unwrap();
+
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+        assert!(json.get("quality").is_none(), "an empty record was written: {json}");
+    }
+
+    #[test]
     fn every_processor_round_trips_in_its_stable_spelling() {
         let dir = temp_dir();
 
@@ -769,7 +835,7 @@ mod tests {
     #[test]
     fn unknown_fields_are_ignored_and_absent_ones_default() {
         let dir = temp_dir();
-        std::fs::write(dir.path().join(FILE), br#"{"autopilot": false, "quality": {"jpeg": 90}}"#).unwrap();
+        std::fs::write(dir.path().join(FILE), br#"{"autopilot": false, "watermark": {"text": "x"}}"#).unwrap();
         assert_eq!(read(dir.path()).unwrap(), autopilot(false));
 
         std::fs::write(dir.path().join(FILE), b"{}").unwrap();

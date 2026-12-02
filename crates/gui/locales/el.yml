@@ -20,6 +20,9 @@ settings:
     enhancements:
       title: "Βελτιώσεις"
       description: "Το μοντέλο με το οποίο ξεκινά κάθε βελτίωση και αν ο αυτόματος πιλότος μπορεί να την προτείνει. Ό,τι είναι απενεργοποιημένο μπορεί ακόμη να προστεθεί χειροκίνητα."
+    export:
+      title: "Εξαγωγή"
+      description: "Ποιότητα για τις απωλεστικές μορφές. Χαμηλότερες τιμές δίνουν μικρότερα αρχεία· οι κλίμακες δεν είναι συγκρίσιμες μεταξύ μορφών."
   performance:
     aiProcessor:
       title: "Επεξεργαστής AI"
@@ -45,6 +48,16 @@ settings:
       model: "Προεπιλεγμένο μοντέλο"
       autopilot: "Αυτόματος πιλότος"
     autopilotLabel: "Αυτόματος πιλότος: %{name}"
+  export:
+    avif:
+      title: "AVIF"
+    heic:
+      title: "HEIC"
+    jpeg:
+      title: "JPEG"
+    webp:
+      title: "WEBP"
+    valueLabel: "Ποιότητα %{format}"
   app:
     language:
       title: "Γλώσσα"

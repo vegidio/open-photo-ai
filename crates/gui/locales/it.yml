@@ -20,6 +20,9 @@ settings:
     enhancements:
       title: "Miglioramenti"
       description: "Il modello con cui parte ogni miglioramento e se l'Autopilota può suggerirlo. Tutto ciò che è disattivato può comunque essere aggiunto a mano."
+    export:
+      title: "Esportazione"
+      description: "Qualità per i formati con perdita. Valori più bassi producono file più piccoli; le scale non sono confrontabili tra formati diversi."
   performance:
     aiProcessor:
       title: "Processore IA"
@@ -45,6 +48,16 @@ settings:
       model: "Modello predefinito"
       autopilot: "Autopilota"
     autopilotLabel: "Autopilota: %{name}"
+  export:
+    avif:
+      title: "AVIF"
+    heic:
+      title: "HEIC"
+    jpeg:
+      title: "JPEG"
+    webp:
+      title: "WEBP"
+    valueLabel: "Qualità %{format}"
   app:
     language:
       title: "Lingua"
