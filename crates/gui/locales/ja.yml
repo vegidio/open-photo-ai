@@ -83,3 +83,10 @@ toasts:
 menu:
   file:
     options: "%{name} のファイルオプション"
+appMenu:
+  quit: "終了"
+  edit: "編集"
+  cut: "カット"
+  copy: "コピー"
+  paste: "ペースト"
+  selectAll: "すべてを選択"

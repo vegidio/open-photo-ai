@@ -83,3 +83,10 @@ toasts:
 menu:
   file:
     options: "Opsi berkas untuk %{name}"
+appMenu:
+  quit: "Keluar"
+  edit: "Edit"
+  cut: "Potong"
+  copy: "Salin"
+  paste: "Tempel"
+  selectAll: "Pilih Semua"

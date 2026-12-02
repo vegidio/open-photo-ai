@@ -4,6 +4,8 @@
 //! Screens are ported in later changes.
 
 mod app;
+#[cfg(target_os = "macos")]
+mod app_menu;
 mod assets;
 mod drawer;
 mod fonts;
@@ -59,6 +61,8 @@ pub fn run(prepared: Result<(), opai::InitError>) {
         fonts::register(cx);
         theme::apply(cx);
         i18n::init();
+        #[cfg(target_os = "macos")]
+        app_menu::init(cx);
         settings::init(cx);
         images::init(cx);
 

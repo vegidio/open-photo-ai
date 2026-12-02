@@ -86,3 +86,10 @@ toasts:
 menu:
   file:
     options: "Επιλογές αρχείου για %{name}"
+appMenu:
+  quit: "Έξοδος"
+  edit: "Επεξεργασία"
+  cut: "Αποκοπή"
+  copy: "Αντιγραφή"
+  paste: "Επικόλληση"
+  selectAll: "Επιλογή όλων"

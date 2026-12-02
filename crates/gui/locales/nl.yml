@@ -86,3 +86,10 @@ toasts:
 menu:
   file:
     options: "Bestandsopties voor %{name}"
+appMenu:
+  quit: "Afsluiten"
+  edit: "Wijzig"
+  cut: "Knip"
+  copy: "Kopieer"
+  paste: "Plak"
+  selectAll: "Selecteer alles"

@@ -89,3 +89,10 @@ toasts:
 menu:
   file:
     options: "Opzioni file per %{name}"
+appMenu:
+  quit: "Esci"
+  edit: "Modifica"
+  cut: "Taglia"
+  copy: "Copia"
+  paste: "Incolla"
+  selectAll: "Seleziona tutto"
