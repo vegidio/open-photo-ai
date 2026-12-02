@@ -3,12 +3,19 @@
 navbar:
   about: "Informazioni"
   version: "v%{version}"
+  dimensions:
+    title: "Dimensioni"
+    original: "Originale"
+    output: "Risultato"
 settings:
   title: "Impostazioni"
 preview:
   empty:
     title: "Trascina qui le immagini\nper iniziare a modificarle"
     browse: "Sfoglia immagini"
+  pane:
+    original: "Originale"
+    enhanced: "Migliorata"
 common:
   or: "OPPURE"
   "yes": "Sì"
@@ -70,3 +77,13 @@ dialogs:
     optimization: "Quando TensorRT è attivo, deve prima ottimizzare il grafo del modello in un formato che comprende. <b>Questa fase di ottimizzazione può richiedere alcuni minuti la prima volta che viene eseguita</b>; le esecuzioni successive saranno molto più veloci."
     question: "Vuoi attivare TensorRT?"
     footer: "Qualunque cosa tu scelga ora, potrai cambiare la tua scelta in qualsiasi momento nella finestra <b>Impostazioni</b>, alla voce <u>Processore IA</u>."
+  native:
+    selectImage: "Seleziona immagine"
+    imagesFilter: "Immagini"
+toasts:
+  unsupportedFiles_one: "Il file \"%{names}\" non è supportato."
+  unsupportedFiles_many: "%{count} file non sono supportati: %{names}"
+  unsupportedFiles_other: "%{count} file non sono supportati: %{names}"
+menu:
+  file:
+    options: "Opzioni file per %{name}"

@@ -13,6 +13,7 @@ use gpui_kit::*;
 use opai::SupportedProviders;
 
 use crate::drawer::Drawer;
+use crate::images::files;
 use crate::navbar::Navbar;
 use crate::preview::Preview;
 use crate::settings;
@@ -20,10 +21,6 @@ use crate::setup::state::Status;
 use crate::setup::{Setup, dialog};
 use crate::sidebar::Sidebar;
 use crate::tensorrt;
-
-/// Whether an image is open: never, until opening images lands. Each region derives its unavailable controls from this
-/// one value, which that change replaces with the real query.
-const HAS_IMAGE: bool = false;
 
 /// How long "Copied!" stays up: long enough to read, short enough not to sit over the row.
 const COPIED_FOR: Duration = Duration::from_millis(1600);
@@ -56,6 +53,7 @@ impl Modal {
 /// The window's content.
 pub struct Shell {
     navbar: Entity<Navbar>,
+    preview: Entity<Preview>,
     sidebar: Entity<Sidebar>,
     /// The application's start-up, which this view starts and draws the setup dialog for.
     setup: Entity<Setup>,
@@ -67,6 +65,8 @@ pub struct Shell {
     _setup: Subscription,
     /// Answering the TensorRT question is a settings change, which takes its dialog down.
     _settings: Subscription,
+    /// Redraws the shell, and so the drawer it draws, when what the window has open changes.
+    _files: Subscription,
 }
 
 impl Shell {
@@ -76,15 +76,18 @@ impl Shell {
         let subscription = cx.observe_in(&setup, window, |this, _, window, cx| this.follow_modal(window, cx));
         let settings = settings::observe_in(window, cx, |this, window, cx| this.follow_modal(window, cx));
         setup.update(cx, |setup, cx| setup.start(cx));
+        let files_changed = cx.observe(&files::files(cx), |_, _, cx| cx.notify());
 
         Self {
-            navbar: cx.new(|_| Navbar::default()),
-            sidebar: cx.new(|cx| Sidebar::new(HAS_IMAGE, cx)),
+            navbar: cx.new(Navbar::new),
+            preview: cx.new(Preview::new),
+            sidebar: cx.new(|cx| Sidebar::new(window, cx)),
             setup,
             dialog_focus: cx.focus_handle(),
             copied: None,
             _setup: subscription,
             _settings: settings,
+            _files: files_changed,
         }
     }
 
@@ -179,13 +182,49 @@ impl Render for Shell {
                             .flex_1()
                             .min_w_0()
                             .overflow_hidden()
-                            .child(Preview::new(HAS_IMAGE))
-                            .child(Drawer::new(HAS_IMAGE)),
+                            .child(self.preview.clone())
+                            .child(Drawer),
                     )
                     .child(self.sidebar.clone()),
             )
             .children(modal)
     }
+}
+
+/// The whole window as it is once set up, for a GPUI test of what it draws with images open: the shell inside Kit's
+/// `Root` (which notices are drawn by) at the window's default size, setup ready on a machine with no TensorRT so no
+/// dialog is up, and a scripted backend the test controls.
+#[cfg(test)]
+pub(crate) fn test_frame(
+    cx: &mut TestAppContext,
+) -> (crate::images::backend::scripted::Scripted, &mut VisualTestContext) {
+    use std::cell::RefCell;
+
+    cx.update(|cx| {
+        crate::ui::test_init(cx);
+        settings::init_in(cx, None);
+    });
+    let scripted = cx.update(crate::images::test_init);
+    let shell = Rc::new(RefCell::new(None));
+    let (_, cx) = cx.add_window_view({
+        let shell = shell.clone();
+        move |window, cx| {
+            let view = cx.new(|cx| Shell::new(window, cx));
+            *shell.borrow_mut() = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        }
+    });
+    cx.simulate_resize(size(px(1280.0), px(720.0)));
+    let shell: Entity<Shell> = shell.take().expect("the shell is built");
+    let setup = cx.update(|_, cx| shell.read(cx).setup.clone());
+    cx.update(|_, cx| {
+        setup.update(cx, |setup, cx| {
+            setup.ready(SupportedProviders::detect(false, false));
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    (scripted, cx)
 }
 
 #[cfg(test)]
@@ -213,6 +252,7 @@ mod tests {
         cx.update(|cx| {
             crate::ui::test_init(cx);
             settings::init_in(cx, None);
+            crate::images::test_init(cx);
         });
         let (shell, cx) = cx.add_window_view(Shell::new);
         cx.simulate_resize(size(px(1280.0), px(720.0)));
@@ -226,6 +266,7 @@ mod tests {
         cx.update(|cx| {
             crate::ui::test_init(cx);
             settings::init_in(cx, None);
+            crate::images::test_init(cx);
         });
         let shell = Rc::new(RefCell::new(None));
         let (_, cx) = cx.add_window_view({

@@ -3,12 +3,19 @@
 navbar:
   about: "About"
   version: "v%{version}"
+  dimensions:
+    title: "Dimensions"
+    original: "Original"
+    output: "Output"
 settings:
   title: "Settings"
 preview:
   empty:
     title: "Drag and drop images\nto start editing them"
     browse: "Browse images"
+  pane:
+    original: "Original"
+    enhanced: "Enhanced"
 common:
   or: "OR"
   "yes": "Yes"
@@ -68,3 +75,12 @@ dialogs:
     optimization: "When TensorRT is enabled, it must first optimize the model graph into a format it understands. <b>This optimization step can take a few minutes the first time it runs</b>; subsequent runs will be much faster."
     question: "Would you like to enable TensorRT?"
     footer: "Regardless of what you choose now, you can update your choice at any time in the <b>Settings</b> dialog, under <u>AI processor</u>."
+  native:
+    selectImage: "Select Image"
+    imagesFilter: "Images"
+toasts:
+  unsupportedFiles_one: "The file \"%{names}\" is not supported."
+  unsupportedFiles_other: "%{count} files are not supported: %{names}"
+menu:
+  file:
+    options: "File options for %{name}"

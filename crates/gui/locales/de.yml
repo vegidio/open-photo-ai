@@ -3,12 +3,19 @@
 navbar:
   about: "Über"
   version: "v%{version}"
+  dimensions:
+    title: "Abmessungen"
+    original: "Original"
+    output: "Ausgabe"
 settings:
   title: "Einstellungen"
 preview:
   empty:
     title: "Bilder hierher ziehen und ablegen,\num sie zu bearbeiten"
     browse: "Bilder durchsuchen"
+  pane:
+    original: "Original"
+    enhanced: "Verbessert"
 common:
   or: "ODER"
   "yes": "Ja"
@@ -68,3 +75,12 @@ dialogs:
     optimization: "Wenn TensorRT aktiviert ist, muss es den Modellgraphen zunächst in ein eigenes Format optimieren. <b>Dieser Optimierungsschritt kann beim ersten Mal einige Minuten dauern</b>; nachfolgende Durchläufe sind deutlich schneller."
     question: "Möchten Sie TensorRT aktivieren?"
     footer: "Unabhängig von Ihrer Wahl können Sie diese jederzeit im Dialog <b>Einstellungen</b> unter <u>KI-Prozessor</u> ändern."
+  native:
+    selectImage: "Bild auswählen"
+    imagesFilter: "Bilder"
+toasts:
+  unsupportedFiles_one: "Die Datei „%{names}“ wird nicht unterstützt."
+  unsupportedFiles_other: "%{count} Dateien werden nicht unterstützt: %{names}"
+menu:
+  file:
+    options: "Dateioptionen für %{name}"

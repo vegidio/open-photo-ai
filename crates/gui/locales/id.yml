@@ -3,12 +3,19 @@
 navbar:
   about: "Tentang"
   version: "v%{version}"
+  dimensions:
+    title: "Dimensi"
+    original: "Asli"
+    output: "Keluaran"
 settings:
   title: "Pengaturan"
 preview:
   empty:
     title: "Seret dan lepas gambar\nuntuk mulai mengeditnya"
     browse: "Telusuri gambar"
+  pane:
+    original: "Asli"
+    enhanced: "Ditingkatkan"
 common:
   or: "ATAU"
   "yes": "Ya"
@@ -66,3 +73,11 @@ dialogs:
     optimization: "Saat TensorRT diaktifkan, ia harus terlebih dahulu mengoptimalkan grafik model ke format yang dipahaminya. <b>Langkah optimasi ini dapat memakan waktu beberapa menit saat pertama kali dijalankan</b>; proses berikutnya akan jauh lebih cepat."
     question: "Apakah Anda ingin mengaktifkan TensorRT?"
     footer: "Apa pun pilihan Anda sekarang, Anda dapat mengubahnya kapan saja pada dialog <b>Pengaturan</b>, di bagian <u>Prosesor AI</u>."
+  native:
+    selectImage: "Pilih Gambar"
+    imagesFilter: "Gambar"
+toasts:
+  unsupportedFiles_other: "%{count} file tidak didukung: %{names}"
+menu:
+  file:
+    options: "Opsi berkas untuk %{name}"

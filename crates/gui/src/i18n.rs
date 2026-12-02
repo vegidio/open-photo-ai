@@ -227,15 +227,21 @@ mod tests {
                 }
             }
 
-            // Every string carries the placeholders `en`'s does. A plural form is compared with `en`'s `_other`.
+            // Every string carries the placeholders `en`'s does. A plural form is compared with `en`'s `_other`, less
+            // `%{count}`, which a form for one may leave unsaid ("The file \"a.txt\" is not supported."), as i18next
+            // allows.
             for (key, text) in &catalogue {
                 let reference = match plural_form(key) {
                     Some((base, _)) => en.get(&format!("{base}_other")),
                     None => en.get(key),
                 };
-                if let Some(reference) = reference
-                    && placeholders(text) != placeholders(reference)
-                {
+                let Some(reference) = reference else { continue };
+                let (mut ours, mut theirs) = (placeholders(text), placeholders(reference));
+                if plural_form(key).is_some() {
+                    ours.remove("count");
+                    theirs.remove("count");
+                }
+                if ours != theirs {
                     problems.push(format!(
                         "{language}: {key} has {:?}, en has {:?}",
                         placeholders(text),

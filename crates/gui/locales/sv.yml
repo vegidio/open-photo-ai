@@ -3,12 +3,19 @@
 navbar:
   about: "Om"
   version: "v%{version}"
+  dimensions:
+    title: "Mått"
+    original: "Original"
+    output: "Utdata"
 settings:
   title: "Inställningar"
 preview:
   empty:
     title: "Dra och släpp bilder\nför att börja redigera dem"
     browse: "Bläddra bland bilder"
+  pane:
+    original: "Original"
+    enhanced: "Förbättrad"
 common:
   or: "ELLER"
   "yes": "Ja"
@@ -68,3 +75,12 @@ dialogs:
     optimization: "När TensorRT är aktiverat måste modellgrafen först optimeras till ett format som TensorRT förstår. <b>Detta optimeringssteg kan ta några minuter första gången</b>; efterföljande körningar går betydligt snabbare."
     question: "Vill du aktivera TensorRT?"
     footer: "Oavsett vad du väljer nu kan du ändra ditt val när som helst i dialogrutan <b>Inställningar</b>, under <u>AI-processor</u>."
+  native:
+    selectImage: "Välj bild"
+    imagesFilter: "Bilder"
+toasts:
+  unsupportedFiles_one: "Filen \"%{names}\" stöds inte."
+  unsupportedFiles_other: "%{count} filer stöds inte: %{names}"
+menu:
+  file:
+    options: "Filalternativ för %{name}"

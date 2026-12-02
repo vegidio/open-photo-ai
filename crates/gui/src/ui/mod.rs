@@ -9,10 +9,13 @@
 //!   (`base::Switch`), the checkbox (`base::Checkbox`), the progress bar (`base::Progress`), the segmented control
 //!   (`base::ToggleGroup` of `base::Toggle`) and the slider (`base::Slider`). The primitive owns the role, the state,
 //!   focus and the keyboard; the sizes and colours are the reference's.
+//! - Raw GPUI, where neither layer can draw it: the shine border (`ShineBorder`), a gradient travelling around a
+//!   rounded ring. Kit's styled components and base primitives draw a border in one colour, and GPUI's `drag_over`
+//!   can only swap that colour, so the ring is painted segment by segment.
 //!
-//! None is raw GPUI. Each input takes `disabled` and a change handler, so a later slice only wires it to state. The
-//! switch, the checkbox and the segmented control are tab stops while enabled, and draw shadcn's focus ring when the
-//! focus came from the keyboard.
+//! Each input takes `disabled` and a change handler, so a later slice only wires it to state. The switch, the checkbox
+//! and the segmented control are tab stops while enabled, and draw shadcn's focus ring when the focus came from the
+//! keyboard.
 
 mod button;
 mod checkbox;
@@ -20,6 +23,7 @@ pub mod modal;
 mod progress;
 pub mod rich;
 mod segmented_control;
+mod shine_border;
 mod slider;
 mod switch;
 
@@ -27,6 +31,7 @@ pub use button::{Button, ButtonSize, ButtonVariant, DISABLED_OPACITY};
 pub use checkbox::Checkbox;
 pub use progress::Progress;
 pub use segmented_control::{Segment, SegmentedControl};
+pub use shine_border::ShineBorder;
 pub use slider::Slider;
 pub use switch::Switch;
 

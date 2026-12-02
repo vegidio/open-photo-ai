@@ -8,6 +8,7 @@ mod assets;
 mod drawer;
 mod fonts;
 mod i18n;
+mod images;
 mod navbar;
 mod preview;
 mod runtime;
@@ -59,6 +60,7 @@ pub fn run(prepared: Result<(), opai::InitError>) {
         theme::apply(cx);
         i18n::init();
         settings::init(cx);
+        images::init(cx);
 
         // Kit leaves quitting to the application. One window, so closing it ends the application on every platform,
         // as the Tauri version does.
