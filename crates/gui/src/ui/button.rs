@@ -68,6 +68,7 @@ pub struct Button {
     disabled: bool,
     disabled_opacity: f32,
     hover_bg: Option<Hsla>,
+    focus: Option<FocusHandle>,
     on_click: Option<OnClick>,
     style: StyleRefinement,
 }
@@ -84,6 +85,7 @@ impl Button {
             disabled: false,
             disabled_opacity: DISABLED_OPACITY,
             hover_bg: None,
+            focus: None,
             on_click: None,
             style: StyleRefinement::default(),
         }
@@ -131,6 +133,13 @@ impl Button {
     /// The fill under the pointer, where a `className` replaces the variant's: Show logs' `hover:bg-accent`.
     pub fn hover_bg(mut self, color: Hsla) -> Self {
         self.hover_bg = Some(color);
+        self
+    }
+
+    /// A caller-owned focus handle in place of the one Kit's button keeps, so the caller can tell when it holds focus:
+    /// the remove control a list row reveals while it is focused.
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
         self
     }
 
@@ -229,6 +238,7 @@ impl RenderOnce for Button {
             })
             .when(self.disabled, |this| this.opacity(self.disabled_opacity))
             .when_some(self.accessibility_label, |this, label| this.accessibility_label(label))
+            .when_some(self.focus, |this, focus| this.track_focus(&focus))
             .when_some(self.on_click, |this, handler| this.on_click(handler))
             // One child, so the gap is the reference's rather than Kit's per-size one.
             .child(

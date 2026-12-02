@@ -120,6 +120,7 @@ pub fn test_init(cx: &mut App) {
     crate::theme::apply(cx);
     tooltip::init(cx);
     crate::file_menu::init(cx);
+    crate::enhancements::menu::init(cx);
 }
 
 /// What a control under test has reported, in order.

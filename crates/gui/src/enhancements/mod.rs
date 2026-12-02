@@ -1,0 +1,284 @@
+//! What each open image is set to have done to it: `gui_tauri`'s `stores/enhancements.ts` and `lib/enhancements.ts`,
+//! re-derived.
+//!
+//! - [`entry`]: one enhancement, what it starts with, the operation it builds and the line its row reports.
+//! - this module: one list per open image, kept beside [`Files`] rather than on its records, so editing a list redraws
+//!   only what draws lists. A path that closes is forgotten ([`Enhancements::prune`]), so a reopened image starts empty.
+//!   Nothing is persisted.
+
+pub mod entry;
+pub mod menu;
+pub mod row;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use gpui_kit::{App, AppContext, Entity, Global, Subscription};
+use opai::{BuildError, Family, catalogue};
+
+pub use entry::{Enhancement, new_enhancement};
+
+use crate::images::{Files, files};
+
+/// Where `family` runs in a chain: its place in the catalogue's published apply order. A family the catalogue gives
+/// no place sorts last, so an unknown one never changes what the operations before it see.
+fn apply_rank(family: Family) -> usize {
+    catalogue()
+        .iter()
+        .find(|entry| entry.family == family)
+        .and_then(|entry| entry.order)
+        .unwrap_or(usize::MAX)
+}
+
+/// The enhancement list of every open image, keyed by path.
+///
+/// Keyed by path, as [`Views`](crate::images::views::Views) is: [`Files`] admits each path once, and a record whose
+/// identity could not be computed still has one. **One entry per family** within a list, kept in the order the chain
+/// runs in whatever order they were added in, so the list reads as it will run.
+///
+/// Every writer is GPUI-free and answers whether anything changed, for the caller to notify.
+#[derive(Default)]
+pub struct Enhancements {
+    lists: HashMap<PathBuf, Vec<Enhancement>>,
+    _files: Option<Subscription>,
+}
+
+impl Enhancements {
+    /// The list of the image at `path`, in apply order: empty for one with nothing added, or not open.
+    pub fn get(&self, path: &Path) -> &[Enhancement] {
+        self.lists.get(path).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether the image at `path` already carries an enhancement of `family`.
+    pub fn contains(&self, path: &Path, family: Family) -> bool {
+        self.get(path).iter().any(|enhancement| enhancement.family == family)
+    }
+
+    /// Adds `enhancement` to the list of the image at `path`, in apply order. Answers whether it was added: a family
+    /// the list already carries is not added twice.
+    ///
+    /// # Errors
+    ///
+    /// The catalogue's refusal to build its operation, such as a stale choice of a model it no longer publishes. Such
+    /// an entry is not added, so the list holds only what can run.
+    pub fn add(&mut self, path: &Path, enhancement: Enhancement) -> Result<bool, BuildError> {
+        enhancement.operation()?;
+        if self.contains(path, enhancement.family) {
+            return Ok(false);
+        }
+        let list = self.lists.entry(path.to_path_buf()).or_default();
+        let at = list.partition_point(|existing| apply_rank(existing.family) <= apply_rank(enhancement.family));
+        list.insert(at, enhancement);
+        Ok(true)
+    }
+
+    /// Removes the enhancement of `family` from the list of the image at `path`, leaving the rest in order. Answers
+    /// whether anything was removed.
+    pub fn remove(&mut self, path: &Path, family: Family) -> bool {
+        let Some(list) = self.lists.get_mut(path) else { return false };
+        let before = list.len();
+        list.retain(|enhancement| enhancement.family != family);
+        let removed = list.len() != before;
+        if list.is_empty() {
+            self.lists.remove(path);
+        }
+        removed
+    }
+
+    /// Forgets the list of every image that is no longer open. Answers whether anything was forgotten. Every remover
+    /// of [`Files`] reaches this through one rule, so a closed image's list cannot outlive it by any route.
+    pub fn prune(&mut self, files: &Files) -> bool {
+        let before = self.lists.len();
+        self.lists.retain(|path, _| files.records().iter().any(|record| &record.path == path));
+        self.lists.len() != before
+    }
+}
+
+/// The window's [`Enhancements`], as a global handle.
+struct OpenEnhancements(Entity<Enhancements>);
+
+impl Global for OpenEnhancements {}
+
+/// Creates the window's [`Enhancements`], empty, forgetting a list as soon as [`Files`] closes its image. Needs
+/// [`files::init`].
+pub fn init(cx: &mut App) {
+    let files = files::files(cx);
+    let enhancements = cx.new(|cx| Enhancements {
+        _files: Some(cx.observe(&files, |enhancements: &mut Enhancements, files, cx| {
+            if enhancements.prune(files.read(cx)) {
+                cx.notify();
+            }
+        })),
+        ..Enhancements::default()
+    });
+    cx.set_global(OpenEnhancements(enhancements));
+}
+
+/// The window's [`Enhancements`]. Panics if [`init`] has not run.
+pub fn enhancements(cx: &App) -> Entity<Enhancements> {
+    cx.global::<OpenEnhancements>().0.clone()
+}
+
+/// Runs `write` on the window's [`Enhancements`], and tells its observers when it answers that something changed.
+pub fn update(cx: &mut App, write: impl FnOnce(&mut Enhancements) -> bool) {
+    enhancements(cx).update(cx, |enhancements, cx| {
+        if write(enhancements) {
+            cx.notify();
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use gpui_kit as gpui;
+    use gpui_kit::TestAppContext;
+    use opai::{Family, catalogue};
+
+    use super::{Enhancement, Enhancements, enhancements, new_enhancement};
+    use crate::images::files::tests::record;
+    use crate::images::{Files, files};
+    use crate::settings::Settings;
+    use crate::settings::enhancements::{ENHANCEMENTS, ModelChoice};
+
+    fn added(family: Family) -> Enhancement {
+        new_enhancement(family, &record("/a.jpg", 1600, 1200), &Settings::default()).unwrap()
+    }
+
+    fn families(enhancements: &Enhancements, path: &str) -> Vec<Family> {
+        enhancements.get(Path::new(path)).iter().map(|enhancement| enhancement.family).collect()
+    }
+
+    fn add(enhancements: &mut Enhancements, path: &str, family: Family) -> bool {
+        enhancements.add(Path::new(path), added(family)).unwrap()
+    }
+
+    #[test]
+    fn two_images_keep_separate_lists() {
+        let mut list = Enhancements::default();
+        add(&mut list, "/a.jpg", Family::Upscale);
+        add(&mut list, "/b.jpg", Family::Denoise);
+
+        assert_eq!(families(&list, "/a.jpg"), [Family::Upscale]);
+        assert_eq!(families(&list, "/b.jpg"), [Family::Denoise]);
+        assert!(list.get(Path::new("/c.jpg")).is_empty());
+    }
+
+    #[test]
+    fn added_between_the_enhancements_already_there() {
+        let mut list = Enhancements::default();
+        add(&mut list, "/a.jpg", Family::Denoise);
+        add(&mut list, "/a.jpg", Family::Upscale);
+        add(&mut list, "/a.jpg", Family::LightAdjustment);
+
+        assert_eq!(families(&list, "/a.jpg"), [Family::Denoise, Family::LightAdjustment, Family::Upscale]);
+    }
+
+    #[test]
+    fn colour_balance_denoise_sharpen_colorization_are_kept_in_pipeline_order() {
+        let mut list = Enhancements::default();
+        for family in [Family::ColorBalance, Family::Denoise, Family::Sharpen, Family::Colorization] {
+            assert!(add(&mut list, "/a.jpg", family));
+        }
+
+        assert_eq!(
+            families(&list, "/a.jpg"),
+            [Family::Denoise, Family::Colorization, Family::ColorBalance, Family::Sharpen]
+        );
+    }
+
+    #[test]
+    fn a_family_is_added_once() {
+        let mut list = Enhancements::default();
+        assert!(add(&mut list, "/a.jpg", Family::Sharpen));
+        assert!(!add(&mut list, "/a.jpg", Family::Sharpen));
+        assert_eq!(families(&list, "/a.jpg"), [Family::Sharpen]);
+    }
+
+    #[test]
+    fn an_entry_whose_operation_is_refused_is_not_added() {
+        let mut list = Enhancements::default();
+        let stale = Enhancement {
+            model: ModelChoice { codename: "abacus", ..added(Family::Sharpen).model },
+            ..added(Family::Sharpen)
+        };
+
+        assert!(list.add(Path::new("/a.jpg"), stale).is_err());
+        assert!(list.get(Path::new("/a.jpg")).is_empty());
+    }
+
+    #[test]
+    fn removing_one_of_several_leaves_the_rest_in_order() {
+        let mut list = Enhancements::default();
+        for family in [Family::Upscale, Family::Denoise, Family::Sharpen] {
+            add(&mut list, "/a.jpg", family);
+        }
+
+        assert!(list.remove(Path::new("/a.jpg"), Family::Sharpen));
+        assert_eq!(families(&list, "/a.jpg"), [Family::Denoise, Family::Upscale]);
+        assert!(!list.remove(Path::new("/a.jpg"), Family::Sharpen), "a family not there was removed");
+        assert!(!list.remove(Path::new("/b.jpg"), Family::Denoise));
+    }
+
+    #[test]
+    fn the_menu_order_agrees_with_the_catalogues_apply_order() {
+        let mut ordered: Vec<_> = catalogue().iter().filter_map(|entry| Some((entry.order?, entry.family))).collect();
+        ordered.sort_unstable_by_key(|(order, _)| *order);
+        let apply: Vec<Family> = ordered.into_iter().map(|(_, family)| family).collect();
+
+        assert_eq!(ENHANCEMENTS.map(|enhancement| enhancement.family).to_vec(), apply);
+        assert!(!apply.contains(&Family::Detection), "detection has a place in the apply order");
+    }
+
+    #[test]
+    fn closing_one_image_leaves_the_others_list() {
+        let mut files = Files::default();
+        files.admit(vec![record("/a.jpg", 4, 3), record("/b.jpg", 4, 3)]);
+        let mut list = Enhancements::default();
+        add(&mut list, "/a.jpg", Family::Upscale);
+        add(&mut list, "/b.jpg", Family::Denoise);
+
+        assert!(!list.prune(&files), "nothing was closed");
+        files.close(Path::new("/a.jpg"));
+        assert!(list.prune(&files));
+
+        assert!(list.get(Path::new("/a.jpg")).is_empty());
+        assert_eq!(families(&list, "/b.jpg"), [Family::Denoise]);
+    }
+
+    #[gpui::test]
+    fn closing_and_reopening_the_same_path_gives_an_empty_list(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            files::init(cx);
+            super::init(cx);
+        });
+        let admit = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                files::files(cx).update(cx, |files, cx| {
+                    files.admit(vec![record("/a.jpg", 4, 3), record("/b.jpg", 4, 3)]);
+                    cx.notify();
+                })
+            })
+        };
+        let read = |cx: &mut TestAppContext, path: &str| cx.update(|cx| families(enhancements(cx).read(cx), path));
+
+        let closers: [fn(&mut Files); 2] = [|files| files.close(Path::new("/a.jpg")), Files::close_all];
+        for close in closers {
+            admit(cx);
+            cx.update(|cx| super::update(cx, |list| add(list, "/a.jpg", Family::Sharpen)));
+            assert_eq!(read(cx, "/a.jpg"), [Family::Sharpen]);
+
+            cx.update(|cx| {
+                files::files(cx).update(cx, |files, cx| {
+                    close(files);
+                    cx.notify();
+                })
+            });
+            cx.run_until_parked();
+            admit(cx);
+
+            assert!(read(cx, "/a.jpg").is_empty(), "a reopened image kept its closed list");
+        }
+    }
+}

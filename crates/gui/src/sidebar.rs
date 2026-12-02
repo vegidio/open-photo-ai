@@ -1,7 +1,8 @@
 //! The panel on the right: `gui_tauri`'s `features/sidebar/Sidebar.tsx` and `SidebarMiniature.tsx`.
 //!
 //! With no image open it reports that there is no preview, offers Autopilot - the one control that works with nothing
-//! open - and shows Add enhancement and Export, unavailable. With one open, the miniature draws it.
+//! open - and shows Add enhancement and Export, unavailable. With one open, the miniature draws it, Add enhancement
+//! offers its menu, and the current image's enhancement list is drawn under it.
 
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
@@ -9,6 +10,7 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 use crate::assets::icon;
+use crate::enhancements::{self, menu::AddEnhancement, row};
 use crate::i18n::t_plural;
 use crate::images::showing::{Showing, fit_inside};
 use crate::images::views::{self, Viewport};
@@ -62,6 +64,7 @@ pub struct Sidebar {
     _settings: Subscription,
     _files: Subscription,
     _views: Subscription,
+    _enhancements: Subscription,
 }
 
 impl Sidebar {
@@ -80,6 +83,8 @@ impl Sidebar {
                 cx.notify();
             }
         });
+        // Every list edit redraws the rows; only this view draws them.
+        let enhancements_changed = cx.observe(&enhancements::enhancements(cx), |_, _, cx| cx.notify());
         Self {
             files,
             miniature: Showing::default(),
@@ -90,6 +95,7 @@ impl Sidebar {
             _settings: settings::observe(cx),
             _files: subscription,
             _views: views_changed,
+            _enhancements: enhancements_changed,
         }
     }
 
@@ -117,10 +123,11 @@ impl Render for Sidebar {
         if window.scale_factor() != self.scale {
             self.follow(window.scale_factor(), cx);
         }
-        let (has_image, picked) = {
+        let (has_image, picked, current) = {
             let files = self.files.read(cx);
-            (files.has_images(), files.picked_count())
+            (files.has_images(), files.picked_count(), files.current().map(|record| record.path.clone()))
         };
+        let list = current.as_deref().and_then(|path| row::list(path, cx));
         let theme = cx.theme();
         let app = cx.app_theme();
         let autopilot = settings::get(cx).autopilot;
@@ -229,16 +236,9 @@ impl Render for Sidebar {
                                 ),
                             ),
                     )
-                    .child(
-                        Button::new("add-enhancement")
-                            .variant(ButtonVariant::Outline)
-                            .h_10()
-                            .w_full()
-                            .icon(Icon::default().path(icon::PLUS).size(px(18.0)))
-                            .label(t!("enhancements.add").to_string())
-                            .disabled(disabled.add_enhancement),
-                    ),
+                    .child(AddEnhancement::new("add-enhancement").disabled(disabled.add_enhancement)),
             )
+            .children(list)
             .child(div().flex_1())
             // The plural form for what is picked, and the singular with nothing picked, as the empty window's design
             // draws it.

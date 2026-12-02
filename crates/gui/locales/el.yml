@@ -145,6 +145,10 @@ sidebar:
   exportImage_other: "Εξαγωγή εικόνων"
 enhancements:
   add: "Προσθήκη βελτίωσης"
+  remove: "Αφαίρεση βελτίωσης"
+  info: "%{name}, %{intensity}%, %{quality}"
+  infoModel: "%{name}, %{quality}"
+  infoScale: "%{name}, %{scale}x, %{quality}"
   denoise:
     name: "Μείωση θορύβου"
   faceRecovery:
