@@ -20,6 +20,9 @@ settings:
     enhancements:
       title: "Улучшения"
       description: "Модель, с которой начинается каждое улучшение, и может ли автопилот его предлагать. Отключённое всё равно можно добавить вручную."
+    export:
+      title: "Экспорт"
+      description: "Качество для форматов с потерями. Меньшие значения дают файлы меньшего размера; шкалы разных форматов несопоставимы."
   performance:
     aiProcessor:
       title: "ИИ-процессор"
@@ -45,6 +48,16 @@ settings:
       model: "Модель по умолчанию"
       autopilot: "Автопилот"
     autopilotLabel: "Автопилот: %{name}"
+  export:
+    avif:
+      title: "AVIF"
+    heic:
+      title: "HEIC"
+    jpeg:
+      title: "JPEG"
+    webp:
+      title: "WEBP"
+    valueLabel: "Качество %{format}"
   app:
     language:
       title: "Язык"

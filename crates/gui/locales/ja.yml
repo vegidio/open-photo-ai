@@ -20,6 +20,9 @@ settings:
     enhancements:
       title: "補正"
       description: "各補正が最初に使うモデルと、自動補正がそれを提案してよいかどうか。オフにしたものも手動で追加できます。"
+    export:
+      title: "書き出し"
+      description: "非可逆形式の品質。値を下げるとファイルが小さくなります。形式が異なると目盛りは比較できません。"
   performance:
     aiProcessor:
       title: "AI プロセッサ"
@@ -45,6 +48,16 @@ settings:
       model: "既定のモデル"
       autopilot: "自動補正"
     autopilotLabel: "自動補正: %{name}"
+  export:
+    avif:
+      title: "AVIF"
+    heic:
+      title: "HEIC"
+    jpeg:
+      title: "JPEG"
+    webp:
+      title: "WEBP"
+    valueLabel: "%{format} の品質"
   app:
     language:
       title: "言語"

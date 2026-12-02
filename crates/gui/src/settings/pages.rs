@@ -16,6 +16,8 @@ pub enum PageId {
     Performance,
     /// Screen 17c: each enhancement's default model, and whether Autopilot may suggest it.
     Enhancements,
+    /// Screen 17d: the quality each lossy export format is written at.
+    Export,
 }
 
 /// One page: what the nav draws for it, what its header says, and the preferences it holds.
@@ -55,6 +57,13 @@ pub const PAGES: &[Page] = &[
         description: "settings.pages.enhancements.description",
         fields: &[Field::Models, Field::AutopilotExcluded],
     },
+    Page {
+        id: PageId::Export,
+        icon: icon::UPLOAD,
+        title: "settings.pages.export.title",
+        description: "settings.pages.export.description",
+        fields: &[Field::Quality],
+    },
 ];
 
 /// A preference the settings surface holds. Exhaustive: a preference added to the surface is added here, and the test
@@ -67,18 +76,20 @@ pub enum Field {
     Processor,
     Models,
     AutopilotExcluded,
+    Quality,
 }
 
 impl Field {
     /// Every field, for the check that each is on exactly one page.
     #[cfg(test)]
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Language,
         Self::Background,
         Self::Analytics,
         Self::Processor,
         Self::Models,
         Self::AutopilotExcluded,
+        Self::Quality,
     ];
 
     /// Puts this field of `settings` back to its default.
@@ -95,6 +106,7 @@ impl Field {
             Self::Processor => to.processor = from.processor,
             Self::Models => to.models = from.models,
             Self::AutopilotExcluded => to.autopilot_excluded = from.autopilot_excluded,
+            Self::Quality => to.quality = from.quality,
         }
     }
 }
@@ -117,6 +129,7 @@ pub fn page(id: PageId) -> &'static Page {
 
 #[cfg(test)]
 mod tests {
+    use opai::export::ExportFormat;
     use opai::{ExecutionProvider, Family};
 
     use super::*;
@@ -124,6 +137,7 @@ mod tests {
     use crate::preview::PreviewMode;
     use crate::settings::Background;
     use crate::settings::enhancements::{AutopilotExcluded, ModelChoices, default_model};
+    use crate::settings::export::ExportQualities;
 
     /// Settings with every field away from its default.
     fn changed() -> Settings {
@@ -131,6 +145,8 @@ mod tests {
         models.set(Family::Sharpen, default_model(Family::Sharpen));
         let mut autopilot_excluded = AutopilotExcluded::default();
         autopilot_excluded.set(Family::Upscale, true);
+        let mut quality = ExportQualities::default();
+        quality.set(ExportFormat::Jpeg, Some(42));
 
         Settings {
             autopilot: false,
@@ -141,6 +157,7 @@ mod tests {
             analytics: false,
             models,
             autopilot_excluded,
+            quality,
         }
     }
 
@@ -161,10 +178,10 @@ mod tests {
     }
 
     #[test]
-    fn the_surface_opens_on_general_then_lists_performance_and_enhancements() {
+    fn the_surface_opens_on_general_then_lists_performance_enhancements_and_export() {
         assert_eq!(
             PAGES.iter().map(|page| page.id).collect::<Vec<_>>(),
-            [PageId::General, PageId::Performance, PageId::Enhancements]
+            [PageId::General, PageId::Performance, PageId::Enhancements, PageId::Export]
         );
     }
 
@@ -193,7 +210,12 @@ mod tests {
     }
 
     #[test]
-    fn merge_copies_exactly_the_six_surface_fields() {
+    fn resetting_export_empties_only_the_qualities() {
+        assert_eq!(reset(PageId::Export, changed()), Settings { quality: ExportQualities::default(), ..changed() });
+    }
+
+    #[test]
+    fn merge_copies_exactly_the_seven_surface_fields() {
         let draft = changed();
         let applied = Settings::default();
 
@@ -206,6 +228,7 @@ mod tests {
                 processor: draft.processor,
                 models: draft.models,
                 autopilot_excluded: draft.autopilot_excluded,
+                quality: draft.quality,
                 ..applied
             }
         );

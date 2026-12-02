@@ -20,6 +20,9 @@ settings:
     enhancements:
       title: "Verbeteringen"
       description: "Het model waarmee elke verbetering begint, en of Autopilot deze mag voorstellen. Wat is uitgeschakeld, kan nog steeds handmatig worden toegevoegd."
+    export:
+      title: "Exporteren"
+      description: "Kwaliteit voor de lossy formaten. Lagere waarden geven kleinere bestanden; de schalen zijn niet vergelijkbaar tussen formaten."
   performance:
     aiProcessor:
       title: "AI-processor"
@@ -45,6 +48,16 @@ settings:
       model: "Standaardmodel"
       autopilot: "Autopilot"
     autopilotLabel: "Autopilot: %{name}"
+  export:
+    avif:
+      title: "AVIF"
+    heic:
+      title: "HEIC"
+    jpeg:
+      title: "JPEG"
+    webp:
+      title: "WEBP"
+    valueLabel: "%{format}-kwaliteit"
   app:
     language:
       title: "Taal"

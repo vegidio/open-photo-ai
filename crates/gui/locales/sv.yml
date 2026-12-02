@@ -20,6 +20,9 @@ settings:
     enhancements:
       title: "Förbättringar"
       description: "Modellen varje förbättring börjar med, och om autopiloten får föreslå den. Det som är avstängt kan fortfarande läggas till för hand."
+    export:
+      title: "Export"
+      description: "Kvalitet för de förstörande formaten. Lägre värden ger mindre filer; skalorna är inte jämförbara mellan format."
   performance:
     aiProcessor:
       title: "AI-processor"
@@ -45,6 +48,16 @@ settings:
       model: "Standardmodell"
       autopilot: "Autopilot"
     autopilotLabel: "Autopilot: %{name}"
+  export:
+    avif:
+      title: "AVIF"
+    heic:
+      title: "HEIC"
+    jpeg:
+      title: "JPEG"
+    webp:
+      title: "WEBP"
+    valueLabel: "%{format}-kvalitet"
   app:
     language:
       title: "Språk"

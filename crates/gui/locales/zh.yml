@@ -20,6 +20,9 @@ settings:
     enhancements:
       title: "增强"
       description: "每项增强默认使用的模型，以及自动优化是否可以建议它。关闭的项目仍可手动添加。"
+    export:
+      title: "导出"
+      description: "有损格式的质量。数值越低文件越小；不同格式之间的刻度不可比较。"
   performance:
     aiProcessor:
       title: "AI 处理器"
@@ -45,6 +48,16 @@ settings:
       model: "默认模型"
       autopilot: "自动优化"
     autopilotLabel: "自动优化：%{name}"
+  export:
+    avif:
+      title: "AVIF"
+    heic:
+      title: "HEIC"
+    jpeg:
+      title: "JPEG"
+    webp:
+      title: "WEBP"
+    valueLabel: "%{format} 质量"
   app:
     language:
       title: "语言"

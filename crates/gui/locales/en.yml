@@ -20,6 +20,9 @@ settings:
     enhancements:
       title: "Enhancements"
       description: "The model each enhancement starts with, and whether Autopilot may suggest it. Anything switched off can still be added by hand."
+    export:
+      title: "Export"
+      description: "Quality for the lossy formats. Lower values produce smaller files; the scales are not comparable between formats."
   performance:
     aiProcessor:
       title: "AI Processor"
@@ -45,6 +48,16 @@ settings:
       model: "Default model"
       autopilot: "Autopilot"
     autopilotLabel: "Autopilot: %{name}"
+  export:
+    avif:
+      title: "AVIF"
+    heic:
+      title: "HEIC"
+    jpeg:
+      title: "JPEG"
+    webp:
+      title: "WEBP"
+    valueLabel: "%{format} quality"
   app:
     language:
       title: "Language"

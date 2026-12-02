@@ -3,8 +3,8 @@
 //!
 //! Each control is built on the first GPUI-Kit layer that can match the reference:
 //!
-//! - Kit's styled components, customised: the button (`component::Button`) and the separator
-//!   (`component::Separator`).
+//! - Kit's styled components, customised: the button (`component::Button`), the separator (`component::Separator`)
+//!   and the text box (`component::input::Input`).
 //! - Kit's unstyled base primitives, styled here, where the styled component's sizes are fixed and differ: the switch
 //!   (`base::Switch`), the checkbox (`base::Checkbox`), the progress bar (`base::Progress`), the segmented control
 //!   (`base::ToggleGroup` of `base::Toggle`), the slider (`base::Slider`), the select (`base::Select`) and the radio
@@ -21,6 +21,7 @@
 
 mod button;
 mod checkbox;
+mod input;
 pub mod modal;
 pub mod particles;
 mod progress;
@@ -35,6 +36,7 @@ pub mod tooltip;
 
 pub use button::{Button, ButtonSize, ButtonVariant, DISABLED_OPACITY};
 pub use checkbox::Checkbox;
+pub use input::Input;
 pub use particles::Particles;
 pub use progress::Progress;
 pub use radio_group::{RadioGroup, RadioOption};
