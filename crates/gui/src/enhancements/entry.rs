@@ -1,0 +1,296 @@
+//! One enhancement on an image's list: what the user controls about it, as `opai` types, and the [`Operation`] built
+//! from that. `gui_tauri`'s `newOperation` and the info line of `EnhancementRow.tsx`, re-derived.
+//!
+//! The entry holds the model and the amount rather than the built [`Operation`], because an operation exposes no
+//! getters for its values: the row's info line and the later option controls would have to recover what the entry can
+//! simply hold. The operation is built on demand through `opai`'s own seam, [`VariantEntry::published`] and
+//! [`VariantEntry::build`], so this crate never matches on a family to construct a model.
+
+use opai::{
+    Bias, BuildError, Family, Operation, ParameterKind, ParameterValues, Scale, Strength, Subject, VariantEntry,
+};
+use rust_i18n::t;
+
+use crate::images::ImageRecord;
+use crate::settings::Settings;
+use crate::settings::enhancements::{ModelChoice, Quality, model_options, resolved};
+
+/// The one amount a family's enhancement carries, if any: the value its control sets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Amount {
+    /// Colorization and face recovery: the model alone.
+    None,
+    /// Upscale's factor.
+    Scale(Scale),
+    /// Denoise's and sharpen's strength.
+    Strength(Strength),
+    /// Light adjustment's and colour balance's bias.
+    Bias(Bias),
+}
+
+impl Amount {
+    /// The amount a variant publishing `parameters` starts at, read off the first range it publishes under one of the
+    /// three names an amount is carried under. [`Amount::None`] for a variant that publishes none of them.
+    fn published(parameters: &[opai::ParameterEntry]) -> Self {
+        parameters
+            .iter()
+            .find_map(|parameter| {
+                let ParameterKind::Range { default, .. } = parameter.kind else { return None };
+                match parameter.name {
+                    Scale::NAME => Some(Self::Scale(Scale::clamped(default))),
+                    Strength::NAME => Some(Self::Strength(Strength::clamped(default))),
+                    Bias::NAME => Some(Self::Bias(Bias::clamped(default))),
+                    _ => None,
+                }
+            })
+            .unwrap_or(Self::None)
+    }
+
+    /// `values` carrying this amount.
+    fn apply(self, values: ParameterValues) -> ParameterValues {
+        match self {
+            Self::None => values,
+            Self::Scale(scale) => values.with_scale(scale),
+            Self::Strength(strength) => values.with_strength(strength),
+            Self::Bias(bias) => values.with_bias(bias),
+        }
+    }
+}
+
+/// One enhancement on an image's list.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Enhancement {
+    pub family: Family,
+    /// The model and precision it runs, which it carries: a later change of the Settings default does not change it.
+    pub model: ModelChoice,
+    pub amount: Amount,
+}
+
+impl Enhancement {
+    /// The operation this enhancement runs, built through the catalogue's seam.
+    ///
+    /// A face recovery builds with no faces, which is all it can carry until its faces are detected.
+    ///
+    /// # Errors
+    ///
+    /// The catalogue's refusal: a model the family does not publish, or a precision the model is not published at.
+    /// A family whose run is not an enhancement (detection) is refused as an unknown model.
+    pub fn operation(&self) -> Result<Operation, BuildError> {
+        let variant = VariantEntry::published(self.family, self.model.codename)?;
+        match variant.build(self.model.precision, &self.amount.apply(ParameterValues::new()))? {
+            Subject::Enhancement(operation) => Ok(operation),
+            Subject::Analysis(_) => {
+                Err(BuildError::UnknownModel { family: self.family, codename: self.model.codename.to_string() })
+            }
+        }
+    }
+
+    /// The info line a row draws under the name, in the window's language: `Kyoto, 2x, HD`.
+    pub fn info(&self) -> String {
+        self.info_in(&rust_i18n::locale())
+    }
+
+    /// [`Self::info`] in `locale`.
+    ///
+    /// The model's name is the catalogue's label, never composed from the codename ("São Paulo", not "Saopaulo"). The
+    /// quality is its tier, as the Settings page names it, or the precision's own spelling where no tier names it.
+    pub(crate) fn info_in(&self, locale: &str) -> String {
+        let option = model_options(self.family).into_iter().find(|option| option.choice == self.model);
+        let name = option.as_ref().map_or(self.model.codename, |option| option.model);
+        let quality = match option.and_then(|option| option.quality) {
+            Some(Quality::Tier(key)) => t!(key, locale = locale).to_string(),
+            Some(Quality::Precision(precision)) => precision.as_str().to_string(),
+            None => self.model.precision.as_str().to_string(),
+        };
+
+        let intensity = |value: f64| {
+            t!("enhancements.info", locale = locale, name = name, intensity = percent(value), quality = quality)
+        };
+        match self.amount {
+            Amount::None => t!("enhancements.infoModel", locale = locale, name = name, quality = quality),
+            Amount::Scale(scale) => {
+                t!(
+                    "enhancements.infoScale",
+                    locale = locale,
+                    name = name,
+                    scale = scale_text(scale),
+                    quality = quality
+                )
+            }
+            Amount::Strength(strength) => intensity(strength.get()),
+            Amount::Bias(bias) => intensity(bias.get()),
+        }
+        .to_string()
+    }
+}
+
+/// A fraction as a whole percent, keeping a negative bias's sign: 0.5 is `50`.
+fn percent(value: f64) -> i64 {
+    (value * 100.0).round() as i64
+}
+
+/// A scale to at most three decimals, with no trailing zeros: `2`, `1.5`.
+fn scale_text(scale: Scale) -> String {
+    let text = format!("{:.3}", scale.get());
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// The enhancement `family` arrives with when added from the menu to `record`: the model chosen in `settings` or the
+/// catalogue's first, and the amount the catalogue publishes as its starting value. An upscale starts at
+/// [`opai::suggested_scale`] for the image's dimensions, or the catalogue's default where it suggests none or the
+/// dimensions are unknown.
+///
+/// `None` only where the catalogue publishes no model for `family`.
+pub fn new_enhancement(family: Family, record: &ImageRecord, settings: &Settings) -> Option<Enhancement> {
+    let model = resolved(&settings.models, family)?;
+    let variant = VariantEntry::published(family, model.codename).ok()?;
+    let amount = match Amount::published(variant.parameters) {
+        Amount::Scale(default) => Amount::Scale(
+            record
+                .dimensions
+                .and_then(|(width, height)| opai::suggested_scale(width, height))
+                .unwrap_or(default),
+        ),
+        amount => amount,
+    };
+    Some(Enhancement { family, model, amount })
+}
+
+#[cfg(test)]
+mod tests {
+    use opai::{Bias, BuildError, Family, Precision, Scale, Strength};
+
+    use super::{Amount, Enhancement, new_enhancement};
+    use crate::images::test_record;
+    use crate::settings::Settings;
+    use crate::settings::enhancements::{ModelChoice, default_model};
+
+    fn added(family: Family) -> Enhancement {
+        new_enhancement(family, &test_record("/photos/a.jpg", 1600, 1200), &Settings::default()).unwrap()
+    }
+
+    /// The catalogue's own spelling of `codename` at `precision` for `family`.
+    fn model(family: Family, codename: &str, precision: Precision) -> ModelChoice {
+        let codename = opai::VariantEntry::published(family, codename).unwrap().codename;
+        ModelChoice { codename, precision }
+    }
+
+    #[test]
+    fn every_familys_default_entry_builds_into_an_operation() {
+        for family in Family::APPLY_ORDER {
+            let operation = added(family).operation().unwrap_or_else(|error| panic!("{family:?}: {error}"));
+            assert_eq!(operation.family(), family);
+        }
+    }
+
+    #[test]
+    fn an_unpublished_codename_or_precision_is_refused() {
+        let unknown = Enhancement {
+            model: ModelChoice { codename: "abacus", ..added(Family::Sharpen).model },
+            ..added(Family::Sharpen)
+        };
+        assert!(matches!(unknown.operation(), Err(BuildError::UnknownModel { .. })));
+
+        // Another family's codename is refused as firmly.
+        let foreign = Enhancement { model: model(Family::Upscale, "tokyo", Precision::Fp32), ..added(Family::Sharpen) };
+        assert!(matches!(foreign.operation(), Err(BuildError::UnknownModel { .. })));
+
+        // Osaka has no FP32 build.
+        let osaka = Enhancement { model: model(Family::Upscale, "osaka", Precision::Fp32), ..added(Family::Upscale) };
+        assert!(matches!(osaka.operation(), Err(BuildError::UnpublishedPrecision { .. })));
+    }
+
+    #[test]
+    fn biases_start_at_50_percent_and_strengths_at_100_percent() {
+        for family in [Family::LightAdjustment, Family::ColorBalance] {
+            assert_eq!(added(family).amount, Amount::Bias(Bias::clamped(0.5)), "{family:?}");
+        }
+        for family in [Family::Denoise, Family::Sharpen] {
+            assert_eq!(added(family).amount, Amount::Strength(Strength::clamped(1.0)), "{family:?}");
+        }
+        for family in [Family::Colorization, Family::FaceRecovery] {
+            assert_eq!(added(family).amount, Amount::None, "{family:?}");
+        }
+    }
+
+    #[test]
+    fn colorization_arrives_with_delhi_or_the_chosen_default() {
+        assert_eq!(added(Family::Colorization).model.codename, "delhi");
+
+        let mut settings = Settings::default();
+        let mumbai = model(Family::Colorization, "mumbai", Precision::Fp16);
+        settings.models.set(Family::Colorization, Some(mumbai));
+        let chosen = new_enhancement(Family::Colorization, &test_record("/a.jpg", 4, 3), &settings).unwrap();
+        assert_eq!(chosen.model, mumbai);
+
+        // Every other family falls back to the catalogue's first model too.
+        for family in Family::APPLY_ORDER {
+            assert_eq!(Some(added(family).model), default_model(family));
+        }
+    }
+
+    #[test]
+    fn a_smaller_image_starts_its_upscale_at_a_larger_scale() {
+        let scale = |width, height| {
+            let record = test_record("/a.jpg", width, height);
+            match new_enhancement(Family::Upscale, &record, &Settings::default()).unwrap().amount {
+                Amount::Scale(scale) => scale.get(),
+                other => panic!("an upscale carries {other:?}"),
+            }
+        };
+        assert_eq!(scale(800, 600), 4.0);
+        assert_eq!(scale(1600, 1200), 2.0);
+        assert_eq!(scale(6000, 4000), Scale::MIN, "a large image is not enlarged");
+
+        let mut unknown = test_record("/a.jpg", 4, 3);
+        unknown.dimensions = None;
+        let amount = new_enhancement(Family::Upscale, &unknown, &Settings::default()).unwrap().amount;
+        assert_eq!(amount, Amount::Scale(Scale::clamped(Scale::MIN)), "an unmeasured image is not enlarged");
+    }
+
+    // ── The info line ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    fn info(family: Family, codename: &str, precision: Precision, amount: Amount) -> String {
+        Enhancement { family, model: model(family, codename, precision), amount }.info_in("en")
+    }
+
+    #[test]
+    fn the_info_line_names_the_model_the_amount_and_the_quality() {
+        let hd = Precision::Fp32;
+        assert_eq!(info(Family::Upscale, "kyoto", hd, Amount::Scale(Scale::clamped(2.0))), "Kyoto, 2x, HD");
+        assert_eq!(info(Family::Upscale, "kyoto", hd, Amount::Scale(Scale::clamped(1.5))), "Kyoto, 1.5x, HD");
+        assert_eq!(
+            info(Family::Denoise, "gothenburg", hd, Amount::Strength(Strength::clamped(1.0))),
+            "Gothenburg, 100%, HD"
+        );
+        assert_eq!(
+            info(Family::Sharpen, "moscow", hd, Amount::Strength(Strength::clamped(2.5))),
+            "Moscow, 250%, HD"
+        );
+        assert_eq!(info(Family::LightAdjustment, "paris", hd, Amount::Bias(Bias::clamped(0.5))), "Paris, 50%, HD");
+        assert_eq!(
+            info(Family::ColorBalance, "saopaulo", hd, Amount::Bias(Bias::clamped(0.5))),
+            "São Paulo, 50%, HD"
+        );
+        assert_eq!(info(Family::ColorBalance, "rio", hd, Amount::Bias(Bias::clamped(-0.25))), "Rio, -25%, HD");
+        assert_eq!(info(Family::Colorization, "delhi", hd, Amount::None), "Delhi, HD");
+        assert_eq!(info(Family::FaceRecovery, "athens", hd, Amount::None), "Athens, HD");
+    }
+
+    #[test]
+    fn an_sd_choice_reads_sd() {
+        assert_eq!(info(Family::Colorization, "delhi", Precision::Fp16, Amount::None), "Delhi, SD");
+        // Osaka's second precision is int8, and it is its SD.
+        assert_eq!(
+            info(Family::Upscale, "osaka", Precision::Int8, Amount::Scale(Scale::clamped(4.0))),
+            "Osaka, 4x, SD"
+        );
+    }
+
+    #[test]
+    fn the_default_entries_read_as_the_reference_draws_them() {
+        let lines: Vec<String> = Family::APPLY_ORDER.into_iter().map(|family| added(family).info_in("en")).collect();
+        assert!(lines.iter().all(|line| line.ends_with(", HD")), "{lines:?}");
+        assert_eq!(added(Family::Colorization).info_in("en"), "Delhi, HD");
+    }
+}

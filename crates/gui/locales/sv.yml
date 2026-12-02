@@ -145,6 +145,10 @@ sidebar:
   exportImage_other: "Exportera bilder"
 enhancements:
   add: "Lägg till förbättring"
+  remove: "Ta bort förbättring"
+  info: "%{name}, %{intensity} %, %{quality}"
+  infoModel: "%{name}, %{quality}"
+  infoScale: "%{name}, %{scale}x, %{quality}"
   denoise:
     name: "Brusreducering"
   faceRecovery:

@@ -151,6 +151,10 @@ sidebar:
   exportImage_other: "Экспортировать изображения"
 enhancements:
   add: "Добавить улучшение"
+  remove: "Удалить улучшение"
+  info: "%{name}, %{intensity} %, %{quality}"
+  infoModel: "%{name}, %{quality}"
+  infoScale: "%{name}, %{scale}x, %{quality}"
   denoise:
     name: "Шумоподавление"
   faceRecovery:

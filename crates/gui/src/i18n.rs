@@ -397,6 +397,37 @@ mod tests {
     }
 
     #[test]
+    fn the_enhancement_row_strings_are_in_every_locale_with_rust_i18n_placeholders() {
+        const KEYS: [&str; 4] =
+            ["enhancements.info", "enhancements.infoModel", "enhancements.infoScale", "enhancements.remove"];
+        let mut problems = Vec::new();
+
+        for language in LANGUAGES {
+            // Read from the file, so a key reached only through the fallback to `en` is seen as missing.
+            let catalogue = catalogue(language);
+            for key in KEYS {
+                let Some(text) = catalogue.get(key) else {
+                    problems.push(format!("{language}: missing {key}"));
+                    continue;
+                };
+                if text.contains("{{") || text.contains("}}") {
+                    problems.push(format!("{language}: {key} keeps an i18next placeholder: {text}"));
+                }
+            }
+        }
+
+        assert!(problems.is_empty(), "the enhancement row strings are wrong:\n{}", problems.join("\n"));
+        assert_eq!(
+            t!("enhancements.info", locale = "en", name = "Paris", intensity = 50, quality = "HD"),
+            "Paris, 50%, HD"
+        );
+        assert_eq!(
+            t!("enhancements.infoScale", locale = "en", name = "Kyoto", scale = 2, quality = "HD"),
+            "Kyoto, 2x, HD"
+        );
+    }
+
+    #[test]
     fn locales_translate_through_rust_i18n() {
         // Named rather than set: setting the process-wide locale would switch every test running beside this one.
         assert_eq!(t!("preview.empty.browse", locale = "en"), "Browse images");

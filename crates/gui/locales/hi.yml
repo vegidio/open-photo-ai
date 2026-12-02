@@ -145,6 +145,10 @@ sidebar:
   exportImage_other: "छवियाँ निर्यात करें"
 enhancements:
   add: "सुधार जोड़ें"
+  remove: "सुधार हटाएँ"
+  info: "%{name}, %{intensity}%, %{quality}"
+  infoModel: "%{name}, %{quality}"
+  infoScale: "%{name}, %{scale}x, %{quality}"
   denoise:
     name: "नॉइज़ हटाना"
   faceRecovery:

@@ -142,6 +142,10 @@ sidebar:
   exportImage_other: "画像を書き出す"
 enhancements:
   add: "補正を追加"
+  remove: "補正を削除"
+  info: "%{name}, %{intensity}%, %{quality}"
+  infoModel: "%{name}, %{quality}"
+  infoScale: "%{name}, %{scale}x, %{quality}"
   denoise:
     name: "ノイズ除去"
   faceRecovery:

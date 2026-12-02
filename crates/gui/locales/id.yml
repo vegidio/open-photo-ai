@@ -142,6 +142,10 @@ sidebar:
   exportImage_other: "Ekspor gambar"
 enhancements:
   add: "Tambah peningkatan"
+  remove: "Hapus peningkatan"
+  info: "%{name}, %{intensity}%, %{quality}"
+  infoModel: "%{name}, %{quality}"
+  infoScale: "%{name}, %{scale}x, %{quality}"
   denoise:
     name: "Reduksi Noise"
   faceRecovery:

@@ -142,6 +142,10 @@ sidebar:
   exportImage_other: "导出图像"
 enhancements:
   add: "添加增强"
+  remove: "移除增强"
+  info: "%{name}，%{intensity}%，%{quality}"
+  infoModel: "%{name}, %{quality}"
+  infoScale: "%{name}，%{scale}x，%{quality}"
   denoise:
     name: "降噪"
   faceRecovery:

@@ -145,6 +145,10 @@ sidebar:
   exportImage_other: "Export images"
 enhancements:
   add: "Add enhancement"
+  remove: "Remove enhancement"
+  info: "%{name}, %{intensity}%, %{quality}"
+  infoModel: "%{name}, %{quality}"
+  infoScale: "%{name}, %{scale}x, %{quality}"
   denoise:
     name: "Denoise"
   faceRecovery:
