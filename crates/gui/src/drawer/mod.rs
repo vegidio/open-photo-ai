@@ -24,7 +24,7 @@ use crate::assets::icon;
 use crate::images::{Files, files};
 use crate::preview::PreviewMode;
 use crate::settings;
-use crate::theme::ActiveAppTheme;
+use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::{
     Button, ButtonSize, ButtonVariant, Checkbox, DISABLED_OPACITY, Segment, SegmentedControl, Slider,
     vertical_separator,
@@ -56,6 +56,9 @@ pub struct Drawer {
     files: Entity<Files>,
     state: Entity<DrawerState>,
     strip: Strip,
+    /// How many times it was drawn, for the test that the particle field redraws nothing around it.
+    #[cfg(test)]
+    pub(crate) renders: usize,
     _files: Subscription,
     _state: Subscription,
     _settings: Subscription,
@@ -77,6 +80,8 @@ impl Drawer {
             files,
             state,
             strip: Strip::default(),
+            #[cfg(test)]
+            renders: 0,
             _files: files_changed,
             _state: state_changed,
             _settings: settings_changed,
@@ -91,6 +96,10 @@ impl Drawer {
 
 impl Render for Drawer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
         let open = self.state.read(cx).is_open();
         let files = self.files.read(cx);
         let (has_image, selection) = (files.has_images(), Selection::of(files));
@@ -100,26 +109,30 @@ impl Render for Drawer {
         let bottom = transition("drawer-slide", if open { px(0.0) } else { folded }, slide(), window, cx);
         let header = DrawerHeader { has_image, open, selection, state: self.state.clone(), files: self.files.clone() };
 
-        div()
-            .id("drawer")
-            .debug_selector(|| "drawer".into())
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom(bottom)
-            .h(DRAWER_BLEEDING + DRAWER_HEIGHT)
-            .flex()
-            .flex_col()
-            .bg(cx.app_theme().card)
-            // A press, not a click, outside it folds it: a drag that starts on a thumbnail and drifts off must not.
-            // Attached only while unfolded, so a folded drawer costs nothing.
-            .when(open, |this| {
-                this.on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.state.update(cx, |state, cx| state.set_open(false, cx));
-                }))
-            })
-            .child(header)
-            .child(self.strip(cx))
+        // The place [`place`] gives is the whole region, so the drawer can slide inside it. It draws nothing and takes no
+        // input of its own, so the canvas under it is still pressed and dropped on.
+        div().size_full().child(
+            div()
+                .id("drawer")
+                .debug_selector(|| "drawer".into())
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(bottom)
+                .h(DRAWER_BLEEDING + DRAWER_HEIGHT)
+                .flex()
+                .flex_col()
+                .bg(cx.app_theme().card)
+                // A press, not a click, outside it folds it: a drag that starts on a thumbnail and drifts off must not.
+                // Attached only while unfolded, so a folded drawer costs nothing.
+                .when(open, |this| {
+                    this.on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.state.update(cx, |state, cx| state.set_open(false, cx));
+                    }))
+                })
+                .child(header)
+                .child(self.strip(cx)),
+        )
     }
 }
 
@@ -164,22 +177,27 @@ struct Live {
     zoom: bool,
 }
 
+/// The drawer's place: the whole region it shares with the canvas, which it slides up into from below. The shell draws
+/// [`Drawer`] as a cached view in this place.
+pub fn place() -> StyleRefinement {
+    StyleRefinement::default().absolute().inset_0()
+}
+
 /// What is live so far: the fold toggle, Select all and the comparison control, beside Add images, which is always
 /// available.
 const LIVE: Live = Live { fold: true, select_all: true, preview_mode: true, zoom: false };
 
 /// Which of the header's controls are disabled: the one place the rule "shown, and unavailable until an image is open
 /// and until the control's behaviour exists" is written down.
+///
+/// Add images is not here: it is never disabled, since adding images is how the empty state stops being empty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Availability {
     fold: bool,
-    /// Always `false`: adding images is how the empty state stops being empty.
-    add_images: bool,
     select_all: bool,
     preview_mode: bool,
-    zoom_out: bool,
+    /// Zoom out, the zoom slider and zoom in, which are available together.
     zoom: bool,
-    zoom_in: bool,
 }
 
 impl Availability {
@@ -187,12 +205,9 @@ impl Availability {
         let disabled = |live: bool| !(has_image && live);
         Self {
             fold: disabled(live.fold),
-            add_images: false,
             select_all: disabled(live.select_all),
             preview_mode: disabled(live.preview_mode),
-            zoom_out: disabled(live.zoom),
             zoom: disabled(live.zoom),
-            zoom_in: disabled(live.zoom),
         }
     }
 }
@@ -268,7 +283,6 @@ impl RenderOnce for DrawerHeader {
                         .font_weight(FontWeight::NORMAL)
                         .icon(Icon::default().path(icon::PLUS).size(px(18.0)))
                         .label(t!("drawer.addImages").to_string())
-                        .disabled(disabled.add_images)
                         .on_click(|_, _, cx| crate::images::opening::browse(cx)),
                 ),
             )
@@ -285,7 +299,7 @@ impl RenderOnce for DrawerHeader {
                     .gap_2()
                     .h_8()
                     .px_2()
-                    .text_size(px(13.0))
+                    .text_size(TEXT_13)
                     .when(disabled.select_all, |this| this.opacity(DISABLED_OPACITY))
                     .child({
                         let files = self.files.clone();
@@ -345,7 +359,7 @@ impl RenderOnce for DrawerHeader {
                             .size(ButtonSize::IconSm)
                             .icon(Icon::default().path(icon::MINUS).size(px(18.0)))
                             .accessibility_label(t!("drawer.zoomOut").to_string())
-                            .disabled(disabled.zoom_out),
+                            .disabled(disabled.zoom),
                     )
                     .child(
                         div()
@@ -359,7 +373,7 @@ impl RenderOnce for DrawerHeader {
                             .size(ButtonSize::IconSm)
                             .icon(Icon::default().path(icon::PLUS).size(px(18.0)))
                             .accessibility_label(t!("drawer.zoomIn").to_string())
-                            .disabled(disabled.zoom_in),
+                            .disabled(disabled.zoom),
                     ),
             )
     }
@@ -431,8 +445,17 @@ pub(crate) mod tests {
     pub(crate) fn settle(cx: &mut VisualTestContext) {
         cx.executor().advance_clock(Duration::from_millis(400));
         cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        next_frame(cx);
         cx.run_until_parked();
+    }
+
+    /// Draws the next frame as the platform's frame loop would: what asked for it (the slide, as it runs) is told first,
+    /// so a cached view that is animating redraws.
+    pub(crate) fn next_frame(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
     }
 
     pub(crate) fn is_open(cx: &mut VisualTestContext) -> bool {
@@ -465,15 +488,7 @@ pub(crate) mod tests {
     // ── Availability ────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// Every control but Add images, disabled.
-    const ONLY_ADD_IMAGES: Availability = Availability {
-        fold: true,
-        add_images: false,
-        select_all: true,
-        preview_mode: true,
-        zoom_out: true,
-        zoom: true,
-        zoom_in: true,
-    };
+    const ONLY_ADD_IMAGES: Availability = Availability { fold: true, select_all: true, preview_mode: true, zoom: true };
 
     #[test]
     fn with_no_image_every_control_but_add_images_is_disabled() {
@@ -500,17 +515,9 @@ pub(crate) mod tests {
         let available = Availability::new(true, Live { fold: true, select_all: true, preview_mode: true, zoom: true });
 
         assert!(
-            [
-                available.fold,
-                available.add_images,
-                available.select_all,
-                available.preview_mode,
-                available.zoom_out,
-                available.zoom,
-                available.zoom_in
-            ]
-            .iter()
-            .all(|disabled| !disabled)
+            [available.fold, available.select_all, available.preview_mode, available.zoom]
+                .iter()
+                .all(|disabled| !disabled)
         );
         let none_live = Live { fold: false, select_all: false, preview_mode: false, zoom: false };
         let comparison_only = Availability::new(true, Live { preview_mode: true, ..none_live });
@@ -559,7 +566,7 @@ pub(crate) mod tests {
         cx.update(|_, cx| drawer_state(cx).update(cx, |state, cx| state.set_open(true, cx)));
         cx.run_until_parked();
         cx.executor().advance_clock(Duration::from_millis(100));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        next_frame(cx);
         let top = cx.debug_bounds("drawer-strip").unwrap().top();
 
         assert!(top < window.height && top > window.height - DRAWER_HEIGHT, "the body did not slide: {top:?}");

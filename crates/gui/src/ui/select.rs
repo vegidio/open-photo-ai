@@ -24,14 +24,12 @@ use gpui_kit::*;
 
 use super::{DISABLED_OPACITY, focus_ring, keyboard_focused};
 use crate::assets::icon;
-use crate::theme::{RADIUS_MD, RADIUS_SM};
+use crate::theme::{RADIUS_MD, RADIUS_SM, TEXT_13};
 
 /// The settings rows' control column: `h-[34px] w-[180px]`.
 pub const WIDTH: Pixels = px(180.0);
 /// `h-[34px]`.
 pub const HEIGHT: Pixels = px(34.0);
-/// The trigger's `text-[13px]`.
-const TEXT: Pixels = px(13.0);
 /// The menu's `min-w-32`.
 const MENU_MIN_WIDTH: Pixels = px(128.0);
 /// An item's height: `py-1.5` around `text-sm`'s 20px line.
@@ -269,7 +267,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
             .border_color(input)
             .bg(background)
             .shadow_xs()
-            .text_size(TEXT)
+            .text_size(TEXT_13)
             .line_height(px(20.0))
             .whitespace_nowrap()
             .when(!self.disabled, |this| {

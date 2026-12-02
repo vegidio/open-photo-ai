@@ -151,22 +151,14 @@ impl Background {
 /// A plain field would fail the whole file on an unknown value and drop Autopilot, the processor and the TensorRT
 /// record with it, so a file written by a newer build with a fourth comparison would re-ask the TensorRT question.
 fn lenient_preview_mode<'de, D: Deserializer<'de>>(deserializer: D) -> Result<PreviewMode, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(PreviewMode::deserialize(&value).unwrap_or_else(|error| {
-        tracing::warn!(%value, %error, "unknown preview mode in the GUI settings; using side by side");
-        PreviewMode::default()
-    }))
+    lenient_or(deserializer, PreviewMode::default(), "preview mode")
 }
 
 /// Reads the stored processor, answering anything `rust-sak` does not spell with the automatic choice and a warning.
 ///
 /// A plain field would fail the whole file on a spelling a newer build added, and drop the TensorRT record with it.
 fn lenient_processor<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ExecutionProvider, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(ExecutionProvider::deserialize(&value).unwrap_or_else(|error| {
-        tracing::warn!(%value, %error, "unknown processor in the GUI settings; using the automatic choice");
-        ExecutionProvider::Auto
-    }))
+    lenient_or(deserializer, ExecutionProvider::Auto, "processor")
 }
 
 /// Reads the stored language: a tag the build ships is that language; a missing or `null` one is no choice; anything
@@ -186,19 +178,25 @@ fn lenient_language<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option
 
 /// Reads the stored background, answering anything it does not recognise with the particle field and a warning.
 fn lenient_background<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Background, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(Background::deserialize(&value).unwrap_or_else(|error| {
-        tracing::warn!(%value, %error, "unknown background in the GUI settings; using the particle field");
-        Background::default()
-    }))
+    lenient_or(deserializer, Background::default(), "background")
 }
 
 /// Reads the stored analytics choice, answering anything but a boolean with on and a warning, as `gui_tauri` does.
 fn lenient_analytics<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    lenient_or(deserializer, true, "analytics choice")
+}
+
+/// Reads a stored field as a `T`, answering anything that does not read as one with `fallback` and a warning naming
+/// `what` the field is, so a value this build does not know costs the file nothing else.
+fn lenient_or<'de, D, T>(deserializer: D, fallback: T, what: &str) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: serde::de::DeserializeOwned + std::fmt::Debug,
+{
     let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(value.as_bool().unwrap_or_else(|| {
-        tracing::warn!(%value, "the analytics choice in the GUI settings is not a boolean; using on");
-        true
+    Ok(T::deserialize(&value).unwrap_or_else(|error| {
+        tracing::warn!(%value, %error, ?fallback, "unusable {what} in the GUI settings; using the default");
+        fallback
     }))
 }
 

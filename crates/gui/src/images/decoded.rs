@@ -5,55 +5,27 @@
 //! follow the window's `Files` and ask in the same instant whenever an image is opened, so without this every opened
 //! file would be decoded twice, side by side, at twice the peak memory.
 
-use std::collections::{HashSet, VecDeque};
 use std::path::Path;
-use std::sync::{Condvar, Mutex, MutexGuard};
 
 use opai::Picture;
 use opai::image::ImageIoError;
+
+use super::budgeted::{BUDGET, Budgeted, Claim, Limits};
 
 /// How many decoded photographs are held at once: the one on the canvas and the one the user just came from. The byte
 /// budget is what bounds memory; this keeps a run of small pictures from filling it with entries nobody asks for again.
 const ENTRIES: usize = 2;
 
-/// How many bytes of decoded pixels are held at once: 512 MiB. Two 45-megapixel JPEGs (135 MB each) fit, and a
-/// 45-megapixel RAW developed to 16 bits (270 MB) fits beside one. A picture larger than the whole budget is not kept:
-/// pinning that much for a possible second read costs more than decoding it again.
-const BUDGET: usize = 512 << 20;
-
-/// The most recently decoded photographs, most recently used first, keyed on the identity the decode computed.
+/// The most recently decoded photographs, keyed on the identity the decode computed, within [`BUDGET`]: two
+/// 45-megapixel JPEGs (135 MB each) fit, and a 45-megapixel RAW developed to 16 bits (270 MB) fits beside one. A
+/// picture larger than the whole budget is not kept: pinning that much for a possible second read costs more than
+/// decoding it again.
 ///
 /// The key is the identity of the bytes the decode read, never the identity it was asked for, so a file rewritten since
 /// it was opened is stored under its new identity and a request for the old one misses and reads the file again.
 #[derive(Debug)]
 pub struct Decoded {
-    state: Mutex<State>,
-    /// Signalled whenever a decode finishes, with a picture or without.
-    finished: Condvar,
-    entries: usize,
-    budget: usize,
-}
-
-#[derive(Debug, Default)]
-struct State {
-    /// Most recently used first.
-    held: VecDeque<Picture>,
-    /// The identities a thread is decoding right now.
-    decoding: HashSet<String>,
-}
-
-/// Releases a claim on decoding one identity however the decode ends, and wakes whoever waits on it.
-struct Decoding<'a> {
-    decoded: &'a Decoded,
-    identity: &'a str,
-}
-
-impl Drop for Decoding<'_> {
-    fn drop(&mut self) {
-        self.decoded.lock().decoding.remove(self.identity);
-        // All, not one: the waiters may be waiting on different photographs.
-        self.decoded.finished.notify_all();
-    }
+    cache: Budgeted<String, Picture>,
 }
 
 impl Default for Decoded {
@@ -65,7 +37,7 @@ impl Default for Decoded {
 impl Decoded {
     /// A cache of at most `entries` pictures and `budget` bytes.
     fn bounded(entries: usize, budget: usize) -> Self {
-        Self { state: Mutex::default(), finished: Condvar::new(), entries, budget }
+        Self { cache: Budgeted::new(Limits { budget, largest: budget, entries: Some(entries), weight }) }
     }
 
     /// The photograph `identity` names, decoded from `path` if it is not held. Blocking.
@@ -78,85 +50,43 @@ impl Decoded {
     ///
     /// The loader's, for a file that could not be read or decoded. Nothing is kept for a failure.
     pub fn load_blocking(&self, identity: &str, path: &Path) -> Result<Picture, ImageIoError> {
-        let claim = {
-            let mut state = self.lock();
-            let mut waited = false;
-            loop {
-                if let Some(picture) = Self::take(&mut state, identity) {
-                    return Ok(picture);
-                }
-                if waited && !state.decoding.contains(identity) {
-                    // The decode waited on kept nothing: decode alongside rather than claim again, so two waiters do
-                    // not queue behind each other for a picture neither will keep.
-                    break None;
-                }
-                // Inserted before the lock is released: that is what makes this a claim rather than a check-then-act.
-                if state.decoding.insert(identity.to_string()) {
-                    break Some(Decoding { decoded: self, identity });
-                }
-                waited = true;
-                state = self.finished.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
-            }
+        // Without a claim, the decode waited on kept nothing: decode alongside rather than claim again, so two waiters
+        // do not queue behind each other for a picture neither will keep.
+        let claim = match self.cache.claim_once(identity) {
+            Some(Claim::Ready(picture)) => return Ok(picture),
+            Some(Claim::Produce(job)) => Some(job),
+            None => None,
         };
 
         let picture = opai::image::load_blocking(path)?;
-        self.keep(&picture);
-        drop(claim);
+        let read = picture.identity().to_string();
+        match claim {
+            Some(job) => job.keep_as(read, &picture),
+            None => self.cache.insert(read, &picture),
+        };
         Ok(picture)
     }
 
     /// The photograph `identity` names, served from a held decode if there is one and otherwise decoded from `path`
     /// and not kept: a *passing* read, for thumbnails. Blocking.
     ///
-    /// A hit is not moved to the front, so a strip of thumbnails never changes what the cache would evict next. A miss
-    /// takes no claim and waits for none: a decode that is never kept has nothing to share.
+    /// A hit is not marked used, so a strip of thumbnails never changes what the cache would evict next. A miss takes no
+    /// claim and waits for none: a decode that is never kept has nothing to share.
     ///
     /// # Errors
     ///
     /// The loader's, for a file that could not be read or decoded.
     pub fn load_passing_blocking(&self, identity: &str, path: &Path) -> Result<Picture, ImageIoError> {
-        let held = self.lock().held.iter().find(|picture| picture.identity() == identity).cloned();
-        match held {
+        match self.cache.peek(identity) {
             Some(picture) => Ok(picture),
             None => opai::image::load_blocking(path),
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// The photograph held under `identity`, moved to the front.
+    /// Holds `picture` under its own identity, evicting until both bounds hold.
     #[cfg(test)]
-    fn get(&self, identity: &str) -> Option<Picture> {
-        Self::take(&mut self.lock(), identity)
-    }
-
-    /// The photograph held under `identity` in `state`, moved to the front.
-    fn take(state: &mut State, identity: &str) -> Option<Picture> {
-        let held = &mut state.held;
-        let at = held.iter().position(|picture| picture.identity() == identity)?;
-        let picture = held.remove(at)?;
-        held.push_front(picture.clone());
-        Some(picture)
-    }
-
-    /// Holds `picture` at the front, evicting from the back until both bounds hold.
     fn keep(&self, picture: &Picture) {
-        if weight(picture) > self.budget {
-            return;
-        }
-
-        let mut state = self.lock();
-        let held = &mut state.held;
-        held.retain(|kept| kept.identity() != picture.identity());
-        held.push_front(picture.clone());
-
-        let mut total: usize = held.iter().map(weight).sum();
-        while held.len() > self.entries || total > self.budget {
-            let Some(evicted) = held.pop_back() else { break };
-            total -= weight(&evicted);
-        }
+        self.cache.insert(picture.identity().to_string(), picture);
     }
 }
 
@@ -173,6 +103,7 @@ mod tests {
     use opai::Picture;
 
     use super::{Decoded, ENTRIES};
+    use crate::images::budgeted::{Claim, Producing};
 
     /// A `width` x `height` RGB picture, `3 * width * height` bytes.
     fn picture(identity: &str, width: u32, height: u32) -> Picture {
@@ -180,7 +111,15 @@ mod tests {
     }
 
     fn held(decoded: &Decoded) -> Vec<String> {
-        decoded.lock().held.iter().map(|picture| picture.identity().to_string()).collect()
+        decoded.cache.held_by_recency()
+    }
+
+    /// Claims decoding `identity`, as a thread that started decoding it would.
+    fn claim<'a>(decoded: &'a Decoded, identity: &str) -> Producing<'a, String, Picture> {
+        match decoded.cache.claim_once(identity) {
+            Some(Claim::Produce(job)) => job,
+            _ => panic!("{identity} was already held or claimed"),
+        }
     }
 
     #[test]
@@ -189,10 +128,10 @@ mod tests {
         let kept = picture("a", 4, 4);
         decoded.keep(&kept);
 
-        let hit = decoded.get("a").expect("held");
+        let hit = decoded.cache.get("a").expect("held");
 
         assert!(Arc::ptr_eq(&hit.shared_pixels(), &kept.shared_pixels()));
-        assert!(decoded.get("b").is_none());
+        assert!(decoded.cache.get("b").is_none());
     }
 
     #[test]
@@ -200,7 +139,7 @@ mod tests {
         let decoded = Decoded::default();
         decoded.keep(&picture("a", 4, 4));
         decoded.keep(&picture("b", 4, 4));
-        decoded.get("a");
+        decoded.cache.get("a");
         decoded.keep(&picture("c", 4, 4));
 
         assert_eq!(held(&decoded), ["c", "a"]);
@@ -244,16 +183,13 @@ mod tests {
 
         assert_eq!(read.identity(), identity);
         assert_eq!(held(&decoded), ["canvas"], "the passing decode was kept, or evicted the canvas's");
-        assert!(decoded.lock().decoding.is_empty(), "a passing read left a claim");
+        assert!(decoded.cache.none_producing(), "a passing read left a claim");
     }
 
     #[test]
     fn a_miss_while_another_thread_decodes_waits_and_shares_that_decode() {
         let decoded = Decoded::default();
-        let claim = {
-            assert!(decoded.lock().decoding.insert("a".into()));
-            super::Decoding { decoded: &decoded, identity: "a" }
-        };
+        let claim = claim(&decoded, "a");
 
         std::thread::scope(|scope| {
             // A path that does not exist: reading it would fail, so only the shared decode can answer.
@@ -265,16 +201,13 @@ mod tests {
             let shared = waiter.join().unwrap().expect("the waiter took the shared decode");
             assert!(Arc::ptr_eq(&shared.shared_pixels(), &kept.shared_pixels()), "the waiter decoded again");
         });
-        assert!(decoded.lock().decoding.is_empty(), "a claim outlived its decode");
+        assert!(decoded.cache.none_producing(), "a claim outlived its decode");
     }
 
     #[test]
     fn a_waiter_whose_decode_kept_nothing_decodes_for_itself() {
         let decoded = Decoded::default();
-        let claim = {
-            assert!(decoded.lock().decoding.insert("a".into()));
-            super::Decoding { decoded: &decoded, identity: "a" }
-        };
+        let claim = claim(&decoded, "a");
 
         std::thread::scope(|scope| {
             let waiter = scope.spawn(|| decoded.load_blocking("a", std::path::Path::new("/nonexistent/a.jpg")));
@@ -283,6 +216,6 @@ mod tests {
 
             assert!(waiter.join().unwrap().is_err(), "the waiter did not try the file itself");
         });
-        assert!(decoded.lock().decoding.is_empty(), "a failed decode left its claim");
+        assert!(decoded.cache.none_producing(), "a failed decode left its claim");
     }
 }

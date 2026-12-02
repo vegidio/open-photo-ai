@@ -16,7 +16,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::Settings;
 use super::dialog::SettingsDialog;
-use super::rows::{card, switch};
+use super::rows::{card, edit, switch};
 use crate::assets::icon;
 use crate::theme::ActiveAppTheme;
 use crate::ui::{Select, SelectItem};
@@ -414,11 +414,6 @@ fn row(
     columns(ROW_HEIGHT, label, select, autopilot)
         .debug_selector(move || format!("settings-enhancement-{index}"))
         .into_any_element()
-}
-
-/// Writes `edit` into the dialog's draft.
-fn edit(dialog: &WeakEntity<SettingsDialog>, cx: &mut App, edit: impl FnOnce(&mut Settings)) {
-    let _ = dialog.update(cx, |dialog, cx| dialog.edit(edit, cx));
 }
 
 #[cfg(test)]

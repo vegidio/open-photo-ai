@@ -12,6 +12,7 @@ use rust_i18n::t;
 
 use super::Settings;
 use super::dialog::SettingsDialog;
+use super::rows::edit;
 use crate::ui::{RadioGroup, RadioOption};
 
 /// Every processor this page has a name for, in the order it offers them: the automatic choice, then fastest to
@@ -57,27 +58,18 @@ pub fn shown(stored: ExecutionProvider, offered: &[ExecutionProvider]) -> Execut
     if offered.contains(&stored) { stored } else { ExecutionProvider::Auto }
 }
 
-/// The lowercase id the catalogues key a processor's description by, `gui_tauri`'s spelling.
-fn key(processor: ExecutionProvider) -> &'static str {
-    match processor {
-        ExecutionProvider::Auto => "auto",
-        ExecutionProvider::TensorRt => "tensorrt",
-        ExecutionProvider::Cuda => "cuda",
-        ExecutionProvider::CoreMl => "coreml",
-        ExecutionProvider::WebGpu => "webgpu",
-        ExecutionProvider::Cpu => "cpu",
-    }
+/// The lowercase id the catalogues key a processor's description by, `gui_tauri`'s spelling: `rust-sak`'s name,
+/// lowercased.
+fn key(processor: ExecutionProvider) -> String {
+    processor.as_str().to_ascii_lowercase()
 }
 
-/// A processor's name: the automatic choice is translated; the others are product names, `PROCESSOR_LABELS`.
+/// A processor's name: the automatic choice is translated; the others are product names, `PROCESSOR_LABELS`, which
+/// are `rust-sak`'s own spellings.
 fn name(processor: ExecutionProvider) -> String {
     match processor {
         ExecutionProvider::Auto => t!("settings.performance.aiProcessor.auto").to_string(),
-        ExecutionProvider::TensorRt => "TensorRT".into(),
-        ExecutionProvider::Cuda => "CUDA".into(),
-        ExecutionProvider::CoreMl => "CoreML".into(),
-        ExecutionProvider::WebGpu => "WebGPU".into(),
-        ExecutionProvider::Cpu => "CPU".into(),
+        _ => processor.as_str().into(),
     }
 }
 
@@ -145,7 +137,7 @@ pub fn body(
             let dialog = dialog.clone();
             move |processor, _, cx| {
                 let processor = *processor;
-                let _ = dialog.update(cx, |dialog, cx| dialog.edit(|draft| draft.processor = processor, cx));
+                edit(&dialog, cx, |draft| draft.processor = processor);
             }
         })
 }

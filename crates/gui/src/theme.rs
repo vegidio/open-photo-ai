@@ -109,6 +109,10 @@ pub const RADIUS_LG: Pixels = px(8.0);
 /// `--radius-xl`: `--radius` + 4px.
 pub const RADIUS_XL: Pixels = px(12.0);
 
+/// The design's `text-[13px]`, between `text-xs` and `text-sm`: the size of the controls' text, the settings pages'
+/// dense lines and the dialogs' paragraphs.
+pub const TEXT_13: Pixels = px(13.0);
+
 /// The tokens Kit's [`Theme`] has no field for, read by this crate's views as `cx.app_theme()`.
 #[allow(dead_code, reason = "the table is carried whole; the empty frame does not read all of it")]
 #[derive(Debug, Clone, Copy)]

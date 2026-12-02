@@ -8,6 +8,8 @@
 //! The region above the drawer takes dropped files, and while a drag is over it draws the mark that says so: one
 //! element for both, so what is offered and what is taken are the same rectangle.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::{ActiveTheme, Icon};
@@ -87,6 +89,9 @@ impl Side {
     }
 }
 
+/// The canvas's bounds as laid out, and the window's scale factor then.
+type Layout = (Bounds<Pixels>, f32);
+
 /// The canvas, which holds the photograph it draws until the next one can be painted.
 pub struct Preview {
     files: Entity<Files>,
@@ -97,6 +102,9 @@ pub struct Preview {
     scale: f32,
     /// Where the canvas was laid out in the window, which a press on the divider is measured from.
     origin: Point<Pixels>,
+    /// The bounds and scale factor the canvas last reported from layout, shared with its measuring element so a frame
+    /// that lays it out the same as the last schedules no update.
+    laid_out: Rc<Cell<Option<Layout>>>,
     /// Where the split's divider sits, as a fraction of the canvas from 0 at the left to 1 at the right.
     ///
     /// The canvas's own state, as it is `PreviewImage`'s: it is not a property of a photograph, so a change of image or
@@ -137,6 +145,7 @@ impl Preview {
             measured: Size::default(),
             scale: 1.0,
             origin: Point::default(),
+            laid_out: Rc::default(),
             divider: DIVIDER_START,
             divider_focus: cx.focus_handle().tab_stop(true),
             drawer,
@@ -254,6 +263,45 @@ pub fn label_bottom(drawer_open: bool) -> Pixels {
     (if drawer_open { DRAWER_HEIGHT } else { px(0.0) }) + LABEL_GAP
 }
 
+/// Where the canvas, and the background under it, sit in the region they share with the drawer: all of it, down to the
+/// drawer's top while it is folded. The shell draws [`Preview`] as a cached view in this place.
+pub fn place() -> StyleRefinement {
+    StyleRefinement::default().absolute().top_0().left_0().right_0().bottom(DRAWER_BLEEDING)
+}
+
+/// What the canvas draws behind everything on it: the saved background, never a draft.
+///
+/// Its own view, drawn by the shell under [`Preview`] rather than by it: the particle field asks for a frame every frame
+/// while the window is active, which redraws the view drawing it and every view around it. Here that is this view and
+/// the shell alone, while the canvas, the drawer, the navbar and the sidebar are cached views the shell reuses.
+pub struct CanvasBackground {
+    #[cfg(test)]
+    pub(crate) renders: usize,
+    _settings: Subscription,
+}
+
+impl CanvasBackground {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            #[cfg(test)]
+            renders: 0,
+            _settings: settings::observe(cx),
+        }
+    }
+}
+
+impl Render for CanvasBackground {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
+        let mut root = div();
+        root.style().refine(&place());
+        root.child(background(settings::get(cx).background, cx))
+    }
+}
+
 /// The particle field's parameters on the canvas, `gui_tauri`'s `lib/canvas.tsx`: 120 white particles at size 0.6
 /// drifting at 0.2 pixels a frame.
 const FIELD_QUANTITY: usize = 120;
@@ -299,15 +347,13 @@ impl Render for Preview {
         let covered = if drawer_open { DRAWER_HEIGHT } else { px(0.0) };
         let entity = cx.entity().downgrade();
         let shine = [cx.app_theme().success_bright, cx.app_theme().activity];
+        let laid_out = self.laid_out.clone();
 
+        // Fills the place [`place`] gives it, over the [`CanvasBackground`] the shell draws under it.
         div()
             .debug_selector(|| "preview".into())
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .bottom(DRAWER_BLEEDING)
-            .child(background(settings::get(cx).background, cx))
+            .relative()
+            .size_full()
             .child(
                 div()
                     .relative()
@@ -320,9 +366,11 @@ impl Render for Preview {
                         canvas(
                             move |bounds, window, cx| {
                                 let scale = window.scale_factor();
-                                cx.defer(move |cx| {
-                                    let _ = entity.update(cx, |this, cx| this.measure(bounds, scale, cx));
-                                });
+                                if laid_out.replace(Some((bounds, scale))) != Some((bounds, scale)) {
+                                    cx.defer(move |cx| {
+                                        let _ = entity.update(cx, |this, cx| this.measure(bounds, scale, cx));
+                                    });
+                                }
                             },
                             |_, _, _, _| {},
                         )

@@ -16,7 +16,7 @@ use rust_i18n::t;
 
 use crate::assets::icon;
 use crate::images::{Files, ImageRecord, files};
-use crate::theme::ActiveAppTheme;
+use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::{Button, ButtonSize, ButtonVariant, vertical_separator};
 
 /// The strip's height: `h-12`.
@@ -29,8 +29,14 @@ const LEFT_PADDING: Pixels = if cfg!(target_os = "macos") { px(86.0) } else { px
 /// The gap between the dimensions block and the comparison under it: `sideOffset={20.5}`.
 const CARD_GAP: Pixels = px(20.5);
 
-/// The file options control's box: `FILE_MENU_GLYPH`, the glyph's own size, so the control is the glyph.
+/// The file options control's box: the glyph's own size, so the control is the glyph.
 const FILE_MENU_GLYPH: Pixels = px(15.0);
+
+/// The strip's place at the top of the window: the full width, [`HEIGHT`] tall. The shell draws [`Navbar`] as a cached
+/// view in this place.
+pub fn place() -> StyleRefinement {
+    StyleRefinement::default().flex_none().w_full().h(HEIGHT)
+}
 
 /// What the Settings button asks of the shell, which owns the dialogs.
 pub struct OpenSettings;
@@ -43,6 +49,9 @@ pub struct Navbar {
     /// Set by a press that no child control took, and cleared by the release or by the move it starts. The pattern
     /// Kit's `TitleBar` uses, so a click on a control inside the strip never drags the window.
     should_move: bool,
+    /// How many times it was drawn, for the test that the particle field redraws nothing around it.
+    #[cfg(test)]
+    pub(crate) renders: usize,
     _files: Subscription,
 }
 
@@ -50,25 +59,35 @@ impl Navbar {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let files = files::files(cx);
         let subscription = cx.observe(&files, |_, _, cx| cx.notify());
-        Self { files, should_move: false, _files: subscription }
+        Self {
+            files,
+            should_move: false,
+            #[cfg(test)]
+            renders: 0,
+            _files: subscription,
+        }
     }
 }
 
 impl Render for Navbar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
         let current = self.files.read(cx).current().cloned();
         // The dimensions trigger's width as last laid out, which places the comparison under its centre.
         let trigger_width = window.use_keyed_state("navbar-dimensions-width", cx, |_, _| px(0.0));
         let theme = cx.theme();
         let app = cx.app_theme();
 
+        // Fills the place [`place`] gives it.
         div()
             .id("navbar")
+            .size_full()
             .flex()
-            .flex_none()
             .items_center()
             .gap_3()
-            .h(HEIGHT)
             .pl(LEFT_PADDING)
             .pr_3()
             .border_b_1()
@@ -155,18 +174,21 @@ fn current_file(file: &ImageRecord, cx: &App) -> impl IntoElement {
                 .child(name.clone()),
         )
         // `ml-2` on top of the row's gap, which sets the control further off the name than the name is off the rule.
-        .child(
-            Button::new("navbar-file-options")
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::IconSm)
-                .w(FILE_MENU_GLYPH)
-                .h(FILE_MENU_GLYPH)
-                .ml_2()
-                .text_color(theme.muted_foreground)
-                .icon(Icon::default().path(icon::ELLIPSIS).size(FILE_MENU_GLYPH).text_color(theme.muted_foreground))
-                .accessibility_label(t!("menu.file.options", name = name).to_string())
-                .disabled(true),
-        )
+        .child(file_options_button("navbar-file-options", &name, theme.muted_foreground).ml_2())
+}
+
+/// The file options control for the file `name`, as the navbar and each drawer miniature draw it: the ellipsis glyph in
+/// `color`, its box the glyph's own size. Drawn disabled until the file options menu arrives.
+pub(crate) fn file_options_button(id: &'static str, name: &str, color: Hsla) -> Button {
+    Button::new(id)
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::IconSm)
+        .w(FILE_MENU_GLYPH)
+        .h(FILE_MENU_GLYPH)
+        .text_color(color)
+        .icon(Icon::default().path(icon::ELLIPSIS).size(FILE_MENU_GLYPH).text_color(color))
+        .accessibility_label(t!("menu.file.options", name = name).to_string())
+        .disabled(true)
 }
 
 /// A dimension as the block draws it: `font-mono text-[12px]/[16px] text-muted-foreground`.
@@ -211,7 +233,7 @@ fn dimensions(file: &ImageRecord, trigger_width: &Entity<Pixels>, cx: &App) -> O
         .px_3()
         .py(px(2.0))
         .hover(move |style| style.bg(hover))
-        .child(div().text_size(px(13.0)).line_height(px(16.0)).child(t!("navbar.dimensions.title").to_string()))
+        .child(div().text_size(TEXT_13).line_height(px(16.0)).child(t!("navbar.dimensions.title").to_string()))
         .child(mono_value(output.clone(), mono, muted))
         // Measures the trigger, whose width follows the language and the numbers.
         .child({
@@ -254,7 +276,7 @@ fn dimensions(file: &ImageRecord, trigger_width: &Entity<Pixels>, cx: &App) -> O
                         .child(
                             div()
                                 .font_weight(FontWeight::BOLD)
-                                .text_size(px(13.0))
+                                .text_size(TEXT_13)
                                 .line_height(px(16.0))
                                 .child(t!("navbar.dimensions.title").to_string()),
                         ),

@@ -21,7 +21,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::{DISABLED_OPACITY, keyboard_focused};
+use super::{DISABLED_OPACITY, keyboard_focused, ring_shadow};
 
 /// `h-1.5`.
 const TRACK_HEIGHT: Pixels = px(6.0);
@@ -124,17 +124,7 @@ impl RenderOnce for Slider {
                                 .border_color(theme.primary)
                                 .bg(white())
                                 .shadow_sm()
-                                // The ring is a 4px spread beneath `shadow-sm`'s two layers, which it replaces, so
-                                // those are restated with it.
-                                .when(ring, |this| {
-                                    this.shadow(vec![
-                                        BoxShadow::new(px(0.0), px(0.0), ring_color).spread_radius(RING),
-                                        BoxShadow::new(px(0.0), px(1.0), hsla(0.0, 0.0, 0.0, 0.1)).blur_radius(px(3.0)),
-                                        BoxShadow::new(px(0.0), px(1.0), hsla(0.0, 0.0, 0.0, 0.1))
-                                            .blur_radius(px(2.0))
-                                            .spread_radius(px(-1.0)),
-                                    ])
-                                }),
+                                .when(ring, |this| ring_shadow(this, RING, ring_color)),
                         ),
                     ),
             )

@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 
 use crate::deps::model::paths::{ENGINES_DIR, MODELS_DIR};
 use crate::error::StorageError;
-use crate::models::{VariantEntry, catalogue};
+use crate::models::catalogue;
 
-use super::ModelRef;
 use super::size::bytes_under;
+use super::{ModelRef, io_at};
 
 /// One catalogue model with something on disk, and the folders that make it up.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,8 +20,6 @@ pub(crate) struct Found {
     pub(crate) label: &'static str,
     /// Every artifact folder and compiled-engine folder of the model, `models/` first, each in name order.
     pub(crate) folders: Vec<PathBuf>,
-    /// The total size of those folders when they were scanned.
-    pub(crate) bytes: u64,
 }
 
 /// What every folder of `model` is named with: `up_kyoto_`.
@@ -32,38 +30,26 @@ pub(crate) fn folder_prefix(model: ModelRef) -> String {
     format!("{}_{}_", model.family.prefix(), model.codename)
 }
 
-/// The catalogue's entry for `model`, if it is in the catalogue.
-pub(crate) fn resolve(model: ModelRef) -> Option<&'static VariantEntry> {
-    catalogue()
-        .iter()
-        .filter(|family| family.family == model.family)
-        .flat_map(|family| &family.variants)
-        .find(|variant| variant.codename == model.codename)
-}
-
 /// Every catalogue model with at least one folder on disk under `config_dir`, in catalogue order: families in the
 /// order the catalogue lists them, then their variants in theirs.
 ///
-/// Reads and measures only. A folder no catalogue model claims, a name starting with `.` (`engines/.timing`,
-/// `engines/.version`) and anything that is not a folder (`models/<artifact>.lock`) are skipped and left alone.
+/// Reads only, and measures nothing: [`measure`] does. A folder no catalogue model claims, a name starting with `.`
+/// (`engines/.timing`, `engines/.version`) and anything that is not a folder (`models/<artifact>.lock`) are skipped and
+/// left alone.
 ///
 /// # Errors
 ///
-/// Returns [`StorageError::Io`] naming the folder that could not be read or measured.
+/// Returns [`StorageError::Io`] naming the folder that could not be read.
 pub(crate) fn scan(config_dir: &Path) -> Result<Vec<Found>, StorageError> {
-    let folders = [folders_in(&config_dir.join(MODELS_DIR))?, folders_in(&config_dir.join(ENGINES_DIR))?].concat();
+    let folders = all_folders(config_dir)?;
 
-    let mut found = Vec::new();
-    for family in catalogue() {
-        for variant in &family.variants {
-            let model = ModelRef { family: variant.family, codename: variant.codename };
-            if let Some(entry) = group(model, variant.label, &folders)? {
-                found.push(entry);
-            }
-        }
-    }
-
-    Ok(found)
+    Ok(catalogue()
+        .iter()
+        .flat_map(|family| &family.variants)
+        .filter_map(|variant| {
+            group(ModelRef { family: variant.family, codename: variant.codename }, variant.label, &folders)
+        })
+        .collect())
 }
 
 /// What of `model` is on disk under `config_dir`, or `None` where nothing is.
@@ -72,13 +58,30 @@ pub(crate) fn scan(config_dir: &Path) -> Result<Vec<Found>, StorageError> {
 ///
 /// As [`scan`].
 pub(crate) fn scan_one(config_dir: &Path, model: ModelRef, label: &'static str) -> Result<Option<Found>, StorageError> {
-    let folders = [folders_in(&config_dir.join(MODELS_DIR))?, folders_in(&config_dir.join(ENGINES_DIR))?].concat();
-
-    group(model, label, &folders)
+    Ok(group(model, label, &all_folders(config_dir)?))
 }
 
-/// The folders of `model` among `folders`, measured, or `None` where it has none.
-fn group(model: ModelRef, label: &'static str, folders: &[(String, PathBuf)]) -> Result<Option<Found>, StorageError> {
+/// The total size of `folders`.
+///
+/// # Errors
+///
+/// Returns [`StorageError::Io`] naming the folder that could not be measured.
+pub(crate) fn measure(folders: &[PathBuf]) -> Result<u64, StorageError> {
+    let mut bytes = 0_u64;
+    for folder in folders {
+        bytes = bytes.saturating_add(bytes_under(folder).map_err(|source| io_at(folder, source))?);
+    }
+
+    Ok(bytes)
+}
+
+/// Every folder under `config_dir`'s `models/` and then its `engines/`, as [`folders_in`] lists them.
+fn all_folders(config_dir: &Path) -> Result<Vec<(String, PathBuf)>, StorageError> {
+    Ok([folders_in(&config_dir.join(MODELS_DIR))?, folders_in(&config_dir.join(ENGINES_DIR))?].concat())
+}
+
+/// The folders of `model` among `folders`, or `None` where it has none.
+fn group(model: ModelRef, label: &'static str, folders: &[(String, PathBuf)]) -> Option<Found> {
     let prefix = folder_prefix(model);
     let mine: Vec<PathBuf> = folders
         .iter()
@@ -86,23 +89,13 @@ fn group(model: ModelRef, label: &'static str, folders: &[(String, PathBuf)]) ->
         .map(|(_, path)| path.clone())
         .collect();
 
-    if mine.is_empty() {
-        return Ok(None);
-    }
-
-    let mut bytes = 0_u64;
-    for folder in &mine {
-        let size = bytes_under(folder).map_err(|source| StorageError::Io { path: folder.clone(), source })?;
-        bytes = bytes.saturating_add(size);
-    }
-
-    Ok(Some(Found { model, label, folders: mine, bytes }))
+    (!mine.is_empty()).then_some(Found { model, label, folders: mine })
 }
 
 /// The folders directly in `dir` that could belong to a model, with their names, in name order. A `dir` that does not
 /// exist has none.
 fn folders_in(dir: &Path) -> Result<Vec<(String, PathBuf)>, StorageError> {
-    let io = |source: io::Error| StorageError::Io { path: dir.to_path_buf(), source };
+    let io = |source: io::Error| io_at(dir, source);
 
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -177,7 +170,7 @@ mod tests {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].model, KYOTO);
         assert_eq!(found[0].label, "Kyoto");
-        assert_eq!(found[0].bytes, 1000 + 10 + 500 + 250 + 77);
+        assert_eq!(measure(&found[0].folders).unwrap(), 1000 + 10 + 500 + 250 + 77);
         assert_eq!(found[0].folders.len(), 4);
     }
 
@@ -192,7 +185,7 @@ mod tests {
 
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].model, OSAKA);
-        assert_eq!(found[0].bytes, 300);
+        assert_eq!(measure(&found[0].folders).unwrap(), 300);
     }
 
     #[test]
@@ -204,7 +197,7 @@ mod tests {
 
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].model, STOCKHOLM);
-        assert_eq!(found[0].bytes, 42);
+        assert_eq!(measure(&found[0].folders).unwrap(), 42);
     }
 
     #[test]
@@ -256,12 +249,5 @@ mod tests {
             .collect();
         assert_eq!(order, catalogue_order);
         assert_eq!(order.len(), 4);
-    }
-
-    #[test]
-    fn a_model_outside_the_catalogue_does_not_resolve() {
-        assert!(resolve(KYOTO).is_some());
-        assert!(resolve(ModelRef { family: Family::Upscale, codename: "berlin" }).is_none());
-        assert!(resolve(ModelRef { family: Family::Upscale, codename: "stockholm" }).is_none());
     }
 }

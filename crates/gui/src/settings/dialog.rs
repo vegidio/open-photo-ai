@@ -27,9 +27,9 @@ use super::export::{self, ExportControls};
 use super::pages::{self, Page, PageId};
 use super::storage::{self, StoragePage};
 use super::{Settings, enhancements, general, performance};
-use crate::i18n;
+use crate::i18n::{self, Language};
 use crate::settings;
-use crate::theme::RADIUS_MD;
+use crate::theme::{RADIUS_MD, TEXT_13};
 use crate::ui::{Button, ButtonVariant, modal};
 
 /// The card's `w-3xl`.
@@ -56,6 +56,9 @@ pub struct SettingsDialog {
     /// What setup reported this machine offers, which the Performance page builds its cards from. A copy taken when
     /// the dialog opens: the report does not change during a session.
     providers: Option<SupportedProviders>,
+    /// The language the system asked for when the dialog opened, which the General page's select shows while none is
+    /// chosen. Asked once rather than per frame: the page draws a live particle sample, so it is drawn every frame.
+    detected: Language,
     /// The Export page's sliders and boxes, whose state outlives a render. They show the draft, and write to it.
     export: ExportControls,
     /// The Storage page's measures, its actions in flight, the confirmation and the days box. Not preferences: none of
@@ -77,7 +80,17 @@ impl SettingsDialog {
         let export = ExportControls::new(&draft, window, cx);
         let storage = StoragePage::new(&draft, window, cx);
         let focus = cx.focus_handle();
-        Self { draft, page: pages::PAGES[0].id, providers, export, storage, focus, scroll: ScrollHandle::new() }
+        let detected = Language::detected();
+        Self {
+            draft,
+            page: pages::PAGES[0].id,
+            providers,
+            detected,
+            export,
+            storage,
+            focus,
+            scroll: ScrollHandle::new(),
+        }
     }
 
     /// The Storage page's state.
@@ -184,9 +197,16 @@ pub fn overlay(dialog: &Entity<SettingsDialog>, focus: &FocusHandle, cx: &mut Ap
     let card = modal::surface("settings", WIDTH, cx)
         .h(HEIGHT)
         .child(modal::closable_title_bar("settings", title.clone(), cancel.clone(), cx))
-        .child(div().flex().flex_1().min_h_0().child(dialog.clone()));
+        // Cached, so the frames the canvas's particle field asks for behind the dialog do not redraw it.
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(dialog.clone().cached(StyleRefinement::default().size_full())),
+        );
 
-    let settings = modal::overlay("settings", focus, Some(title), card, modal::Dismiss::Escape(cancel), cx);
+    let settings = modal::overlay("settings", focus, Some(title), card, Some(cancel), cx);
     match storage::confirmation(dialog, cx) {
         Some(confirmation) => div().child(settings).child(confirmation).into_any_element(),
         None => settings,
@@ -201,7 +221,7 @@ impl Render for SettingsDialog {
         let (border, muted, foreground) = (theme.border, theme.muted_foreground, theme.foreground);
 
         let body = match page.id {
-            PageId::General => general::body(&self.draft, &this, cx).into_any_element(),
+            PageId::General => general::body(&self.draft, self.detected, &this, cx).into_any_element(),
             PageId::Performance => {
                 performance::body(&self.draft, self.providers.as_ref(), &this, cx).into_any_element()
             }
@@ -233,7 +253,7 @@ impl Render for SettingsDialog {
             .child(
                 div()
                     .debug_selector(|| "settings-page-description".into())
-                    .text_size(px(13.0))
+                    .text_size(TEXT_13)
                     .line_height(relative(1.5))
                     .text_color(muted)
                     .child(t!(page.description).to_string()),
@@ -283,7 +303,7 @@ impl Render for SettingsDialog {
             .child(
                 BaseButton::new("settings-reset")
                     .debug_selector(|| "settings-reset".into())
-                    .text_size(px(13.0))
+                    .text_size(TEXT_13)
                     .line_height(px(20.0))
                     .text_color(muted)
                     .hover(move |style| style.text_color(foreground))
@@ -363,7 +383,7 @@ fn nav(pages: &'static [Page], current: PageId, cx: &mut Context<SettingsDialog>
                 .gap(px(10.0))
                 .rounded(RADIUS_MD)
                 .px(px(10.0))
-                .text_size(px(13.0))
+                .text_size(TEXT_13)
                 .text_color(if selected { foreground } else { muted })
                 .when(selected, |this| this.bg(accent))
                 .hover(move |style| style.bg(if selected { accent } else { hover }))
@@ -1188,7 +1208,11 @@ mod tests {
     fn trash(dialog: &Entity<SettingsDialog>, index: usize, cx: &mut VisualTestContext) {
         let scroll = cx.update(|_, cx| dialog.read(cx).storage().list_scroll());
         scroll.scroll_to_item(index);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| {
+            // A scroll handle moved from outside tells no view, so the window is redrawn whole, as a wheel would have it.
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
         cx.run_until_parked();
         click(&format!("storage-trash-{index}"), cx);
     }

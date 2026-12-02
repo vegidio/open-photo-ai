@@ -23,7 +23,7 @@ use super::state::{self, Outcome, RowState, SetupRow, Shape};
 use super::{Failure, Fault, Setup};
 use crate::assets::icon;
 use crate::i18n::t_plural_with;
-use crate::theme::{ActiveAppTheme, RADIUS_LG};
+use crate::theme::{ActiveAppTheme, RADIUS_LG, TEXT_13};
 use crate::ui::{Button, ButtonVariant, Progress, modal, tooltip};
 
 /// `sm:max-w-[35rem]`.
@@ -153,7 +153,7 @@ pub fn overlay(setup: &Setup, focus: &FocusHandle, actions: FailureActions, cx: 
         None => progress(rows, cx),
     };
 
-    modal::overlay("setup", focus, None, card, modal::Dismiss::None, cx)
+    modal::overlay("setup", focus, None, card, None, cx)
 }
 
 /// Screen 02: the card while the install runs.
@@ -322,7 +322,7 @@ fn card(cx: &App) -> Div {
 /// `SetupHeader`: the tinted tile, the title and the two sentences in a box held at two lines.
 fn header(content: HeaderContent, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
-    let description_size = px(13.0);
+    let description_size = TEXT_13;
     let description_line = description_size * 1.6;
 
     div()
@@ -458,7 +458,7 @@ fn row(
                         .flex_1()
                         .truncate()
                         .font_family(mono.clone())
-                        .text_size(px(13.0))
+                        .text_size(TEXT_13)
                         .line_height(relative(INHERITED))
                         .text_color(presentation.name)
                         .child(row.name.clone()),

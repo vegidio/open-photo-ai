@@ -13,11 +13,17 @@ use crate::i18n::t_plural;
 use crate::images::showing::{Showing, fit_inside};
 use crate::images::{Files, files};
 use crate::settings;
-use crate::theme::ActiveAppTheme;
+use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::{Button, ButtonVariant, Switch};
 
 /// `w-64`.
 pub const WIDTH: Pixels = px(256.0);
+
+/// The panel's place at the window's right: [`WIDTH`] wide, the full height of the row it ends. The shell draws
+/// [`Sidebar`] as a cached view in this place.
+pub fn place() -> StyleRefinement {
+    StyleRefinement::default().flex_none().w(WIDTH)
+}
 
 /// The miniature area's `h-36`.
 const MINIATURE_HEIGHT: Pixels = px(144.0);
@@ -47,6 +53,9 @@ pub struct Sidebar {
     miniature: Showing,
     /// The window's scale factor when the miniature was last asked for, which its bound is in.
     scale: f32,
+    /// How many times it was drawn, for the test that the particle field redraws nothing around it.
+    #[cfg(test)]
+    pub(crate) renders: usize,
     _settings: Subscription,
     _files: Subscription,
 }
@@ -62,6 +71,8 @@ impl Sidebar {
             files,
             miniature: Showing::default(),
             scale: window.scale_factor(),
+            #[cfg(test)]
+            renders: 0,
             _settings: settings::observe(cx),
             _files: subscription,
         }
@@ -83,6 +94,10 @@ fn set_autopilot(on: bool, cx: &mut App) {
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
         // A window moved to a display of another density asks for the miniature again, at the new one's pixels.
         if window.scale_factor() != self.scale {
             self.follow(window.scale_factor(), cx);
@@ -96,11 +111,11 @@ impl Render for Sidebar {
         let autopilot = settings::get(cx).autopilot;
         let disabled = Availability::new(has_image, picked);
 
+        // Fills the place [`place`] gives it.
         div()
+            .size_full()
             .flex()
             .flex_col()
-            .flex_none()
-            .w(WIDTH)
             .border_l_1()
             .border_color(theme.border)
             .bg(app.card)
@@ -134,7 +149,7 @@ impl Render for Sidebar {
                                 .debug_selector(|| "sidebar-no-preview".into())
                                 .px_6()
                                 .text_center()
-                                .text_size(px(13.0))
+                                .text_size(TEXT_13)
                                 .text_color(app.foreground_faint)
                                 .child(t!("sidebar.noPreview").to_string()),
                         ),
@@ -159,7 +174,7 @@ impl Render for Sidebar {
                             .on_click(move |_, _, cx| set_autopilot(!autopilot, cx))
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(TEXT_13)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(app.success_bright)
                                     .child(t!("sidebar.autopilot").to_string()),

@@ -22,7 +22,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::{focus_handle, focus_ring, keyboard_focused};
-use crate::theme::{ActiveAppTheme, RADIUS_LG};
+use crate::theme::{ActiveAppTheme, RADIUS_LG, TEXT_13};
 
 /// The radio's `size-4`.
 const RADIO: Pixels = px(16.0);
@@ -255,7 +255,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for RadioGroup<T> {
                                 })
                                 .cursor_pointer()
                                 .truncate()
-                                .text_size(px(13.0))
+                                .text_size(TEXT_13)
                                 .line_height(px(19.5))
                                 .when(!checked, |this| this.on_click(pick))
                                 .child(option.label),

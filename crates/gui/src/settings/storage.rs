@@ -18,12 +18,10 @@
 //! confirmation, Tab stays inside it, and its backdrop occludes the settings card, so D5's fallback (a focused layer
 //! inside the settings overlay) was not needed.
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use gpui_kit::base::{Button as BaseButton, Scrollbar};
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -31,15 +29,17 @@ use opai::{Family, InstalledModel, ModelRef, Opai, StorageError};
 use rust_i18n::t;
 use serde::{Deserialize, Deserializer};
 
+use super::lenient_or;
+
 use super::Settings;
 use super::dialog::SettingsDialog;
 use super::enhancements::{ENHANCEMENTS, resolved};
-use super::rows::{notify_failure, parse_clamped, switch};
+use super::rows::{CommittedBox, action_button, card, description, edit, notify_failure, parse_clamped, row, switch};
 use crate::assets::icon;
 use crate::i18n::{t_plural, t_plural_with, t_plural_with_in};
 use crate::runtime;
 use crate::setup::Ready;
-use crate::theme::{ActiveAppTheme, RADIUS_LG, RADIUS_MD};
+use crate::theme::{ActiveAppTheme, RADIUS_LG, RADIUS_MD, TEXT_13};
 use crate::ui::{Button, ButtonVariant, DISABLED_OPACITY, Input, modal};
 
 /// Whether unused models are deleted, for a user who never chose.
@@ -56,15 +56,11 @@ const DAY: u64 = 86_400;
 /// Reads the stored auto-delete choice, answering anything but a boolean with on and a warning, so it costs the file
 /// nothing else.
 pub(super) fn lenient_auto_delete<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(value.as_bool().unwrap_or_else(|| {
-        tracing::warn!(%value, "the auto-delete choice in the GUI settings is not a boolean; using on");
-        AUTO_DELETE
-    }))
+    lenient_or(deserializer, AUTO_DELETE, "auto-delete choice")
 }
 
 /// Reads the stored number of days: a finite number that rounds into `1..=365`. Anything else - a string, `null`, or a
-/// number outside the range - reads as 30 with a warning, and costs the file nothing else.
+/// number outside the range - reads as [`AUTO_DELETE_DAYS`] with a warning, and costs the file nothing else.
 ///
 /// Out of range is dropped rather than clamped, as the export qualities are: a 4000 written by something other than
 /// this application is no evidence the user wanted 365.
@@ -78,7 +74,7 @@ pub(super) fn lenient_auto_delete_days<'de, D: Deserializer<'de>>(deserializer: 
     Ok(match days {
         Some(days) => days as u16,
         None => {
-            tracing::warn!(%value, "unusable auto-delete days in the GUI settings; using 30");
+            tracing::warn!(%value, "unusable auto-delete days in the GUI settings; using {AUTO_DELETE_DAYS}");
             AUTO_DELETE_DAYS
         }
     })
@@ -92,8 +88,8 @@ pub fn sweep_age(settings: &Settings) -> Option<Duration> {
 /// The sweep, once per launch: called when setup succeeds, after the [`Ready`] global is set. If the saved settings
 /// have auto-delete on, asks `opai` to delete every model unused for longer than the saved number of days.
 ///
-/// In the background: the tokio task is detached and nothing in the UI waits on it or shows its result, which is logged
-/// as a summary of what was deleted, a warning per model skipped, and a warning if the models could not be listed.
+/// In the background: the tokio task is detached and nothing in the UI waits on it or shows its result, which `opai`
+/// logs as a summary of what was deleted and a warning per model skipped; a failure to list the models is logged here.
 /// `opai` skips a model a run is using, and makes a run that asks for one mid-delete wait and reinstall it, so nothing
 /// here orders the sweep against anything else.
 ///
@@ -107,40 +103,18 @@ pub fn sweep_after_setup(cx: &mut App) {
     #[cfg(test)]
     test_sweeps::record();
 
-    let Some(opai) = cx.try_global::<Ready>().map(|ready| ready.opai.clone()) else {
-        tracing::warn!("no ready application to sweep the models with");
-        return;
-    };
-    let handle = match runtime::handle(cx) {
-        Ok(handle) => handle,
+    let (opai, handle) = match backend(cx) {
+        Ok(backend) => backend,
         Err(reason) => {
-            tracing::warn!(%reason, "no async runtime to sweep the models on");
+            tracing::warn!(%reason, "nothing to sweep the models with");
             return;
         }
     };
 
+    // `opai` logs what the sweep deleted and each model it left.
     drop(handle.spawn(async move {
-        match opai.sweep_models(age).await {
-            Ok(swept) => {
-                let bytes: u64 = swept.deleted.iter().map(|(_, bytes)| bytes).sum();
-                let models: Vec<_> = swept
-                    .deleted
-                    .iter()
-                    .map(|(model, _)| format!("{:?} {}", model.family, model.codename))
-                    .collect();
-                tracing::info!(
-                    days = age.as_secs() / DAY,
-                    deleted = models.len(),
-                    bytes,
-                    ?models,
-                    "swept the models unused for too long"
-                );
-                for (model, reason) in &swept.skipped {
-                    let (family, codename) = (model.family, model.codename);
-                    tracing::warn!(?family, codename, ?reason, "the sweep left a model");
-                }
-            }
-            Err(error) => tracing::warn!(%error, "the model sweep could not list the installed models"),
+        if let Err(error) = opai.sweep_models(age).await {
+            tracing::warn!(%error, "the model sweep could not list the installed models");
         }
     }));
 }
@@ -295,10 +269,7 @@ pub struct StoragePage {
     /// A delete is in flight; every trash button is disabled meanwhile.
     deleting: Option<ModelRef>,
     /// The days box, committed as an Export box is.
-    days: Entity<InputState>,
-    /// Whether the box holds text typed since its last commit that differs from the number it shows: what makes Enter
-    /// or leaving it commit, as [`super::export::ExportControls`] has it.
-    editing: Rc<Cell<bool>>,
+    days: CommittedBox,
     /// The confirmation's focus, inside its own trap.
     confirm_focus: FocusHandle,
     scroll: ScrollHandle,
@@ -308,24 +279,17 @@ pub struct StoragePage {
 impl StoragePage {
     /// The page for `draft`, wired to the dialog `cx` belongs to. Measures nothing yet.
     pub fn new(draft: &Settings, window: &mut Window, cx: &mut Context<SettingsDialog>) -> Self {
-        let days = cx.new(|cx| InputState::new(window, cx).default_value(draft.auto_delete_days.to_string()));
-        let editing = Rc::new(Cell::new(false));
-
-        let subscription = cx.subscribe_in(&days, window, {
-            let editing = editing.clone();
-            move |dialog, input, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => {
-                    let shown = dialog.draft().auto_delete_days.to_string();
-                    editing.set(input.read(cx).value() != shown);
+        let (days, subscription) = CommittedBox::new(
+            draft,
+            |draft| draft.auto_delete_days.to_string(),
+            |text, draft| {
+                if let Some(days) = parse_days(text) {
+                    draft.auto_delete_days = days;
                 }
-                InputEvent::PressEnter { .. } | InputEvent::Blur => {
-                    if editing.replace(false) {
-                        commit(dialog, input, window, cx);
-                    }
-                }
-                InputEvent::Focus => {}
-            }
-        });
+            },
+            window,
+            cx,
+        );
 
         Self {
             measured: Measure::NotYet,
@@ -335,7 +299,6 @@ impl StoragePage {
             asking: None,
             deleting: None,
             days,
-            editing,
             confirm_focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             _subscriptions: vec![subscription],
@@ -355,8 +318,8 @@ impl StoragePage {
 
     /// The days box.
     #[cfg(test)]
-    pub fn days_input(&self) -> Entity<InputState> {
-        self.days.clone()
+    pub fn days_input(&self) -> Entity<gpui_kit::component::input::InputState> {
+        self.days.input.clone()
     }
 
     /// The confirmation's focus.
@@ -389,38 +352,13 @@ impl StoragePage {
     /// Commits into `draft` the box's text if typed since its last commit, as leaving the box would. For Save, Reset
     /// and a page change, as the Export boxes' flush.
     pub fn flush(&self, draft: &mut Settings, cx: &App) {
-        if self.editing.replace(false)
-            && let Some(days) = parse_days(&self.days.read(cx).value())
-        {
-            draft.auto_delete_days = days;
-        }
+        self.days.flush(draft, cx);
     }
 
     /// Puts the draft's number into the box unless text is being typed in it.
     pub fn sync(&self, draft: &Settings, window: &mut Window, cx: &mut App) {
-        let shown = draft.auto_delete_days.to_string();
-        if !self.editing.get() && self.days.read(cx).value() != shown {
-            self.days.update(cx, |input, cx| input.set_value(shown, window, cx));
-        }
+        self.days.sync(draft, window, cx);
     }
-}
-
-/// Commits the box: a number is rounded, brought into the range and written into the draft; anything else leaves the
-/// draft. Either way the box then shows the draft's number, so "500" reads back as "365" and "abc" as what it held.
-fn commit(
-    dialog: &mut SettingsDialog,
-    input: &Entity<InputState>,
-    window: &mut Window,
-    cx: &mut Context<SettingsDialog>,
-) {
-    if let Some(days) = parse_days(&input.read(cx).value()) {
-        dialog.edit(|draft| draft.auto_delete_days = days, cx);
-    }
-    let shown = dialog.draft().auto_delete_days.to_string();
-    if input.read(cx).value() != shown {
-        input.update(cx, |input, cx| input.set_value(shown, window, cx));
-    }
-    cx.notify();
 }
 
 /// The application to ask and the runtime to ask it on, or why there is neither.
@@ -432,6 +370,11 @@ fn backend(cx: &App) -> Result<(Opai, tokio::runtime::Handle), String> {
 
 /// What a tokio task finished with: its own result, or a panic or cancellation, which is reported as a failure.
 pub(super) type Joined<T> = Result<Result<T, StorageError>, tokio::task::JoinError>;
+
+/// What a task finished with, its failure, of either kind, as text.
+fn flatten<T>(joined: Joined<T>) -> Result<T, String> {
+    joined.map_err(|error| error.to_string())?.map_err(|error| error.to_string())
+}
 
 /// Measures the first time the Storage page is shown in this dialog. Showing it again measures nothing.
 pub fn show(dialog: &mut SettingsDialog, window: &mut Window, cx: &mut Context<SettingsDialog>) {
@@ -463,9 +406,8 @@ fn load(dialog: &mut SettingsDialog, window: &mut Window, cx: &mut Context<Setti
     }
 
     let join = handle.spawn(async move {
-        let cache = opai.cache_usage().await.bytes;
-        let models = opai.installed_models().await?;
-        Ok((cache, models.iter().map(ModelEntry::from).collect::<Vec<_>>()))
+        let (cache, models) = tokio::join!(opai.cache_usage(), opai.installed_models());
+        Ok((cache.bytes, models?.iter().map(ModelEntry::from).collect::<Vec<_>>()))
     });
     cx.spawn_in(window, async move |dialog, cx| {
         let joined: Joined<(Option<u64>, Vec<ModelEntry>)> = join.await;
@@ -474,14 +416,9 @@ fn load(dialog: &mut SettingsDialog, window: &mut Window, cx: &mut Context<Setti
             if page.generation != generation {
                 return;
             }
-            page.measured = match joined {
-                Ok(Ok((cache, models))) => Measure::Ready { cache, models },
-                failed => {
-                    let error = match failed {
-                        Ok(Err(error)) => error.to_string(),
-                        Err(error) => error.to_string(),
-                        Ok(Ok(_)) => unreachable!(),
-                    };
+            page.measured = match flatten(joined) {
+                Ok((cache, models)) => Measure::Ready { cache, models },
+                Err(error) => {
                     tracing::warn!(%error, "could not list the installed models");
                     notify_failure(
                         "storage-list-failed-notice",
@@ -537,19 +474,14 @@ pub(super) fn freed(
 ) {
     let page = dialog.storage_mut();
     page.freeing = false;
-    match joined {
-        Ok(Ok(bytes)) => {
+    match flatten(joined) {
+        Ok(bytes) => {
             page.freed = true;
             if let Measure::Ready { cache, .. } = &mut page.measured {
                 *cache = bytes;
             }
         }
-        failed => {
-            let error = match failed {
-                Ok(Err(error)) => error.to_string(),
-                Err(error) => error.to_string(),
-                Ok(Ok(_)) => unreachable!(),
-            };
+        Err(error) => {
             tracing::warn!(%error, "could not empty the image cache");
             notify_failure("storage-free-failed-notice", t!("settings.storage.freeFailed").to_string(), window, cx);
         }
@@ -616,10 +548,6 @@ pub(super) fn deleted(
     let model = entry.model;
     dialog.storage_mut().deleting = None;
     let measure = match joined {
-        Ok(Ok(deleted)) => {
-            tracing::info!(codename = model.codename, bytes = deleted.bytes, "deleted a model");
-            true
-        }
         Ok(Err(StorageError::InUse)) => {
             let message = t!("settings.storage.inUse", model = entry.label).to_string();
             notify_failure("storage-in-use-notice", message, window, cx);
@@ -627,16 +555,14 @@ pub(super) fn deleted(
         }
         // Already gone: the list is simply out of date.
         Ok(Err(StorageError::NotInstalled)) => true,
-        failed => {
-            let error = match failed {
-                Ok(Err(error)) => error.to_string(),
-                Err(error) => error.to_string(),
-                Ok(Ok(_)) => unreachable!(),
-            };
-            tracing::warn!(%error, codename = model.codename, "could not delete a model");
-            let message = t!("settings.storage.deleteFailed", model = entry.label).to_string();
-            notify_failure("storage-delete-failed-notice", message, window, cx);
-            // Part of it may be gone: show what is left.
+        // `opai` logs the delete.
+        other => {
+            if let Err(error) = flatten(other) {
+                tracing::warn!(%error, codename = model.codename, "could not delete a model");
+                let message = t!("settings.storage.deleteFailed", model = entry.label).to_string();
+                notify_failure("storage-delete-failed-notice", message, window, cx);
+            }
+            // After a failure too: part of it may be gone, so show what is left.
             true
         }
     };
@@ -668,16 +594,11 @@ fn titled(title: String, figure: String, cx: &App) -> Div {
     div().flex().items_baseline().gap_2().text_sm().line_height(px(20.0)).child(title).child(
         div()
             .debug_selector(|| "storage-figure".into())
-            .text_size(px(13.0))
+            .text_size(TEXT_13)
             .text_color(theme.muted_foreground)
             .font_family(theme.mono_font_family.clone())
             .child(figure),
     )
-}
-
-/// The 12px line under a title.
-fn description(text: String, cx: &App) -> Div {
-    div().text_xs().line_height(relative(1.5)).text_color(cx.app_theme().foreground_dim).child(text)
 }
 
 /// The Default pill: `h-[18px] px-1.5 rounded-full text-[11px]` on `muted`.
@@ -719,17 +640,12 @@ fn cache_card(page: &StoragePage, dialog: &WeakEntity<SettingsDialog>, cx: &App)
     let label = if page.freed { t!("settings.storage.cache.empty") } else { t!("settings.storage.cache.free") };
     let page_freed = page.freed;
 
-    let button = Button::new("storage-free-cache")
-        .variant(ButtonVariant::Outline)
+    let button = action_button("storage-free-cache", cx)
         .w(FREE_SIZE.width)
         .h(FREE_SIZE.height)
         // The design centres the label in the 120px box with no padding of its own; the variant's `px-4` would leave
         // 88px, which "Cache is empty" does not fit.
         .px_1()
-        .text_size(px(13.0))
-        .bg(theme.transparent)
-        .shadow_none()
-        .hover_bg(theme.accent)
         .disabled(page.freed || page.freeing || !ready)
         // "Cache is empty" is a statement rather than a dimmed action: dimmed text, at full opacity.
         .when(page.freed, |button| button.disabled_opacity(1.0).text_color(theme.muted_foreground))
@@ -741,47 +657,26 @@ fn cache_card(page: &StoragePage, dialog: &WeakEntity<SettingsDialog>, cx: &App)
             }
         });
 
-    div()
-        .debug_selector(|| "storage-cache".into())
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_between()
-        .gap_6()
-        .px_4()
-        .py(px(14.0))
-        .rounded(RADIUS_LG)
-        .border_1()
-        .border_color(theme.border)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .min_w_0()
-                .child(titled(t!("settings.storage.cache.title").to_string(), size, cx))
-                .child(description(t!("settings.storage.cache.description").to_string(), cx)),
-        )
-        .child(
-            div()
-                .debug_selector(move || if page_freed { "storage-cache-empty" } else { "storage-free-cache" }.into())
-                .child(button),
-        )
+    let row = row(
+        titled(t!("settings.storage.cache.title").to_string(), size, cx),
+        t!("settings.storage.cache.description").to_string(),
+        div()
+            .debug_selector(move || if page_freed { "storage-cache-empty" } else { "storage-free-cache" }.into())
+            .child(button),
+        cx,
+    );
+    card([row], cx).debug_selector(|| "storage-cache".into()).flex_none()
 }
 
 /// The models: the header with the total, the auto-delete row, the column header and the scrolling list.
 fn models_card(page: &StoragePage, draft: &Settings, dialog: &WeakEntity<SettingsDialog>, cx: &App) -> Div {
     let border = cx.theme().border;
-    let models: &[ModelEntry] = match &page.measured {
-        Measure::Ready { models, .. } => models,
-        _ => &[],
-    };
-    let total = match &page.measured {
+    let (models, total): (&[ModelEntry], String) = match &page.measured {
         Measure::Ready { models, .. } => {
             let bytes = format_bytes(models.iter().map(|entry| entry.bytes).sum());
-            t_plural_with("settings.storage.modelsTotal", models.len(), &[("size", &bytes)])
+            (models, t_plural_with("settings.storage.modelsTotal", models.len(), &[("size", &bytes)]))
         }
-        _ => "—".to_string(),
+        _ => (&[], "—".to_string()),
     };
     let now = SystemTime::now();
 
@@ -847,7 +742,7 @@ fn auto_delete_row(page: &StoragePage, draft: &Settings, dialog: &WeakEntity<Set
     let (before, after) = (t!("settings.storage.autoDelete.before"), t!("settings.storage.autoDelete.after"));
     let sentence = format!("{before} {} {after}", draft.auto_delete_days).trim().to_string();
 
-    let input = Input::new("storage-days-box", &page.days)
+    let input = Input::new("storage-days-box", &page.days.input)
         .label(t!("settings.storage.autoDelete.label").to_string())
         .height(DAYS_SIZE.height)
         .disabled(!on);
@@ -855,7 +750,7 @@ fn auto_delete_row(page: &StoragePage, draft: &Settings, dialog: &WeakEntity<Set
         let dialog = dialog.clone();
         move |on, _, cx| {
             let on = *on;
-            let _ = dialog.update(cx, |dialog, cx| dialog.edit(|draft| draft.auto_delete = on, cx));
+            edit(&dialog, cx, |draft| draft.auto_delete = on);
         }
     });
 
@@ -878,7 +773,7 @@ fn auto_delete_row(page: &StoragePage, draft: &Settings, dialog: &WeakEntity<Set
                 .min_w_0()
                 .items_center()
                 .gap_2()
-                .text_size(px(13.0))
+                .text_size(TEXT_13)
                 .text_color(if on { theme.foreground } else { theme.muted_foreground })
                 // Each part wraps rather than pushing the switch out of the row, as a longer language's sentence would.
                 .when(!before.is_empty(), |this| this.child(div().min_w_0().child(before.to_string())))
@@ -1002,7 +897,7 @@ fn model_row(
 
     columns(ROW_HEIGHT, name, family_label(entry.model.family), size, used, trash)
         .debug_selector(move || format!("storage-row-{index}"))
-        .text_size(px(13.0))
+        .text_size(TEXT_13)
         .border_b_1()
         .border_color(theme.border)
         .when(asked, |this| this.bg(red.opacity(0.08)))
@@ -1067,7 +962,7 @@ pub fn confirmation(dialog: &Entity<SettingsDialog>, cx: &mut App) -> Option<Any
                 )
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(TEXT_13)
                         .line_height(relative(1.6))
                         .text_color(muted)
                         .child(t!("dialogs.deleteModel.body", size = size.clone()).to_string()),
@@ -1085,7 +980,7 @@ pub fn confirmation(dialog: &Entity<SettingsDialog>, cx: &mut App) -> Option<Any
         .bg(theme.background)
         .border_1()
         .border_color(border)
-        .text_size(px(13.0))
+        .text_size(TEXT_13)
         .child(
             div()
                 .flex()
@@ -1160,15 +1055,7 @@ pub fn confirmation(dialog: &Entity<SettingsDialog>, cx: &mut App) -> Option<Any
         .child(strip)
         .children(warning)
         .child(footer);
-    Some(modal::stacked(
-        "delete-model",
-        1,
-        &focus,
-        Some(title.into()),
-        card,
-        modal::Dismiss::Escape(cancel),
-        cx,
-    ))
+    Some(modal::stacked("delete-model", 1, &focus, Some(title.into()), card, Some(cancel), cx))
 }
 
 #[cfg(test)]

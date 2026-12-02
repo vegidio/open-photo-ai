@@ -46,6 +46,14 @@ impl Files {
         true
     }
 
+    /// `paths` less those already open and those repeated, in the order given: what a batch could add, so a file
+    /// opened again is not read and hashed only for [`Self::admit`] to drop it.
+    pub fn unopened(&self, paths: Vec<PathBuf>) -> Vec<PathBuf> {
+        let mut seen: HashSet<&Path> = self.records.iter().map(|record| record.path.as_path()).collect();
+        let fresh: Vec<bool> = paths.iter().map(|path| seen.insert(path)).collect();
+        paths.into_iter().zip(fresh).filter_map(|(path, fresh)| fresh.then_some(path)).collect()
+    }
+
     /// Makes the record at `index` current. Changes nothing else; an index past the end is ignored.
     pub fn set_current(&mut self, index: usize) {
         if index < self.records.len() {
@@ -138,6 +146,16 @@ pub(crate) mod tests {
 
     fn current(files: &Files) -> Option<&str> {
         files.current().map(|record| record.path.to_str().unwrap())
+    }
+
+    #[test]
+    fn unopened_leaves_out_what_is_open_and_what_repeats() {
+        let mut files = Files::default();
+        files.admit(vec![record("/a.jpg", 4, 3)]);
+
+        let paths = ["/b.jpg", "/a.jpg", "/c.jpg", "/b.jpg"].map(PathBuf::from).to_vec();
+
+        assert_eq!(files.unopened(paths), ["/b.jpg", "/c.jpg"].map(PathBuf::from));
     }
 
     #[test]

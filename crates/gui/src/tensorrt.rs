@@ -18,7 +18,7 @@ use rust_i18n::t;
 
 use crate::assets::image;
 use crate::settings;
-use crate::theme::ActiveAppTheme;
+use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::{Button, ButtonVariant, modal, rich};
 
 /// `w-lg`.
@@ -39,13 +39,13 @@ const LEADING: f32 = 1.6;
 pub fn overlay(focus: &FocusHandle, cx: &mut App) -> AnyElement {
     let title = SharedString::from(t!("dialogs.tensorRT.title").to_string());
     let card = card(title.clone(), cx);
-    modal::overlay("tensorrt", focus, Some(title), card, modal::Dismiss::None, cx)
+    modal::overlay("tensorrt", focus, Some(title), card, None, cx)
 }
 
 /// The card: the title bar over the logo, the three paragraphs, the two answers and the footnote.
 fn card(title: SharedString, cx: &App) -> Div {
     let theme = cx.theme();
-    let paragraph_size = px(13.0);
+    let paragraph_size = TEXT_13;
 
     modal::surface("tensorrt", WIDTH, cx).child(modal::title_bar(title, cx)).child(
         div()

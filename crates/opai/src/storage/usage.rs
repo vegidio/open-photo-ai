@@ -111,16 +111,15 @@ impl Usage {
     pub(crate) fn touch(&self, artifact: &str) {
         let now = seconds(self.now());
 
-        let previous = {
-            let mut guard = self.loaded();
-            let map = guard.as_mut().expect("loaded");
+        let fresh = self.with_map(|map| {
             let previous = map.get(artifact).copied();
             if previous.is_some_and(|used| !stale(used, now)) {
-                return;
+                return None;
             }
             map.insert(artifact.to_string(), now);
-            previous
-        };
+            Some(previous)
+        });
+        let Some(previous) = fresh else { return };
 
         if let Err(error) = self.write() {
             tracing::warn!(path = %self.path.display(), %artifact, %error, "the model's last use could not be recorded");
@@ -146,9 +145,7 @@ impl Usage {
     pub(crate) fn seed<'a>(&self, artifacts: impl IntoIterator<Item = &'a str>) -> io::Result<()> {
         let now = seconds(self.now());
 
-        let added = {
-            let mut guard = self.loaded();
-            let map = guard.as_mut().expect("loaded");
+        let added = self.with_map(|map| {
             let mut added = false;
             for artifact in artifacts {
                 if !map.contains_key(artifact) {
@@ -157,48 +154,43 @@ impl Usage {
                 }
             }
             added
-        };
+        });
 
         if added { self.write() } else { Ok(()) }
     }
 
-    /// Drops the recorded use of every artifact `owned` accepts, and writes the record if any went. Blocks on the file.
+    /// Drops the recorded use of every artifact whose name starts with `prefix` (a model's
+    /// [`folder_prefix`](super::installed::folder_prefix)), and writes the record if any went. Blocks on the file.
     ///
     /// # Errors
     ///
     /// Returns the I/O error of the write. The entries stay dropped in memory, and are written by the next write.
-    pub(crate) fn forget(&self, owned: impl Fn(&str) -> bool) -> io::Result<()> {
-        let removed = {
-            let mut guard = self.loaded();
-            let map = guard.as_mut().expect("loaded");
+    pub(crate) fn forget(&self, prefix: &str) -> io::Result<()> {
+        let removed = self.with_map(|map| {
             let before = map.len();
-            map.retain(|artifact, _| !owned(artifact));
+            map.retain(|artifact, _| !artifact.starts_with(prefix));
             map.len() != before
-        };
+        });
 
         if removed { self.write() } else { Ok(()) }
     }
 
-    /// The latest recorded use among the artifacts `owned` accepts, or `None` where none has one. Reads the file on
-    /// first use.
-    pub(crate) fn last_used(&self, owned: impl Fn(&str) -> bool) -> Option<SystemTime> {
-        let guard = self.loaded();
-        let map = guard.as_ref().expect("loaded");
-
-        map.iter()
-            .filter(|(artifact, _)| owned(artifact))
-            .map(|(_, &used)| used)
-            .max()
-            .map(|used| UNIX_EPOCH + Duration::from_secs(used))
+    /// The latest recorded use among the artifacts whose names start with `prefix` (a model's
+    /// [`folder_prefix`](super::installed::folder_prefix)), or `None` where none has one. Reads the file on first use.
+    pub(crate) fn last_used(&self, prefix: &str) -> Option<SystemTime> {
+        self.with_map(|map| {
+            map.iter()
+                .filter(|(artifact, _)| artifact.starts_with(prefix))
+                .map(|(_, &used)| used)
+                .max()
+                .map(|used| UNIX_EPOCH + Duration::from_secs(used))
+        })
     }
 
-    /// The map, read from the file first if this is its first use.
-    fn loaded(&self) -> std::sync::MutexGuard<'_, Option<BTreeMap<String, u64>>> {
+    /// Runs `f` on the map under its lock, reading it from the file first if this is its first use.
+    fn with_map<R>(&self, f: impl FnOnce(&mut BTreeMap<String, u64>) -> R) -> R {
         let mut guard = lock(&self.map);
-        if guard.is_none() {
-            *guard = Some(self.read());
-        }
-        guard
+        f(guard.get_or_insert_with(|| self.read()))
     }
 
     /// The record on disk, read leniently: a missing file, or one that is not a JSON object, is empty; an entry whose
@@ -312,7 +304,7 @@ pub(crate) mod tests {
         assert_eq!(on_disk(dir.path())["up_kyoto_4x_fp32"], seconds(hands.now()));
 
         let reopened = Usage::with_clock(dir.path(), hands.clock());
-        assert_eq!(reopened.last_used(|artifact| artifact.starts_with("up_kyoto_")), Some(hands.now()));
+        assert_eq!(reopened.last_used("up_kyoto_"), Some(hands.now()));
     }
 
     #[test]
@@ -322,7 +314,7 @@ pub(crate) mod tests {
             std::fs::write(dir.path().join(USAGE_FILE), content).unwrap();
             let (usage, _) = record(dir.path());
 
-            assert_eq!(usage.last_used(|_| true), None, "{content:?}");
+            assert_eq!(usage.last_used(""), None, "{content:?}");
         }
     }
 
@@ -336,12 +328,9 @@ pub(crate) mod tests {
         .unwrap();
         let (usage, _) = record(dir.path());
 
-        assert_eq!(
-            usage.last_used(|artifact| artifact.starts_with("up_kyoto_")),
-            Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000))
-        );
+        assert_eq!(usage.last_used("up_kyoto_"), Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)));
         for unreadable in ["dn_", "sh_", "la_"] {
-            assert_eq!(usage.last_used(|artifact| artifact.starts_with(unreadable)), None, "{unreadable}");
+            assert_eq!(usage.last_used(unreadable), None, "{unreadable}");
         }
     }
 
@@ -352,7 +341,7 @@ pub(crate) mod tests {
         let tomorrow = seconds(hands.now()) + 24 * 60 * 60;
         std::fs::write(dir.path().join(USAGE_FILE), format!(r#"{{"up_kyoto_4x_fp32": {tomorrow}}}"#)).unwrap();
 
-        assert_eq!(usage.last_used(|_| true), Some(hands.now()));
+        assert_eq!(usage.last_used(""), Some(hands.now()));
     }
 
     #[test]
@@ -407,10 +396,10 @@ pub(crate) mod tests {
         usage.touch("up_kyoto_2x_fp32");
         usage.touch("up_tokyo_4x_fp32");
 
-        usage.forget(|artifact| artifact.starts_with("up_kyoto_")).unwrap();
+        usage.forget("up_kyoto_").unwrap();
 
-        assert_eq!(usage.last_used(|artifact| artifact.starts_with("up_kyoto_")), None);
-        assert_eq!(usage.last_used(|artifact| artifact.starts_with("up_tokyo_")), Some(hands.now()));
+        assert_eq!(usage.last_used("up_kyoto_"), None);
+        assert_eq!(usage.last_used("up_tokyo_"), Some(hands.now()));
         let stored = on_disk(dir.path());
         assert_eq!(stored.as_object().unwrap().keys().collect::<Vec<_>>(), ["up_tokyo_4x_fp32"]);
     }
@@ -426,8 +415,8 @@ pub(crate) mod tests {
         usage.seed(["up_kyoto_4x_fp32", "dn_stockholm_fp32", "sh_moscow_fp32"]).unwrap();
 
         assert_eq!(usage.writes(), 2);
-        assert_eq!(usage.last_used(|artifact| artifact.starts_with("up_kyoto_")), Some(kyoto));
-        assert_eq!(usage.last_used(|artifact| artifact.starts_with("dn_stockholm_")), Some(hands.now()));
+        assert_eq!(usage.last_used("up_kyoto_"), Some(kyoto));
+        assert_eq!(usage.last_used("dn_stockholm_"), Some(hands.now()));
     }
 
     #[test]
@@ -438,7 +427,7 @@ pub(crate) mod tests {
         hands.advance(Duration::from_secs(3 * 60 * 60));
         usage.touch("up_kyoto_2x_fp16");
 
-        assert_eq!(usage.last_used(|artifact| artifact.starts_with("up_kyoto_")), Some(hands.now()));
+        assert_eq!(usage.last_used("up_kyoto_"), Some(hands.now()));
     }
 
     #[test]
