@@ -36,7 +36,7 @@ pub mod image {
 }
 
 /// Every icon under [`PREFIX`].
-const ICONS: [Embedded; 33] = [
+const ICONS: [Embedded; 35] = [
     ("chevrons-up.svg", include_bytes!("../assets/icons/chevrons-up.svg")),
     ("chevrons-down.svg", include_bytes!("../assets/icons/chevrons-down.svg")),
     ("plus.svg", include_bytes!("../assets/icons/plus.svg")),
@@ -70,6 +70,8 @@ const ICONS: [Embedded; 33] = [
     ("sun.svg", include_bytes!("../assets/icons/sun.svg")),
     ("palette.svg", include_bytes!("../assets/icons/palette.svg")),
     ("triangle.svg", include_bytes!("../assets/icons/triangle.svg")),
+    ("hard-drive.svg", include_bytes!("../assets/icons/hard-drive.svg")),
+    ("trash-2.svg", include_bytes!("../assets/icons/trash-2.svg")),
 ];
 
 /// The names of the icons this application draws, as paths for Kit's `Icon::path`.
@@ -145,6 +147,11 @@ pub mod icon {
     pub const PALETTE: &str = "icons/app/palette.svg";
     /// Lucide's `triangle`, at stroke 1.5: Sharpen's.
     pub const TRIANGLE: &str = "icons/app/triangle.svg";
+    /// Lucide's `hard-drive`, at stroke 1.5: the Storage page's.
+    pub const HARD_DRIVE: &str = "icons/app/hard-drive.svg";
+    /// Lucide's `trash-2`, at stroke 1.5: a model row's delete control and the delete confirmation's icon. Kit does not
+    /// ship it, so it is Lucide's own file at the application's stroke.
+    pub const TRASH_2: &str = "icons/app/trash-2.svg";
 }
 
 /// The application's own files, each prefix with what it serves.
@@ -232,6 +239,8 @@ mod tests {
             icon::SUN,
             icon::PALETTE,
             icon::TRIANGLE,
+            icon::HARD_DRIVE,
+            icon::TRASH_2,
         ] {
             let bytes = AppAssets.load(path).unwrap().unwrap_or_else(|| panic!("{path} is not served"));
             assert!(renderer.parse_svg(&bytes).is_ok(), "{path} does not parse as SVG");
@@ -319,6 +328,7 @@ mod tests {
             ("sun.svg", "1.5"),
             ("palette.svg", "1.5"),
             ("triangle.svg", "1.5"),
+            ("hard-drive.svg", "1.5"),
         ] {
             let ours =
                 String::from_utf8(AppAssets.load(&format!("{PREFIX}{file}")).unwrap().unwrap().into_owned()).unwrap();

@@ -23,6 +23,9 @@ settings:
     export:
       title: "निर्यात"
       description: "हानिपूर्ण फ़ॉर्मैट के लिए गुणवत्ता। कम मान छोटी फ़ाइलें बनाते हैं; अलग-अलग फ़ॉर्मैट के पैमाने तुलनीय नहीं हैं।"
+    storage:
+      title: "संग्रहण"
+      description: "डाउनलोड किए गए मॉडल और छवि कैश द्वारा उपयोग की गई डिस्क जगह।"
   performance:
     aiProcessor:
       title: "AI प्रोसेसर"
@@ -74,6 +77,37 @@ settings:
       title: "लॉग"
       description: "किसी समस्या की रिपोर्ट करते समय उपयोगी।"
       button: "लॉग दिखाएँ"
+  storage:
+    cache:
+      title: "छवि कैश"
+      description: "खोली गई छवियों के प्रीव्यू और बीच के परिणाम। मॉडल प्रभावित नहीं होते।"
+      free: "कैश खाली करें"
+      empty: "कैश खाली है"
+    models:
+      title: "मॉडल"
+      description: "हटाए गए मॉडल अगली बार उपयोग होने पर फिर से डाउनलोड होते हैं।"
+    modelsTotal_one: "%{size} · %{count} डाउनलोड किया गया"
+    modelsTotal_other: "%{size} · %{count} डाउनलोड किए गए"
+    autoDelete:
+      before: "जिन मॉडलों का उपयोग"
+      after: "दिनों से नहीं हुआ, उन्हें हटाएँ"
+      label: "अप्रयुक्त मॉडल हटाए जाने से पहले के दिन"
+    columns:
+      model: "मॉडल"
+      enhancement: "सुधार"
+      size: "आकार"
+      lastUsed: "अंतिम उपयोग"
+    default: "डिफ़ॉल्ट"
+    today: "आज"
+    yesterday: "कल"
+    daysAgo_one: "%{count} दिन पहले"
+    daysAgo_other: "%{count} दिन पहले"
+    faceDetection: "चेहरा पहचान"
+    deleteLabel: "मॉडल हटाएँ"
+    freeFailed: "छवि कैश खाली नहीं किया जा सका।"
+    inUse: "%{model} का उपयोग एक सुधार कर रहा है। उसके पूरा होने पर फिर से प्रयास करें।"
+    deleteFailed: "%{model} को हटाया नहीं जा सका। इसका कुछ हिस्सा अभी भी डिस्क पर हो सकता है।"
+    listFailed: "इंस्टॉल किए गए मॉडल पढ़े नहीं जा सके।"
 preview:
   empty:
     title: "छवियाँ खींचकर यहाँ छोड़ें\nऔर संपादन शुरू करें"
@@ -163,6 +197,15 @@ dialogs:
   native:
     selectImage: "छवि चुनें"
     imagesFilter: "छवियाँ"
+  deleteModel:
+    title: "%{model} हटाएँ?"
+    body: "मॉडल इस कंप्यूटर से हटा दिया जाता है, जिससे %{size} खाली होता है। अगली बार किसी सुधार द्वारा उपयोग किए जाने पर यह फिर से डाउनलोड होगा।"
+    usedToday: "आज उपयोग किया गया"
+    usedYesterday: "कल उपयोग किया गया"
+    usedDaysAgo_one: "%{count} दिन पहले उपयोग किया गया"
+    usedDaysAgo_other: "%{count} दिन पहले उपयोग किया गया"
+    defaultWarning: "यह %{enhancement} का डिफ़ॉल्ट मॉडल है, इसलिए %{enhancement} जोड़ने पर चलने से पहले यह फिर से डाउनलोड होगा।"
+    confirm: "मॉडल हटाएँ"
 toasts:
   unsupportedFiles_one: "फ़ाइल \"%{names}\" समर्थित नहीं है।"
   unsupportedFiles_other: "%{count} फ़ाइलें समर्थित नहीं हैं: %{names}"

@@ -3,8 +3,8 @@
 //! `gui_tauri` kept these in the webview's `localStorage`, which has no GPUI equivalent. They are GUI preferences - the
 //! CLI takes `--autopilot` per invocation and stores nothing - so the file is this crate's, not `opai`'s. Autopilot, the
 //! processor, the canvas's comparison, the language, the canvas's background, the analytics choice, each enhancement's
-//! default model, the Autopilot exclusions and each lossy export format's quality are stored so far; later slices add
-//! the rest of the Settings dialog's fields.
+//! default model, the Autopilot exclusions, each lossy export format's quality, and whether and after how many days
+//! unused models are deleted are stored: every field of the Settings dialog.
 //!
 //! The Settings dialog edits a draft of these ([`dialog`]), which reaches this store only through [`update`] on Save.
 //!
@@ -16,7 +16,8 @@
 //! Reading is tolerant: a missing file is the defaults, an unreadable or malformed one is logged and is the defaults
 //! (and is left alone until the user next changes a setting), and unknown fields are ignored so a file written by a
 //! newer build still loads. So is an unknown processor, comparison, language, background, analytics value, model choice,
-//! Autopilot exclusion or export quality: each reads as its default rather than costing the file's other settings.
+//! Autopilot exclusion, export quality, auto-delete choice or number of days: each reads as its default rather than
+//! costing the file's other settings.
 //! Writing is atomic: a temp file in the same directory is renamed over the target, so a crash mid-write cannot leave a
 //! truncated file.
 
@@ -40,6 +41,7 @@ mod general;
 pub mod pages;
 pub mod performance;
 mod rows;
+pub mod storage;
 
 /// The file's name, inside [`opai::app_dir`].
 pub const FILE: &str = "gui-settings.json";
@@ -99,6 +101,15 @@ pub struct Settings {
         skip_serializing_if = "ExportQualities::is_empty"
     )]
     pub quality: ExportQualities,
+    /// Whether installed models unused for [`Self::auto_delete_days`] are deleted, once per launch after setup. On
+    /// unless the user turned it off. Read leniently: see [`storage::lenient_auto_delete`].
+    #[serde(deserialize_with = "storage::lenient_auto_delete")]
+    pub auto_delete: bool,
+    /// After how many days without use a model is deleted, `1..=365`, 30 unless the user chose. Kept while
+    /// [`Self::auto_delete`] is off, so switching it back on brings the number back. Read leniently: see
+    /// [`storage::lenient_auto_delete_days`].
+    #[serde(deserialize_with = "storage::lenient_auto_delete_days")]
+    pub auto_delete_days: u16,
 }
 
 impl Default for Settings {
@@ -113,6 +124,8 @@ impl Default for Settings {
             models: ModelChoices::default(),
             autopilot_excluded: AutopilotExcluded::default(),
             quality: ExportQualities::default(),
+            auto_delete: storage::AUTO_DELETE,
+            auto_delete_days: storage::AUTO_DELETE_DAYS,
         }
     }
 }
@@ -191,8 +204,9 @@ fn lenient_analytics<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool,
 
 /// The file's shape: the preferences, flattened, beside the record of the TensorRT question. `gui-settings.json` stays
 /// one flat object, `{ "autopilot": .., "processor": .., "preview_mode": .., "language": .., "background": ..,
-/// "analytics": .., "models": {..}, "autopilot_excluded": [..], "quality": {..}, "tensorrt_asked": .. }`, the last
-/// three preferences written only while they hold something.
+/// "analytics": .., "models": {..}, "autopilot_excluded": [..], "quality": {..}, "auto_delete": ..,
+/// "auto_delete_days": .., "tensorrt_asked": .. }`, the models, the exclusions and the qualities written only while
+/// they hold something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Stored {
@@ -469,6 +483,8 @@ mod tests {
                 "language": "pt",
                 "background": "dotted",
                 "analytics": false,
+                "auto_delete": true,
+                "auto_delete_days": 30,
                 "tensorrt_asked": true
             })
         );
@@ -778,6 +794,51 @@ mod tests {
         let stored = read(dir.path()).unwrap();
         assert!(stored.settings.quality.is_empty());
         assert_eq!((stored.settings.processor, stored.tensorrt_asked), (ExecutionProvider::Cuda, true));
+    }
+
+    #[test]
+    fn the_auto_delete_preferences_round_trip_and_a_file_without_them_reads_on_and_30() {
+        let dir = temp_dir();
+        let stored = Stored {
+            settings: Settings { auto_delete: false, auto_delete_days: 90, ..Settings::default() },
+            tensorrt_asked: true,
+        };
+        write(dir.path(), &stored).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+        assert_eq!((json["auto_delete"].clone(), json["auto_delete_days"].clone()), (false.into(), 90.into()));
+        assert_eq!(read(dir.path()).unwrap(), stored);
+
+        let (stored, warnings) = read_with("");
+        assert_eq!((stored.settings.auto_delete, stored.settings.auto_delete_days, warnings), (true, 30, 0));
+    }
+
+    #[test]
+    fn unusable_auto_delete_preferences_read_as_the_defaults_and_keep_the_rest() {
+        let others = r#""autopilot": false, "processor": "CUDA", "models": {"denoise": "gothenburg_fp16"}, "quality": {"jpeg": 42}, "tensorrt_asked": true"#;
+        for bad in ["\"yes\"", "0", "366", "-1", "null"] {
+            let dir = temp_dir();
+            std::fs::write(
+                dir.path().join(FILE),
+                format!(r#"{{{others}, "auto_delete": {bad}, "auto_delete_days": {bad}}}"#),
+            )
+            .unwrap();
+
+            let stored = read(dir.path()).unwrap();
+            let settings = stored.settings;
+            assert_eq!((settings.auto_delete, settings.auto_delete_days), (true, 30), "{bad}");
+            assert!(stored.tensorrt_asked, "{bad}");
+            assert_eq!(settings.processor, ExecutionProvider::Cuda, "{bad}");
+            assert!(settings.models.get(opai::Family::Denoise).is_some(), "{bad}: the models were dropped");
+            assert_eq!(
+                export::quality_for(&settings.quality, opai::export::ExportFormat::Jpeg),
+                Some(42),
+                "{bad}: the qualities were dropped"
+            );
+        }
+
+        let dir = temp_dir();
+        std::fs::write(dir.path().join(FILE), format!(r#"{{{others}, "auto_delete_days": 29.6}}"#)).unwrap();
+        assert_eq!(read(dir.path()).unwrap().settings.auto_delete_days, 30);
     }
 
     #[test]

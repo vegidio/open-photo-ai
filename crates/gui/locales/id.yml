@@ -23,6 +23,9 @@ settings:
     export:
       title: "Ekspor"
       description: "Kualitas untuk format lossy. Nilai lebih rendah menghasilkan file lebih kecil; skalanya tidak sebanding antarformat."
+    storage:
+      title: "Penyimpanan"
+      description: "Ruang disk yang dipakai oleh model yang diunduh dan cache gambar."
   performance:
     aiProcessor:
       title: "Prosesor AI"
@@ -74,6 +77,35 @@ settings:
       title: "Log"
       description: "Berguna saat melaporkan masalah."
       button: "Tampilkan log"
+  storage:
+    cache:
+      title: "Cache gambar"
+      description: "Pratinjau dan hasil antara dari gambar yang dibuka. Model tidak terpengaruh."
+      free: "Kosongkan cache"
+      empty: "Cache kosong"
+    models:
+      title: "Model"
+      description: "Model yang dihapus akan diunduh lagi saat berikutnya digunakan."
+    modelsTotal_other: "%{size} · %{count} diunduh"
+    autoDelete:
+      before: "Hapus model yang tidak dipakai selama"
+      after: "hari"
+      label: "Hari sebelum model yang tidak dipakai dihapus"
+    columns:
+      model: "Model"
+      enhancement: "Peningkatan"
+      size: "Ukuran"
+      lastUsed: "Terakhir dipakai"
+    default: "Bawaan"
+    today: "Hari ini"
+    yesterday: "Kemarin"
+    daysAgo_other: "%{count} hari lalu"
+    faceDetection: "Deteksi wajah"
+    deleteLabel: "Hapus model"
+    freeFailed: "Tidak dapat mengosongkan cache gambar."
+    inUse: "%{model} sedang digunakan oleh peningkatan. Coba lagi setelah selesai."
+    deleteFailed: "Tidak dapat menghapus %{model}. Sebagian mungkin masih ada di disk."
+    listFailed: "Tidak dapat membaca model yang terpasang."
 preview:
   empty:
     title: "Seret dan lepas gambar\nuntuk mulai mengeditnya"
@@ -161,6 +193,14 @@ dialogs:
   native:
     selectImage: "Pilih Gambar"
     imagesFilter: "Gambar"
+  deleteModel:
+    title: "Hapus %{model}?"
+    body: "Model dihapus dari komputer ini dan membebaskan %{size}. Model akan diunduh lagi saat berikutnya digunakan oleh peningkatan."
+    usedToday: "Dipakai hari ini"
+    usedYesterday: "Dipakai kemarin"
+    usedDaysAgo_other: "Dipakai %{count} hari lalu"
+    defaultWarning: "Ini adalah model bawaan %{enhancement}, jadi menambahkan %{enhancement} akan mengunduhnya lagi sebelum dijalankan."
+    confirm: "Hapus model"
 toasts:
   unsupportedFiles_other: "%{count} file tidak didukung: %{names}"
 menu:

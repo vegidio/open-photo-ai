@@ -23,6 +23,9 @@ settings:
     export:
       title: "导出"
       description: "有损格式的质量。数值越低文件越小；不同格式之间的刻度不可比较。"
+    storage:
+      title: "存储"
+      description: "已下载的模型和图像缓存占用的磁盘空间。"
   performance:
     aiProcessor:
       title: "AI 处理器"
@@ -74,6 +77,35 @@ settings:
       title: "日志"
       description: "报告问题时很有用。"
       button: "显示日志"
+  storage:
+    cache:
+      title: "图像缓存"
+      description: "已打开图像的预览和中间结果。不影响模型。"
+      free: "释放缓存"
+      empty: "缓存已清空"
+    models:
+      title: "模型"
+      description: "已删除的模型会在下次使用时重新下载。"
+    modelsTotal_other: "%{size} · 已下载 %{count} 个"
+    autoDelete:
+      before: "删除超过"
+      after: "天未使用的模型"
+      label: "删除未使用模型前的天数"
+    columns:
+      model: "模型"
+      enhancement: "增强"
+      size: "大小"
+      lastUsed: "上次使用"
+    default: "默认"
+    today: "今天"
+    yesterday: "昨天"
+    daysAgo_other: "%{count} 天前"
+    faceDetection: "人脸检测"
+    deleteLabel: "删除模型"
+    freeFailed: "无法清空图像缓存。"
+    inUse: "%{model} 正被某个增强使用。请在其完成后重试。"
+    deleteFailed: "无法删除 %{model}。其部分文件可能仍在磁盘上。"
+    listFailed: "无法读取已安装的模型。"
 preview:
   empty:
     title: "拖放图片\n即可开始编辑"
@@ -161,6 +193,14 @@ dialogs:
   native:
     selectImage: "选择图片"
     imagesFilter: "图片"
+  deleteModel:
+    title: "删除 %{model}？"
+    body: "该模型将从此电脑中移除，释放 %{size}。下次有增强使用它时会重新下载。"
+    usedToday: "今天使用过"
+    usedYesterday: "昨天使用过"
+    usedDaysAgo_other: "%{count} 天前使用过"
+    defaultWarning: "这是%{enhancement}的默认模型，因此添加%{enhancement}时会先重新下载它再运行。"
+    confirm: "删除模型"
 toasts:
   unsupportedFiles_other: "有 %{count} 个文件不受支持：%{names}"
 menu:

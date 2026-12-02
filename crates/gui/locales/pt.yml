@@ -26,6 +26,9 @@ settings:
     export:
       title: "Exportação"
       description: "Qualidade para os formatos com perdas. Valores menores geram arquivos menores; as escalas não são comparáveis entre formatos."
+    storage:
+      title: "Armazenamento"
+      description: "Espaço em disco usado pelos modelos baixados e pelo cache de imagens."
   performance:
     aiProcessor:
       title: "Processador de IA"
@@ -77,6 +80,39 @@ settings:
       title: "Logs"
       description: "Úteis ao relatar um problema."
       button: "Mostrar logs"
+  storage:
+    cache:
+      title: "Cache de imagens"
+      description: "Pré-visualizações e resultados intermediários das imagens abertas. Os modelos não são afetados."
+      free: "Liberar cache"
+      empty: "Cache vazio"
+    models:
+      title: "Modelos"
+      description: "Modelos excluídos são baixados de novo na próxima vez que forem usados."
+    modelsTotal_one: "%{size} · %{count} baixado"
+    modelsTotal_many: "%{size} · %{count} baixados"
+    modelsTotal_other: "%{size} · %{count} baixados"
+    autoDelete:
+      before: "Excluir modelos não usados há"
+      after: "dias"
+      label: "Dias até os modelos não usados serem excluídos"
+    columns:
+      model: "Modelo"
+      enhancement: "Melhoria"
+      size: "Tamanho"
+      lastUsed: "Último uso"
+    default: "Padrão"
+    today: "Hoje"
+    yesterday: "Ontem"
+    daysAgo_one: "Há %{count} dia"
+    daysAgo_many: "Há %{count} dias"
+    daysAgo_other: "Há %{count} dias"
+    faceDetection: "Detecção de rostos"
+    deleteLabel: "Excluir modelo"
+    freeFailed: "Não foi possível esvaziar o cache de imagens."
+    inUse: "%{model} está sendo usado por uma melhoria. Tente de novo quando ela terminar."
+    deleteFailed: "Não foi possível excluir %{model}. Parte dele pode continuar no disco."
+    listFailed: "Não foi possível ler os modelos instalados."
 preview:
   empty:
     title: "Arraste e solte imagens\npara começar a editá-las"
@@ -168,6 +204,16 @@ dialogs:
   native:
     selectImage: "Selecionar imagem"
     imagesFilter: "Imagens"
+  deleteModel:
+    title: "Excluir %{model}?"
+    body: "O modelo é removido deste computador, liberando %{size}. Ele será baixado de novo na próxima vez que uma melhoria o usar."
+    usedToday: "Usado hoje"
+    usedYesterday: "Usado ontem"
+    usedDaysAgo_one: "Usado há %{count} dia"
+    usedDaysAgo_many: "Usado há %{count} dias"
+    usedDaysAgo_other: "Usado há %{count} dias"
+    defaultWarning: "Este é o modelo padrão de %{enhancement}, então adicionar %{enhancement} vai baixá-lo de novo antes de executar."
+    confirm: "Excluir modelo"
 toasts:
   unsupportedFiles_one: "O arquivo \"%{names}\" não é compatível."
   unsupportedFiles_many: "%{count} arquivos não são compatíveis: %{names}"

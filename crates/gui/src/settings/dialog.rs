@@ -9,6 +9,9 @@
 //!
 //! A new dialog is a new view, so it always opens on the first page with a fresh draft. Moving between pages keeps the
 //! draft. Reset to defaults puts the current page's preferences back to their defaults, in the draft.
+//!
+//! The Storage page's actions (Free cache, Delete model) are the exception: they act on disk at once and are not
+//! drafts, so neither Save nor Cancel changes them. See [`storage`].
 
 use std::rc::Rc;
 
@@ -22,6 +25,7 @@ use opai::SupportedProviders;
 
 use super::export::{self, ExportControls};
 use super::pages::{self, Page, PageId};
+use super::storage::{self, StoragePage};
 use super::{Settings, enhancements, general, performance};
 use crate::i18n;
 use crate::settings;
@@ -54,6 +58,9 @@ pub struct SettingsDialog {
     providers: Option<SupportedProviders>,
     /// The Export page's sliders and boxes, whose state outlives a render. They show the draft, and write to it.
     export: ExportControls,
+    /// The Storage page's measures, its actions in flight, the confirmation and the days box. Not preferences: none of
+    /// it is in the draft.
+    storage: StoragePage,
     /// Where focus goes when a press inside the dialog lands on nothing focusable, so a box being typed in commits as
     /// it would in the webview. Inside the overlay, so Escape still reaches the dialog from here.
     focus: FocusHandle,
@@ -68,8 +75,23 @@ impl SettingsDialog {
     pub fn new(providers: Option<SupportedProviders>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let draft = settings::get(cx);
         let export = ExportControls::new(&draft, window, cx);
+        let storage = StoragePage::new(&draft, window, cx);
         let focus = cx.focus_handle();
-        Self { draft, page: pages::PAGES[0].id, providers, export, focus, scroll: ScrollHandle::new() }
+        Self { draft, page: pages::PAGES[0].id, providers, export, storage, focus, scroll: ScrollHandle::new() }
+    }
+
+    /// The Storage page's state.
+    pub fn storage(&self) -> &StoragePage {
+        &self.storage
+    }
+
+    pub(super) fn storage_mut(&mut self) -> &mut StoragePage {
+        &mut self.storage
+    }
+
+    /// The dialog's own focus, which a closed confirmation hands focus back to.
+    pub(super) fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
     }
 
     /// The draft as it stands.
@@ -89,17 +111,27 @@ impl SettingsDialog {
         cx.notify();
     }
 
-    /// Shows `page`, keeping the draft.
-    fn show(&mut self, page: PageId, cx: &mut Context<Self>) {
-        self.export.flush(&mut self.draft, cx);
+    /// Shows `page`, keeping the draft. The Storage page measures the disk the first time it is shown.
+    fn show(&mut self, page: PageId, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush(cx);
         self.page = page;
         self.scroll.set_offset(point(px(0.0), px(0.0)));
+        if page == PageId::Storage {
+            storage::show(self, window, cx);
+        }
         cx.notify();
     }
 
-    /// Puts the current page's preferences back to their defaults, in the draft.
-    fn reset(&mut self, cx: &mut Context<Self>) {
+    /// Commits every box typed in since its last commit, as leaving it would.
+    fn flush(&mut self, cx: &App) {
         self.export.flush(&mut self.draft, cx);
+        self.storage.flush(&mut self.draft, cx);
+    }
+
+    /// Puts the current page's preferences back to their defaults, in the draft. On Storage, the two auto-delete
+    /// preferences only: no cache is emptied and no model is deleted or brought back.
+    fn reset(&mut self, cx: &mut Context<Self>) {
+        self.flush(cx);
         for field in pages::page(self.page).fields {
             field.reset(&mut self.draft);
         }
@@ -114,11 +146,11 @@ impl SettingsDialog {
     ///
     /// Not yet sent: `gui_tauri` tracks one event here, `settings_saved { changed }`, only when Save changed something.
     /// `changed` lists, sorted, the keys of the preferences that changed among `language`, `background`, `processor`,
-    /// `models`, `autopilotExcluded` and `quality`; `analytics` is never listed. This crate has no analytics; the
-    /// `gui-analytics` port adds it.
+    /// `models`, `autopilotExcluded`, `quality`, `autoDelete` and `autoDeleteDays`; `analytics` is never listed. This
+    /// crate has no analytics; the `gui-analytics` port adds it.
     pub fn save(&mut self, cx: &mut Context<Self>) {
-        // A quality typed but not yet committed is kept, as leaving its box would keep it.
-        self.export.flush(&mut self.draft, cx);
+        // A quality or a number of days typed but not yet committed is kept, as leaving its box would keep it.
+        self.flush(cx);
         let before = settings::get(cx).language;
         let draft = self.draft;
         settings::update(cx, |settings| *settings = pages::merge(*settings, &draft));
@@ -138,7 +170,8 @@ impl SettingsDialog {
 }
 
 /// The dialog over its backdrop, for the shell to draw last while it is up. Escape and the close control cancel; a
-/// press on the backdrop does nothing.
+/// press on the backdrop does nothing. While the Storage page asks to confirm a delete, the confirmation is drawn over
+/// it, a sibling of the settings overlay rather than inside it, so Escape in the confirmation reaches only it.
 pub fn overlay(dialog: &Entity<SettingsDialog>, focus: &FocusHandle, cx: &mut App) -> AnyElement {
     let title = SharedString::from(t!("settings.title").to_string());
     let cancel: modal::OnDismiss = Rc::new({
@@ -153,7 +186,11 @@ pub fn overlay(dialog: &Entity<SettingsDialog>, focus: &FocusHandle, cx: &mut Ap
         .child(modal::closable_title_bar("settings", title.clone(), cancel.clone(), cx))
         .child(div().flex().flex_1().min_h_0().child(dialog.clone()));
 
-    modal::overlay("settings", focus, Some(title), card, modal::Dismiss::Escape(cancel), cx)
+    let settings = modal::overlay("settings", focus, Some(title), card, modal::Dismiss::Escape(cancel), cx);
+    match storage::confirmation(dialog, cx) {
+        Some(confirmation) => div().child(settings).child(confirmation).into_any_element(),
+        None => settings,
+    }
 }
 
 impl Render for SettingsDialog {
@@ -173,54 +210,62 @@ impl Render for SettingsDialog {
                 self.export.sync(&self.draft, window, cx);
                 export::body(&self.export, cx).into_any_element()
             }
+            PageId::Storage => {
+                self.storage.sync(&self.draft, window, cx);
+                storage::body(&self.storage, &self.draft, &this, cx).into_any_element()
+            }
         };
 
-        // Scrolls rather than clips when a page outgrows the pane, with Kit's thin scrollbar over it.
-        let pane = div()
-            .relative()
+        let header = div()
             .flex()
+            .flex_none()
             .flex_col()
-            .flex_1()
-            .min_h_0()
+            .gap(px(6.0))
+            // `text-lg font-semibold tracking-[-0.01em]`; GPUI has no letter spacing, so the -0.01em is not drawn.
             .child(
                 div()
-                    .id("settings-pane")
-                    .debug_selector(|| "settings-pane".into())
-                    .track_scroll(&self.scroll)
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .gap_5()
-                    .p_6()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.0))
-                            // `text-lg font-semibold tracking-[-0.01em]`; GPUI has no letter spacing, so the -0.01em is
-                            // not drawn.
-                            .child(
-                                div()
-                                    .debug_selector(|| "settings-page-title".into())
-                                    .text_lg()
-                                    .line_height(px(28.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(t!(page.title).to_string()),
-                            )
-                            .child(
-                                div()
-                                    .debug_selector(|| "settings-page-description".into())
-                                    .text_size(px(13.0))
-                                    .line_height(relative(1.5))
-                                    .text_color(muted)
-                                    .child(t!(page.description).to_string()),
-                            ),
-                    )
-                    .child(body),
+                    .debug_selector(|| "settings-page-title".into())
+                    .text_lg()
+                    .line_height(px(28.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t!(page.title).to_string()),
             )
-            .child(div().absolute().inset_0().child(Scrollbar::vertical(&self.scroll)));
+            .child(
+                div()
+                    .debug_selector(|| "settings-page-description".into())
+                    .text_size(px(13.0))
+                    .line_height(relative(1.5))
+                    .text_color(muted)
+                    .child(t!(page.description).to_string()),
+            );
+        let column = div().flex().flex_col().flex_1().min_h_0().gap_5().p_6().child(header).child(body);
+
+        let pane = if page.id == PageId::Storage {
+            // Storage fills the pane rather than scrolling it: only its list of models scrolls, and a child that fills
+            // its parent gets no height inside a scrolling one.
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(column.debug_selector(|| "settings-pane".into()))
+        } else {
+            // Scrolls rather than clips when a page outgrows the pane, with Kit's thin scrollbar over it.
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    column
+                        .id("settings-pane")
+                        .debug_selector(|| "settings-pane".into())
+                        .track_scroll(&self.scroll)
+                        .overflow_y_scroll(),
+                )
+                .child(div().absolute().inset_0().child(Scrollbar::vertical(&self.scroll)))
+        };
 
         // Reset is a quiet text action rather than a third filled button competing with Save. Always enabled: a reset
         // of a page at its defaults is harmless.
@@ -322,7 +367,7 @@ fn nav(pages: &'static [Page], current: PageId, cx: &mut Context<SettingsDialog>
                 .text_color(if selected { foreground } else { muted })
                 .when(selected, |this| this.bg(accent))
                 .hover(move |style| style.bg(if selected { accent } else { hover }))
-                .on_click(cx.listener(move |this, _, _, cx| this.show(id, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.show(id, window, cx)))
                 .child(Icon::default().path(page.icon).size(px(16.0)).flex_none())
                 .child(div().min_w_0().truncate().child(title))
         }))
@@ -342,10 +387,15 @@ mod tests {
     use crate::i18n::Language;
     use opai::export::ExportFormat;
 
-    use crate::settings::enhancements::{ENHANCEMENTS, model_options, resolved};
+    use std::time::{Duration, SystemTime};
+
+    use opai::ModelRef;
+
+    use crate::settings::enhancements::{ENHANCEMENTS, default_model, model_options, resolved};
     use crate::settings::export::{lossy, quality_for};
     use crate::settings::pages::{PAGES, PageId};
     use crate::settings::performance::test_report;
+    use crate::settings::storage::{self, Measure, ModelEntry};
     use crate::settings::{self, Background, Settings};
 
     /// An RTX machine's report: TensorRT, CUDA and the CPU.
@@ -393,15 +443,26 @@ mod tests {
         });
         cx.run_until_parked();
         let closed = Rc::new(Cell::new(false));
-        let (host, cx) = cx.add_window_view(move |window, cx| {
-            let dialog = cx.new(|cx| SettingsDialog::new(providers, window, cx));
-            let focus = overlay.then(|| {
-                let focus = cx.focus_handle();
-                focus.focus(window, cx);
-                focus
-            });
-            Host { dialog, focus }
+        // Inside its overlay, the host sits in Kit's `Root`, as `gpui_kit::open_window` puts the shell: the root is
+        // what turns Tab into a focus move and keeps it inside a focus trap.
+        let built = Rc::new(std::cell::RefCell::new(None));
+        let (_, cx) = cx.add_window_view({
+            let built = built.clone();
+            move |window, cx| {
+                let host = cx.new(|cx| {
+                    let dialog = cx.new(|cx| SettingsDialog::new(providers, window, cx));
+                    let focus = overlay.then(|| {
+                        let focus = cx.focus_handle();
+                        focus.focus(window, cx);
+                        focus
+                    });
+                    Host { dialog, focus }
+                });
+                *built.borrow_mut() = Some(host.clone());
+                gpui_kit::base::Root::new(host, window, cx)
+            }
         });
+        let host: Entity<Host> = built.take().expect("the host is built");
         let dialog = cx.update(|_, cx| host.read(cx).dialog.clone());
         cx.update({
             let closed = closed.clone();
@@ -491,10 +552,10 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_nav_lists_four_pages_and_choosing_each_shows_it(cx: &mut TestAppContext) {
+    fn the_nav_lists_five_pages_and_choosing_each_shows_it(cx: &mut TestAppContext) {
         let (dialog, _, cx) = dialog(rtx(), cx);
-        assert!(cx.debug_bounds("settings-nav-3").is_some(), "Export is not listed");
-        assert!(cx.debug_bounds("settings-nav-4").is_none(), "a fifth page is listed");
+        assert!(cx.debug_bounds("settings-nav-4").is_some(), "Storage is not listed");
+        assert!(cx.debug_bounds("settings-nav-5").is_none(), "a sixth page is listed");
 
         for (index, expected) in PAGES.iter().enumerate() {
             show(index, cx);
@@ -502,7 +563,9 @@ mod tests {
             assert!(cx.debug_bounds("settings-page-title").is_some(), "{:?} has no title", expected.id);
             assert!(cx.debug_bounds("settings-page-description").is_some(), "{:?} has no description", expected.id);
         }
-        assert_eq!(page(&dialog, cx), PageId::Export);
+        assert_eq!(page(&dialog, cx), PageId::Storage);
+        assert!(cx.debug_bounds("storage-cache").is_some(), "the Storage body is not drawn");
+        show(3, cx);
         assert!(cx.debug_bounds("settings-quality-0").is_some(), "the Export body is not drawn");
         show(2, cx);
         assert!(cx.debug_bounds("settings-enhancement-0").is_some(), "the Enhancements body is not drawn");
@@ -1077,5 +1140,487 @@ mod tests {
         assert_eq!(json["processor"], "Auto");
         assert_eq!(json["tensorrt_asked"], true, "the reset cleared the answer");
         assert!(cx.update(|_, cx| settings::tensorrt_asked(cx)));
+    }
+    // The Storage page. A test has no `Opai`, so the page is fed what a measure would return through its seam.
+
+    /// The nav's index of the Storage page.
+    const STORAGE: usize = 4;
+
+    fn upscale(codename: &'static str) -> ModelRef {
+        ModelRef { family: Family::Upscale, codename }
+    }
+
+    /// An installed model last used `days` ago, or never.
+    fn entry(model: ModelRef, label: &'static str, mib: u64, days: Option<u64>) -> ModelEntry {
+        let last_used = days.map(|days| SystemTime::now() - Duration::from_secs(days * 86_400 + 60));
+        ModelEntry { model, label, bytes: mib * 1024 * 1024, last_used }
+    }
+
+    /// Tokyo (Upscale's default, today), Osaka (Upscale, 45 days ago) and Stockholm (Denoise's default, never used),
+    /// in catalogue order.
+    fn three() -> Vec<ModelEntry> {
+        assert_eq!(default_model(Family::Upscale).unwrap().codename, "tokyo");
+        vec![
+            entry(ModelRef { family: Family::Denoise, codename: "stockholm" }, "Stockholm", 120, None),
+            entry(upscale("tokyo"), "Tokyo", 684, Some(0)),
+            entry(upscale("osaka"), "Osaka", 1843, Some(45)),
+        ]
+    }
+
+    /// Shows Storage and feeds it `models` and a 1.8 GB cache.
+    fn storage_with(dialog: &Entity<SettingsDialog>, models: Vec<ModelEntry>, cx: &mut VisualTestContext) {
+        show(STORAGE, cx);
+        cx.update(|_, cx| {
+            dialog.update(cx, |dialog, cx| {
+                dialog.storage_mut().set_measured(Some(1843 * 1024 * 1024), models);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    fn measured(dialog: &Entity<SettingsDialog>, cx: &mut VisualTestContext) -> Measure {
+        cx.update(|_, cx| dialog.read(cx).storage().measured().clone())
+    }
+
+    /// Scrolls row `index` into view and presses its trash button. In a longer language the headers above the list
+    /// wrap, so fewer rows fit and the last may be scrolled out of view.
+    fn trash(dialog: &Entity<SettingsDialog>, index: usize, cx: &mut VisualTestContext) {
+        let scroll = cx.update(|_, cx| dialog.read(cx).storage().list_scroll());
+        scroll.scroll_to_item(index);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        click(&format!("storage-trash-{index}"), cx);
+    }
+
+    fn asking(dialog: &Entity<SettingsDialog>, cx: &mut VisualTestContext) -> Option<&'static str> {
+        cx.update(|_, cx| dialog.read(cx).storage().asking().map(|entry| entry.label))
+    }
+
+    #[gpui::test]
+    fn showing_general_measures_nothing_and_showing_storage_does(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        show(1, cx);
+        assert_eq!(measured(&dialog, cx), Measure::NotYet);
+
+        // No `Ready` application in a test, so the measure has nothing to ask and the page reads as unavailable.
+        show(STORAGE, cx);
+        assert_eq!(measured(&dialog, cx), Measure::Unavailable);
+        assert!(cx.debug_bounds("storage-row-0").is_none());
+    }
+
+    #[gpui::test]
+    fn three_models_draw_three_rows_in_order_with_the_default_badge_on_the_resolved_model_only(
+        cx: &mut TestAppContext,
+    ) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        storage_with(&dialog, three(), cx);
+
+        let rows: Vec<_> = (0..3)
+            .map(|index| bounds(&format!("storage-row-{index}"), cx).expect("a row is missing"))
+            .collect();
+        assert!(cx.debug_bounds("storage-row-3").is_none(), "a fourth row is drawn");
+        assert!(rows.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()), "the rows are out of order");
+        assert!(rows.iter().all(|row| row.size.height == px(40.0)), "a row is not 40px high");
+
+        // Stockholm and Tokyo are their enhancements' first models; Osaka is not.
+        assert!(cx.debug_bounds("storage-default-0").is_some());
+        assert!(cx.debug_bounds("storage-default-1").is_some());
+        assert!(cx.debug_bounds("storage-default-2").is_none());
+    }
+
+    #[test]
+    fn the_total_and_count_are_the_models_sum_and_number() {
+        let total = crate::i18n::t_plural_with_in(
+            "en",
+            "settings.storage.modelsTotal",
+            3,
+            &[("size", &crate::settings::storage::format_bytes((120 + 684 + 1843) * 1024 * 1024))],
+        );
+        assert_eq!(total, "2.6 GB · 3 downloaded");
+    }
+
+    #[gpui::test]
+    fn a_45_day_old_use_is_amber_with_auto_delete_on_at_30_and_not_with_it_off(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        storage_with(&dialog, three(), cx);
+        assert!(cx.debug_bounds("storage-used-2-stale").is_some(), "Osaka is not marked");
+        assert!(cx.debug_bounds("storage-used-1").is_some(), "Tokyo is marked");
+        assert!(cx.debug_bounds("storage-used-0").is_some(), "a model never used is marked");
+
+        click("storage-auto-delete", cx);
+
+        assert!(!draft(&dialog, cx).auto_delete);
+        assert!(cx.debug_bounds("storage-used-2").is_some(), "Osaka is still marked with auto-delete off");
+    }
+
+    #[gpui::test]
+    fn the_switch_changes_only_the_draft_and_disables_the_days_box(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        storage_with(&dialog, three(), cx);
+
+        click("storage-auto-delete", cx);
+        assert!(!draft(&dialog, cx).auto_delete);
+        assert!(cx.update(|_, cx| settings::get(cx).auto_delete), "the switch reached the store");
+
+        let input = cx.update(|_, cx| dialog.read(cx).storage().days_input());
+        press_at(bounds("storage-days", cx).unwrap().center(), cx);
+        assert!(
+            !cx.update(|window, cx| gpui_kit::Focusable::focus_handle(input.read(cx), cx).is_focused(window)),
+            "a disabled box took focus"
+        );
+        cx.simulate_input("9");
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| input.read(cx).value().to_string()), "30", "a disabled box took input");
+    }
+
+    /// Replaces the days box's text with `text`, typed.
+    fn type_days(dialog: &Entity<SettingsDialog>, text: &str, cx: &mut VisualTestContext) {
+        let input = cx.update(|_, cx| dialog.read(cx).storage().days_input());
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.focus(window, cx);
+                input.select_all(window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_input(text);
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn typing_500_into_the_days_box_then_enter_gives_365(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        storage_with(&dialog, three(), cx);
+
+        type_days(&dialog, "500", cx);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+
+        assert_eq!(draft(&dialog, cx).auto_delete_days, 365);
+        let input = cx.update(|_, cx| dialog.read(cx).storage().days_input());
+        assert_eq!(cx.update(|_, cx| input.read(cx).value().to_string()), "365");
+    }
+
+    #[gpui::test]
+    fn save_with_the_days_box_still_being_edited_saves_the_typed_days_and_the_switch(cx: &mut TestAppContext) {
+        let _serial = settings::test_ordered_writes();
+        let dir = rust_sak::fs::mk_temp_dir("gui-settings-dialog-test").unwrap();
+        let (dialog, closed, cx) = dialog_with(rtx(), Some(dir.path().into()), |_| {}, cx);
+        storage_with(&dialog, three(), cx);
+
+        type_days(&dialog, "90", cx);
+        click("settings-save", cx);
+
+        assert!(closed.get());
+        let json = written(&dir).expect("Save wrote nothing");
+        assert_eq!((json["auto_delete"].clone(), json["auto_delete_days"].clone()), (true.into(), 90.into()));
+    }
+
+    #[gpui::test]
+    fn cancel_after_toggling_auto_delete_writes_nothing(cx: &mut TestAppContext) {
+        let _serial = settings::test_ordered_writes();
+        let dir = rust_sak::fs::mk_temp_dir("gui-settings-dialog-test").unwrap();
+        let (dialog, closed, cx) = dialog_with(rtx(), Some(dir.path().into()), |_| {}, cx);
+        storage_with(&dialog, three(), cx);
+        click("storage-auto-delete", cx);
+        click("settings-cancel", cx);
+        assert!(closed.get());
+        assert_eq!(written(&dir), None, "Cancel wrote the file");
+        assert!(cx.update(|_, cx| settings::get(cx).auto_delete));
+    }
+
+    #[gpui::test]
+    fn save_after_toggling_auto_delete_writes_it_off_and_the_days(cx: &mut TestAppContext) {
+        let _serial = settings::test_ordered_writes();
+        let dir = rust_sak::fs::mk_temp_dir("gui-settings-dialog-test").unwrap();
+        let (dialog, _, cx) = dialog_with(rtx(), Some(dir.path().into()), |_| {}, cx);
+        storage_with(&dialog, three(), cx);
+        click("storage-auto-delete", cx);
+        click("settings-save", cx);
+        let json = written(&dir).expect("Save wrote nothing");
+        assert_eq!((json["auto_delete"].clone(), json["auto_delete_days"].clone()), (false.into(), 30.into()));
+    }
+
+    #[gpui::test]
+    fn reset_on_storage_restores_on_and_30_and_keeps_the_rest(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        edit_all(&dialog, cx);
+        storage_with(&dialog, three(), cx);
+        click("storage-auto-delete", cx);
+        type_days(&dialog, "90", cx);
+
+        click("settings-reset", cx);
+
+        let draft = draft(&dialog, cx);
+        assert_eq!((draft.auto_delete, draft.auto_delete_days), (true, 30));
+        assert_eq!(draft.language, Language::from_tag("de"), "Reset on Storage reached the language");
+        assert!(
+            matches!(measured(&dialog, cx), Measure::Ready { models, .. } if models.len() == 3),
+            "Reset on Storage reached the measured models"
+        );
+    }
+
+    #[gpui::test]
+    fn the_list_scrolls_while_the_cache_card_and_the_models_header_stay(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = dialog(rtx(), cx);
+        let many: Vec<_> = (0..20).map(|_| entry(upscale("osaka"), "Osaka", 100, Some(1))).collect();
+        storage_with(&dialog, many, cx);
+
+        let list = bounds("storage-list", cx).unwrap();
+        assert!(list.size.height < px(20.0 * 40.0), "the list is not bounded by the pane");
+        assert!(bounds("storage-models", cx).unwrap().bottom() <= bounds("settings-pane", cx).unwrap().bottom());
+        let (cache, header, first) = (
+            bounds("storage-cache", cx).unwrap(),
+            bounds("storage-models-header", cx).unwrap(),
+            bounds("storage-row-0", cx).unwrap(),
+        );
+
+        let scroll = cx.update(|_, cx| dialog.read(cx).storage().list_scroll());
+        scroll.set_offset(gpui_kit::point(px(0.0), -px(200.0)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+
+        assert_eq!(bounds("storage-row-0", cx).unwrap().top(), first.top() - px(200.0), "the list did not scroll");
+        assert_eq!(bounds("storage-cache", cx).unwrap(), cache, "the cache card moved");
+        assert_eq!(bounds("storage-models-header", cx).unwrap(), header, "the models header moved");
+    }
+
+    #[gpui::test]
+    fn the_trash_button_asks_about_its_model_and_only_a_default_gets_the_warning(cx: &mut TestAppContext) {
+        let (dialog, closed, cx) = host(rtx(), None, |_| {}, true, cx);
+        storage_with(&dialog, three(), cx);
+
+        trash(&dialog, 2, cx);
+        assert_eq!(asking(&dialog, cx), Some("Osaka"));
+        assert!(cx.debug_bounds("delete-model-title").is_some(), "the confirmation is not drawn");
+        assert!(cx.debug_bounds("delete-model-warning").is_none(), "Osaka is not a default");
+
+        click("delete-model-cancel", cx);
+        assert_eq!(asking(&dialog, cx), None);
+        assert!(cx.debug_bounds("delete-model-title").is_none());
+        assert!(!closed.get(), "Cancel closed the settings dialog");
+
+        trash(&dialog, 1, cx);
+        assert_eq!(asking(&dialog, cx), Some("Tokyo"));
+        assert!(cx.debug_bounds("delete-model-warning").is_some(), "Tokyo, the default, has no warning");
+        assert_eq!(draft(&dialog, cx), Settings::default(), "asking changed the draft");
+    }
+
+    #[gpui::test]
+    fn escape_in_the_confirmation_closes_only_it_and_keeps_the_draft(cx: &mut TestAppContext) {
+        let (dialog, closed, cx) = host(rtx(), None, |_| {}, true, cx);
+        edit_all(&dialog, cx);
+        let edited = draft(&dialog, cx);
+        storage_with(&dialog, three(), cx);
+        trash(&dialog, 2, cx);
+        let confirm = cx.update(|_, cx| dialog.read(cx).storage().confirm_focus());
+        assert!(
+            cx.update(|window, cx| confirm.contains_focused(window, cx)),
+            "the confirmation does not hold focus"
+        );
+
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+
+        assert_eq!(asking(&dialog, cx), None, "Escape did not close the confirmation");
+        assert!(!closed.get(), "Escape reached the settings dialog");
+        assert_eq!(draft(&dialog, cx), edited);
+        assert_eq!(page(&dialog, cx), PageId::Storage);
+
+        // And the next Escape, with the confirmation gone, reaches the settings dialog again.
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(closed.get(), "focus did not go back to the settings dialog");
+    }
+
+    #[gpui::test]
+    fn the_confirmation_traps_tab_and_its_backdrop_occludes_the_settings_dialog(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = host(rtx(), None, |_| {}, true, cx);
+        storage_with(&dialog, three(), cx);
+        let nav = bounds("settings-nav-0", cx).unwrap().center();
+        trash(&dialog, 2, cx);
+        let confirm = cx.update(|_, cx| dialog.read(cx).storage().confirm_focus());
+
+        for press in 0..6 {
+            crate::ui::test_press("tab", cx);
+            assert!(
+                cx.update(|window, cx| confirm.contains_focused(window, cx)),
+                "Tab {press} left the confirmation"
+            );
+        }
+
+        cx.simulate_click(nav, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(page(&dialog, cx), PageId::Storage, "a press on the backdrop reached the settings nav");
+        assert_eq!(asking(&dialog, cx), Some("Osaka"), "a press on the backdrop closed the confirmation");
+    }
+
+    #[gpui::test]
+    fn confirming_closes_the_confirmation_and_a_delete_in_flight_disables_every_trash_button(cx: &mut TestAppContext) {
+        let (dialog, closed, cx) = host(rtx(), None, |_| {}, true, cx);
+        storage_with(&dialog, three(), cx);
+
+        trash(&dialog, 2, cx);
+        click("delete-model-confirm", cx);
+        assert_eq!(asking(&dialog, cx), None, "Delete model did not close the confirmation");
+        assert!(!closed.get());
+
+        cx.update(|_, cx| {
+            dialog.update(cx, |dialog, cx| {
+                dialog.storage_mut().set_deleting(Some(upscale("osaka")));
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        for index in 0..3 {
+            trash(&dialog, index, cx);
+            assert_eq!(asking(&dialog, cx), None, "trash button {index} is enabled during a delete");
+        }
+    }
+
+    /// Ends a Free cache with `outcome`, as its task finishing would: a test has no `Opai` to clear with.
+    fn free_ends(
+        dialog: &Entity<SettingsDialog>,
+        outcome: Result<Option<u64>, opai::StorageError>,
+        cx: &mut VisualTestContext,
+    ) {
+        cx.update(|window, cx| dialog.update(cx, |dialog, cx| storage::freed(dialog, Ok(outcome), window, cx)));
+        cx.run_until_parked();
+    }
+
+    fn cache_bytes(dialog: &Entity<SettingsDialog>, cx: &mut VisualTestContext) -> Option<u64> {
+        match measured(dialog, cx) {
+            Measure::Ready { cache, .. } => cache,
+            other => panic!("the page is not measured: {other:?}"),
+        }
+    }
+
+    #[gpui::test]
+    fn a_freed_cache_shows_the_new_size_and_cache_is_empty_disabled(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = host(rtx(), None, |_| {}, true, cx);
+        storage_with(&dialog, three(), cx);
+        assert!(cx.debug_bounds("storage-free-cache").is_some());
+
+        free_ends(&dialog, Ok(Some(0)), cx);
+
+        assert_eq!(cache_bytes(&dialog, cx), Some(0));
+        assert!(cx.debug_bounds("storage-cache-empty").is_some(), "the button does not read Cache is empty");
+        assert!(cx.debug_bounds("storage-free-cache").is_none());
+        assert!(cx.debug_bounds("storage-free-failed-notice").is_none());
+        assert_eq!(draft(&dialog, cx), Settings::default(), "freeing touched the draft");
+
+        // Disabled: a press neither starts another free nor brings the button back.
+        click("storage-cache-empty", cx);
+        assert!(cx.debug_bounds("storage-cache-empty").is_some());
+    }
+
+    #[gpui::test]
+    fn a_cache_kept_in_memory_has_no_size_and_can_still_be_freed(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = host(rtx(), None, |_| {}, true, cx);
+        storage_with(&dialog, three(), cx);
+        cx.update(|_, cx| {
+            dialog.update(cx, |dialog, cx| {
+                dialog.storage_mut().set_measured(None, three());
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("storage-free-cache").is_some(), "Free cache is not offered for a memory cache");
+
+        free_ends(&dialog, Ok(None), cx);
+
+        assert_eq!(cache_bytes(&dialog, cx), None);
+        assert!(cx.debug_bounds("storage-cache-empty").is_some());
+    }
+
+    #[gpui::test]
+    fn a_failed_free_is_reported_and_keeps_the_size(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = host(rtx(), None, |_| {}, true, cx);
+        storage_with(&dialog, three(), cx);
+
+        free_ends(&dialog, Err(opai::StorageError::Cache("locked".into())), cx);
+
+        assert!(cx.debug_bounds("storage-free-failed-notice").is_some(), "the failure is not reported");
+        assert_eq!(cache_bytes(&dialog, cx), Some(1843 * 1024 * 1024), "the size changed");
+        assert!(cx.debug_bounds("storage-free-cache").is_some(), "Free cache is not offered again");
+    }
+
+    /// Ends a delete of row `index` of [`three`] with `outcome`, as its task finishing would, with the trash buttons
+    /// disabled meanwhile as a confirmed delete leaves them.
+    fn delete_ends(
+        dialog: &Entity<SettingsDialog>,
+        index: usize,
+        outcome: opai::StorageError,
+        cx: &mut VisualTestContext,
+    ) {
+        let entry = three().swap_remove(index);
+        cx.update(|window, cx| {
+            dialog.update(cx, |dialog, cx| {
+                dialog.storage_mut().set_deleting(Some(entry.model));
+                storage::deleted(dialog, &entry, Ok(Err(outcome)), window, cx);
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    fn trash_enabled(dialog: &Entity<SettingsDialog>, cx: &mut VisualTestContext) -> bool {
+        trash(dialog, 2, cx);
+        let asked = asking(dialog, cx).is_some();
+        click("delete-model-cancel", cx);
+        asked
+    }
+
+    #[gpui::test]
+    fn a_model_in_use_is_reported_and_stays_listed_without_a_re_measure(cx: &mut TestAppContext) {
+        let (dialog, closed, cx) = host(rtx(), None, |_| {}, true, cx);
+        storage_with(&dialog, three(), cx);
+
+        delete_ends(&dialog, 1, opai::StorageError::InUse, cx);
+
+        assert!(cx.debug_bounds("storage-in-use-notice").is_some(), "in use is not reported");
+        assert!(
+            matches!(measured(&dialog, cx), Measure::Ready { models, .. } if models.len() == 3),
+            "the list was measured again or emptied"
+        );
+        assert!(trash_enabled(&dialog, cx), "the trash buttons stayed disabled");
+        assert!(!closed.get());
+    }
+
+    #[gpui::test]
+    fn a_model_already_gone_re_measures_silently(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = host(rtx(), None, |_| {}, true, cx);
+        storage_with(&dialog, three(), cx);
+
+        delete_ends(&dialog, 2, opai::StorageError::NotInstalled, cx);
+
+        // A test has no `Opai`, so the re-measure it starts finds nothing to ask.
+        assert_eq!(measured(&dialog, cx), Measure::Unavailable, "the list was not measured again");
+        assert!(cx.debug_bounds("storage-delete-failed-notice").is_none());
+        assert!(cx.debug_bounds("storage-in-use-notice").is_none());
+    }
+
+    #[gpui::test]
+    fn a_failed_delete_is_reported_and_re_measures(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = host(rtx(), None, |_| {}, true, cx);
+        storage_with(&dialog, three(), cx);
+        let io = opai::StorageError::Io { path: "models/osaka".into(), source: std::io::Error::other("busy") };
+
+        delete_ends(&dialog, 2, io, cx);
+
+        assert!(cx.debug_bounds("storage-delete-failed-notice").is_some(), "the failure is not reported");
+        assert_eq!(measured(&dialog, cx), Measure::Unavailable, "the list was not measured again");
+    }
+
+    #[gpui::test]
+    fn confirming_with_nothing_to_delete_with_leaves_no_delete_in_flight(cx: &mut TestAppContext) {
+        let (dialog, _, cx) = host(rtx(), None, |_| {}, true, cx);
+        storage_with(&dialog, three(), cx);
+
+        trash(&dialog, 2, cx);
+        click("delete-model-confirm", cx);
+
+        assert_eq!(asking(&dialog, cx), None);
+        assert!(trash_enabled(&dialog, cx), "a delete that never started left the trash buttons disabled");
     }
 }

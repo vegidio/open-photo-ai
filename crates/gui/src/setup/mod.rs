@@ -69,7 +69,6 @@ pub enum Report {
 /// Set once, on the first success, and never replaced - a retry happens only after a failure, when none exists. Holding
 /// the `Opai` holds its single-instance claim for exactly as long as the application runs.
 pub struct Ready {
-    #[allow(dead_code, reason = "read by the slices that run enhancements through it")]
     pub opai: Opai,
     pub providers: SupportedProviders,
 }
@@ -339,6 +338,13 @@ impl Setup {
         self.phase = Phase::Failed(error.into());
     }
 
+    /// What a success does once the [`Ready`] global is set: the phase that draws it, and the sweep of models unused
+    /// for too long, which runs at most once per process because only `Idle` or `Failed` begin an attempt.
+    fn succeed(&mut self, providers: SupportedProviders, cx: &mut App) {
+        self.phase = Phase::Ready(providers);
+        crate::settings::storage::sweep_after_setup(cx);
+    }
+
     /// Applies one batch of reports.
     fn apply(&mut self, batch: Vec<Report>) {
         for report in batch {
@@ -367,8 +373,9 @@ impl Setup {
         match outcome {
             Ok(ready) => {
                 tracing::debug!(providers = ?ready.providers, "initialization succeeded; the application is ready");
-                self.phase = Phase::Ready(ready.providers);
+                let providers = ready.providers;
                 cx.set_global(ready);
+                self.succeed(providers, cx);
             }
             Err(error) => {
                 tracing::error!(%error, "initialization failed");
@@ -432,7 +439,10 @@ mod tests {
     use gpui_kit as gpui;
     use gpui_kit::{AppContext, Entity, TestAppContext};
 
+    use opai::SupportedProviders;
+
     use super::{Failure, Outcome, Report, Setup, SetupError};
+    use crate::settings::storage::test_sweeps;
     use crate::setup::fixtures::{plan, progress};
     use crate::setup::state::{RowState, SetupRow, Status};
 
@@ -575,6 +585,65 @@ mod tests {
         reports.try_send(Report::Plan(vec![SetupRow::queued("ONNX Runtime", 1)])).unwrap();
         cx.run_until_parked();
         assert_eq!(harness.setup.read_with(cx, |setup, _| setup.rows().len()), 1);
+    }
+
+    /// The settings with auto-delete as given, for this session only, and the sweep counter at zero.
+    fn auto_delete(on: bool, cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::settings::init_in(cx, None);
+            crate::settings::update(cx, |settings| settings.auto_delete = on);
+        });
+        test_sweeps::reset();
+    }
+
+    /// Ends the attempt in success, as `finish(Ok)` does once the `Ready` global is set: a test cannot build the `Opai`
+    /// a real `Ready` holds, so the success is driven from the step after it.
+    fn succeed(setup: &Entity<Setup>, cx: &mut TestAppContext) {
+        setup.update(cx, |setup, cx| {
+            setup.drain = None;
+            setup.succeed(SupportedProviders::detect(false, false), cx);
+        });
+    }
+
+    #[gpui::test]
+    fn with_auto_delete_off_a_success_sweeps_nothing(cx: &mut TestAppContext) {
+        auto_delete(false, cx);
+        let (harness, _) = harness(cx);
+
+        succeed(&harness.setup, cx);
+
+        assert_eq!(status(&harness, cx), Status::Ready);
+        assert_eq!(test_sweeps::count(), 0);
+    }
+
+    #[gpui::test]
+    fn with_auto_delete_on_a_success_sweeps_once(cx: &mut TestAppContext) {
+        auto_delete(true, cx);
+        let (harness, _) = harness(cx);
+
+        succeed(&harness.setup, cx);
+
+        assert_eq!(test_sweeps::count(), 1);
+    }
+
+    #[gpui::test]
+    fn a_failure_then_a_successful_retry_sweeps_once(cx: &mut TestAppContext) {
+        auto_delete(true, cx);
+        let (harness, begun) = harness(cx);
+        harness.outcome.try_send(transfer_failure()).unwrap();
+        cx.run_until_parked();
+        assert_eq!(status(&harness, cx), Status::Failed);
+        assert_eq!(test_sweeps::count(), 0, "a failure swept");
+
+        let _retry = begin_attempt(&harness.setup, &begun, cx);
+        assert_eq!(*begun.borrow(), 2);
+        succeed(&harness.setup, cx);
+        assert_eq!(test_sweeps::count(), 1);
+
+        // And no attempt begins after it, so no second success can sweep again.
+        let _third = begin_attempt(&harness.setup, &begun, cx);
+        assert_eq!(*begun.borrow(), 2);
+        assert_eq!(test_sweeps::count(), 1);
     }
 
     #[test]

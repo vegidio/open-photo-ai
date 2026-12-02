@@ -22,7 +22,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::Settings;
 use super::dialog::SettingsDialog;
-use super::rows::card;
+use super::rows::{card, parse_clamped};
 use crate::ui::{Input, Slider};
 
 /// How many formats an export can be written in: [`ExportFormat::ALL`]'s length.
@@ -132,16 +132,10 @@ pub(super) fn lenient_qualities<'de, D: Deserializer<'de>>(deserializer: D) -> R
 }
 
 /// What a typed quality commits as: rounded and brought inside `range`, or `None` for text that is not a number, which
-/// the box answers by going back to the value it held. The reference's `parseQuality`.
-///
-/// An empty box is `None` rather than the minimum: a user who cleared it has not finished, not asked for 1.
+/// the box answers by going back to the value it held. The reference's `parseQuality`, over the shared
+/// [`parse_clamped`].
 pub fn parse_quality(text: &str, range: QualityRange) -> Option<u8> {
-    let text = text.trim();
-    if text.is_empty() {
-        return None;
-    }
-    let value = text.parse::<f64>().ok().filter(|value| value.is_finite())?;
-    Some(value.round().clamp(f64::from(range.min), f64::from(range.max)) as u8)
+    parse_clamped(text, f64::from(range.min), f64::from(range.max)).map(|value| value as u8)
 }
 
 /// One lossy format's controls: the slider, its focus handle, and the box. Each holds state that must outlive a render

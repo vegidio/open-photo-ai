@@ -23,6 +23,9 @@ settings:
     export:
       title: "Export"
       description: "Quality for the lossy formats. Lower values produce smaller files; the scales are not comparable between formats."
+    storage:
+      title: "Storage"
+      description: "Disk space used by downloaded models and by the image cache."
   performance:
     aiProcessor:
       title: "AI Processor"
@@ -74,6 +77,37 @@ settings:
       title: "Logs"
       description: "Useful when reporting a problem."
       button: "Show logs"
+  storage:
+    cache:
+      title: "Image cache"
+      description: "Previews and intermediate results of opened images. Models are not affected."
+      free: "Free cache"
+      empty: "Cache is empty"
+    models:
+      title: "Models"
+      description: "Deleted models download again the next time they are used."
+    modelsTotal_one: "%{size} · %{count} downloaded"
+    modelsTotal_other: "%{size} · %{count} downloaded"
+    autoDelete:
+      before: "Delete models not used for"
+      after: "days"
+      label: "Days before unused models are deleted"
+    columns:
+      model: "Model"
+      enhancement: "Enhancement"
+      size: "Size"
+      lastUsed: "Last used"
+    default: "Default"
+    today: "Today"
+    yesterday: "Yesterday"
+    daysAgo_one: "%{count} day ago"
+    daysAgo_other: "%{count} days ago"
+    faceDetection: "Face detection"
+    deleteLabel: "Delete model"
+    freeFailed: "Couldn't empty the image cache."
+    inUse: "%{model} is being used by an enhancement. Try again when it finishes."
+    deleteFailed: "Couldn't delete %{model}. Part of it may still be on disk."
+    listFailed: "Couldn't read the installed models."
 preview:
   empty:
     title: "Drag and drop images\nto start editing them"
@@ -163,6 +197,15 @@ dialogs:
   native:
     selectImage: "Select Image"
     imagesFilter: "Images"
+  deleteModel:
+    title: "Delete %{model}?"
+    body: "The model is removed from this computer, freeing %{size}. It downloads again the next time an enhancement uses it."
+    usedToday: "Used today"
+    usedYesterday: "Used yesterday"
+    usedDaysAgo_one: "Used %{count} day ago"
+    usedDaysAgo_other: "Used %{count} days ago"
+    defaultWarning: "This is the default %{enhancement} model, so adding %{enhancement} will download it again before it runs."
+    confirm: "Delete model"
 toasts:
   unsupportedFiles_one: "The file \"%{names}\" is not supported."
   unsupportedFiles_other: "%{count} files are not supported: %{names}"

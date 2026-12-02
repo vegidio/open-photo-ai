@@ -54,9 +54,25 @@ pub fn overlay(
     dismiss: Dismiss,
     cx: &mut App,
 ) -> AnyElement {
+    stacked(name, 0, focus, label, card, dismiss, cx)
+}
+
+/// [`overlay`] at `layer`, for a dialog opened from inside another: layer 1 is drawn over layer 0, with its own focus
+/// trap, so the newer dialog is the one Escape and Tab reach and its backdrop occludes the dialog below. Draw it as a
+/// sibling of the lower overlay, not inside its card, so Escape in it never bubbles to the dialog below.
+pub fn stacked(
+    name: &'static str,
+    layer: usize,
+    focus: &FocusHandle,
+    label: Option<SharedString>,
+    card: Div,
+    dismiss: Dismiss,
+    cx: &mut App,
+) -> AnyElement {
     let overlay = SharedString::from(format!("{name}-overlay"));
 
     gpui_kit::base::Dialog::new(cx)
+        .layer(layer, true)
         .focus_handle(focus.clone())
         // The caller draws the overlay only while its dialog is up.
         .open(true)

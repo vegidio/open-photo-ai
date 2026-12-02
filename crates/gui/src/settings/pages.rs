@@ -18,6 +18,8 @@ pub enum PageId {
     Enhancements,
     /// Screen 17d: the quality each lossy export format is written at.
     Export,
+    /// Screen 17e: the disk the image cache and the models take, and when unused models are deleted.
+    Storage,
 }
 
 /// One page: what the nav draws for it, what its header says, and the preferences it holds.
@@ -64,6 +66,13 @@ pub const PAGES: &[Page] = &[
         description: "settings.pages.export.description",
         fields: &[Field::Quality],
     },
+    Page {
+        id: PageId::Storage,
+        icon: icon::HARD_DRIVE,
+        title: "settings.pages.storage.title",
+        description: "settings.pages.storage.description",
+        fields: &[Field::AutoDelete, Field::AutoDeleteDays],
+    },
 ];
 
 /// A preference the settings surface holds. Exhaustive: a preference added to the surface is added here, and the test
@@ -77,12 +86,14 @@ pub enum Field {
     Models,
     AutopilotExcluded,
     Quality,
+    AutoDelete,
+    AutoDeleteDays,
 }
 
 impl Field {
     /// Every field, for the check that each is on exactly one page.
     #[cfg(test)]
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Language,
         Self::Background,
         Self::Analytics,
@@ -90,6 +101,8 @@ impl Field {
         Self::Models,
         Self::AutopilotExcluded,
         Self::Quality,
+        Self::AutoDelete,
+        Self::AutoDeleteDays,
     ];
 
     /// Puts this field of `settings` back to its default.
@@ -107,6 +120,8 @@ impl Field {
             Self::Models => to.models = from.models,
             Self::AutopilotExcluded => to.autopilot_excluded = from.autopilot_excluded,
             Self::Quality => to.quality = from.quality,
+            Self::AutoDelete => to.auto_delete = from.auto_delete,
+            Self::AutoDeleteDays => to.auto_delete_days = from.auto_delete_days,
         }
     }
 }
@@ -158,6 +173,8 @@ mod tests {
             models,
             autopilot_excluded,
             quality,
+            auto_delete: false,
+            auto_delete_days: 90,
         }
     }
 
@@ -178,10 +195,10 @@ mod tests {
     }
 
     #[test]
-    fn the_surface_opens_on_general_then_lists_performance_enhancements_and_export() {
+    fn the_surface_opens_on_general_then_lists_performance_enhancements_export_and_storage() {
         assert_eq!(
             PAGES.iter().map(|page| page.id).collect::<Vec<_>>(),
-            [PageId::General, PageId::Performance, PageId::Enhancements, PageId::Export]
+            [PageId::General, PageId::Performance, PageId::Enhancements, PageId::Export, PageId::Storage]
         );
     }
 
@@ -215,7 +232,15 @@ mod tests {
     }
 
     #[test]
-    fn merge_copies_exactly_the_seven_surface_fields() {
+    fn resetting_storage_restores_only_auto_delete_on_after_30_days() {
+        assert_eq!(
+            reset(PageId::Storage, changed()),
+            Settings { auto_delete: true, auto_delete_days: 30, ..changed() }
+        );
+    }
+
+    #[test]
+    fn merge_copies_exactly_the_nine_surface_fields() {
         let draft = changed();
         let applied = Settings::default();
 
@@ -229,6 +254,8 @@ mod tests {
                 models: draft.models,
                 autopilot_excluded: draft.autopilot_excluded,
                 quality: draft.quality,
+                auto_delete: draft.auto_delete,
+                auto_delete_days: draft.auto_delete_days,
                 ..applied
             }
         );
