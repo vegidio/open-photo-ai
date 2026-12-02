@@ -96,6 +96,8 @@ mod live;
 mod resident;
 
 pub(crate) use flight::{Install, Interest};
+#[cfg(test)]
+pub(crate) use resident::InUse;
 use resident::spawn_sweeper;
 pub(crate) use resident::{SessionCache, SessionHandle};
 use rust_sak::ai::ort;
@@ -111,7 +113,8 @@ use crate::error::{InitError, SessionError};
 use crate::models::ArtifactId;
 use crate::providers::{ExecutionProvider, SupportedProviders};
 use crate::sessions::build::{BuildRequest, provider_of};
-use crate::task::spawn_blocking;
+use crate::storage::Usage;
+use crate::task::{Carried, spawn_blocking};
 use crate::telemetry::metrics;
 use crate::telemetry::unit::{self, Outcome, unit_span};
 use rust_sak::ai::Tuning;
@@ -165,6 +168,9 @@ pub(crate) struct Sessions<S = ort::session::Session> {
     models: ModelSource,
     /// How a rung and a file become a session.
     build: Builder<S>,
+    /// When each artifact was last used, which every successful acquisition records. Shared with the application
+    /// handle, which reads it to list the installed models.
+    usage: Arc<Usage>,
 }
 
 impl<S> std::fmt::Debug for Sessions<S> {
@@ -179,11 +185,17 @@ impl<S> std::fmt::Debug for Sessions<S> {
 
 impl Sessions {
     /// The sessions of an application installed at `app_dir` under `name`, on a machine reporting `supported`,
-    /// installing models under `trust`.
+    /// installing models under `trust` and recording each use in `usage`.
     ///
     /// Starts the background sweep, which is why this is only ever called from inside an asynchronous runtime.
-    pub(crate) fn new(app_dir: PathBuf, name: String, supported: SupportedProviders, trust: ModelTrust) -> Self {
-        Self::with(app_dir, name, supported, trust, ModelSource::Published, Arc::new(build::build))
+    pub(crate) fn new(
+        app_dir: PathBuf,
+        name: String,
+        supported: SupportedProviders,
+        trust: ModelTrust,
+        usage: Arc<Usage>,
+    ) -> Self {
+        Self::with(app_dir, name, supported, trust, ModelSource::Published, Arc::new(build::build), usage)
     }
 }
 
@@ -196,11 +208,12 @@ impl<S: Send + 'static> Sessions<S> {
         trust: ModelTrust,
         models: ModelSource,
         build: Builder<S>,
+        usage: Arc<Usage>,
     ) -> Self {
         let cache = Arc::new(SessionCache::default());
         spawn_sweeper(&cache);
 
-        Self { cache, app_dir, name, supported, trust, models, build }
+        Self { cache, app_dir, name, supported, trust, models, build, usage }
     }
 
     /// Replaces what this machine offers with `supported`, read again once the runtime has loaded — which is after
@@ -224,13 +237,20 @@ impl<S: Send + 'static> Sessions<S> {
         build: Builder<S>,
     ) -> Self {
         let models = ModelSource::At { folder: ModelFolder::at(folder) };
+        let usage = Arc::new(Usage::new(&app_dir));
 
-        Self::with(app_dir, "opai-test".to_string(), supported, ModelTrust::Published, models, build)
+        Self::with(app_dir, "opai-test".to_string(), supported, ModelTrust::Published, models, build, usage)
     }
 
     /// The sessions held in memory, for whoever has to release them or report on them.
     pub(crate) fn cache(&self) -> &SessionCache<S> {
         &self.cache
+    }
+
+    /// The last-used record every acquisition writes to.
+    #[cfg(test)]
+    pub(crate) fn usage(&self) -> &Arc<Usage> {
+        &self.usage
     }
 
     /// The session for `artifact`, installing its files first if they are not on disk.
@@ -280,13 +300,37 @@ impl<S: Send + 'static> Sessions<S> {
         let outcome = self.request(artifact, profile, requested, interest).instrument(span.clone()).await;
 
         let ending = match &outcome {
-            Ok(_) => Outcome::Finished,
+            Ok(_) => {
+                self.record_use(artifact);
+                Outcome::Finished
+            }
             Err(SessionError::Install(install)) if install.stop_reason().is_some() => Outcome::Stopped,
             Err(error) => Outcome::Failed { kind: error.kind(), error },
         };
         unit::mark(&span, &ending);
 
         outcome
+    }
+
+    /// Records `artifact` as used now, on a blocking thread the run does not wait for.
+    ///
+    /// Here, at the one point every run, Autopilot analysis and face detection gets its sessions through, so every
+    /// front end's use is recorded without any code of its own — including a resident hit, which is a use. Only a
+    /// successful acquisition counts: a failed or stopped one used nothing.
+    ///
+    /// The record writes at most once an hour per artifact, and [`Usage::wants_touch`] answers that from memory, so the
+    /// dozens of acquisitions a minute a slider drag makes cost no thread hop. A write that fails is the record's to
+    /// log, and never the run's to fail.
+    fn record_use(&self, artifact: &ArtifactId) {
+        if !self.usage.wants_touch(artifact.as_str()) {
+            return;
+        }
+
+        let usage = Arc::clone(&self.usage);
+        let artifact = artifact.to_string();
+        let carried = Carried::current();
+        // Detached: the handle is dropped, so the run never awaits the write.
+        drop(tokio::task::spawn_blocking(move || carried.in_scope(|| usage.touch(&artifact))));
     }
 
     /// [`session`](Self::session)'s body, inside the request's span.

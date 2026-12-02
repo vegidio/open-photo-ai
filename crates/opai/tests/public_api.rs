@@ -56,6 +56,9 @@ use opai::{APP_NAME, LogError, logging};
 // What this slice added: the row of the install plan a front end draws its component list from, and the callback it
 // registers to be handed them — the surface a setup dialog reaches before the first byte moves.
 use opai::{OnPlan, PlannedDependency};
+// What the storage slice added: the run cache's size and a clear, the installed models grouped by catalogue model, and
+// what a delete or a sweep gave back — the surface a Storage settings page reaches.
+use opai::{CacheUsage, Deleted, InstalledModel, ModelRef, Skipped, StorageError, Swept};
 
 /// A face, built from the crate root the way a front end that decoded a detection result would build one.
 fn face_at(min_x: f32, min_y: f32, max_x: f32, max_y: f32) -> Face {
@@ -1544,4 +1547,73 @@ async fn an_analysis_can_be_read_through_the_public_surface_alone() {
     );
 
     cancel.cancel();
+}
+
+/// Everything a Storage page does, written against the crate root alone. Never called — calling it would need a real
+/// initialization — so what it checks is that each request exists with this shape and that its future can be handed to
+/// a multi-threaded runtime, which is where a front end awaits it.
+#[allow(dead_code)]
+async fn a_storage_page(opai: &Opai) -> Result<(), StorageError> {
+    fn sendable<F: std::future::Future + Send>(future: F) -> F {
+        future
+    }
+
+    let cache: CacheUsage = sendable(opai.cache_usage()).await;
+    let _shown: Option<u64> = if cache.mode == CacheMode::Disk { cache.bytes } else { None };
+    sendable(opai.clear_cache()).await?;
+
+    let installed: Vec<InstalledModel> = sendable(opai.installed_models()).await?;
+    for model in &installed {
+        let _row: (Family, &str, &str, u64, Option<std::time::SystemTime>) =
+            (model.family, model.codename, model.label, model.bytes, model.last_used);
+        let deleted: Deleted = sendable(opai.delete_model(model.model())).await?;
+        let _freed: u64 = deleted.bytes;
+    }
+
+    let swept: Swept = sendable(opai.sweep_models(std::time::Duration::from_secs(30 * 24 * 60 * 60))).await?;
+    for (model, bytes) in &swept.deleted {
+        let _: (&ModelRef, &u64) = (model, bytes);
+    }
+    for (_, why) in &swept.skipped {
+        match why {
+            Skipped::InUse => {}
+            Skipped::Failed(error) => {
+                let _: &StorageError = error;
+            }
+            _ => {}
+        }
+    }
+
+    Ok(())
+}
+
+#[test]
+fn the_storage_requests_are_reachable_from_the_crate_root() {
+    let _ = a_storage_page;
+
+    // A model is named by its catalogue row: the codename is the catalogue's own `&'static str`.
+    let kyoto = catalogue()
+        .iter()
+        .flat_map(|family| &family.variants)
+        .find(|variant| variant.codename == "kyoto")
+        .map(|variant| ModelRef { family: variant.family, codename: variant.codename })
+        .expect("Kyoto is in the catalogue");
+    assert_eq!(kyoto, ModelRef { family: Family::Upscale, codename: "kyoto" });
+
+    // Every refusal a front end tells apart, each with something to say.
+    let refusals = [
+        StorageError::UnknownModel { family: Family::Upscale, codename: "berlin".to_string() },
+        StorageError::NotInstalled,
+        StorageError::InUse,
+        StorageError::Io { path: "/models/up_kyoto_4x_fp32".into(), source: std::io::Error::other("denied") },
+        StorageError::Cache("the store failed".to_string()),
+    ];
+    for refusal in &refusals {
+        assert!(!refusal.to_string().is_empty(), "{refusal:?}");
+    }
+    assert!(refusals[0].to_string().contains("berlin"));
+    assert!(refusals[3].to_string().contains("up_kyoto_4x_fp32"), "an I/O failure does not name its path");
+
+    fn error<E: std::error::Error + Send + Sync + 'static>() {}
+    error::<StorageError>();
 }

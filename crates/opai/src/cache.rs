@@ -205,6 +205,43 @@ impl Store {
     pub(crate) fn handle(&self) -> Option<Memo> {
         self.memo.clone()
     }
+
+    /// How much disk the store uses: the bytes under its directory on disk, or `None` where it is not on disk.
+    ///
+    /// It **blocks** on a walk of the store's directory. A directory that cannot be measured is reported as no figure,
+    /// with a warning: this is a number for a settings page, and a failure to read it is not worth failing the page.
+    pub(crate) fn usage(&self) -> crate::storage::CacheUsage {
+        let bytes = match (&self.memo, self.mode) {
+            (Some(memo), CacheMode::Disk) => memo.path().and_then(|dir| {
+                crate::storage::bytes_under(dir)
+                    .inspect_err(|error| {
+                        tracing::warn!(path = %dir.display(), %error, "the run cache's size could not be measured");
+                    })
+                    .ok()
+            }),
+            _ => None,
+        };
+
+        crate::storage::CacheUsage { mode: self.mode, bytes }
+    }
+
+    /// Empties the store, returning the disk space its entries held now rather than at the next launch's sweep.
+    ///
+    /// It **blocks** for as long as the store takes to compact. A run in progress is not disturbed: what it reads after
+    /// this is a miss, and what it stores after this is an ordinary new entry — including a result queued by
+    /// [`RunCache::put_later`] before this and written after it. With no store there is nothing to empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::Cache`](crate::StorageError::Cache) where the store could not be emptied.
+    pub(crate) fn clear(&self) -> Result<(), crate::StorageError> {
+        let Some(memo) = &self.memo else { return Ok(()) };
+
+        let removed = memo.clear().map_err(|error| crate::StorageError::Cache(error.to_string()))?;
+        tracing::info!(removed, mode = %self.mode, "emptied the run cache");
+
+        Ok(())
+    }
 }
 
 /// The store one run reads and writes, together with the identity every one of its keys is folded from.
@@ -589,6 +626,12 @@ impl Pending {
         self.ended.notify_all();
     }
 
+    /// Whether a write of `key` is queued or being written. Test-only.
+    #[cfg(test)]
+    fn is_pending(&self, key: &str) -> bool {
+        crate::task::lock(&self.keys).contains_key(key)
+    }
+
     /// Waits until nothing is queued or being written under `key`. Immediate where nothing is.
     fn wait_for(&self, key: &str) {
         let keys = crate::task::lock(&self.keys);
@@ -787,6 +830,96 @@ mod tests {
 
         assert_eq!(served.dimensions(), original.dimensions());
         assert_eq!(served.as_bytes(), original.as_bytes());
+    }
+
+    // --- size and clear ---
+
+    /// A picture of noise, which PNG cannot compress: what makes a store's growth visible past the space its database
+    /// file starts out with.
+    fn noise(width: u32, height: u32, seed: u32) -> DynamicImage {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
+        DynamicImage::ImageRgb8(ImageBuffer::from_fn(width, height, |_, _| {
+            let mut next = || {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                (state & 0xff) as u8
+            };
+            Rgb([next(), next(), next()])
+        }))
+    }
+
+    #[test]
+    fn the_size_on_disk_grows_as_results_are_stored() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = Store::open(root.path());
+        let empty = cache.usage();
+        assert_eq!(empty.mode, CacheMode::Disk);
+        let empty = empty.bytes.expect("a disk store reports a size");
+
+        let run = run_cache(&cache, "cafebabecafebabe");
+        for step in 0..4 {
+            run.put(&format!("step{step}"), &noise(512, 512, step));
+        }
+
+        let full = cache.usage().bytes.unwrap();
+        assert!(full > empty, "storing results did not grow the store: {empty} -> {full}");
+    }
+
+    #[test]
+    fn a_cleared_store_serves_nothing_and_gives_its_space_back() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = Store::open(root.path());
+        let run = run_cache(&cache, "cafebabecafebabe");
+        for step in 0..4 {
+            run.put(&format!("step{step}"), &noise(512, 512, step));
+        }
+        let before = cache.usage().bytes.unwrap();
+
+        cache.clear().unwrap();
+
+        for step in 0..4 {
+            assert!(run.get(&format!("step{step}")).is_none(), "step{step} was served after the clear");
+        }
+        let after = cache.usage().bytes.unwrap();
+        assert!(after < before, "the clear gave no space back: {before} -> {after}");
+    }
+
+    #[test]
+    fn a_result_queued_before_a_clear_and_written_after_it_is_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = Store::open(root.path());
+        let run = run_cache(&cache, "cafebabecafebabe");
+
+        // Large enough that encoding it takes far longer than emptying a store with nothing in it, so the write lands
+        // after the clear: the order a run storing its result while the user frees the cache produces.
+        run.put_later("late", Arc::new(sixteen_bit(2048, 2048)));
+        cache.clear().unwrap();
+        assert!(PENDING.is_pending("late"), "the write landed before the clear, so this checked nothing");
+
+        let served = run.get("late").expect("a result written after the clear was not kept");
+        assert_eq!(served.dimensions(), (2048, 2048));
+    }
+
+    #[test]
+    fn a_memory_store_reports_no_size_and_still_clears() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join(CACHE_DIR), b"not a directory").unwrap();
+        let cache = Store::open(root.path());
+        let run = run_cache(&cache, "cafebabecafebabe");
+        run.put("step", &eight_bit(32, 24));
+
+        assert_eq!(cache.usage(), crate::storage::CacheUsage { mode: CacheMode::Memory, bytes: None });
+        cache.clear().unwrap();
+        assert!(run.get("step").is_none(), "a cleared memory store still served a result");
+    }
+
+    #[test]
+    fn with_no_store_clearing_does_nothing() {
+        let cache = nothing();
+
+        assert_eq!(cache.usage(), crate::storage::CacheUsage { mode: CacheMode::None, bytes: None });
+        assert!(cache.clear().is_ok());
     }
 
     #[test]

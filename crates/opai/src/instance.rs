@@ -12,9 +12,11 @@
 //! over NFS and SMB is variously emulated, silently a no-op or subtly wrong — which needs a roaming profile or a
 //! network-mounted home to reach. The failure there is that two processes both start, as though there were no claim.
 
-// The claim is what makes "one writer" true for the three things that assume it — the run cache's store, the model and
-// dependency manifests, and the log file every binary of this project writes into. Its scope is the scope of the state
-// it protects.
+// The claim is what makes "one writer" true for the four things that assume it — the run cache's store, the model and
+// dependency manifests, the log file every binary of this project writes into, and the `storage` module's
+// `model-usage.json`, the models' last-use record, which is held in memory and written out by its one owner, and whose
+// deletes are made safe by this process's own session cache because no other process can be running a model. Its
+// scope is the scope of the state it protects.
 //
 // A lock rather than a file naming the holder: **the kernel owns the lock, not the file's contents.** It is released
 // when the last descriptor on the file closes, which the operating system does for every descriptor of a dying process

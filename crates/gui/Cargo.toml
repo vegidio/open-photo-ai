@@ -67,7 +67,7 @@ serde_json = "1.0.150"
 
 # `fs` only: the temp-file handle the settings file is written through and renamed over the target, so a crash
 # mid-write cannot leave a truncated file. Pinned to the same tag `opai` uses so the two resolve to one copy.
-rust-sak = { git = "https://github.com/vegidio/rust-sak", tag = "26.11.0", features = ["fs"] }
+rust-sak = { git = "https://github.com/vegidio/rust-sak", tag = "26.12.0", features = ["fs"] }
 
 # The platform's own file picker (`NSOpenPanel`, `IFileOpenDialog`, the XDG portal), filtered by extension, which GPUI's
 # `prompt_for_paths` cannot do. Already in the lock file at this version through `gui_tauri`'s dialog plugin, which wraps

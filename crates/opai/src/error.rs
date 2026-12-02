@@ -332,6 +332,60 @@ impl From<Cancelled> for SessionError {
     }
 }
 
+/// Everything that can stop a request about the models and the run cache on disk: listing them, deleting one,
+/// sweeping the unused ones, or emptying the cache.
+///
+/// None of these ever fails a run. A run that cannot record its use, or that stores a result while the cache is being
+/// emptied, carries on; this is what the caller who *asked* for the storage operation is told.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum StorageError {
+    /// The model named is not in the catalogue.
+    #[error("{} has no model named {codename:?}", family.label())]
+    UnknownModel {
+        /// The family the model was asked for in.
+        family: crate::models::Family,
+        /// The codename that matched none of that family's models.
+        codename: String,
+    },
+
+    /// Nothing of the model is on disk: no artifact and nothing compiled from one. Nothing was changed.
+    #[error("the model is not installed")]
+    NotInstalled,
+
+    /// A run holds one of the model's sessions, or one of its artifacts is being installed or its session built.
+    /// Nothing was changed.
+    #[error("the model is in use")]
+    InUse,
+
+    // The path is carried for the same reason `InitError::Io` carries one: `std::io::Error` names no file.
+    /// A filesystem operation failed: reading the models folder, measuring a folder, or removing one.
+    #[error("{}: {source}", path.display())]
+    Io {
+        /// The file or directory the operation was against.
+        path: PathBuf,
+        /// What the operating system said.
+        #[source]
+        source: std::io::Error,
+    },
+
+    /// The run cache could not be emptied. Carried as text: the store's own error type is not part of this crate's
+    /// API.
+    #[error("the run cache could not be emptied: {0}")]
+    Cache(String),
+
+    /// The asynchronous runtime shut down before the work handed to a blocking thread could run. Nothing was changed
+    /// that the work had not already finished.
+    #[error("cancelled: the runtime shut down before the work could run")]
+    Cancelled,
+}
+
+impl From<Cancelled> for StorageError {
+    fn from(_: Cancelled) -> Self {
+        Self::Cancelled
+    }
+}
+
 /// Why an operation has no pipeline.
 ///
 /// Every family this crate publishes has a pipeline for every variant it publishes, so the one case left is *"this
