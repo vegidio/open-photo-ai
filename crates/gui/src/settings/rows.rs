@@ -1,0 +1,65 @@
+//! What every settings page is built from: `gui_tauri`'s `features/settings/rows.tsx`.
+//!
+//! One frame rather than one per control, so a row's padding, label size and description cannot drift between pages.
+
+use gpui_kit::component::ActiveTheme;
+use gpui_kit::*;
+
+use crate::theme::{ActiveAppTheme, RADIUS_LG};
+
+/// The control column, `h-[34px] w-[180px]`: what the select draws at, and what an action in the column is sized to.
+pub const CONTROL: Size<Pixels> = size(crate::ui::SELECT_WIDTH, crate::ui::SELECT_HEIGHT);
+/// The control column's `text-[13px]`.
+pub const CONTROL_TEXT: Pixels = px(13.0);
+
+/// `SettingsCard`: a bordered group of rows, `rounded-lg`, with a `border` rule between each child, so a row never
+/// draws its own.
+pub fn card(children: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
+    let border = cx.theme().border;
+    let mut card = div().flex().flex_col().rounded(RADIUS_LG).border_1().border_color(border);
+
+    for (index, child) in children.into_iter().enumerate() {
+        card = card.child(if index == 0 {
+            div().child(child)
+        } else {
+            div().border_t_1().border_color(border).child(child)
+        });
+    }
+    card
+}
+
+/// `SettingsRow`'s label over its description: the 14px label and the 12px `foreground-dim` line saying what it means.
+pub fn heading(label: impl Into<SharedString>, description: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .gap_1()
+        .child(div().text_sm().line_height(px(20.0)).child(label.into()))
+        .child(
+            div()
+                .text_xs()
+                .line_height(relative(1.5))
+                .text_color(cx.app_theme().foreground_dim)
+                .child(description.into()),
+        )
+}
+
+/// `SettingsRow`: `px-4 py-3.5` with `gap-6`, the [`heading`] on the left and the control on the right.
+pub fn row(
+    label: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    control: impl IntoElement,
+    cx: &App,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_6()
+        .px_4()
+        .py(px(14.0))
+        .child(heading(label, description, cx))
+        .child(control)
+        .into_any_element()
+}

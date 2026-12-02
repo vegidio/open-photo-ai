@@ -12,6 +12,27 @@ navbar:
     output: "Saída"
 settings:
   title: "Configurações"
+  reset: "Restaurar padrões"
+  pages:
+    general:
+      title: "Geral"
+      description: "Idioma, a área de prévia e diagnósticos do aplicativo."
+  app:
+    language:
+      title: "Idioma"
+      description: "Aplicado quando você clica em Salvar."
+    analytics:
+      title: "Análise de uso"
+      description: "Enviar dados de uso anônimos. Imagens ou dados pessoais nunca são coletados."
+    background:
+      title: "Fundo da prévia"
+      description: "Exibido atrás das imagens na área de prévia."
+      particles: "Partículas"
+      dotted: "Pontilhado"
+    logs:
+      title: "Logs"
+      description: "Úteis ao relatar um problema."
+      button: "Mostrar logs"
 preview:
   empty:
     title: "Arraste e solte imagens\npara começar a editá-las"
@@ -24,6 +45,9 @@ common:
   or: "OU"
   "yes": "Sim"
   "no": "Não"
+  cancel: "Cancelar"
+  save: "Salvar"
+  close: "Fechar"
 drawer:
   addImages: "Adicionar imagens"
   selectAll: "Selecionar todas"
@@ -100,3 +124,5 @@ appMenu:
   copy: "Copiar"
   paste: "Colar"
   selectAll: "Selecionar tudo"
+errors:
+  showLogsFailed: "Não foi possível abrir o ficheiro de registo. Encontra-o na pasta de configuração da aplicação."

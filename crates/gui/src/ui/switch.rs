@@ -31,13 +31,22 @@ pub struct Switch {
     checked: bool,
     disabled: bool,
     on_color: Option<Hsla>,
+    thumb_color: Option<Hsla>,
     label: Option<SharedString>,
     on_change: Option<OnChange>,
 }
 
 impl Switch {
     pub fn new(id: impl Into<ElementId>) -> Self {
-        Self { id: id.into(), checked: false, disabled: false, on_color: None, label: None, on_change: None }
+        Self {
+            id: id.into(),
+            checked: false,
+            disabled: false,
+            on_color: None,
+            thumb_color: None,
+            label: None,
+            on_change: None,
+        }
     }
 
     pub fn checked(mut self, checked: bool) -> Self {
@@ -54,6 +63,13 @@ impl Switch {
     /// The track while on. `primary` unless set, as in the reference.
     pub fn on_color(mut self, color: Hsla) -> Self {
         self.on_color = Some(color);
+        self
+    }
+
+    /// The thumb, in both states. `background` unless set, as in the reference; the settings pages draw it in
+    /// `foreground`, where `background` on the accent track reads as a hole rather than a knob.
+    pub fn thumb_color(mut self, color: Hsla) -> Self {
+        self.thumb_color = Some(color);
         self
     }
 
@@ -77,6 +93,7 @@ impl RenderOnce for Switch {
         let ring = keyboard_focused(&focus, window);
         let theme = cx.theme();
         let on = self.on_color.unwrap_or(theme.primary);
+        let thumb = self.thumb_color.unwrap_or(theme.background);
         let (checked, disabled) = (self.checked, self.disabled);
 
         let track = SwitchTrack::new((self.id.clone(), "track"))
@@ -96,7 +113,7 @@ impl RenderOnce for Switch {
                 SwitchThumb::new(checked)
                     .size(THUMB)
                     .rounded_full()
-                    .bg(theme.background)
+                    .bg(thumb)
                     .styles(|styles| styles.checked(|style| style.ml(THUMB_TRAVEL))),
             );
 

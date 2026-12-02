@@ -2,8 +2,10 @@
 //!
 //! `gui_tauri` kept these in the webview's `localStorage`, which has no GPUI equivalent. They are GUI preferences - the
 //! CLI takes `--autopilot` per invocation and stores nothing - so the file is this crate's, not `opai`'s. Autopilot, the
-//! processor and the canvas's comparison are stored so far; later slices add the background, the language and the rest
-//! of the Settings dialog's fields.
+//! processor, the canvas's comparison, the language, the canvas's background and the analytics choice are stored so far;
+//! later slices add the rest of the Settings dialog's fields.
+//!
+//! The Settings dialog edits a draft of these ([`dialog`]), which reaches this store only through [`update`] on Save.
 //!
 //! The file also records whether the TensorRT question was answered. That record is not a preference: it sits beside
 //! [`Settings`] in [`Stored`] rather than inside it, so what a future Settings dialog drafts and resets cannot clear it.
@@ -12,8 +14,8 @@
 //!
 //! Reading is tolerant: a missing file is the defaults, an unreadable or malformed one is logged and is the defaults
 //! (and is left alone until the user next changes a setting), and unknown fields are ignored so a file written by a
-//! newer build still loads. So is an unknown comparison: a fourth mode a newer build stores reads as Side by Side
-//! rather than costing the file's other settings. Writing is atomic: a temp file in the same directory is renamed over
+//! newer build still loads. So is an unknown comparison, language, background or analytics value: each reads as its
+//! default rather than costing the file's other settings. Writing is atomic: a temp file in the same directory is renamed over
 //! the target, so a crash mid-write cannot leave a truncated file.
 
 use std::io::{self, Write};
@@ -24,7 +26,13 @@ use gpui_kit::{App, AppContext, Context, Global, Subscription, Window};
 use opai::ExecutionProvider;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::i18n::Language;
 use crate::preview::PreviewMode;
+
+pub mod dialog;
+mod general;
+pub mod pages;
+mod rows;
 
 /// The file's name, inside [`opai::app_dir`].
 pub const FILE: &str = "gui-settings.json";
@@ -42,12 +50,46 @@ pub struct Settings {
     /// [`lenient_preview_mode`].
     #[serde(deserialize_with = "lenient_preview_mode")]
     pub preview_mode: PreviewMode,
+    /// The language the user chose, or `None` until they choose one: the interface then follows the system's language
+    /// on each launch. Stored as the tag (`"pt"`); a tag the build does not ship reads as no choice.
+    #[serde(deserialize_with = "lenient_language", skip_serializing_if = "Option::is_none")]
+    pub language: Option<Language>,
+    /// What the canvas draws behind the image. The particle field unless the user chose the dots.
+    #[serde(deserialize_with = "lenient_background")]
+    pub background: Background,
+    /// Whether the application may send anonymous usage analytics. On unless the user turned it off. Nothing is sent
+    /// yet: the `gui-analytics` port reads this when it starts telemetry.
+    #[serde(deserialize_with = "lenient_analytics")]
+    pub analytics: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { autopilot: true, processor: ExecutionProvider::Auto, preview_mode: PreviewMode::default() }
+        Self {
+            autopilot: true,
+            processor: ExecutionProvider::Auto,
+            preview_mode: PreviewMode::default(),
+            language: None,
+            background: Background::default(),
+            analytics: true,
+        }
     }
+}
+
+/// What the canvas draws behind the image, `gui_tauri`'s `BACKGROUNDS`, stored lowercase as it spells them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Background {
+    /// The drifting particle field.
+    #[default]
+    Particles,
+    /// A dot every 48px.
+    Dotted,
+}
+
+impl Background {
+    /// Both, in the order the Settings page offers them.
+    pub const ALL: [Self; 2] = [Self::Particles, Self::Dotted];
 }
 
 /// Reads the stored comparison, answering anything it does not recognise with the default and a warning.
@@ -62,8 +104,42 @@ fn lenient_preview_mode<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Pr
     }))
 }
 
+/// Reads the stored language: a tag the build ships is that language; a missing or `null` one is no choice; anything
+/// else is no choice too, with a warning, so a catalogue dropped from a later build costs nothing but the choice.
+fn lenient_language<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Language>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    let language = match &value {
+        serde_json::Value::Null => return Ok(None),
+        serde_json::Value::String(tag) => Language::from_tag(tag),
+        _ => None,
+    };
+    if language.is_none() {
+        tracing::warn!(%value, "unknown language in the GUI settings; following the system's");
+    }
+    Ok(language)
+}
+
+/// Reads the stored background, answering anything it does not recognise with the particle field and a warning.
+fn lenient_background<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Background, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(Background::deserialize(&value).unwrap_or_else(|error| {
+        tracing::warn!(%value, %error, "unknown background in the GUI settings; using the particle field");
+        Background::default()
+    }))
+}
+
+/// Reads the stored analytics choice, answering anything but a boolean with on and a warning, as `gui_tauri` does.
+fn lenient_analytics<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value.as_bool().unwrap_or_else(|| {
+        tracing::warn!(%value, "the analytics choice in the GUI settings is not a boolean; using on");
+        true
+    }))
+}
+
 /// The file's shape: the preferences, flattened, beside the record of the TensorRT question. `gui-settings.json` stays
-/// one flat object, `{ "autopilot": .., "processor": .., "preview_mode": .., "tensorrt_asked": .. }`.
+/// one flat object, `{ "autopilot": .., "processor": .., "preview_mode": .., "language": .., "background": ..,
+/// "analytics": .., "tensorrt_asked": .. }`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Stored {
@@ -233,6 +309,15 @@ fn write_in_order(dir: &Path, stored: &Stored, generation: u64) {
     }
 }
 
+/// Held by every test, in any module, that writes the settings file through [`update`]: the write generation is
+/// process-wide, as the application has one settings file, so a newer write in another test's directory would make an
+/// older one look stale and skip it.
+#[cfg(test)]
+pub fn test_ordered_writes() -> std::sync::MutexGuard<'static, ()> {
+    static ORDERED_WRITES: Mutex<()> = Mutex::new(());
+    ORDERED_WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -253,13 +338,7 @@ mod tests {
     /// refreshing the cache once the counting subscriber is installed, keeps the count from depending on scheduling.
     static LOAD_WARNING: Mutex<()> = Mutex::new(());
 
-    /// Held by every test that writes through `write_in_order`. Its generation is process-wide, as the application has
-    /// one settings file, so a newer write in another test's directory would make this one's look stale and skip it.
-    static ORDERED_WRITES: Mutex<()> = Mutex::new(());
-
-    fn ordered_writes() -> std::sync::MutexGuard<'static, ()> {
-        ORDERED_WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
+    use super::test_ordered_writes as ordered_writes;
 
     fn temp_dir() -> rust_sak::fs::TempDir {
         rust_sak::fs::mk_temp_dir("gui-settings-test").unwrap()
@@ -316,6 +395,9 @@ mod tests {
                 autopilot: false,
                 processor: ExecutionProvider::Cuda,
                 preview_mode: PreviewMode::Split,
+                language: Language::from_tag("pt"),
+                background: Background::Dotted,
+                analytics: false,
             },
             tensorrt_asked: true,
         };
@@ -330,6 +412,9 @@ mod tests {
                 "autopilot": false,
                 "processor": "CUDA",
                 "preview_mode": "split",
+                "language": "pt",
+                "background": "dotted",
+                "analytics": false,
                 "tensorrt_asked": true
             })
         );
@@ -387,11 +472,120 @@ mod tests {
                     autopilot: false,
                     processor: ExecutionProvider::Cuda,
                     preview_mode: PreviewMode::Side,
+                    ..Settings::default()
                 },
                 tensorrt_asked: true,
             }
         );
         assert_eq!(warnings.0.load(Ordering::SeqCst), 1, "the unknown comparison was not reported");
+    }
+
+    /// What the file holds besides the field under test, so each test can check those survive it.
+    const OTHERS: &str = r#""autopilot": false, "processor": "CUDA", "preview_mode": "split", "tensorrt_asked": true"#;
+
+    /// Reads a file of [`OTHERS`] and `field`, counting the warnings the read raised.
+    fn read_with(field: &str) -> (Stored, usize) {
+        let dir = temp_dir();
+        let json = if field.is_empty() { format!("{{{OTHERS}}}") } else { format!("{{{OTHERS}, {field}}}") };
+        std::fs::write(dir.path().join(FILE), json).unwrap();
+
+        let _serial = LOAD_WARNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let warnings = Warnings::default();
+        let stored = tracing::subscriber::with_default(warnings.clone(), || {
+            tracing::callsite::rebuild_interest_cache();
+            read(dir.path()).unwrap()
+        });
+        (stored, warnings.0.load(Ordering::SeqCst))
+    }
+
+    /// The settings [`OTHERS`] spells, with the three newer preferences as given.
+    fn others_with(language: Option<Language>, background: Background, analytics: bool) -> Stored {
+        Stored {
+            settings: Settings {
+                autopilot: false,
+                processor: ExecutionProvider::Cuda,
+                preview_mode: PreviewMode::Split,
+                language,
+                background,
+                analytics,
+            },
+            tensorrt_asked: true,
+        }
+    }
+
+    #[test]
+    fn a_missing_unknown_or_mistyped_language_is_no_choice_and_keeps_the_rest() {
+        for (field, warned) in [
+            ("", 0),
+            (r#""language": null"#, 0),
+            (r#""language": "xx""#, 1),
+            (r#""language": "pt-BR""#, 1),
+            (r#""language": 7"#, 1),
+        ] {
+            let (stored, warnings) = read_with(field);
+            assert_eq!(stored, others_with(None, Background::Particles, true), "{field}");
+            assert_eq!(warnings, warned, "{field}");
+        }
+
+        let (stored, _) = read_with(r#""language": "de""#);
+        assert_eq!(stored, others_with(Language::from_tag("de"), Background::Particles, true));
+    }
+
+    #[test]
+    fn a_missing_unknown_or_mistyped_background_is_the_particle_field_and_keeps_the_rest() {
+        for (field, warned) in [
+            ("", 0),
+            (r#""background": "stars""#, 1),
+            (r#""background": true"#, 1),
+            (r#""background": null"#, 1),
+        ] {
+            let (stored, warnings) = read_with(field);
+            assert_eq!(stored, others_with(None, Background::Particles, true), "{field}");
+            assert_eq!(warnings, warned, "{field}");
+        }
+
+        let (stored, _) = read_with(r#""background": "dotted""#);
+        assert_eq!(stored, others_with(None, Background::Dotted, true));
+    }
+
+    #[test]
+    fn a_missing_or_mistyped_analytics_choice_is_on_and_keeps_the_rest() {
+        for (field, warned) in [("", 0), (r#""analytics": "no""#, 1), (r#""analytics": 0"#, 1)] {
+            let (stored, warnings) = read_with(field);
+            assert_eq!(stored, others_with(None, Background::Particles, true), "{field}");
+            assert_eq!(warnings, warned, "{field}");
+        }
+
+        let (stored, _) = read_with(r#""analytics": false"#);
+        assert_eq!(stored, others_with(None, Background::Particles, false));
+    }
+
+    #[test]
+    fn each_background_and_analytics_choice_is_written_in_the_references_spelling() {
+        let dir = temp_dir();
+
+        for (background, spelling) in [(Background::Particles, "particles"), (Background::Dotted, "dotted")] {
+            for analytics in [true, false] {
+                let stored =
+                    Stored { settings: Settings { background, analytics, ..Settings::default() }, ..Stored::default() };
+                write(dir.path(), &stored).unwrap();
+
+                let json: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+                assert_eq!(json["background"], spelling);
+                assert_eq!(json["analytics"], analytics);
+                assert_eq!(read(dir.path()).unwrap(), stored);
+            }
+        }
+    }
+
+    #[test]
+    fn no_language_chosen_writes_none() {
+        let dir = temp_dir();
+        write(dir.path(), &Stored::default()).unwrap();
+
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+        assert!(json.get("language").is_none(), "an unchosen language was written: {json}");
     }
 
     #[test]
@@ -451,7 +645,7 @@ mod tests {
     #[test]
     fn unknown_fields_are_ignored_and_absent_ones_default() {
         let dir = temp_dir();
-        std::fs::write(dir.path().join(FILE), br#"{"autopilot": false, "background": "particles"}"#).unwrap();
+        std::fs::write(dir.path().join(FILE), br#"{"autopilot": false, "quality": {"jpeg": 90}}"#).unwrap();
         assert_eq!(read(dir.path()).unwrap(), autopilot(false));
 
         std::fs::write(dir.path().join(FILE), b"{}").unwrap();

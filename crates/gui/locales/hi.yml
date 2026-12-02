@@ -9,6 +9,27 @@ navbar:
     output: "आउटपुट"
 settings:
   title: "सेटिंग्स"
+  reset: "डिफ़ॉल्ट पर रीसेट करें"
+  pages:
+    general:
+      title: "सामान्य"
+      description: "भाषा, पूर्वावलोकन क्षेत्र और ऐप निदान।"
+  app:
+    language:
+      title: "भाषा"
+      description: "सहेजें पर क्लिक करने पर लागू होती है।"
+    analytics:
+      title: "एनालिटिक्स"
+      description: "अनाम उपयोग डेटा भेजें। कोई छवि या व्यक्तिगत डेटा कभी एकत्र नहीं किया जाता।"
+    background:
+      title: "पूर्वावलोकन पृष्ठभूमि"
+      description: "पूर्वावलोकन क्षेत्र में छवियों के पीछे दिखाई जाती है।"
+      particles: "कण"
+      dotted: "बिंदु"
+    logs:
+      title: "लॉग"
+      description: "किसी समस्या की रिपोर्ट करते समय उपयोगी।"
+      button: "लॉग दिखाएँ"
 preview:
   empty:
     title: "छवियाँ खींचकर यहाँ छोड़ें\nऔर संपादन शुरू करें"
@@ -21,6 +42,9 @@ common:
   or: "या"
   "yes": "हाँ"
   "no": "नहीं"
+  cancel: "रद्द करें"
+  save: "सहेजें"
+  close: "बंद करें"
 drawer:
   addImages: "छवियाँ जोड़ें"
   selectAll: "सभी चुनें"
@@ -94,3 +118,5 @@ appMenu:
   copy: "कॉपी करें"
   paste: "पेस्ट करें"
   selectAll: "सभी चुनें"
+errors:
+  showLogsFailed: "लॉग फ़ाइल नहीं खोली जा सकी। यह ऐप के कॉन्फ़िगरेशन फ़ोल्डर में मिलेगी।"

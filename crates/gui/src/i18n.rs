@@ -14,14 +14,97 @@ pub const LANGUAGES: [&str; 14] = ["de", "el", "en", "es", "fr", "hi", "id", "it
 /// The language everything falls back to: the one catalogue every other is translated from.
 pub const DEFAULT_LANGUAGE: &str = "en";
 
-/// Sets the UI language to the one this machine asks for. Call once at startup, before the first window opens.
+/// Each shipped language's name for itself, `gui_tauri`'s `LANGUAGE_NAMES`, in [`LANGUAGES`]' order.
 ///
-/// Detection runs on every launch, as `gui_tauri` does on a first launch: nothing stores a choice yet. Once Settings
-/// lets the user choose a language, a stored choice takes precedence over this.
-pub fn init() {
-    let language = detect(sys_locale::get_locales());
-    gpui_kit::component::set_locale(language);
-    tracing::debug!(language, "UI language");
+/// Deliberately not in the catalogues: someone who cannot read the language the interface is in must still recognise
+/// their own, which a list translated into the active language would prevent.
+pub const ENDONYMS: [(&str, &str); 14] = [
+    ("de", "Deutsch"),
+    ("el", "Ελληνικά"),
+    ("en", "English"),
+    ("es", "Español"),
+    ("fr", "Français"),
+    ("hi", "हिन्दी"),
+    ("id", "Bahasa Indonesia"),
+    ("it", "Italiano"),
+    ("ja", "日本語"),
+    ("nl", "Nederlands"),
+    ("pt", "Português"),
+    ("ru", "Русский"),
+    ("sv", "Svenska"),
+    ("zh", "简体中文"),
+];
+
+/// A language the application ships: one of [`LANGUAGES`], by construction.
+///
+/// `Copy`, so the settings that hold one stay `Copy`. Stored as its tag (`"pt"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Language(&'static str);
+
+impl Language {
+    /// The shipped language whose tag is `tag`, or `None` if the build does not ship it.
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        LANGUAGES.iter().find(|shipped| **shipped == tag).map(|shipped| Self(shipped))
+    }
+
+    /// Every shipped language, in [`LANGUAGES`]' order.
+    pub fn all() -> impl Iterator<Item = Self> {
+        LANGUAGES.into_iter().map(Self)
+    }
+
+    /// Every shipped language sorted by its endonym, with a plain comparison of the strings: the order the picker lists
+    /// them in, which does not change with the active language.
+    pub fn by_endonym() -> Vec<Self> {
+        let mut all: Vec<Self> = Self::all().collect();
+        all.sort_by_key(|language| language.endonym());
+        all
+    }
+
+    /// The language this machine asks for now: [`detect`] over the system's languages.
+    pub fn detected() -> Self {
+        Self(detect(sys_locale::get_locales()))
+    }
+
+    /// The base language tag, `"pt"`.
+    pub fn tag(self) -> &'static str {
+        self.0
+    }
+
+    /// The language's name for itself, `"Português"`.
+    pub fn endonym(self) -> &'static str {
+        ENDONYMS.iter().find(|(tag, _)| *tag == self.0).map_or(self.0, |(_, name)| name)
+    }
+}
+
+impl serde::Serialize for Language {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.0)
+    }
+}
+
+/// Sets the UI language at startup: the one the user stored, or, until they have chosen one, the one this machine asks
+/// for. Call once, after the settings are loaded and before the first window opens.
+///
+/// Detection runs on every launch without a stored choice, so a user who never chose follows a change of their system's
+/// language.
+pub fn init(stored: Option<Language>) {
+    apply(resolve(stored, sys_locale::get_locales()));
+}
+
+/// The language to start in: `stored`, or the first of `preferred` the application ships when nothing is stored.
+fn resolve(stored: Option<Language>, preferred: impl IntoIterator<Item = impl AsRef<str>>) -> Language {
+    stored.unwrap_or_else(|| Language(detect(preferred)))
+}
+
+/// Switches the UI, the application's catalogues and Kit's, to `language`. The one place the locale is set: at startup
+/// and when Settings saves a new language.
+pub fn apply(language: Language) {
+    #[cfg(test)]
+    if APPLIED.with_borrow_mut(|applied| applied.as_mut().map(|applied| applied.push(language)).is_some()) {
+        return;
+    }
+    gpui_kit::component::set_locale(language.tag());
+    tracing::debug!(language = language.tag(), "UI language");
 }
 
 /// The first of `preferred` - the system's languages, most preferred first - whose base language the application
@@ -116,17 +199,36 @@ pub fn t_plural_with_in(language: &str, key: &str, count: usize, args: &[(&str, 
 }
 
 #[cfg(test)]
+thread_local! {
+    /// While a test on this thread is capturing them, the languages [`apply`] was asked for, in place of switching the
+    /// process-wide locale - which every other test running beside it would draw in.
+    static APPLIED: std::cell::RefCell<Option<Vec<Language>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Makes [`apply`] on this thread record the language rather than switch to it, for the rest of the test.
+#[cfg(test)]
+pub fn test_capture_applied() {
+    APPLIED.set(Some(Vec::new()));
+}
+
+/// The languages [`apply`] has recorded on this thread since [`test_capture_applied`].
+#[cfg(test)]
+pub fn test_applied() -> Vec<Language> {
+    APPLIED.with_borrow(|applied| applied.clone().unwrap_or_default())
+}
+
+/// Serialises the tests that set the process-wide locale.
+#[cfg(test)]
+static LOCALE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::Path;
-    use std::sync::Mutex;
 
     use rust_i18n::t;
 
     use super::*;
-
-    /// Serialises the tests that set the process-wide locale.
-    static LOCALE: Mutex<()> = Mutex::new(());
 
     /// Every key of a catalogue, flattened to its dotted path, with its value.
     type Catalogue = BTreeMap<String, String>;
@@ -399,6 +501,67 @@ mod tests {
         assert_eq!(crate::_rust_i18n_try_translate("en", "sidebar.exportImage_few").map(|s| s.into_owned()), None);
         // Japanese has only `other`, whatever the count.
         assert_eq!(t_plural_with_in("ja", "sidebar.exportImage", 1, &[]), "画像を書き出す");
+    }
+
+    #[test]
+    fn a_stored_language_wins_over_whatever_the_system_asks_for() {
+        let german = Language::from_tag("de").unwrap();
+        assert_eq!(resolve(Some(german), ["ja-JP", "pt-BR"]), german);
+    }
+
+    #[test]
+    fn no_stored_language_follows_detection() {
+        assert_eq!(resolve(None, ["xx", "pt-BR"]).tag(), "pt");
+        assert_eq!(resolve(None, Vec::<String>::new()).tag(), DEFAULT_LANGUAGE);
+    }
+
+    #[test]
+    fn a_stored_german_starts_the_interface_in_german() {
+        let _guard = LOCALE.lock().unwrap();
+        let before = rust_i18n::locale().to_string();
+
+        apply(resolve(Language::from_tag("de"), ["en-US"]));
+        assert_eq!(t!("preview.empty.browse"), "Bilder durchsuchen");
+
+        rust_i18n::set_locale(&before);
+    }
+
+    #[test]
+    fn an_unshipped_tag_is_no_language() {
+        assert_eq!(Language::from_tag("xx"), None);
+        assert_eq!(Language::from_tag("pt-BR"), None);
+        assert_eq!(Language::from_tag("pt").map(Language::tag), Some("pt"));
+    }
+
+    #[test]
+    fn every_shipped_language_has_exactly_one_endonym() {
+        let tags: Vec<&str> = ENDONYMS.iter().map(|(tag, _)| *tag).collect();
+        assert_eq!(tags, LANGUAGES);
+        assert!(Language::all().all(|language| language.endonym() != language.tag()));
+    }
+
+    #[test]
+    fn the_picker_order_is_by_endonym_whatever_the_active_language() {
+        let names: Vec<&str> = Language::by_endonym().into_iter().map(Language::endonym).collect();
+        assert_eq!(
+            names,
+            [
+                "Bahasa Indonesia",
+                "Deutsch",
+                "English",
+                "Español",
+                "Français",
+                "Italiano",
+                "Nederlands",
+                "Português",
+                "Svenska",
+                "Ελληνικά",
+                "Русский",
+                "हिन्दी",
+                "日本語",
+                "简体中文",
+            ]
+        );
     }
 
     #[test]

@@ -153,7 +153,7 @@ pub fn overlay(setup: &Setup, focus: &FocusHandle, actions: FailureActions, cx: 
         None => progress(rows, cx),
     };
 
-    modal::overlay("setup", focus, None, card, cx)
+    modal::overlay("setup", focus, None, card, modal::Dismiss::None, cx)
 }
 
 /// Screen 02: the card while the install runs.

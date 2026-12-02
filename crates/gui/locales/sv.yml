@@ -9,6 +9,27 @@ navbar:
     output: "Utdata"
 settings:
   title: "Inställningar"
+  reset: "Återställ standardvärden"
+  pages:
+    general:
+      title: "Allmänt"
+      description: "Språk, förhandsvisningsytan och appdiagnostik."
+  app:
+    language:
+      title: "Språk"
+      description: "Tillämpas när du klickar på Spara."
+    analytics:
+      title: "Analys"
+      description: "Skicka anonym användningsdata. Inga bilder eller personuppgifter samlas någonsin in."
+    background:
+      title: "Förhandsvisningens bakgrund"
+      description: "Visas bakom bilder i förhandsvisningsytan."
+      particles: "Partiklar"
+      dotted: "Prickar"
+    logs:
+      title: "Loggar"
+      description: "Användbart när du rapporterar ett problem."
+      button: "Visa loggar"
 preview:
   empty:
     title: "Dra och släpp bilder\nför att börja redigera dem"
@@ -21,6 +42,9 @@ common:
   or: "ELLER"
   "yes": "Ja"
   "no": "Nej"
+  cancel: "Avbryt"
+  save: "Spara"
+  close: "Stäng"
 drawer:
   addImages: "Lägg till bilder"
   selectAll: "Markera alla"
@@ -94,3 +118,5 @@ appMenu:
   copy: "Kopiera"
   paste: "Klistra in"
   selectAll: "Markera alla"
+errors:
+  showLogsFailed: "Det gick inte att öppna loggfilen. Du hittar den i appens konfigurationsmapp."

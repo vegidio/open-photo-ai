@@ -21,8 +21,9 @@ use crate::drawer::state::{DrawerState, drawer_state};
 use crate::drawer::{DRAWER_BLEEDING, DRAWER_HEIGHT};
 use crate::images::showing::{Showing, fit_inside};
 use crate::images::{Files, files, opening, pixels};
+use crate::settings::Background;
 use crate::theme::{ActiveAppTheme, RADIUS_XL};
-use crate::ui::{Button, ShineBorder};
+use crate::ui::{Button, Particles, ShineBorder};
 use crate::{settings, surface};
 
 /// The canvas's padding and the gap between its two panes: `p-0.5` and `gap-0.5`.
@@ -253,6 +254,38 @@ pub fn label_bottom(drawer_open: bool) -> Pixels {
     (if drawer_open { DRAWER_HEIGHT } else { px(0.0) }) + LABEL_GAP
 }
 
+/// The particle field's parameters on the canvas, `gui_tauri`'s `lib/canvas.tsx`: 120 white particles at size 0.6
+/// drifting at 0.2 pixels a frame.
+const FIELD_QUANTITY: usize = 120;
+const FIELD_SIZE: f32 = 0.6;
+const FIELD_SPEED: f32 = 0.2;
+
+/// What the canvas draws behind the image: the saved background, never a draft. Both are on `background`; the particle
+/// field draws over it, the dots are drawn with it.
+fn background(background: Background, cx: &App) -> AnyElement {
+    match background {
+        Background::Particles => div()
+            .debug_selector(|| "preview-particles".into())
+            .absolute()
+            .inset_0()
+            .bg(cx.theme().background)
+            .child(
+                Particles::new("preview-particles")
+                    .quantity(FIELD_QUANTITY)
+                    .color(white())
+                    .size(FIELD_SIZE)
+                    .speed(FIELD_SPEED),
+            )
+            .into_any_element(),
+        Background::Dotted => div()
+            .debug_selector(|| "preview-dotted".into())
+            .absolute()
+            .inset_0()
+            .child(surface::dotted(surface::CANVAS_PITCH, cx))
+            .into_any_element(),
+    }
+}
+
 impl Render for Preview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The drag is over once nothing is in the air: dropped, or carried out of the window (GPUI clears it and redraws).
@@ -267,7 +300,6 @@ impl Render for Preview {
         let entity = cx.entity().downgrade();
         let shine = [cx.app_theme().success_bright, cx.app_theme().activity];
 
-        // Always dotted for now: `gui_tauri`'s default is the particle field, which arrives with the background setting.
         div()
             .debug_selector(|| "preview".into())
             .absolute()
@@ -275,7 +307,7 @@ impl Render for Preview {
             .left_0()
             .right_0()
             .bottom(DRAWER_BLEEDING)
-            .child(surface::dotted(cx))
+            .child(background(settings::get(cx).background, cx))
             .child(
                 div()
                     .relative()

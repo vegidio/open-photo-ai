@@ -9,6 +9,27 @@ navbar:
     output: "Keluaran"
 settings:
   title: "Pengaturan"
+  reset: "Kembalikan ke bawaan"
+  pages:
+    general:
+      title: "Umum"
+      description: "Bahasa, area pratinjau, dan diagnostik aplikasi."
+  app:
+    language:
+      title: "Bahasa"
+      description: "Diterapkan saat Anda mengeklik Simpan."
+    analytics:
+      title: "Analitik"
+      description: "Kirim data penggunaan anonim. Gambar atau data pribadi tidak pernah dikumpulkan."
+    background:
+      title: "Latar belakang pratinjau"
+      description: "Ditampilkan di belakang gambar di area pratinjau."
+      particles: "Partikel"
+      dotted: "Titik"
+    logs:
+      title: "Log"
+      description: "Berguna saat melaporkan masalah."
+      button: "Tampilkan log"
 preview:
   empty:
     title: "Seret dan lepas gambar\nuntuk mulai mengeditnya"
@@ -21,6 +42,9 @@ common:
   or: "ATAU"
   "yes": "Ya"
   "no": "Tidak"
+  cancel: "Batal"
+  save: "Simpan"
+  close: "Tutup"
 drawer:
   addImages: "Tambah gambar"
   selectAll: "Pilih semua"
@@ -91,3 +115,5 @@ appMenu:
   copy: "Salin"
   paste: "Tempel"
   selectAll: "Pilih Semua"
+errors:
+  showLogsFailed: "Tidak dapat membuka file log. Anda bisa menemukannya di folder konfigurasi aplikasi."

@@ -9,6 +9,27 @@ navbar:
     output: "出力"
 settings:
   title: "設定"
+  reset: "既定値に戻す"
+  pages:
+    general:
+      title: "一般"
+      description: "言語、プレビュー領域、アプリの診断。"
+  app:
+    language:
+      title: "言語"
+      description: "保存をクリックすると適用されます。"
+    analytics:
+      title: "利用状況の分析"
+      description: "匿名の使用状況データを送信します。画像や個人データが収集されることはありません。"
+    background:
+      title: "プレビューの背景"
+      description: "プレビュー領域で画像の背後に表示されます。"
+      particles: "パーティクル"
+      dotted: "ドット"
+    logs:
+      title: "ログ"
+      description: "問題を報告するときに役立ちます。"
+      button: "ログを表示"
 preview:
   empty:
     title: "画像をドラッグ＆ドロップして\n編集を始めましょう"
@@ -21,6 +42,9 @@ common:
   or: "または"
   "yes": "はい"
   "no": "いいえ"
+  cancel: "キャンセル"
+  save: "保存"
+  close: "閉じる"
 drawer:
   addImages: "画像を追加"
   selectAll: "すべて選択"
@@ -91,3 +115,5 @@ appMenu:
   copy: "コピー"
   paste: "ペースト"
   selectAll: "すべてを選択"
+errors:
+  showLogsFailed: "ログファイルを開けませんでした。アプリの設定フォルダー内にあります。"

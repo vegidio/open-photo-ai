@@ -60,6 +60,7 @@ pub struct Button {
     accessibility_label: Option<SharedString>,
     disabled: bool,
     disabled_opacity: f32,
+    hover_bg: Option<Hsla>,
     on_click: Option<OnClick>,
     style: StyleRefinement,
 }
@@ -75,6 +76,7 @@ impl Button {
             accessibility_label: None,
             disabled: false,
             disabled_opacity: DISABLED_OPACITY,
+            hover_bg: None,
             on_click: None,
             style: StyleRefinement::default(),
         }
@@ -119,7 +121,12 @@ impl Button {
         self
     }
 
-    #[allow(dead_code, reason = "the frame's live buttons are inert until their features land (design D7)")]
+    /// The fill under the pointer, where a `className` replaces the variant's: Show logs' `hover:bg-accent`.
+    pub fn hover_bg(mut self, color: Hsla) -> Self {
+        self.hover_bg = Some(color);
+        self
+    }
+
     pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Box::new(handler));
         self
@@ -172,7 +179,10 @@ impl ButtonVariant {
 
 impl RenderOnce for Button {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let paint = self.variant.paint(cx);
+        let mut paint = self.variant.paint(cx);
+        if let Some(hover) = self.hover_bg {
+            paint.hover = hover;
+        }
         let has_icon = self.icon.is_some();
         let border = paint.border.unwrap_or(cx.theme().transparent);
 

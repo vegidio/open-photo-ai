@@ -7,11 +7,13 @@
 //!   (`component::Separator`).
 //! - Kit's unstyled base primitives, styled here, where the styled component's sizes are fixed and differ: the switch
 //!   (`base::Switch`), the checkbox (`base::Checkbox`), the progress bar (`base::Progress`), the segmented control
-//!   (`base::ToggleGroup` of `base::Toggle`) and the slider (`base::Slider`). The primitive owns the role, the state,
-//!   focus and the keyboard; the sizes and colours are the reference's.
+//!   (`base::ToggleGroup` of `base::Toggle`), the slider (`base::Slider`), the select (`base::Select`) and the radio
+//!   group (`base::RadioGroup` of `base::Radio`). The primitive owns the role, the state, focus and the keyboard; the
+//!   sizes and colours are the reference's.
 //! - Raw GPUI, where neither layer can draw it: the shine border (`ShineBorder`), a gradient travelling around a
 //!   rounded ring. Kit's styled components and base primitives draw a border in one colour, and GPUI's `drag_over`
-//!   can only swap that colour, so the ring is painted segment by segment.
+//!   can only swap that colour, so the ring is painted segment by segment. And the particle field (`Particles`), an
+//!   animated decorative surface neither layer has a primitive for.
 //!
 //! Each input takes `disabled` and a change handler, so a later slice only wires it to state. The switch, the checkbox
 //! and the segmented control are tab stops while enabled, and draw shadcn's focus ring when the focus came from the
@@ -20,9 +22,12 @@
 mod button;
 mod checkbox;
 pub mod modal;
+pub mod particles;
 mod progress;
+mod radio_group;
 pub mod rich;
 mod segmented_control;
+mod select;
 mod shine_border;
 mod slider;
 mod switch;
@@ -30,8 +35,11 @@ pub mod tooltip;
 
 pub use button::{Button, ButtonSize, ButtonVariant, DISABLED_OPACITY};
 pub use checkbox::Checkbox;
+pub use particles::Particles;
 pub use progress::Progress;
+pub use radio_group::{RadioGroup, RadioOption};
 pub use segmented_control::{Segment, SegmentedControl};
+pub use select::{HEIGHT as SELECT_HEIGHT, Select, SelectItem, WIDTH as SELECT_WIDTH};
 pub use shine_border::ShineBorder;
 pub use slider::Slider;
 pub use switch::Switch;
