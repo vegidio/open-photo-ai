@@ -23,6 +23,9 @@ settings:
     export:
       title: "書き出し"
       description: "非可逆形式の品質。値を下げるとファイルが小さくなります。形式が異なると目盛りは比較できません。"
+    storage:
+      title: "ストレージ"
+      description: "ダウンロードしたモデルと画像キャッシュが使用しているディスク容量です。"
   performance:
     aiProcessor:
       title: "AI プロセッサ"
@@ -74,6 +77,35 @@ settings:
       title: "ログ"
       description: "問題を報告するときに役立ちます。"
       button: "ログを表示"
+  storage:
+    cache:
+      title: "画像キャッシュ"
+      description: "開いた画像のプレビューと中間結果です。モデルには影響しません。"
+      free: "キャッシュを解放"
+      empty: "キャッシュは空です"
+    models:
+      title: "モデル"
+      description: "削除したモデルは、次に使用するときに再度ダウンロードされます。"
+    modelsTotal_other: "%{size} · %{count} 件ダウンロード済み"
+    autoDelete:
+      before: "使用されていない期間が"
+      after: "日を超えたモデルを削除"
+      label: "未使用のモデルを削除するまでの日数"
+    columns:
+      model: "モデル"
+      enhancement: "補正"
+      size: "サイズ"
+      lastUsed: "最終使用"
+    default: "既定"
+    today: "今日"
+    yesterday: "昨日"
+    daysAgo_other: "%{count} 日前"
+    faceDetection: "顔検出"
+    deleteLabel: "モデルを削除"
+    freeFailed: "画像キャッシュを空にできませんでした。"
+    inUse: "%{model} は補正で使用中です。完了してからもう一度お試しください。"
+    deleteFailed: "%{model} を削除できませんでした。一部がディスクに残っている可能性があります。"
+    listFailed: "インストール済みのモデルを読み込めませんでした。"
 preview:
   empty:
     title: "画像をドラッグ＆ドロップして\n編集を始めましょう"
@@ -161,6 +193,14 @@ dialogs:
   native:
     selectImage: "画像を選択"
     imagesFilter: "画像"
+  deleteModel:
+    title: "%{model} を削除しますか？"
+    body: "モデルはこのコンピューターから削除され、%{size} が解放されます。次に補正で使用されるときに再度ダウンロードされます。"
+    usedToday: "今日使用"
+    usedYesterday: "昨日使用"
+    usedDaysAgo_other: "%{count} 日前に使用"
+    defaultWarning: "これは%{enhancement}の既定のモデルのため、%{enhancement}を追加すると実行前に再度ダウンロードされます。"
+    confirm: "モデルを削除"
 toasts:
   unsupportedFiles_other: "%{count} 件のファイルは対応していません：%{names}"
 menu:

@@ -11,6 +11,10 @@
 //! state's `InputEvent`s: `Change` per keystroke, `PressEnter` and `Blur`. Anything can be typed, as in the reference's
 //! `type="text"` box: no filter is set, so a caller that wants a number repairs the text when it commits.
 //!
+//! **Disabled** ([`Input::disabled`]) is Kit's own input's disabled state: the box takes no focus, a press on it is
+//! stopped, and typing reaches nothing. The well and the text are drawn at shadcn's `disabled:opacity-50` here, since
+//! the well set below replaces Kit's disabled fill. The Storage page's days box is disabled while auto-delete is off.
+//!
 //! **Escape is left to an enclosing dialog**, as the reference leaves it: Kit's input clears its text on Escape only when
 //! `clean_on_escape` is set, which it is not here, and otherwise lets the key go on to the dialog, which cancels.
 
@@ -30,12 +34,26 @@ pub struct Input {
     id: ElementId,
     state: Entity<InputState>,
     label: Option<SharedString>,
+    disabled: bool,
+    height: Pixels,
 }
 
 impl Input {
     /// A box drawing, and editing, the text in `state`.
     pub fn new(id: impl Into<ElementId>, state: &Entity<InputState>) -> Self {
-        Self { id: id.into(), state: state.clone(), label: None }
+        Self { id: id.into(), state: state.clone(), label: None, disabled: false, height: HEIGHT }
+    }
+
+    /// Whether the box is disabled: it takes no focus and no input, and is drawn at half opacity.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// The box's height, where it is not the Export boxes' `h-8`: the Storage page's days box is 30px.
+    pub fn height(mut self, height: Pixels) -> Self {
+        self.height = height;
+        self
     }
 
     /// The name announced for the box: the reference's `aria-label`.
@@ -48,13 +66,13 @@ impl Input {
 impl RenderOnce for Input {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
-        let mut input = KitInput::new(&self.state).id(self.id);
+        let mut input = KitInput::new(&self.state).id(self.id).disabled(self.disabled);
         if let Some(label) = self.label {
             input = input.aria_label(label);
         }
 
         // `Styled::h` by name: Kit's own `h` sets only a multi-line input's height.
-        Styled::h(input, HEIGHT)
+        let input = Styled::h(input, self.height)
             .w_full()
             .px_1()
             .py_0()
@@ -64,7 +82,8 @@ impl RenderOnce for Input {
             .bg(theme.background)
             .text_size(TEXT)
             .font_family(theme.mono_font_family.clone())
-            .text_center()
+            .text_center();
+        if self.disabled { input.opacity(super::DISABLED_OPACITY) } else { input }
     }
 }
 
@@ -170,6 +189,50 @@ mod tests {
         cx.run_until_parked();
         assert!(events.borrow().contains(&"blur"), "moving focus away emitted {:?}", events.borrow());
         assert_eq!(text(&state, cx), "90", "the box changed its own text");
+    }
+
+    /// A window drawing one box, disabled or not, holding "30", with nothing focused.
+    struct Plain {
+        state: Entity<InputState>,
+        disabled: bool,
+    }
+
+    impl Render for Plain {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(56.0)).child(Input::new("box", &self.state).disabled(self.disabled))
+        }
+    }
+
+    /// Clicks the box, types "9", and returns whether it took focus and the text it holds.
+    fn click_and_type(disabled: bool, cx: &mut TestAppContext) -> (bool, String) {
+        cx.update(crate::ui::test_init);
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            let state = cx.new(|cx| InputState::new(window, cx).default_value("30"));
+            Plain { state, disabled }
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let state = cx.update(|_, cx| view.read(cx).state.clone());
+
+        cx.simulate_click(gpui_kit::point(px(28.0), px(16.0)), gpui_kit::Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        let focused = cx.update(|window, cx| state.focus_handle(cx).is_focused(window));
+        cx.simulate_input("9");
+        cx.run_until_parked();
+        (focused, text(&state, cx))
+    }
+
+    #[gpui::test]
+    fn a_disabled_box_takes_no_focus_and_no_typing(cx: &mut TestAppContext) {
+        assert_eq!(click_and_type(true, cx), (false, "30".into()));
+    }
+
+    #[gpui::test]
+    fn an_enabled_box_takes_focus_and_typing(cx: &mut TestAppContext) {
+        let (focused, text) = click_and_type(false, cx);
+        assert!(focused, "a click did not focus the box");
+        assert_ne!(text, "30", "typing did not reach the box");
     }
 
     #[gpui::test]

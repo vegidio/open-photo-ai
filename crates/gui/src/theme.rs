@@ -82,6 +82,9 @@ pub const ACTIVITY: u32 = 0x22d3ee;
 pub const DESTRUCTIVE_BRIGHT: u32 = 0xfca5a5;
 /// `--warning`.
 pub const WARNING: u32 = 0xfacc15;
+/// The design's amber text, `#fbbf24` (Tailwind's `amber-400`): a model the next sweep would take, and the delete
+/// confirmation's default-model warning. A step warmer than [`WARNING`], with no token in `gui_tauri`.
+pub const WARNING_TEXT: u32 = 0xfbbf24;
 /// `--link`.
 pub const LINK: u32 = 0x38bdf8;
 /// `--link-hover`.
@@ -128,6 +131,8 @@ pub struct AppTheme {
     pub activity: Hsla,
     /// `--destructive-bright`.
     pub destructive_bright: Hsla,
+    /// [`WARNING_TEXT`]: the design's `#fbbf24`.
+    pub warning_text: Hsla,
 }
 
 impl Default for AppTheme {
@@ -142,6 +147,7 @@ impl Default for AppTheme {
             success_bright: color(SUCCESS_BRIGHT),
             activity: color(ACTIVITY),
             destructive_bright: color(DESTRUCTIVE_BRIGHT),
+            warning_text: color(WARNING_TEXT),
         }
     }
 }

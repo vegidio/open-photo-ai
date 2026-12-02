@@ -2,7 +2,8 @@
 //!
 //! One frame rather than one per control, so a row's padding, label size and description cannot drift between pages.
 
-use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::notification::{Notification, NotificationType};
+use gpui_kit::component::{ActiveTheme, WindowExt};
 use gpui_kit::*;
 
 use crate::theme::{ActiveAppTheme, RADIUS_LG};
@@ -69,4 +70,41 @@ pub fn row(
         .child(heading(label, description, cx))
         .child(control)
         .into_any_element()
+}
+
+/// What a typed number commits as: rounded and brought inside `min..=max`, or `None` for text that is not a finite
+/// number, which the box answers by going back to the value it held. The rule every typed box on the settings pages
+/// shares: the Export page's qualities and the Storage page's days.
+///
+/// An empty box is `None` rather than the minimum: a user who cleared it has not finished, not asked for the minimum.
+pub fn parse_clamped(text: &str, min: f64, max: f64) -> Option<f64> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let value = text.parse::<f64>().ok().filter(|value| value.is_finite())?;
+    Some(value.round().clamp(min, max))
+}
+
+/// Raises an error notice: `gui_tauri`'s error tint, the destructive colour at 12% over the popover for the card and 28%
+/// for its border, with the text in `destructive-bright`. `selector` names the notice's text for tests.
+pub fn notify_failure(selector: &'static str, message: String, window: &mut Window, cx: &mut App) {
+    let theme = cx.theme();
+    let (popover, danger) = (theme.popover, theme.danger);
+    let text = cx.app_theme().destructive_bright;
+
+    let note = Notification::new()
+        .with_type(NotificationType::Error)
+        .content(move |_, _, _| {
+            div()
+                .debug_selector(move || selector.into())
+                .text_sm()
+                .child(message.clone())
+                .into_any_element()
+        })
+        .bg(popover.blend(danger.opacity(0.12)))
+        .border_color(popover.blend(danger.opacity(0.28)))
+        .text_color(text);
+
+    window.push_notification(note, cx);
 }

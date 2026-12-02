@@ -23,6 +23,9 @@ settings:
     export:
       title: "Export"
       description: "Qualität für die verlustbehafteten Formate. Niedrigere Werte ergeben kleinere Dateien; die Skalen sind zwischen den Formaten nicht vergleichbar."
+    storage:
+      title: "Speicher"
+      description: "Speicherplatz, den heruntergeladene Modelle und der Bildcache belegen."
   performance:
     aiProcessor:
       title: "KI-Prozessor"
@@ -74,6 +77,37 @@ settings:
       title: "Protokolle"
       description: "Hilfreich beim Melden eines Problems."
       button: "Protokolle anzeigen"
+  storage:
+    cache:
+      title: "Bildcache"
+      description: "Vorschauen und Zwischenergebnisse geöffneter Bilder. Modelle sind nicht betroffen."
+      free: "Cache leeren"
+      empty: "Cache ist leer"
+    models:
+      title: "Modelle"
+      description: "Gelöschte Modelle werden bei der nächsten Verwendung erneut heruntergeladen."
+    modelsTotal_one: "%{size} · %{count} heruntergeladen"
+    modelsTotal_other: "%{size} · %{count} heruntergeladen"
+    autoDelete:
+      before: "Modelle löschen, die nicht verwendet wurden seit"
+      after: "Tagen"
+      label: "Tage, bis ungenutzte Modelle gelöscht werden"
+    columns:
+      model: "Modell"
+      enhancement: "Verbesserung"
+      size: "Größe"
+      lastUsed: "Zuletzt verwendet"
+    default: "Standard"
+    today: "Heute"
+    yesterday: "Gestern"
+    daysAgo_one: "Vor %{count} Tag"
+    daysAgo_other: "Vor %{count} Tagen"
+    faceDetection: "Gesichtserkennung"
+    deleteLabel: "Modell löschen"
+    freeFailed: "Der Bildcache konnte nicht geleert werden."
+    inUse: "%{model} wird gerade von einer Verbesserung verwendet. Versuchen Sie es erneut, wenn sie abgeschlossen ist."
+    deleteFailed: "%{model} konnte nicht gelöscht werden. Ein Teil davon befindet sich möglicherweise noch auf dem Datenträger."
+    listFailed: "Die installierten Modelle konnten nicht gelesen werden."
 preview:
   empty:
     title: "Bilder hierher ziehen und ablegen,\num sie zu bearbeiten"
@@ -163,6 +197,15 @@ dialogs:
   native:
     selectImage: "Bild auswählen"
     imagesFilter: "Bilder"
+  deleteModel:
+    title: "%{model} löschen?"
+    body: "Das Modell wird von diesem Computer entfernt und gibt %{size} frei. Es wird erneut heruntergeladen, wenn eine Verbesserung es das nächste Mal verwendet."
+    usedToday: "Heute verwendet"
+    usedYesterday: "Gestern verwendet"
+    usedDaysAgo_one: "Vor %{count} Tag verwendet"
+    usedDaysAgo_other: "Vor %{count} Tagen verwendet"
+    defaultWarning: "Dies ist das Standardmodell für %{enhancement}. Wenn Sie %{enhancement} hinzufügen, wird es daher vor der Ausführung erneut heruntergeladen."
+    confirm: "Modell löschen"
 toasts:
   unsupportedFiles_one: "Die Datei „%{names}“ wird nicht unterstützt."
   unsupportedFiles_other: "%{count} Dateien werden nicht unterstützt: %{names}"

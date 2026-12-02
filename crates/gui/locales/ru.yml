@@ -23,6 +23,9 @@ settings:
     export:
       title: "Экспорт"
       description: "Качество для форматов с потерями. Меньшие значения дают файлы меньшего размера; шкалы разных форматов несопоставимы."
+    storage:
+      title: "Хранилище"
+      description: "Место на диске, занятое загруженными моделями и кэшем изображений."
   performance:
     aiProcessor:
       title: "ИИ-процессор"
@@ -74,6 +77,41 @@ settings:
       title: "Журналы"
       description: "Пригодятся при сообщении о проблеме."
       button: "Показать журналы"
+  storage:
+    cache:
+      title: "Кэш изображений"
+      description: "Превью и промежуточные результаты открытых изображений. Модели не затрагиваются."
+      free: "Очистить кэш"
+      empty: "Кэш пуст"
+    models:
+      title: "Модели"
+      description: "Удалённые модели будут загружены снова при следующем использовании."
+    modelsTotal_one: "%{size} · %{count} загружена"
+    modelsTotal_few: "%{size} · %{count} загружены"
+    modelsTotal_many: "%{size} · %{count} загружено"
+    modelsTotal_other: "%{size} · %{count} загружено"
+    autoDelete:
+      before: "Удалять модели, не использовавшиеся"
+      after: "дн."
+      label: "Дней до удаления неиспользуемых моделей"
+    columns:
+      model: "Модель"
+      enhancement: "Улучшение"
+      size: "Размер"
+      lastUsed: "Последнее использование"
+    default: "По умолчанию"
+    today: "Сегодня"
+    yesterday: "Вчера"
+    daysAgo_one: "%{count} день назад"
+    daysAgo_few: "%{count} дня назад"
+    daysAgo_many: "%{count} дней назад"
+    daysAgo_other: "%{count} дня назад"
+    faceDetection: "Обнаружение лиц"
+    deleteLabel: "Удалить модель"
+    freeFailed: "Не удалось очистить кэш изображений."
+    inUse: "%{model} используется улучшением. Повторите попытку, когда оно завершится."
+    deleteFailed: "Не удалось удалить %{model}. Часть файлов может остаться на диске."
+    listFailed: "Не удалось прочитать установленные модели."
 preview:
   empty:
     title: "Перетащите изображения сюда,\nчтобы начать их редактировать"
@@ -167,6 +205,17 @@ dialogs:
   native:
     selectImage: "Выберите изображение"
     imagesFilter: "Изображения"
+  deleteModel:
+    title: "Удалить %{model}?"
+    body: "Модель будет удалена с этого компьютера, освободится %{size}. Она будет загружена снова, когда её в следующий раз использует улучшение."
+    usedToday: "Использовалась сегодня"
+    usedYesterday: "Использовалась вчера"
+    usedDaysAgo_one: "Использовалась %{count} день назад"
+    usedDaysAgo_few: "Использовалась %{count} дня назад"
+    usedDaysAgo_many: "Использовалась %{count} дней назад"
+    usedDaysAgo_other: "Использовалась %{count} дня назад"
+    defaultWarning: "Это модель по умолчанию для улучшения «%{enhancement}», поэтому при добавлении «%{enhancement}» она будет загружена снова перед запуском."
+    confirm: "Удалить модель"
 toasts:
   unsupportedFiles_one: "Файл «%{names}» не поддерживается."
   unsupportedFiles_few: "%{count} файла не поддерживаются: %{names}"

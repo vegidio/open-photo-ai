@@ -23,6 +23,9 @@ settings:
     export:
       title: "Esportazione"
       description: "Qualità per i formati con perdita. Valori più bassi producono file più piccoli; le scale non sono confrontabili tra formati diversi."
+    storage:
+      title: "Archiviazione"
+      description: "Spazio su disco occupato dai modelli scaricati e dalla cache delle immagini."
   performance:
     aiProcessor:
       title: "Processore IA"
@@ -74,6 +77,39 @@ settings:
       title: "Log"
       description: "Utili per segnalare un problema."
       button: "Mostra log"
+  storage:
+    cache:
+      title: "Cache delle immagini"
+      description: "Anteprime e risultati intermedi delle immagini aperte. I modelli non vengono toccati."
+      free: "Svuota cache"
+      empty: "Cache vuota"
+    models:
+      title: "Modelli"
+      description: "I modelli eliminati vengono riscaricati la prossima volta che vengono usati."
+    modelsTotal_one: "%{size} · %{count} scaricato"
+    modelsTotal_many: "%{size} · %{count} scaricati"
+    modelsTotal_other: "%{size} · %{count} scaricati"
+    autoDelete:
+      before: "Elimina i modelli non usati da"
+      after: "giorni"
+      label: "Giorni prima che i modelli inutilizzati vengano eliminati"
+    columns:
+      model: "Modello"
+      enhancement: "Miglioramento"
+      size: "Dimensione"
+      lastUsed: "Ultimo uso"
+    default: "Predefinito"
+    today: "Oggi"
+    yesterday: "Ieri"
+    daysAgo_one: "%{count} giorno fa"
+    daysAgo_many: "%{count} giorni fa"
+    daysAgo_other: "%{count} giorni fa"
+    faceDetection: "Rilevamento volti"
+    deleteLabel: "Elimina modello"
+    freeFailed: "Impossibile svuotare la cache delle immagini."
+    inUse: "%{model} è in uso da parte di un miglioramento. Riprova quando ha finito."
+    deleteFailed: "Impossibile eliminare %{model}. Una parte potrebbe essere ancora sul disco."
+    listFailed: "Impossibile leggere i modelli installati."
 preview:
   empty:
     title: "Trascina qui le immagini\nper iniziare a modificarle"
@@ -165,6 +201,16 @@ dialogs:
   native:
     selectImage: "Seleziona immagine"
     imagesFilter: "Immagini"
+  deleteModel:
+    title: "Eliminare %{model}?"
+    body: "Il modello viene rimosso da questo computer, liberando %{size}. Verrà riscaricato la prossima volta che un miglioramento lo userà."
+    usedToday: "Usato oggi"
+    usedYesterday: "Usato ieri"
+    usedDaysAgo_one: "Usato %{count} giorno fa"
+    usedDaysAgo_many: "Usato %{count} giorni fa"
+    usedDaysAgo_other: "Usato %{count} giorni fa"
+    defaultWarning: "È il modello predefinito di %{enhancement}, quindi aggiungendo %{enhancement} verrà riscaricato prima dell'esecuzione."
+    confirm: "Elimina modello"
 toasts:
   unsupportedFiles_one: "Il file \"%{names}\" non è supportato."
   unsupportedFiles_many: "%{count} file non sono supportati: %{names}"

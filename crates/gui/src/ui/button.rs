@@ -31,7 +31,14 @@ pub enum ButtonVariant {
     Outline,
     /// `bg-secondary hover:bg-secondary/80`.
     Secondary,
+    /// The delete confirmation's action: [`DESTRUCTIVE_FILL`] with white text, `/90` under the pointer as the default
+    /// variant's.
+    Destructive,
 }
+
+/// The destructive action's fill, `#dc2626` (Tailwind's `red-600`): the design's, for 17f's Delete model. The theme's
+/// `danger` is `#f87171`, the lighter red drawn as text and tints, so it does not match.
+pub const DESTRUCTIVE_FILL: u32 = 0xdc2626;
 
 /// The reference's `size`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -173,6 +180,10 @@ impl ButtonVariant {
                 fg: theme.secondary_foreground,
                 border: None,
             },
+            Self::Destructive => {
+                let fill: Hsla = rgb(DESTRUCTIVE_FILL).into();
+                Paint { bg: fill, hover: fill.opacity(0.9), fg: white(), border: None }
+            }
         }
     }
 }
@@ -247,6 +258,7 @@ mod tests {
 
     struct Harness {
         disabled: bool,
+        variant: ButtonVariant,
         clicks: Rc<Cell<usize>>,
     }
 
@@ -255,7 +267,7 @@ mod tests {
             let clicks = self.clicks.clone();
             div().child(
                 Button::new("button")
-                    .variant(ButtonVariant::Ghost)
+                    .variant(self.variant)
                     .size(ButtonSize::IconSm)
                     .disabled(self.disabled)
                     .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
@@ -265,11 +277,16 @@ mod tests {
 
     /// Clicks the middle of a 32px icon button and returns how many clicks its handler saw.
     fn click(disabled: bool, cx: &mut TestAppContext) -> usize {
+        click_variant(ButtonVariant::Ghost, disabled, cx)
+    }
+
+    /// [`click`] on a button of `variant`.
+    fn click_variant(variant: ButtonVariant, disabled: bool, cx: &mut TestAppContext) -> usize {
         cx.update(crate::ui::test_init);
         let clicks = Rc::new(Cell::new(0));
         let (_, cx) = cx.add_window_view({
             let clicks = clicks.clone();
-            move |_, _| Harness { disabled, clicks }
+            move |_, _| Harness { disabled, variant, clicks }
         });
         cx.run_until_parked();
         cx.simulate_click(point(px(16.0), px(16.0)), Modifiers::default());
@@ -284,5 +301,15 @@ mod tests {
     #[gpui::test]
     fn a_disabled_button_ignores_a_click(cx: &mut TestAppContext) {
         assert_eq!(click(true, cx), 0);
+    }
+
+    #[gpui::test]
+    fn a_destructive_button_draws_and_clicks_like_a_primary_one(cx: &mut TestAppContext) {
+        assert_eq!(click_variant(ButtonVariant::Destructive, false, cx), 1);
+    }
+
+    #[gpui::test]
+    fn a_disabled_destructive_button_ignores_a_click(cx: &mut TestAppContext) {
+        assert_eq!(click_variant(ButtonVariant::Destructive, true, cx), 0);
     }
 }

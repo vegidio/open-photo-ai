@@ -6,17 +6,16 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::component::notification::{Notification, NotificationType};
-use gpui_kit::component::{ActiveTheme, WindowExt};
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 use rust_i18n::t;
 
 use super::dialog::SettingsDialog;
-use super::rows::{CONTROL, CONTROL_TEXT, card, heading, row, switch};
+use super::rows::{CONTROL, CONTROL_TEXT, card, heading, notify_failure, row, switch};
 use super::{Background, Settings};
 use crate::i18n::Language;
 use crate::surface;
-use crate::theme::{ActiveAppTheme, RADIUS_MD};
+use crate::theme::RADIUS_MD;
 use crate::ui::{Button, ButtonVariant, Particles, RadioGroup, RadioOption, Select, SelectItem};
 
 /// A background tile's `h-13`.
@@ -238,30 +237,7 @@ pub fn show_logs_at(
     };
 
     tracing::warn!(reason = failure, "showing the log file failed");
-    notify_failure(t!("errors.showLogsFailed").to_string(), window, cx);
-}
-
-/// Raises an error notice: `gui_tauri`'s error tint, the destructive colour at 12% over the popover for the card and 28%
-/// for its border, with the text in `destructive-bright`.
-fn notify_failure(message: String, window: &mut Window, cx: &mut App) {
-    let theme = cx.theme();
-    let (popover, danger) = (theme.popover, theme.danger);
-    let text = cx.app_theme().destructive_bright;
-
-    let note = Notification::new()
-        .with_type(NotificationType::Error)
-        .content(move |_, _, _| {
-            div()
-                .debug_selector(|| "show-logs-failed-notice".into())
-                .text_sm()
-                .child(message.clone())
-                .into_any_element()
-        })
-        .bg(popover.blend(danger.opacity(0.12)))
-        .border_color(popover.blend(danger.opacity(0.28)))
-        .text_color(text);
-
-    window.push_notification(note, cx);
+    notify_failure("show-logs-failed-notice", t!("errors.showLogsFailed").to_string(), window, cx);
 }
 
 #[cfg(test)]

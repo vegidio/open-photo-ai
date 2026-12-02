@@ -23,6 +23,9 @@ settings:
     export:
       title: "Exporteren"
       description: "Kwaliteit voor de lossy formaten. Lagere waarden geven kleinere bestanden; de schalen zijn niet vergelijkbaar tussen formaten."
+    storage:
+      title: "Opslag"
+      description: "Schijfruimte die gedownloade modellen en de afbeeldingscache innemen."
   performance:
     aiProcessor:
       title: "AI-processor"
@@ -74,6 +77,37 @@ settings:
       title: "Logboeken"
       description: "Handig bij het melden van een probleem."
       button: "Logboeken tonen"
+  storage:
+    cache:
+      title: "Afbeeldingscache"
+      description: "Voorbeelden en tussenresultaten van geopende afbeeldingen. Modellen worden niet beïnvloed."
+      free: "Cache legen"
+      empty: "Cache is leeg"
+    models:
+      title: "Modellen"
+      description: "Verwijderde modellen worden opnieuw gedownload wanneer ze weer worden gebruikt."
+    modelsTotal_one: "%{size} · %{count} gedownload"
+    modelsTotal_other: "%{size} · %{count} gedownload"
+    autoDelete:
+      before: "Modellen verwijderen die niet zijn gebruikt in"
+      after: "dagen"
+      label: "Dagen voordat ongebruikte modellen worden verwijderd"
+    columns:
+      model: "Model"
+      enhancement: "Verbetering"
+      size: "Grootte"
+      lastUsed: "Laatst gebruikt"
+    default: "Standaard"
+    today: "Vandaag"
+    yesterday: "Gisteren"
+    daysAgo_one: "%{count} dag geleden"
+    daysAgo_other: "%{count} dagen geleden"
+    faceDetection: "Gezichtsdetectie"
+    deleteLabel: "Model verwijderen"
+    freeFailed: "Kan de afbeeldingscache niet legen."
+    inUse: "%{model} wordt gebruikt door een verbetering. Probeer het opnieuw wanneer die klaar is."
+    deleteFailed: "Kan %{model} niet verwijderen. Een deel staat mogelijk nog op de schijf."
+    listFailed: "Kan de geïnstalleerde modellen niet lezen."
 preview:
   empty:
     title: "Sleep afbeeldingen hierheen\nom ze te bewerken"
@@ -163,6 +197,15 @@ dialogs:
   native:
     selectImage: "Afbeelding selecteren"
     imagesFilter: "Afbeeldingen"
+  deleteModel:
+    title: "%{model} verwijderen?"
+    body: "Het model wordt van deze computer verwijderd, waardoor %{size} vrijkomt. Het wordt opnieuw gedownload wanneer een verbetering het weer gebruikt."
+    usedToday: "Vandaag gebruikt"
+    usedYesterday: "Gisteren gebruikt"
+    usedDaysAgo_one: "%{count} dag geleden gebruikt"
+    usedDaysAgo_other: "%{count} dagen geleden gebruikt"
+    defaultWarning: "Dit is het standaardmodel voor %{enhancement}, dus als je %{enhancement} toevoegt, wordt het eerst opnieuw gedownload."
+    confirm: "Model verwijderen"
 toasts:
   unsupportedFiles_one: "Het bestand \"%{names}\" wordt niet ondersteund."
   unsupportedFiles_other: "%{count} bestanden worden niet ondersteund: %{names}"

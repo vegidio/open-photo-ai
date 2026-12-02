@@ -23,6 +23,9 @@ settings:
     export:
       title: "Export"
       description: "Kvalitet för de förstörande formaten. Lägre värden ger mindre filer; skalorna är inte jämförbara mellan format."
+    storage:
+      title: "Lagring"
+      description: "Diskutrymme som används av nedladdade modeller och bildcachen."
   performance:
     aiProcessor:
       title: "AI-processor"
@@ -74,6 +77,37 @@ settings:
       title: "Loggar"
       description: "Användbart när du rapporterar ett problem."
       button: "Visa loggar"
+  storage:
+    cache:
+      title: "Bildcache"
+      description: "Förhandsvisningar och mellanresultat för öppnade bilder. Modellerna påverkas inte."
+      free: "Töm cache"
+      empty: "Cachen är tom"
+    models:
+      title: "Modeller"
+      description: "Borttagna modeller laddas ned igen nästa gång de används."
+    modelsTotal_one: "%{size} · %{count} nedladdad"
+    modelsTotal_other: "%{size} · %{count} nedladdade"
+    autoDelete:
+      before: "Ta bort modeller som inte använts på"
+      after: "dagar"
+      label: "Dagar innan oanvända modeller tas bort"
+    columns:
+      model: "Modell"
+      enhancement: "Förbättring"
+      size: "Storlek"
+      lastUsed: "Senast använd"
+    default: "Standard"
+    today: "I dag"
+    yesterday: "I går"
+    daysAgo_one: "För %{count} dag sedan"
+    daysAgo_other: "För %{count} dagar sedan"
+    faceDetection: "Ansiktsigenkänning"
+    deleteLabel: "Ta bort modell"
+    freeFailed: "Det gick inte att tömma bildcachen."
+    inUse: "%{model} används av en förbättring. Försök igen när den är klar."
+    deleteFailed: "Det gick inte att ta bort %{model}. En del av den kan finnas kvar på disken."
+    listFailed: "Det gick inte att läsa de installerade modellerna."
 preview:
   empty:
     title: "Dra och släpp bilder\nför att börja redigera dem"
@@ -163,6 +197,15 @@ dialogs:
   native:
     selectImage: "Välj bild"
     imagesFilter: "Bilder"
+  deleteModel:
+    title: "Ta bort %{model}?"
+    body: "Modellen tas bort från den här datorn och frigör %{size}. Den laddas ned igen nästa gång en förbättring använder den."
+    usedToday: "Använd i dag"
+    usedYesterday: "Använd i går"
+    usedDaysAgo_one: "Använd för %{count} dag sedan"
+    usedDaysAgo_other: "Använd för %{count} dagar sedan"
+    defaultWarning: "Det här är standardmodellen för %{enhancement}, så om du lägger till %{enhancement} laddas den ned igen innan den körs."
+    confirm: "Ta bort modell"
 toasts:
   unsupportedFiles_one: "Filen \"%{names}\" stöds inte."
   unsupportedFiles_other: "%{count} filer stöds inte: %{names}"

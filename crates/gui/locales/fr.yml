@@ -23,6 +23,9 @@ settings:
     export:
       title: "Exportation"
       description: "Qualité des formats avec perte. Des valeurs plus basses donnent des fichiers plus petits ; les échelles ne sont pas comparables d'un format à l'autre."
+    storage:
+      title: "Stockage"
+      description: "Espace disque occupé par les modèles téléchargés et le cache d'images."
   performance:
     aiProcessor:
       title: "Processeur IA"
@@ -74,6 +77,39 @@ settings:
       title: "Journaux"
       description: "Utiles pour signaler un problème."
       button: "Afficher les journaux"
+  storage:
+    cache:
+      title: "Cache d'images"
+      description: "Aperçus et résultats intermédiaires des images ouvertes. Les modèles ne sont pas concernés."
+      free: "Vider le cache"
+      empty: "Cache vide"
+    models:
+      title: "Modèles"
+      description: "Les modèles supprimés sont retéléchargés la prochaine fois qu'ils sont utilisés."
+    modelsTotal_one: "%{size} · %{count} téléchargé"
+    modelsTotal_many: "%{size} · %{count} téléchargés"
+    modelsTotal_other: "%{size} · %{count} téléchargés"
+    autoDelete:
+      before: "Supprimer les modèles inutilisés depuis"
+      after: "jours"
+      label: "Jours avant la suppression des modèles inutilisés"
+    columns:
+      model: "Modèle"
+      enhancement: "Amélioration"
+      size: "Taille"
+      lastUsed: "Dernière utilisation"
+    default: "Par défaut"
+    today: "Aujourd'hui"
+    yesterday: "Hier"
+    daysAgo_one: "Il y a %{count} jour"
+    daysAgo_many: "Il y a %{count} jours"
+    daysAgo_other: "Il y a %{count} jours"
+    faceDetection: "Détection des visages"
+    deleteLabel: "Supprimer le modèle"
+    freeFailed: "Impossible de vider le cache d'images."
+    inUse: "%{model} est utilisé par une amélioration. Réessayez lorsqu'elle sera terminée."
+    deleteFailed: "Impossible de supprimer %{model}. Une partie peut encore se trouver sur le disque."
+    listFailed: "Impossible de lire les modèles installés."
 preview:
   empty:
     title: "Glissez-déposez des images\npour commencer à les modifier"
@@ -165,6 +201,16 @@ dialogs:
   native:
     selectImage: "Sélectionner une image"
     imagesFilter: "Images"
+  deleteModel:
+    title: "Supprimer %{model} ?"
+    body: "Le modèle est retiré de cet ordinateur, ce qui libère %{size}. Il sera retéléchargé la prochaine fois qu'une amélioration l'utilisera."
+    usedToday: "Utilisé aujourd'hui"
+    usedYesterday: "Utilisé hier"
+    usedDaysAgo_one: "Utilisé il y a %{count} jour"
+    usedDaysAgo_many: "Utilisé il y a %{count} jours"
+    usedDaysAgo_other: "Utilisé il y a %{count} jours"
+    defaultWarning: "C'est le modèle par défaut de %{enhancement} : ajouter %{enhancement} le retéléchargera avant son exécution."
+    confirm: "Supprimer le modèle"
 toasts:
   unsupportedFiles_one: "Le fichier « %{names} » n'est pas pris en charge."
   unsupportedFiles_many: "%{count} fichiers ne sont pas pris en charge : %{names}"
