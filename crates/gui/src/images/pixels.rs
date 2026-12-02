@@ -65,11 +65,58 @@ pub fn canvas_bound(device_pixels: f32) -> u32 {
     pixels.max(SMALLEST_CANVAS_BOUND).checked_next_power_of_two().unwrap_or(u32::MAX)
 }
 
+/// The deepest whole zoom level the canvas asks a rendition for: `ZOOM_MAX`.
+const LEVELS: u32 = 8;
+
+/// The whole zoom level `scale` is drawn from: its ceiling, from 1 to [`LEVELS`]. Ceiling rather than floor, so the
+/// photograph is never drawn larger than the rendition behind it once that level's has arrived.
+fn level(scale: f32) -> u32 {
+    if !scale.is_finite() {
+        return 1;
+    }
+    // Rounded to the same four decimals the zoom is held to, so 2.0 reached by twenty wheel steps is level 2, not 3.
+    let scale = (scale * 10_000.0).round() / 10_000.0;
+    (scale.ceil().max(1.0) as u32).min(LEVELS)
+}
+
+/// The longest edge a rendition of a `photo`-sized photograph can have and still weigh no more than one rendition's
+/// [`SHARE`](super::renditions::SHARE) of the cache, at four bytes a pixel and the photograph's own ratio.
+fn share_cap(photo: (u32, u32)) -> u32 {
+    let (long, short) = (u64::from(photo.0.max(photo.1)), u64::from(photo.0.min(photo.1)));
+    if long == 0 || short == 0 {
+        return u32::MAX;
+    }
+    let pixels = (super::renditions::SHARE / 4) as u64;
+    // The short edge a rendition whose long edge is `edge` has, rounded up as a resize may round it.
+    let weight = |edge: u64| edge * (edge * short).div_ceil(long);
+    let mut edge = ((pixels * long) as f64 / short as f64).sqrt() as u64;
+    while edge > 0 && weight(edge) > pixels {
+        edge -= 1;
+    }
+    u32::try_from(edge).unwrap_or(u32::MAX)
+}
+
+/// The bound the canvas asks for to draw a `photo`-sized photograph at `scale` in a pane whose longest edge is
+/// `device_pixels` long: one rung of a ladder of whole zoom levels from 1x to 8x.
+///
+/// - The base is [`canvas_bound`], the fitted size rounded up to a power of two, so level 1 is the fitted bound.
+/// - Each level is the base times the ceiling of the scale, so between two levels the closest rendition already made is
+///   drawn, scaled, until the larger one arrives.
+/// - It is capped at the photograph's own longest edge, so the deepest levels of a small photograph are the original
+///   rather than an enlargement, and at the largest rendition the cache keeps ([`share_cap`]). The cap is applied before
+///   the bound becomes a key, so every level past it is the same key, asked for once.
+pub fn ladder_bound(device_pixels: f32, scale: f32, photo: (u32, u32)) -> u32 {
+    let bound = canvas_bound(device_pixels).saturating_mul(level(scale));
+    let long = photo.0.max(photo.1);
+    let bound = if long == 0 { bound } else { bound.min(long) };
+    bound.min(share_cap(photo))
+}
+
 #[cfg(test)]
 mod tests {
     use image::{DynamicImage, ImageBuffer, Rgba, RgbaImage};
 
-    use super::{canvas_bound, reduce, render_image, weight};
+    use super::{canvas_bound, ladder_bound, level, reduce, render_image, share_cap, weight};
 
     fn rgb(width: u32, height: u32) -> DynamicImage {
         DynamicImage::new_rgb8(width, height)
@@ -128,5 +175,52 @@ mod tests {
             let bound = canvas_bound(pixels) as f32;
             assert!(bound >= pixels && bound < pixels * 2.0, "{pixels} -> {bound}");
         }
+    }
+
+    #[test]
+    fn each_whole_level_is_the_ceiling_of_the_scale() {
+        for (scale, expected) in [(1.0, 1), (1.05, 2), (2.0, 2), (2.4, 3), (7.99, 8), (8.0, 8), (12.0, 8), (0.5, 1)] {
+            assert_eq!(level(scale), expected, "at {scale}");
+        }
+        let twenty_steps = (0..20).fold(1.0_f32, |scale, _| scale + 0.05);
+        assert_eq!(level(twenty_steps), 2, "a float's breath above 2 asked for level 3");
+    }
+
+    #[test]
+    fn the_ladder_multiplies_the_fitted_bound_by_the_level() {
+        // A 1000 device pixel pane, so the fitted bound is 1024, and a photograph far larger than any level.
+        let photo = (9000, 6000);
+        assert_eq!(ladder_bound(1000.0, 1.0, photo), canvas_bound(1000.0), "level 1 is not the fitted bound");
+        assert_eq!(ladder_bound(1000.0, 1.05, photo), 2048);
+        assert_eq!(ladder_bound(1000.0, 2.0, photo), 2048);
+        assert_eq!(ladder_bound(1000.0, 2.4, photo), 3072);
+    }
+
+    #[test]
+    fn the_ladder_stops_at_the_photographs_own_size() {
+        let photo = (3000, 2000);
+        assert_eq!(ladder_bound(1000.0, 2.0, photo), 2048);
+        assert_eq!(ladder_bound(1000.0, 7.99, photo), 3000);
+        assert_eq!(ladder_bound(1000.0, 8.0, photo), 3000);
+        assert_eq!(ladder_bound(1000.0, 1.0, (640, 480)), 640, "a small photograph is asked for at its own size");
+    }
+
+    #[test]
+    fn the_ladder_stops_at_the_caches_share_and_every_level_past_it_is_one_bound() {
+        // 50 MP at 3:2: its share cap is under its own long edge.
+        let photo = (8660, 5774);
+        let cap = share_cap(photo);
+        assert!(cap < 8660, "the share does not cap a 50 MP photograph: {cap}");
+        let short = (u64::from(cap) * 5774).div_ceil(8660);
+        assert!(
+            u64::from(cap) * short * 4 <= super::super::renditions::SHARE as u64,
+            "the cap overflows the share"
+        );
+        let bounds: Vec<u32> = (1..=8).map(|level| ladder_bound(2048.0, level as f32, photo)).collect();
+        // 2048, 4096 and 6144 are under the cap of about 7100; 8192 and every level after it are the cap itself.
+        assert_eq!(bounds[..3], [2048, 4096, 6144]);
+        assert!(bounds[3..].iter().all(|&bound| bound == cap), "the levels past the cap differ: {bounds:?}");
+        // A square photograph's cap is the share's square, about 5800 pixels.
+        assert_eq!(share_cap((20_000, 20_000)), 5792);
     }
 }

@@ -8,9 +8,13 @@
 //!
 //! **Keyboard focus is the caller's to give.** With a handle ([`Slider::focus`]), which the caller creates as a tab
 //! stop, the slider takes Tab, the arrow keys step it, and the thumb draws the reference's `focus-visible:ring-4
-//! ring-ring/50` while the focus came from the keyboard. Without one it is not a tab stop: the zoom's case, which is
-//! disabled until an image is open and gains its handle, the thumb's `hover:ring-4` and its value bubble with the zoom
-//! itself.
+//! ring-ring/50` while the focus came from the keyboard. Without one it is not a tab stop. An enabled thumb also draws
+//! that ring under the pointer, the reference's `hover:ring-4`.
+//!
+//! **The value bubble is opt-in** ([`Slider::value_label`]), as the reference's `formatValue` is: the drawer's zoom is
+//! the one slider that prints its value nowhere else. The tooltip's bubble and arrow, 6px above the thumb
+//! (`sideOffset={6}`, clear of the ring), while the pointer rests on the thumb, through a drag, and after a key moved it
+//! while it has focus; never while the slider is disabled.
 //!
 //! The track is `muted` unless the caller names another ([`Slider::track`]): the Settings dialog's Export page draws it
 //! on `input`, where `muted` all but vanishes on the card.
@@ -21,7 +25,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::{DISABLED_OPACITY, keyboard_focused, ring_shadow};
+use super::{DISABLED_OPACITY, keyboard_focused, ring_shadow, tooltip};
 
 /// `h-1.5`.
 const TRACK_HEIGHT: Pixels = px(6.0);
@@ -29,6 +33,25 @@ const TRACK_HEIGHT: Pixels = px(6.0);
 const THUMB: Pixels = px(16.0);
 /// The thumb's `ring-4`.
 const RING: Pixels = px(4.0);
+/// The thumb's `border`, inside which its children are placed.
+const THUMB_BORDER: Pixels = px(1.0);
+/// How far above the thumb the value bubble's arrow box ends: `sideOffset={6}`.
+const BUBBLE_OFFSET: Pixels = px(6.0);
+
+/// What the pointer and the keys are doing to one slider, which the value bubble and the hover ring are drawn from.
+/// Kept per slider state, across frames, since Kit's state keeps its own drag private.
+#[derive(Debug, Clone, Copy, Default)]
+struct Pointer {
+    /// The pointer is resting on the thumb.
+    hovered: bool,
+    /// A press on the slider has not been released yet, wherever the pointer went.
+    dragging: bool,
+    /// A key has moved the slider since it took focus.
+    adjusting: bool,
+}
+
+/// How a value reads in the bubble.
+type ValueLabel = Box<dyn Fn(f32) -> SharedString>;
 
 #[derive(IntoElement)]
 pub struct Slider {
@@ -37,12 +60,13 @@ pub struct Slider {
     label: Option<SharedString>,
     track: Option<Hsla>,
     focus: Option<FocusHandle>,
+    value_label: Option<ValueLabel>,
 }
 
 impl Slider {
     /// A slider drawing, and dragging, the value in `state`.
     pub fn new(state: &Entity<SliderState>) -> Self {
-        Self { state: state.clone(), disabled: false, label: None, track: None, focus: None }
+        Self { state: state.clone(), disabled: false, label: None, track: None, focus: None, value_label: None }
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -68,19 +92,69 @@ impl Slider {
         self.focus = Some(focus.clone());
         self
     }
+
+    /// Shows the value above the thumb, read through `label`, while it is hovered, dragged or moved by a key.
+    pub fn value_label(mut self, label: impl Fn(f32) -> SharedString + 'static) -> Self {
+        self.value_label = Some(Box::new(label));
+        self
+    }
 }
 
 impl RenderOnce for Slider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
         // Where the value sits in the range, from 0 at the start to 1 at the end.
         let fraction = self.state.read(cx).percentage().end;
+        let value = self.state.read(cx).value().end();
         let disabled = self.disabled;
-        let ring = !disabled && self.focus.as_ref().is_some_and(|focus| keyboard_focused(focus, window));
+        let id = self.state.entity_id().as_u64();
+        let pointer = window
+            .use_keyed_state(ElementId::NamedInteger("ui-slider-pointer".into(), id), cx, |_, _| Pointer::default());
+        let focused = self.focus.as_ref().is_some_and(|focus| focus.is_focused(window));
+        // A key's adjustment lasts while the focus does, as the reference clears it on blur. Not notified: nothing drawn
+        // changes, since the bubble already reads the focus.
+        if !focused && pointer.read(cx).adjusting {
+            pointer.update(cx, |pointer, _| pointer.adjusting = false);
+        }
+        let now = *pointer.read(cx);
+        let ring =
+            !disabled && (now.hovered || self.focus.as_ref().is_some_and(|focus| keyboard_focused(focus, window)));
+        let bubble = self
+            .value_label
+            .filter(|_| !disabled && (now.hovered || now.dragging || (now.adjusting && focused)))
+            .map(|label| label(value));
+        let theme = cx.theme();
         let track = self.track.unwrap_or(theme.muted);
         let ring_color = theme.ring.opacity(0.5);
+        // Heard on every release in the window, inside the slider or out, so it draws only when a drag ends.
+        let release = || {
+            window.listener_for(&pointer, |pointer: &mut Pointer, _: &MouseUpEvent, _, cx| {
+                if pointer.dragging {
+                    pointer.dragging = false;
+                    cx.notify();
+                }
+            })
+        };
+        let press = window.listener_for(&pointer, |pointer: &mut Pointer, _: &MouseDownEvent, _, cx| {
+            pointer.dragging = true;
+            pointer.adjusting = false;
+            cx.notify();
+        });
+        let key = window.listener_for(&pointer, |pointer: &mut Pointer, _: &KeyDownEvent, _, cx| {
+            if !pointer.adjusting {
+                pointer.adjusting = true;
+                cx.notify();
+            }
+        });
+        let hover = window.listener_for(&pointer, |pointer: &mut Pointer, hovered: &bool, _, cx| {
+            if pointer.hovered != *hovered {
+                pointer.hovered = *hovered;
+                cx.notify();
+            }
+        });
 
-        BaseSlider::new(&self.state)
+        // Kit's slider takes no listeners of its own, so a box around it hears the press, the release and the keys: a
+        // capture, since the thumb stops a press on it from bubbling, and an ancestor of the focused slider for keys.
+        let base = BaseSlider::new(&self.state)
             .disabled(disabled)
             .when_some(self.focus.filter(|_| !disabled), |this, focus| this.track_focus(&focus))
             .when_some(self.label, |this, label| this.accessibility_label(label))
@@ -120,15 +194,52 @@ impl RenderOnce for Slider {
                                 .left(relative(fraction))
                                 .size(THUMB)
                                 .rounded_full()
-                                .border_1()
+                                .border(THUMB_BORDER)
                                 .border_color(theme.primary)
                                 .bg(white())
                                 .shadow_sm()
-                                .when(ring, |this| ring_shadow(this, RING, ring_color)),
+                                .when(ring, |this| ring_shadow(this, RING, ring_color))
+                                .when(!disabled, |this| this.on_hover(hover))
+                                .when_some(bubble, |this, text| this.child(value_bubble(text, cx))),
                         ),
                     ),
-            )
+            );
+
+        div()
+            .w_full()
+            .when(!disabled, |this| {
+                this.capture_any_mouse_down(press)
+                    .capture_key_down(key)
+                    .on_mouse_up(MouseButton::Left, release())
+                    .on_mouse_up_out(MouseButton::Left, release())
+            })
+            .child(base)
     }
+}
+
+/// The value bubble over a thumb: the tooltip's bubble reading `text` over its arrow, centred on the thumb with the
+/// arrow box's foot [`BUBBLE_OFFSET`] above it. Deferred, so it is drawn over whatever is laid out after the slider.
+fn value_bubble(text: SharedString, cx: &App) -> impl IntoElement {
+    let selector = format!("slider-bubble:{text}");
+    deferred(
+        // A zero-width column on the thumb's centre line: a wider child overflows both sides equally. Placed from inside
+        // the thumb's border, as an absolute child is.
+        div()
+            .absolute()
+            .left(THUMB / 2.0 - THUMB_BORDER)
+            .bottom(THUMB + BUBBLE_OFFSET - THUMB_BORDER)
+            .w(px(0.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(
+                tooltip::bubble(div(), cx)
+                    .debug_selector(|| "slider-bubble".into())
+                    .child(div().debug_selector(move || selector.clone()).child(text)),
+            )
+            .child(tooltip::arrow(cx)),
+    )
+    .with_priority(1)
 }
 
 #[cfg(test)]
@@ -146,11 +257,13 @@ mod tests {
         state: Entity<SliderState>,
         disabled: bool,
         focus: Option<FocusHandle>,
+        bubble: bool,
     }
 
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let slider = Slider::new(&self.state).disabled(self.disabled);
+            let slider = if self.bubble { slider.value_label(|value| format!("{value:.1}x").into()) } else { slider };
             let slider = match &self.focus {
                 Some(focus) => slider.focus(focus),
                 None => slider,
@@ -165,7 +278,7 @@ mod tests {
         let state = cx.new(|_| SliderState::new().min(1.0).max(8.0).step(0.1).default_value(value));
         let (_, cx) = cx.add_window_view({
             let state = state.clone();
-            move |_, _| Harness { state, disabled, focus: None }
+            move |_, _| Harness { state, disabled, focus: None, bubble: false }
         });
         cx.run_until_parked();
         (state, cx)
@@ -220,7 +333,12 @@ mod tests {
         let state = cx.new(|_| SliderState::new().min(1.0).max(100.0).step(1.0).default_value(50.0));
         let (_, cx) = cx.add_window_view({
             let state = state.clone();
-            move |_, cx| Harness { state, disabled: false, focus: focusable.then(|| cx.focus_handle().tab_stop(true)) }
+            move |_, cx| Harness {
+                state,
+                disabled: false,
+                focus: focusable.then(|| cx.focus_handle().tab_stop(true)),
+                bubble: false,
+            }
         });
         cx.run_until_parked();
         (state, cx)
@@ -245,5 +363,44 @@ mod tests {
         crate::ui::test_press("right", cx);
 
         assert_eq!(cx.update(|_, cx| state.read(cx).value().end()), 50.0);
+    }
+
+    /// A 116px slider over `1..=8` at 1, with or without its value bubble.
+    fn with_bubble(bubble: bool, cx: &mut TestAppContext) -> &mut VisualTestContext {
+        cx.update(crate::ui::test_init);
+        let state = cx.new(|_| SliderState::new().min(1.0).max(8.0).step(0.1).default_value(1.0));
+        let (_, cx) = cx.add_window_view(move |_, _| Harness { state, disabled: false, focus: None, bubble });
+        cx.run_until_parked();
+        cx
+    }
+
+    #[gpui::test]
+    fn the_bubble_stays_up_through_a_drag_and_reads_the_value(cx: &mut TestAppContext) {
+        let cx = with_bubble(true, cx);
+        let thumb = cx.debug_bounds("slider-thumb").expect("the thumb is drawn").center();
+        let to = point(thumb.x + px(50.0), thumb.y);
+
+        cx.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(point(thumb.x + px(10.0), thumb.y), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        // The pointer has left the thumb behind it: the drag keeps the bubble up, reading the value dragged to.
+        assert!(cx.debug_bounds("slider-bubble:4.5x").is_some(), "the bubble does not follow the drag");
+
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(point(px(200.0), px(150.0)), None, Modifiers::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("slider-bubble").is_none(), "the bubble outlived the drag");
+    }
+
+    #[gpui::test]
+    fn a_slider_without_a_value_label_shows_no_bubble(cx: &mut TestAppContext) {
+        let cx = with_bubble(false, cx);
+        let thumb = cx.debug_bounds("slider-thumb").expect("the thumb is drawn").center();
+
+        cx.simulate_mouse_move(thumb, None, Modifiers::default());
+        cx.run_until_parked();
+
+        assert!(cx.debug_bounds("slider-bubble").is_none());
     }
 }

@@ -26,6 +26,11 @@ pub struct Rendition {
 /// thumbnail to make room for itself and then be evicted by the next.
 const LARGEST_SHARE: usize = 4;
 
+/// The most bytes one rendition of the window's cache may weigh: 128 MiB, a quarter of [`BUDGET`]. The canvas never asks
+/// for a rendition past it ([`ladder_bound`](super::pixels::ladder_bound)), since one past it is neither kept nor
+/// answered.
+pub const SHARE: usize = BUDGET / LARGEST_SHARE;
+
 /// The renditions made so far, within [`BUDGET`] (a canvas rendition on a 5K display is about 45 MB, a slice 2
 /// thumbnail well under 1 MB), least recently used evicted first once it is exceeded. Failures are not kept, since a
 /// file on an ejected drive may come back.
