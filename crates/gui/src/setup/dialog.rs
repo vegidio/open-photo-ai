@@ -11,7 +11,6 @@
 //! the reason line, and reuses the rest - so the two states cannot drift apart on widths or row heights.
 
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui_kit::base::SelectableText;
 
@@ -24,8 +23,8 @@ use super::state::{self, Outcome, RowState, SetupRow, Shape};
 use super::{Failure, Fault, Setup};
 use crate::assets::icon;
 use crate::i18n::t_plural_with;
-use crate::theme::{ActiveAppTheme, RADIUS_LG, RADIUS_MD};
-use crate::ui::{Button, ButtonVariant, Progress, modal};
+use crate::theme::{ActiveAppTheme, RADIUS_LG};
+use crate::ui::{Button, ButtonVariant, Progress, modal, tooltip};
 
 /// `sm:max-w-[35rem]`.
 pub const WIDTH: Pixels = px(560.0);
@@ -54,15 +53,6 @@ const SLOT_INDENT: Pixels = px(25.0);
 const REASON_LINE: Pixels = px(12.0);
 /// How far a press may move and still be a click that copies rather than a drag that selects.
 const CLICK_SLOP: Pixels = px(2.0);
-
-/// The "Copied!" bubble's fade in. Radix's `zoom-in-95` is not reproduced: GPUI cannot scale a div.
-const BUBBLE_FADE: Duration = Duration::from_millis(150);
-/// Half the width of the visible part of Radix's arrow, a 10px square turned 45° (`size-2.5 rotate-45`) and lifted by
-/// `calc(-50% - 2px)`: its diagonal reaches 5px past the bubble, over a base about 10px wide.
-const ARROW: Pixels = px(5.0);
-/// The arrow's box: Radix offsets the content by the arrow element's own 10px height, so the tip stops 5px short of the
-/// line.
-const ARROW_BOX: Pixels = px(10.0);
 
 /// Copies the failure message it is given.
 pub type OnCopy = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
@@ -304,46 +294,17 @@ fn reason(message: SharedString, actions: &FailureActions, cx: &App) -> AnyEleme
 /// Drawn by the dialog rather than as a GPUI tooltip, which shows on hover - a claim made before anything was copied.
 /// Deferred, so the card's `overflow_hidden` does not clip it over the top row.
 fn bubble(cx: &App) -> impl IntoElement {
-    let fill = cx.theme().foreground;
-
     let content = div()
         .id("setup-error-copied")
         .debug_selector(|| "setup-error-copied".into())
         .flex()
         .flex_col()
         .items_center()
-        .child(
-            div()
-                .rounded(RADIUS_MD)
-                .bg(fill)
-                .px_3()
-                .py_1p5()
-                .text_xs()
-                .whitespace_nowrap()
-                .font_family(cx.theme().font_family.clone())
-                .text_color(cx.theme().background)
-                .child(t!("setup.error.copied").to_string()),
-        )
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let centre = bounds.center().x;
-                    let top = bounds.top();
-                    let mut arrow = PathBuilder::fill();
-                    arrow.move_to(point(centre - ARROW, top));
-                    arrow.line_to(point(centre + ARROW, top));
-                    arrow.line_to(point(centre, top + ARROW));
-                    arrow.close();
-                    if let Ok(path) = arrow.build() {
-                        window.paint_path(path, fill);
-                    }
-                },
-            )
-            .w(ARROW * 2.0)
-            .h(ARROW_BOX),
-        )
-        .with_animation("setup-error-copied-fade", Animation::new(BUBBLE_FADE), |bubble, delta| bubble.opacity(delta));
+        .child(tooltip::bubble(div(), cx).child(t!("setup.error.copied").to_string()))
+        .child(tooltip::arrow(cx))
+        .with_animation("setup-error-copied-fade", Animation::new(tooltip::FADE), |bubble, delta| {
+            bubble.opacity(delta)
+        });
 
     // A zero-sized point at the line's top centre, which the bubble's bottom centre is anchored to.
     div().absolute().top_0().left_0().w_full().flex().justify_center().child(

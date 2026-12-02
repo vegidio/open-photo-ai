@@ -36,7 +36,7 @@ pub mod image {
 }
 
 /// Every icon under [`PREFIX`].
-const ICONS: [Embedded; 20] = [
+const ICONS: [Embedded; 21] = [
     ("chevrons-up.svg", include_bytes!("../assets/icons/chevrons-up.svg")),
     ("chevrons-down.svg", include_bytes!("../assets/icons/chevrons-down.svg")),
     ("plus.svg", include_bytes!("../assets/icons/plus.svg")),
@@ -57,6 +57,7 @@ const ICONS: [Embedded; 20] = [
     ("rotate-ccw.svg", include_bytes!("../assets/icons/rotate-ccw.svg")),
     ("ellipsis.svg", include_bytes!("../assets/icons/ellipsis.svg")),
     ("maximize-2.svg", include_bytes!("../assets/icons/maximize-2.svg")),
+    ("chevrons-left-right.svg", include_bytes!("../assets/icons/chevrons-left-right.svg")),
 ];
 
 /// The names of the icons this application draws, as paths for Kit's `Icon::path`.
@@ -103,6 +104,8 @@ pub mod icon {
     pub const ELLIPSIS: &str = "icons/app/ellipsis.svg";
     /// Lucide's `maximize-2`, at stroke 1.5: the head of the navbar's dimensions comparison.
     pub const MAXIMIZE_2: &str = "icons/app/maximize-2.svg";
+    /// Lucide's `chevrons-left-right`, at stroke 1.5: the split comparison's divider handle.
+    pub const CHEVRONS_LEFT_RIGHT: &str = "icons/app/chevrons-left-right.svg";
 }
 
 /// The application's own files, each prefix with what it serves.
@@ -177,6 +180,7 @@ mod tests {
             icon::TRIANGLE_ALERT,
             icon::TRIANGLE_ALERT_ROW,
             icon::ROTATE_CCW,
+            icon::CHEVRONS_LEFT_RIGHT,
         ] {
             let bytes = AppAssets.load(path).unwrap().unwrap_or_else(|| panic!("{path} is not served"));
             assert!(renderer.parse_svg(&bytes).is_ok(), "{path} does not parse as SVG");
@@ -250,6 +254,7 @@ mod tests {
             ("rotate-ccw.svg", "1.75"),
             ("ellipsis.svg", "2.75"),
             ("maximize-2.svg", "1.5"),
+            ("chevrons-left-right.svg", "1.5"),
         ] {
             let ours =
                 String::from_utf8(AppAssets.load(&format!("{PREFIX}{file}")).unwrap().unwrap().into_owned()).unwrap();

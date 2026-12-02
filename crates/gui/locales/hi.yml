@@ -16,6 +16,7 @@ preview:
   pane:
     original: "मूल"
     enhanced: "सुधारी गई"
+  divider: "विभाजक"
 common:
   or: "या"
   "yes": "हाँ"

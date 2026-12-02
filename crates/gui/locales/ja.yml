@@ -16,6 +16,7 @@ preview:
   pane:
     original: "元画像"
     enhanced: "補正後"
+  divider: "分割線"
 common:
   or: "または"
   "yes": "はい"

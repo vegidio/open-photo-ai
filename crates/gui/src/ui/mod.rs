@@ -26,6 +26,7 @@ mod segmented_control;
 mod shine_border;
 mod slider;
 mod switch;
+pub mod tooltip;
 
 pub use button::{Button, ButtonSize, ButtonVariant, DISABLED_OPACITY};
 pub use checkbox::Checkbox;
@@ -69,6 +70,7 @@ fn focus_ring<E: Styled + ParentElement>(element: E, focused: bool, border: Hsla
 pub fn test_init(cx: &mut App) {
     gpui_kit::init(cx);
     crate::theme::apply(cx);
+    tooltip::init(cx);
 }
 
 /// What a control under test has reported, in order.

@@ -8,6 +8,9 @@
 //!
 //! Disabled, the items fade to 50% and the tray does not: Radix disables each item (`disabled:opacity-50`), and the
 //! group's root carries no opacity of its own.
+//!
+//! An item can carry a tooltip, shown above it on hover while the control is enabled, as the reference wraps each item
+//! in a `Tooltip`. The control keeps the one overlay its items' tooltips share.
 
 use std::rc::Rc;
 
@@ -16,7 +19,7 @@ use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::{DISABLED_OPACITY, focus_handle, focus_ring, keyboard_focused};
+use super::{DISABLED_OPACITY, focus_handle, focus_ring, keyboard_focused, tooltip};
 use crate::theme::{RADIUS_LG, RADIUS_MD};
 
 /// The tray's `p-0.5`, and the `spacing={0.5}` between items.
@@ -28,11 +31,12 @@ const ITEM_HEIGHT: Pixels = px(28.0);
 /// An icon's `size-4.5`.
 const ICON: Pixels = px(18.0);
 
-/// One choice: its value, its icon's asset path and its announced name.
+/// One choice: its value, its icon's asset path, its announced name, and the tooltip shown over it, if any.
 pub struct Segment<T> {
     pub value: T,
     pub icon: &'static str,
     pub label: SharedString,
+    pub tooltip: Option<SharedString>,
 }
 
 type OnChange<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
@@ -64,7 +68,6 @@ impl<T: Copy + PartialEq + 'static> SegmentedControl<T> {
 
     /// Called with an item's value when it is clicked, or pressed with Space or Enter while focused. Never called while
     /// disabled.
-    #[allow(dead_code, reason = "the preview mode is disabled until opening images lands")]
     pub fn on_change(mut self, handler: impl Fn(&T, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(handler));
         self
@@ -80,9 +83,11 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
                 focus_handle(&ElementId::NamedChild(self.id.clone().into(), index.to_string().into()), window, cx)
             })
             .collect();
+        // The bubble the items' tooltips share, kept under the control's id.
+        let overlay = tooltip::overlay(ElementId::NamedChild(self.id.clone().into(), "tooltip".into()), window, cx);
         let theme = cx.theme();
 
-        ToggleGroup::new(self.id)
+        let group = ToggleGroup::new(self.id)
             .flex()
             .flex_none()
             .items_center()
@@ -114,10 +119,20 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
                             .disabled(|style| style.opacity(DISABLED_OPACITY))
                     })
                     .when(!disabled, |this| this.hover(|style| style.text_color(theme.foreground)))
-                    .child(Icon::default().path(segment.icon).size(ICON));
+                    .child(Icon::default().path(segment.icon).size(ICON))
+                    .when_some(segment.tooltip.filter(|_| !disabled), |this, text| {
+                        tooltip::hover(this, text, &overlay)
+                    });
 
                 focus_ring(item, ring, theme.transparent, window, cx)
-            }))
+            }));
+
+        // A disabled item takes no hover, so a bubble still up when the control was disabled under the pointer goes.
+        if disabled {
+            overlay.update(cx, |overlay, cx| overlay.hide(cx));
+        }
+
+        div().flex_none().child(group).child(overlay)
     }
 }
 
@@ -132,7 +147,7 @@ mod tests {
 
     fn harness(disabled: bool, cx: &mut TestAppContext) -> (Reported<u8>, &mut VisualTestContext) {
         crate::ui::test_harness(cx, move |reported: Reported<u8>| {
-            let segment = |value, icon| Segment { value, icon, label: "segment".into() };
+            let segment = |value, icon| Segment { value, icon, label: "segment".into(), tooltip: None };
             SegmentedControl::new(
                 "modes",
                 vec![segment(1, icon::PREVIEW_FULL), segment(2, icon::PREVIEW_SIDE), segment(3, icon::PREVIEW_SPLIT)],

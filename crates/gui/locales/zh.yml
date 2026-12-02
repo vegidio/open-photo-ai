@@ -16,6 +16,7 @@ preview:
   pane:
     original: "原图"
     enhanced: "增强后"
+  divider: "分隔线"
 common:
   or: "或"
   "yes": "是"

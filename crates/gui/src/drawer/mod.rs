@@ -22,6 +22,8 @@ use self::state::{DrawerState, drawer_state};
 use self::strip::Strip;
 use crate::assets::icon;
 use crate::images::{Files, files};
+use crate::preview::PreviewMode;
+use crate::settings;
 use crate::theme::ActiveAppTheme;
 use crate::ui::{
     Button, ButtonSize, ButtonVariant, Checkbox, DISABLED_OPACITY, Segment, SegmentedControl, Slider,
@@ -40,14 +42,6 @@ const ZOOM: std::ops::RangeInclusive<f32> = 1.0..=8.0;
 /// The zoom slider's `step={0.1}`.
 const ZOOM_STEP: f32 = 0.1;
 
-/// The three preview comparisons, in the order the design draws them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PreviewMode {
-    Full,
-    Side,
-    Split,
-}
-
 /// How long the body takes to slide: `duration-300`.
 const SLIDE: Duration = Duration::from_millis(300);
 
@@ -64,6 +58,7 @@ pub struct Drawer {
     strip: Strip,
     _files: Subscription,
     _state: Subscription,
+    _settings: Subscription,
 }
 
 impl Drawer {
@@ -75,8 +70,17 @@ impl Drawer {
             cx.notify();
         });
         let state_changed = cx.observe(&state, |_, _, cx| cx.notify());
+        // The comparison control shows the stored comparison, whoever changed it.
+        let settings_changed = settings::observe(cx);
 
-        Self { files, state, strip: Strip::default(), _files: files_changed, _state: state_changed }
+        Self {
+            files,
+            state,
+            strip: Strip::default(),
+            _files: files_changed,
+            _state: state_changed,
+            _settings: settings_changed,
+        }
     }
 
     #[cfg(test)]
@@ -154,14 +158,15 @@ struct Live {
     fold: bool,
     /// Select all: the selection's checkboxes, in slice 2.
     select_all: bool,
-    /// The comparison control: Full and Split, in slice 3.
+    /// The comparison control: Full and Split, in `gui-images` slice 3.
     preview_mode: bool,
     /// The zoom buttons and slider: zoom and pan, in their own change.
     zoom: bool,
 }
 
-/// What is live in this slice: the fold toggle and Select all, beside Add images, which is always available.
-const LIVE: Live = Live { fold: true, select_all: true, preview_mode: false, zoom: false };
+/// What is live so far: the fold toggle, Select all and the comparison control, beside Add images, which is always
+/// available.
+const LIVE: Live = Live { fold: true, select_all: true, preview_mode: true, zoom: false };
 
 /// Which of the header's controls are disabled: the one place the rule "shown, and unavailable until an image is open
 /// and until the control's behaviour exists" is written down.
@@ -225,7 +230,11 @@ impl RenderOnce for DrawerHeader {
         let theme = gpui_kit::component::ActiveTheme::theme(cx);
         let select_all_label =
             t!(if self.selection == Selection::All { "drawer.unselectAll" } else { "drawer.selectAll" }).to_string();
-        let segment = |value, icon, key: &str| Segment { value, icon, label: t!(key).to_string().into() };
+        // The tooltip is the item's own name, as the reference's `TooltipContent` is its accessible name.
+        let segment = |value, icon, key: &str| {
+            let label: SharedString = t!(key).to_string().into();
+            Segment { value, icon, label: label.clone(), tooltip: Some(label) }
+        };
 
         div()
             .flex()
@@ -299,8 +308,9 @@ impl RenderOnce for DrawerHeader {
             )
             .child(div().flex_1())
             // Nothing chosen while nothing is open, so the tray claims no comparison for an image that does not exist. With
-            // one open it shows the comparison the canvas draws, which is the persisted default until slice 3 makes the
-            // choice live.
+            // one open it shows the stored comparison, which is the one the canvas draws. A press stores the item's own
+            // value: Kit reports pressing the chosen item as an unpress, and storing its value again keeps it chosen, as
+            // the reference ignores Radix's empty value.
             .child(
                 SegmentedControl::new(
                     "drawer-preview-mode",
@@ -310,8 +320,13 @@ impl RenderOnce for DrawerHeader {
                         segment(PreviewMode::Split, icon::PREVIEW_SPLIT, "drawer.preview.split"),
                     ],
                 )
-                .selected(self.has_image.then_some(PreviewMode::Side))
-                .disabled(disabled.preview_mode),
+                .selected(self.has_image.then_some(settings::get(cx).preview_mode))
+                .disabled(disabled.preview_mode)
+                .on_change(|mode, _, cx| {
+                    // `gui_tauri` tracks `preview_mode_changed { mode }` here. Deferred to the `gui-analytics` port.
+                    let mode = *mode;
+                    settings::update(cx, |settings| settings.preview_mode = mode);
+                }),
             )
             .child(vertical_separator(px(20.0), cx).mx(px(6.0)))
             // `min-w-26 flex-[0_1_11.5rem] gap-2.5`.
@@ -369,6 +384,8 @@ pub(crate) mod tests {
     use crate::assets::icon;
     use crate::images::backend::scripted::Scripted;
     use crate::images::{ImageRecord, files, test_admit, test_record};
+    use crate::preview::PreviewMode;
+    use crate::settings;
 
     struct Harness {
         drawer: Entity<Drawer>,
@@ -382,7 +399,10 @@ pub(crate) mod tests {
 
     /// A 1024 x 600 window drawing only the drawer, inside Kit's `Root` so Tab moves focus, over a scripted backend.
     pub(crate) fn drawer_frame(cx: &mut TestAppContext) -> (Scripted, Entity<Drawer>, &mut VisualTestContext) {
-        cx.update(crate::ui::test_init);
+        cx.update(|cx| {
+            crate::ui::test_init(cx);
+            crate::settings::init_in(cx, None);
+        });
         let scripted = cx.update(crate::images::test_init);
         let drawer = Rc::new(RefCell::new(None));
         let (_, cx) = cx.add_window_view({
@@ -468,10 +488,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn opening_an_image_enables_the_fold_toggle_and_select_all_in_this_slice() {
+    fn opening_an_image_enables_the_fold_toggle_select_all_and_the_comparison() {
         assert_eq!(
             Availability::new(true, LIVE),
-            Availability { fold: false, select_all: false, ..ONLY_ADD_IMAGES }
+            Availability { fold: false, select_all: false, preview_mode: false, ..ONLY_ADD_IMAGES }
         );
     }
 
@@ -641,5 +661,135 @@ pub(crate) mod tests {
         assert!(picked(cx).is_empty(), "from all");
         press(at, cx);
         assert_eq!(picked(cx), every, "from none");
+    }
+
+    // ── The comparison control ──────────────────────────────────────────────────────────────────────────────────────
+
+    /// One of the comparison control's items as it was last drawn: whether it is chosen, whether it is disabled, and
+    /// where it is.
+    #[derive(Debug)]
+    pub(crate) struct Item {
+        pub chosen: bool,
+        pub disabled: bool,
+        pub bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+    }
+
+    /// The comparison control's item for `mode`, found by its accessible name.
+    pub(crate) fn item(mode: PreviewMode, cx: &mut VisualTestContext) -> Item {
+        let key = match mode {
+            PreviewMode::Full => "drawer.preview.full",
+            PreviewMode::Side => "drawer.preview.sideBySide",
+            PreviewMode::Split => "drawer.preview.split",
+        };
+        let label = rust_i18n::t!(key).to_string();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let found = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|node| node.label() == Some(label.as_str()) && node.role() == Some(gpui_kit::Role::Button))
+                .unwrap_or_else(|| panic!("the {mode:?} item is drawn"));
+            Item {
+                chosen: found.checked() == Some(true),
+                disabled: found.disabled() == Some(true),
+                bounds: found.bounds(),
+            }
+        })
+    }
+
+    fn stored_mode(cx: &mut VisualTestContext) -> PreviewMode {
+        cx.update(|_, cx| settings::get(cx).preview_mode)
+    }
+
+    const MODES: [PreviewMode; 3] = [PreviewMode::Full, PreviewMode::Side, PreviewMode::Split];
+
+    #[gpui::test]
+    fn with_no_image_the_comparison_control_is_disabled_and_chooses_nothing(cx: &mut TestAppContext) {
+        let (_, cx) = test_frame(cx);
+
+        for mode in MODES {
+            let item = item(mode, cx);
+            assert!(item.disabled, "{mode:?} is enabled with nothing open");
+            assert!(!item.chosen, "{mode:?} is chosen with nothing open");
+            press(item.bounds.center(), cx);
+        }
+        assert_eq!(stored_mode(cx), PreviewMode::Side, "a disabled item stored its comparison");
+    }
+
+    #[gpui::test]
+    fn with_an_image_the_control_shows_the_stored_comparison_and_a_press_stores_another(cx: &mut TestAppContext) {
+        let (_, cx) = test_frame(cx);
+        cx.update(|_, cx| settings::update(cx, |settings| settings.preview_mode = PreviewMode::Split));
+        test_admit(records(1), cx);
+
+        let chosen = |cx: &mut VisualTestContext| MODES.map(|mode| item(mode, cx).chosen);
+        assert_eq!(chosen(cx), [false, false, true], "the stored comparison is not the chosen one");
+        assert!(MODES.iter().all(|&mode| !item(mode, cx).disabled));
+
+        for (index, mode) in MODES.into_iter().enumerate() {
+            press(item(mode, cx).bounds.center(), cx);
+            assert_eq!(stored_mode(cx), mode, "pressing {mode:?} did not store it");
+            let mut expected = [false; 3];
+            expected[index] = true;
+            assert_eq!(chosen(cx), expected, "pressing {mode:?} did not choose it");
+        }
+    }
+
+    #[gpui::test]
+    fn pressing_the_chosen_comparison_keeps_it_chosen(cx: &mut TestAppContext) {
+        let (_, cx) = test_frame(cx);
+        test_admit(records(1), cx);
+        assert!(item(PreviewMode::Side, cx).chosen);
+
+        press(item(PreviewMode::Side, cx).bounds.center(), cx);
+
+        assert_eq!(stored_mode(cx), PreviewMode::Side);
+        assert!(item(PreviewMode::Side, cx).chosen, "a second press unchose it");
+    }
+
+    /// Rests the pointer on `mode`'s item and draws the frame: the tooltip shows with no delay.
+    fn hover(mode: PreviewMode, cx: &mut VisualTestContext) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+        let bounds = item(mode, cx).bounds;
+        cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        bounds
+    }
+
+    #[gpui::test]
+    fn hovering_an_enabled_item_shows_its_name_above_it_at_once(cx: &mut TestAppContext) {
+        let (_, cx) = test_frame(cx);
+        test_admit(records(1), cx);
+
+        for mode in MODES {
+            let item = hover(mode, cx);
+            let label = match mode {
+                PreviewMode::Full => rust_i18n::t!("drawer.preview.full"),
+                PreviewMode::Side => rust_i18n::t!("drawer.preview.sideBySide"),
+                PreviewMode::Split => rust_i18n::t!("drawer.preview.split"),
+            };
+            let selector: &'static str = format!("tooltip:{label}").leak();
+            assert!(cx.debug_bounds(selector).is_some(), "{mode:?}'s tooltip does not read {label}");
+
+            let tooltip = cx.debug_bounds("tooltip").expect("a tooltip is drawn");
+            // To the half pixel GPUI snaps layout to on a 2x display.
+            assert!(
+                (tooltip.bottom() - item.top()).abs() <= px(0.5),
+                "{mode:?}'s tooltip is not on the item's top side: {tooltip:?} over {item:?}"
+            );
+            assert!(
+                (tooltip.center().x - item.center().x).abs() <= px(0.5),
+                "{mode:?}'s tooltip is not centred over the item"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn hovering_a_disabled_item_shows_nothing(cx: &mut TestAppContext) {
+        let (_, cx) = test_frame(cx);
+
+        for mode in MODES {
+            hover(mode, cx);
+            assert!(cx.debug_bounds("tooltip").is_none(), "a disabled {mode:?} item showed a tooltip");
+        }
     }
 }

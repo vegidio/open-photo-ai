@@ -19,6 +19,7 @@ preview:
   pane:
     original: "Original"
     enhanced: "Melhorada"
+  divider: "Divisor"
 common:
   or: "OU"
   "yes": "Sim"

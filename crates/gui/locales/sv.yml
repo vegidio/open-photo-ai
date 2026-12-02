@@ -16,6 +16,7 @@ preview:
   pane:
     original: "Original"
     enhanced: "Förbättrad"
+  divider: "Avdelare"
 common:
   or: "ELLER"
   "yes": "Ja"
