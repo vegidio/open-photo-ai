@@ -2,10 +2,12 @@
 
 mod downgrade;
 mod flight;
+mod gate;
 mod install;
 mod log;
 mod resident;
 mod spans;
+mod usage;
 
 use super::flight::Flight;
 use super::*;
@@ -206,6 +208,7 @@ fn trusting(
         trust,
         ModelSource::At { folder: ModelFolder::at(server.models()) },
         builder(bench),
+        Arc::new(Usage::new(app_dir)),
     )
 }
 

@@ -198,6 +198,7 @@ mod providers;
 mod runtime;
 mod sessions;
 mod setup;
+mod storage;
 mod task;
 pub mod telemetry;
 
@@ -207,7 +208,7 @@ pub use app::{CLI, GUI, Holder, PERF};
 pub use autopilot::{Suggestion, Suggestions, suggested_scale};
 pub use cache::CacheMode;
 pub use deps::ModelTrust;
-pub use error::{InferenceError, InitError, UnsupportedReason};
+pub use error::{InferenceError, InitError, StorageError, UnsupportedReason};
 use rust_sak::ai::ort;
 // Re-exported so a caller of this crate's image functions doesn't need `rust-sak` in its own manifest — it's
 // pinned by git tag and unpublished.
@@ -233,6 +234,9 @@ pub use models::{
 };
 pub use progress::{Dependency, OnPlan, OnProgress, Phase, PlannedDependency, Progress};
 pub use providers::{ExecutionProvider, SupportedProviders};
+/// What the storage requests report: the run cache's size, the installed models, and what a delete or a sweep gave
+/// back. The module stays private.
+pub use storage::{CacheUsage, Deleted, InstalledModel, ModelRef, Skipped, Swept};
 // Re-exported so a caller only needs this crate to hold the cancellation token, not `tokio_util` too.
 pub use tokio_util::sync::CancellationToken;
 
@@ -393,6 +397,9 @@ struct Inner {
     ///
     /// Opening the same directory twice in one process yields one shared store rather than a lock failure.
     cache: Store,
+    /// When each model artifact was last used: written by every session acquisition, read to list the installed
+    /// models and to sweep the unused ones. The same record the sessions hold.
+    usage: Arc<storage::Usage>,
 }
 
 /// How long dropping the last [`Opai`] handle waits for the run cache's queued writes: long enough for a large result

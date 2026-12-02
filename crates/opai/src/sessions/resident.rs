@@ -167,6 +167,14 @@ pub(crate) struct SessionCache<S, E = SessionError> {
     /// The providers that threw an error for an artifact under `Auto`, at build or at run, which its ladder skips from
     /// then on. Emptied by [`clear`](Self::clear), so an explicit release gives every provider another chance.
     declined: Mutex<HashSet<(ArtifactId, ExecutionProvider)>>,
+    /// The models being deleted, each by the prefix every one of its artifacts is named with: `up_kyoto_`.
+    ///
+    /// By model rather than by artifact, because a request for *any* of a model's artifacts during its delete has to
+    /// wait — one for a scale that is not on disk too, or it would start installing beside folders being removed. See
+    /// [`reserve`](Self::reserve).
+    deleting: Mutex<HashSet<String>>,
+    /// Woken when a reservation ends, for the requests that were held at the door while it lasted.
+    reopened: tokio::sync::Notify,
     /// Where the count of resident sessions is published: this process's instrument, or a test's own.
     resident_gauge: Gauge,
 }
@@ -185,6 +193,8 @@ impl<S, E> Default for SessionCache<S, E> {
             entries: Mutex::new(HashMap::new()),
             flights: Mutex::new(HashMap::new()),
             declined: Mutex::new(HashSet::new()),
+            deleting: Mutex::new(HashSet::new()),
+            reopened: tokio::sync::Notify::new(),
             resident_gauge: metrics::RESIDENT_SESSIONS.clone(),
         }
     }
@@ -421,35 +431,57 @@ impl<S> SessionCache<S, SessionError> {
         }
         request.record("resident", false);
 
-        let flight = {
-            let mut flights = lock(&self.flights);
+        let flight = loop {
+            // Registered before the mark is looked at, so a reservation that ends between the two still wakes this.
+            let reopened = self.reopened.notified();
 
-            match flights.get(&key) {
-                // A spent flight is not joined — see [`Flight::spent`] — and is replaced rather than waited for,
-                // which is safe because its build has finished: nothing it owned is still writing to the disk.
-                Some(current) if !current.spent() => {
-                    // Linked rather than parented: the build is in the trace of the request that started it, and
-                    // this one waited on it. One that is already over has nothing to wait on, and nothing to link.
-                    if !current.cell.initialized()
-                        && let Some(build) = &current.build_id
-                    {
-                        request.follows_from(build.clone());
-                    }
-                    Arc::clone(current)
+            {
+                let mut flights = lock(&self.flights);
+
+                // Checked under the `flights` lock, which `reserve` holds while it marks: a request either sees the
+                // mark or created its flight before the reservation, which the reservation then refuses over.
+                if !self.is_deleting(artifact) {
+                    break match flights.get(&key) {
+                        // A spent flight is not joined — see [`Flight::spent`] — and is replaced rather than waited
+                        // for, which is safe because its build has finished: nothing it owned is still writing to the
+                        // disk.
+                        Some(current) if !current.spent() => {
+                            // Linked rather than parented: the build is in the trace of the request that started it,
+                            // and this one waited on it. One that is already over has nothing to wait on, and nothing
+                            // to link.
+                            if !current.cell.initialized()
+                                && let Some(build) = &current.build_id
+                            {
+                                request.follows_from(build.clone());
+                            }
+                            Arc::clone(current)
+                        }
+                        _ => {
+                            // Created by the request that starts the flight, as its child, and carried out by
+                            // whichever request runs the build. See `Flight::build_span`.
+                            let build = unit_span!(
+                                "build",
+                                artifact = %artifact,
+                                provider = %resolved,
+                                requested = %requested
+                            );
+                            let fresh = Arc::new(Flight::new(build));
+                            flights.insert(key.clone(), Arc::clone(&fresh));
+                            fresh
+                        }
+                    };
                 }
-                _ => {
-                    // Created by the request that starts the flight, as its child, and carried out by whichever
-                    // request runs the build. See `Flight::build_span`.
-                    let build = unit_span!(
-                        "build",
-                        artifact = %artifact,
-                        provider = %resolved,
-                        requested = %requested
-                    );
-                    let fresh = Arc::new(Flight::new(build));
-                    flights.insert(key.clone(), Arc::clone(&fresh));
-                    fresh
-                }
+            }
+
+            // The model is being deleted. Waiting is the outcome a run asking for it is owed: once its files are
+            // gone, it installs again.
+            tracing::debug!(%artifact, provider = %resolved, "waiting for the model to finish being deleted");
+            reopened.await;
+
+            // A request that waited beside this one may have rebuilt it in the meantime.
+            if let Some(handle) = self.get(&key) {
+                request.record("resident", true);
+                return Ok(Some(handle));
             }
         };
 
@@ -571,6 +603,96 @@ impl<S> SessionCache<S, SessionError> {
         }
 
         Ok(filed?.map(SessionHandle::new))
+    }
+}
+
+/// A model could not be reserved for a delete: a run holds one of its sessions, or one of its artifacts is being
+/// installed or its session built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct InUse;
+
+/// A model reserved for a delete: none of its sessions is resident, none is being built, and every request for one of
+/// its artifacts waits until this is dropped.
+///
+/// A guard rather than a pair of calls, so the door reopens however the delete ends — an error returned through a
+/// `?`, or a panic.
+#[must_use = "the model is reserved only while this is held"]
+pub(crate) struct Reservation<'a, S, E> {
+    cache: &'a SessionCache<S, E>,
+    prefix: String,
+}
+
+impl<S, E> Drop for Reservation<'_, S, E> {
+    fn drop(&mut self) {
+        lock(&self.cache.deleting).remove(&self.prefix);
+        // Every request waiting at the door registered before it looked, so none can miss this.
+        self.cache.reopened.notify_waiters();
+    }
+}
+
+impl<S, E> SessionCache<S, E> {
+    /// Reserves the model whose artifacts are all named `prefix…` for a delete, releasing its idle sessions.
+    ///
+    /// Refused while a build of one of its artifacts is in flight — an install or an engine compile — and while a run
+    /// holds one of its sessions. Otherwise every resident session of the model is removed, so one nothing else holds
+    /// is freed **here**, before any of its files is touched: Windows will not delete a file a session still has open.
+    /// Then the model is marked, and every request for one of its artifacts waits in
+    /// [`get_or_build`](SessionCache::get_or_build) until the reservation drops.
+    ///
+    /// # Why nothing can slip between the check and the delete
+    ///
+    /// The `flights` lock and then the `entries` lock are both held for the whole of it, in that order, which is the
+    /// order everything that takes both takes them:
+    ///
+    /// - a resident hit before this holds an `Arc`, so the count refuses; one after it finds no entry, because they
+    ///   were removed under the same `entries` lock;
+    /// - a flight created before this is not spent, so it refuses; one requested after it checks the mark under the
+    ///   same `flights` lock, and waits.
+    ///
+    /// Providers declined for the model stay declined: that is a fact about the machine, which a delete does not
+    /// change.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InUse`], having changed nothing, where the model is in use.
+    pub(crate) fn reserve(&self, prefix: &str) -> Result<Reservation<'_, S, E>, InUse> {
+        let owned = |artifact: &ArtifactId| artifact.as_str().starts_with(prefix);
+
+        let flights = lock(&self.flights);
+        let mut entries = lock(&self.entries);
+
+        if flights.iter().any(|((artifact, _, _), flight)| owned(artifact) && !flight.spent()) {
+            return Err(InUse);
+        }
+        if entries.iter().any(|((artifact, _, _), entry)| owned(artifact) && Arc::strong_count(entry) > 1) {
+            return Err(InUse);
+        }
+
+        let mut released: Vec<String> = Vec::new();
+        entries.retain(|(artifact, _, _), _| {
+            let keep = !owned(artifact);
+            if !keep {
+                released.push(artifact.to_string());
+            }
+            keep
+        });
+        self.publish_resident(&entries);
+        lock(&self.deleting).insert(prefix.to_string());
+        drop(entries);
+        drop(flights);
+
+        if !released.is_empty() {
+            let count = released.len();
+            let artifacts = released_artifacts(released);
+            tracing::info!(released = count, %artifacts, reason = "deleting", "released resident sessions");
+        }
+
+        Ok(Reservation { cache: self, prefix: prefix.to_string() })
+    }
+
+    /// Whether `artifact` belongs to a model being deleted.
+    fn is_deleting(&self, artifact: &ArtifactId) -> bool {
+        lock(&self.deleting).iter().any(|prefix| artifact.as_str().starts_with(prefix.as_str()))
     }
 }
 

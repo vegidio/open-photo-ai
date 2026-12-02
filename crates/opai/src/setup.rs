@@ -165,8 +165,16 @@ impl Opai {
 
         // Built against the report this exact install produced, and carrying `models` since the one model
         // installer is behind `Sessions`.
-        let sessions = Sessions::new(app_dir.clone(), name.to_string(), installed.providers(), models);
-        let inner = Inner { name: name.to_string(), config_dir: app_dir, claim, models, sessions, cache };
+        // One record per handle, shared by the sessions that write it and the handle that reads it.
+        let usage = std::sync::Arc::new(crate::storage::Usage::new(&app_dir));
+        let sessions = Sessions::new(
+            app_dir.clone(),
+            name.to_string(),
+            installed.providers(),
+            models,
+            std::sync::Arc::clone(&usage),
+        );
+        let inner = Inner { name: name.to_string(), config_dir: app_dir, claim, models, sessions, cache, usage };
 
         Ok((Self { inner: std::sync::Arc::new(inner) }, installed))
     }

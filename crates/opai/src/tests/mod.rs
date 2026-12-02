@@ -57,7 +57,7 @@ fn the_dependency_root_is_the_shared_one() {
 }
 
 /// The runtime alone, as a machine with no NVIDIA adapter installs it, from `server`.
-fn runtime_only(server: &HfServer) -> Plan {
+pub(crate) fn runtime_only(server: &HfServer) -> Plan {
     server.plan(&[Dependency::Runtime])
 }
 
