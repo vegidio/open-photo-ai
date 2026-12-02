@@ -124,9 +124,13 @@ impl Render for Drawer {
                 .flex_col()
                 .bg(cx.app_theme().card)
                 // A press, not a click, outside it folds it: a drag that starts on a thumbnail and drifts off must not.
-                // Attached only while unfolded, so a folded drawer costs nothing.
+                // Attached only while unfolded, so a folded drawer costs nothing. A press inside a thumbnail's menu,
+                // which rises above the drawer, is a press inside the drawer.
                 .when(open, |this| {
-                    this.on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                        if crate::file_menu::drawer_menu_contains(event.position, cx) {
+                            return;
+                        }
                         this.state.update(cx, |state, cx| state.set_open(false, cx));
                     }))
                 })

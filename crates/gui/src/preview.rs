@@ -1290,6 +1290,47 @@ mod tests {
         assert_divider(0.5, cx);
     }
 
+    /// Two images open in Split with the divider moved off the middle and the drawer unfolded, then each of `steps`
+    /// run on the window's [`Files`](crate::images::Files) as its own change: the window must end empty, folded and
+    /// with the divider reset.
+    fn closing_down_to_zero(steps: &[&dyn Fn(&mut crate::images::Files)], cx: &mut TestAppContext) {
+        let (_, cx) = split(cx);
+        test_admit(vec![test_record("/photos/other.jpg", 1000, 1000)], cx);
+        let drawer_open =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| crate::drawer::state::drawer_state(cx).read(cx).is_open());
+        assert!(drawer_open(cx), "a second image did not unfold the drawer");
+        set_divider(0.8, cx);
+
+        for step in steps {
+            cx.update(|_, cx| {
+                files::files(cx).update(cx, |files, cx| {
+                    step(files);
+                    cx.notify();
+                })
+            });
+            cx.run_until_parked();
+        }
+
+        assert_eq!(open(cx), (vec![], None));
+        assert!(!drawer_open(cx), "reaching zero images left the drawer unfolded");
+        assert_divider(0.5, cx);
+    }
+
+    #[gpui::test]
+    fn closing_all_folds_the_drawer_and_puts_the_divider_back(cx: &mut TestAppContext) {
+        closing_down_to_zero(&[&|files| files.close_all()], cx);
+    }
+
+    #[gpui::test]
+    fn closing_the_last_image_folds_the_drawer_and_puts_the_divider_back(cx: &mut TestAppContext) {
+        closing_down_to_zero(
+            &[&|files| files.close(std::path::Path::new("/photos/wide.jpg")), &|files| {
+                files.close(std::path::Path::new("/photos/other.jpg"))
+            }],
+            cx,
+        );
+    }
+
     #[gpui::test]
     fn the_divider_is_a_line_down_the_middle_with_its_handle_centred_on_it(cx: &mut TestAppContext) {
         let (_, cx) = split(cx);

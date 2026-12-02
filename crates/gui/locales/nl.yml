@@ -212,6 +212,11 @@ toasts:
 menu:
   file:
     options: "Bestandsopties voor %{name}"
+    close: "Afbeelding sluiten"
+    closeAll: "Alle afbeeldingen sluiten"
+    showIn: "Tonen in bestandsbeheer"
+    showIn_darwin: "Tonen in Finder"
+    showIn_windows: "Tonen in Verkenner"
 appMenu:
   quit: "Afsluiten"
   edit: "Wijzig"
@@ -221,6 +226,7 @@ appMenu:
   selectAll: "Selecteer alles"
 errors:
   showLogsFailed: "Kan het logbestand niet openen. Je vindt het in de configuratiemap van de app."
+  revealFileFailed: "Kon de bestandsbeheerder niet openen."
 models:
   label: "%{model} %{quality}"
   quality:

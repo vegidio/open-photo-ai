@@ -43,6 +43,8 @@ pub mod performance;
 mod rows;
 pub mod storage;
 
+pub(crate) use rows::notify_failure;
+
 /// The file's name, inside [`opai::app_dir`].
 pub const FILE: &str = "gui-settings.json";
 

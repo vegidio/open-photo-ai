@@ -212,6 +212,11 @@ toasts:
 menu:
   file:
     options: "Dateioptionen für %{name}"
+    close: "Bild schließen"
+    closeAll: "Alle Bilder schließen"
+    showIn: "Im Dateimanager anzeigen"
+    showIn_darwin: "Im Finder anzeigen"
+    showIn_windows: "Im Explorer anzeigen"
 appMenu:
   quit: "Beenden"
   edit: "Bearbeiten"
@@ -221,6 +226,7 @@ appMenu:
   selectAll: "Alles auswählen"
 errors:
   showLogsFailed: "Die Protokolldatei konnte nicht geöffnet werden. Sie befindet sich im Konfigurationsordner der App."
+  revealFileFailed: "Der Dateimanager konnte nicht geöffnet werden."
 models:
   label: "%{model} %{quality}"
   quality:

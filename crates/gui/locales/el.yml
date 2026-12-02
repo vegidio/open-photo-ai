@@ -212,6 +212,11 @@ toasts:
 menu:
   file:
     options: "Επιλογές αρχείου για %{name}"
+    close: "Κλείσιμο εικόνας"
+    closeAll: "Κλείσιμο όλων των εικόνων"
+    showIn: "Εμφάνιση στη διαχείριση αρχείων"
+    showIn_darwin: "Εμφάνιση στο Finder"
+    showIn_windows: "Εμφάνιση στην Εξερεύνηση αρχείων"
 appMenu:
   quit: "Έξοδος"
   edit: "Επεξεργασία"
@@ -221,6 +226,7 @@ appMenu:
   selectAll: "Επιλογή όλων"
 errors:
   showLogsFailed: "Δεν ήταν δυνατό το άνοιγμα του αρχείου καταγραφής. Θα το βρείτε στον φάκελο ρυθμίσεων της εφαρμογής."
+  revealFileFailed: "Δεν ήταν δυνατό το άνοιγμα του διαχειριστή αρχείων."
 models:
   label: "%{model} %{quality}"
   quality:

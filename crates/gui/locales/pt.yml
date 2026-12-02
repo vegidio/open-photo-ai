@@ -221,6 +221,11 @@ toasts:
 menu:
   file:
     options: "Opções de arquivo de %{name}"
+    close: "Fechar imagem"
+    closeAll: "Fechar todas as imagens"
+    showIn: "Mostrar no gerenciador de arquivos"
+    showIn_darwin: "Mostrar no Finder"
+    showIn_windows: "Mostrar no Explorador de Arquivos"
 appMenu:
   quit: "Sair"
   edit: "Editar"
@@ -230,6 +235,7 @@ appMenu:
   selectAll: "Selecionar tudo"
 errors:
   showLogsFailed: "Não foi possível abrir o ficheiro de registo. Encontra-o na pasta de configuração da aplicação."
+  revealFileFailed: "Não foi possível abrir o gerenciador de arquivos."
 models:
   label: "%{model} %{quality}"
   quality:

@@ -206,6 +206,11 @@ toasts:
 menu:
   file:
     options: "Opsi berkas untuk %{name}"
+    close: "Tutup gambar"
+    closeAll: "Tutup semua gambar"
+    showIn: "Tampilkan di Pengelola File"
+    showIn_darwin: "Tampilkan di Finder"
+    showIn_windows: "Tampilkan di Explorer"
 appMenu:
   quit: "Keluar"
   edit: "Edit"
@@ -215,6 +220,7 @@ appMenu:
   selectAll: "Pilih Semua"
 errors:
   showLogsFailed: "Tidak dapat membuka file log. Anda bisa menemukannya di folder konfigurasi aplikasi."
+  revealFileFailed: "Tidak dapat membuka pengelola berkas."
 models:
   label: "%{model} %{quality}"
   quality:

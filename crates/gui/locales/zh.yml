@@ -206,6 +206,11 @@ toasts:
 menu:
   file:
     options: "%{name} 的文件选项"
+    close: "关闭图片"
+    closeAll: "关闭所有图片"
+    showIn: "在文件管理器中显示"
+    showIn_darwin: "在访达中显示"
+    showIn_windows: "在资源管理器中显示"
 appMenu:
   quit: "退出"
   edit: "编辑"
@@ -215,6 +220,7 @@ appMenu:
   selectAll: "全选"
 errors:
   showLogsFailed: "无法打开日志文件。你可以在应用的配置文件夹中找到它。"
+  revealFileFailed: "无法打开文件管理器。"
 models:
   label: "%{model} %{quality}"
   quality:

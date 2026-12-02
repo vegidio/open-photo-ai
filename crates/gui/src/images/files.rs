@@ -1,7 +1,8 @@
 //! What the window holds: the images it has open, which one it shows, and which ones are picked.
 //!
 //! `gui_tauri`'s `stores/files.ts`, re-derived: the rules are its, the shape is a GPUI entity every region observes.
-//! Closing images arrives with the file options menu.
+//! [`Files::close`] and [`Files::close_all`] are the only removers, so the selection never has to survive a file
+//! disappearing from under it by any other route.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -81,6 +82,25 @@ impl Files {
         self.picked.clear();
     }
 
+    /// Closes the image at `path`: removes its record and unpicks it. A path that is not open is ignored.
+    ///
+    /// The current image lands where [`current_after_closing`] puts it, so closing the current image moves forward to
+    /// the photograph that followed it, or back to the new last one when it was last.
+    pub fn close(&mut self, path: &Path) {
+        let Some(removed) = self.records.iter().position(|record| record.path == path) else { return };
+
+        self.records.remove(removed);
+        self.picked.remove(path);
+        self.current = current_after_closing(removed, self.current, self.records.len());
+    }
+
+    /// Closes every open image: nothing is open, picked or current afterwards.
+    pub fn close_all(&mut self) {
+        self.records.clear();
+        self.picked.clear();
+        self.current = 0;
+    }
+
     /// Every open image, in the order opened.
     pub fn records(&self) -> &[ImageRecord] {
         &self.records
@@ -107,6 +127,29 @@ impl Files {
     }
 }
 
+/// Which index is current once the record at `removed` has been closed, `remaining` being the count *after* removal:
+///
+/// | Case | Current afterwards |
+/// |---|---|
+/// | nothing remains | 0 |
+/// | `removed < current` | `current - 1`, since the records below it shifted down |
+/// | the index has outrun the list | `remaining - 1`, since the closed record was the last one |
+/// | otherwise | unchanged |
+///
+/// *Unchanged* is what makes closing the current image move forward: the slot keeps its number and the photograph that
+/// followed has slid into it, so closing repeatedly walks through what is open.
+pub(crate) fn current_after_closing(removed: usize, current: usize, remaining: usize) -> usize {
+    if remaining == 0 {
+        0
+    } else if removed < current {
+        current - 1
+    } else if current >= remaining {
+        remaining - 1
+    } else {
+        current
+    }
+}
+
 /// The window's [`Files`], as a global handle every region reads through.
 struct OpenFiles(Entity<Files>);
 
@@ -127,7 +170,7 @@ pub fn files(cx: &App) -> Entity<Files> {
 pub(crate) mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{Files, ImageRecord};
+    use super::{Files, ImageRecord, current_after_closing};
 
     /// A described record for `path`, `width` x `height`, with an identity derived from the path.
     pub fn record(path: &str, width: u32, height: u32) -> ImageRecord {
@@ -246,5 +289,112 @@ pub(crate) mod tests {
         files.unpick_all();
         assert_eq!(files.picked_count(), 0);
         assert_eq!(current(&files), Some("/a.jpg"), "the selection moved the current image");
+    }
+
+    #[test]
+    fn current_after_closing_follows_each_rule() {
+        assert_eq!(current_after_closing(0, 0, 0), 0, "nothing remains");
+        assert_eq!(current_after_closing(0, 2, 3), 1, "a record below the current one closed");
+        assert_eq!(current_after_closing(1, 1, 3), 1, "the current one closed: the next slides into its slot");
+        assert_eq!(current_after_closing(3, 3, 3), 2, "the current one closed and it was last");
+        assert_eq!(current_after_closing(3, 1, 3), 1, "a record above the current one closed");
+    }
+
+    #[test]
+    fn closing_the_current_image_moves_to_the_next_or_the_previous_when_last() {
+        let mut files = Files::default();
+        files.admit(vec![record("/a.jpg", 4, 3), record("/b.jpg", 4, 3), record("/c.jpg", 4, 3)]);
+        files.set_current(1);
+
+        files.close(Path::new("/b.jpg"));
+        assert_eq!(paths(&files), ["/a.jpg", "/c.jpg"]);
+        assert_eq!(current(&files), Some("/c.jpg"));
+
+        files.close(Path::new("/c.jpg"));
+        assert_eq!(current(&files), Some("/a.jpg"));
+
+        files.close(Path::new("/a.jpg"));
+        assert_eq!(current(&files), None);
+        assert!(!files.has_images());
+    }
+
+    #[test]
+    fn closing_another_image_keeps_the_current_one() {
+        let mut files = Files::default();
+        files.admit(vec![record("/a.jpg", 4, 3), record("/b.jpg", 4, 3), record("/c.jpg", 4, 3)]);
+        files.set_current(1);
+
+        files.close(Path::new("/a.jpg"));
+        assert_eq!(current(&files), Some("/b.jpg"), "closing a record before it moved the current image");
+
+        files.close(Path::new("/c.jpg"));
+        assert_eq!(current(&files), Some("/b.jpg"), "closing a record after it moved the current image");
+    }
+
+    #[test]
+    fn closing_a_picked_image_unpicks_only_it() {
+        let mut files = Files::default();
+        files.admit(vec![record("/a.jpg", 4, 3), record("/b.jpg", 4, 3), record("/c.jpg", 4, 3)]);
+        files.pick_all();
+
+        files.close(Path::new("/b.jpg"));
+
+        assert_eq!(files.picked_count(), 2);
+        assert!(files.is_picked(Path::new("/a.jpg")));
+        assert!(files.is_picked(Path::new("/c.jpg")));
+        assert!(!files.is_picked(Path::new("/b.jpg")));
+    }
+
+    #[test]
+    fn closing_an_unpicked_image_leaves_the_selection_alone() {
+        let mut files = Files::default();
+        files.admit(vec![record("/a.jpg", 4, 3), record("/b.jpg", 4, 3)]);
+
+        files.close(Path::new("/b.jpg"));
+
+        assert_eq!(files.picked_count(), 1);
+        assert!(files.is_picked(Path::new("/a.jpg")));
+    }
+
+    #[test]
+    fn closing_a_path_that_is_not_open_changes_nothing() {
+        let mut files = Files::default();
+        files.admit(vec![record("/a.jpg", 4, 3), record("/b.jpg", 4, 3)]);
+        files.set_current(1);
+
+        files.close(Path::new("/not-open.jpg"));
+
+        assert_eq!(paths(&files), ["/a.jpg", "/b.jpg"]);
+        assert_eq!(current(&files), Some("/b.jpg"));
+        assert_eq!(files.picked_count(), 1);
+    }
+
+    #[test]
+    fn closing_all_leaves_nothing_open_picked_or_current() {
+        let mut files = Files::default();
+        files.admit(vec![record("/a.jpg", 4, 3), record("/b.jpg", 4, 3)]);
+        files.set_current(1);
+        files.pick_all();
+
+        files.close_all();
+
+        assert!(files.records().is_empty());
+        assert_eq!(files.picked_count(), 0);
+        assert_eq!(current(&files), None);
+        assert!(files.admit(vec![record("/c.jpg", 4, 3)]));
+        assert_eq!(current(&files), Some("/c.jpg"), "the index was left pointing past the start");
+    }
+
+    #[test]
+    fn a_closed_image_can_be_opened_again_and_comes_back_unpicked() {
+        let mut files = Files::default();
+        files.admit(vec![record("/a.jpg", 4, 3), record("/b.jpg", 4, 3)]);
+        files.toggle_picked(Path::new("/b.jpg"));
+
+        files.close(Path::new("/b.jpg"));
+        assert_eq!(files.unopened(vec![PathBuf::from("/b.jpg")]), [PathBuf::from("/b.jpg")]);
+
+        files.admit(vec![record("/b.jpg", 4, 3)]);
+        assert!(!files.is_picked(Path::new("/b.jpg")));
     }
 }

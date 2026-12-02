@@ -15,6 +15,7 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 use crate::assets::icon;
+use crate::file_menu::{MenuAnchor, file_menu};
 use crate::images::{Files, ImageRecord, files};
 use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::{Button, ButtonSize, ButtonVariant, vertical_separator};
@@ -28,9 +29,6 @@ const LEFT_PADDING: Pixels = if cfg!(target_os = "macos") { px(86.0) } else { px
 
 /// The gap between the dimensions block and the comparison under it: `sideOffset={20.5}`.
 const CARD_GAP: Pixels = px(20.5);
-
-/// The file options control's box: the glyph's own size, so the control is the glyph.
-const FILE_MENU_GLYPH: Pixels = px(15.0);
 
 /// The strip's place at the top of the window: the full width, [`HEIGHT`] tall. The shell draws [`Navbar`] as a cached
 /// view in this place.
@@ -152,7 +150,7 @@ impl Render for Navbar {
 /// The current image's name and its file options control: `ml-2 flex h-6 items-center gap-1.5`, after a separator.
 ///
 /// The name only, with no folders: the navbar answers "which photograph am I looking at", and a deep path would push
-/// Settings off the window. The control is drawn disabled until the file options menu arrives.
+/// Settings off the window. The control opens the file options menu on the current image.
 fn current_file(file: &ImageRecord, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let name = file.name();
@@ -174,21 +172,12 @@ fn current_file(file: &ImageRecord, cx: &App) -> impl IntoElement {
                 .child(name.clone()),
         )
         // `ml-2` on top of the row's gap, which sets the control further off the name than the name is off the rule.
-        .child(file_options_button("navbar-file-options", &name, theme.muted_foreground).ml_2())
-}
-
-/// The file options control for the file `name`, as the navbar and each drawer miniature draw it: the ellipsis glyph in
-/// `color`, its box the glyph's own size. Drawn disabled until the file options menu arrives.
-pub(crate) fn file_options_button(id: &'static str, name: &str, color: Hsla) -> Button {
-    Button::new(id)
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::IconSm)
-        .w(FILE_MENU_GLYPH)
-        .h(FILE_MENU_GLYPH)
-        .text_color(color)
-        .icon(Icon::default().path(icon::ELLIPSIS).size(FILE_MENU_GLYPH).text_color(color))
-        .accessibility_label(t!("menu.file.options", name = name).to_string())
-        .disabled(true)
+        .child(
+            div()
+                .debug_selector(|| "navbar-file-options".into())
+                .ml_2()
+                .child(file_menu("navbar-file-options", file, MenuAnchor::Navbar).color(theme.muted_foreground)),
+        )
 }
 
 /// A dimension as the block draws it: `font-mono text-[12px]/[16px] text-muted-foreground`.

@@ -212,6 +212,11 @@ toasts:
 menu:
   file:
     options: "File options for %{name}"
+    close: "Close image"
+    closeAll: "Close all images"
+    showIn: "Show in File Manager"
+    showIn_darwin: "Show in Finder"
+    showIn_windows: "Show in Explorer"
 appMenu:
   quit: "Quit"
   edit: "Edit"
@@ -221,6 +226,7 @@ appMenu:
   selectAll: "Select All"
 errors:
   showLogsFailed: "Couldn't open the log file. You can find it in the app's configuration folder."
+  revealFileFailed: "Couldn't open the file manager."
 models:
   label: "%{model} %{quality}"
   quality:
