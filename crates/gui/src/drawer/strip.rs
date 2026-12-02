@@ -5,6 +5,7 @@
 //! files cost what the dozen in view cost. The reference's spacers, `loading="lazy"` and per-item selectors are the
 //! webview's way to the same end and are not ported.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -12,17 +13,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::base::{Button as BaseButton, CheckboxState, Scrollbar, VirtualListScrollHandle, h_virtual_list};
-use gpui_kit::component::{ActiveTheme, Icon};
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rust_i18n::t;
 
 use super::{DRAWER_HEIGHT, Drawer};
-use crate::assets::icon;
 use crate::images::backend::{self, Keep};
 use crate::images::{Files, ImageRecord, Rendition};
 use crate::theme::{ActiveAppTheme, RADIUS_LG};
-use crate::ui::{Button, ButtonSize, ButtonVariant, Checkbox};
+use crate::ui::Checkbox;
 
 /// The longest edge a thumbnail asks for: `THUMBNAIL_BOUND`. It covers a 104px square's cover-crop at 2x for every
 /// common aspect ratio.
@@ -42,9 +42,6 @@ const OUTLINE: Pixels = px(3.0);
 
 /// The name bar's `h-[22px]`.
 const NAME_BAR: Pixels = px(22.0);
-
-/// The file options control's box, the glyph's own size: `FILE_MENU_GLYPH`.
-const FILE_MENU_GLYPH: Pixels = px(15.0);
 
 /// The overlaid checkbox's `size-[18px]`.
 const CHECKBOX: Pixels = px(18.0);
@@ -67,6 +64,9 @@ pub struct Strip {
     /// A thumbnail's side: the height inside the strip's padding, as last laid out. A scrollbar that takes space shrinks
     /// it there, as the reference's `ResizeObserver` does; Kit's overlays on every platform, so it is 104px.
     side: Pixels,
+    /// The side the strip's measuring element last reported, shared with it so a frame that lays the strip out the
+    /// same as the last schedules no update.
+    measured_side: Rc<Cell<Pixels>>,
     /// One size per open file, rebuilt when the count or the side changes.
     sizes: Rc<Vec<Size<Pixels>>>,
     /// Keyed by identity: a thumbnail's photograph is fixed by its bytes, so two files with the same bytes share one.
@@ -75,6 +75,9 @@ pub struct Strip {
     /// read once the frame is done, when the visible range was the last one written.
     laid_out: Range<usize>,
     requesting: bool,
+    /// The range the thumbnails were last asked for, or `None` once the open files changed since: asking again for the
+    /// same range over the same files would change nothing.
+    requested: Option<Range<usize>>,
     /// Each thumbnail's button, by path, so the choice of thumbnail keeps its focus however the strip is re-laid out.
     focus: HashMap<PathBuf, FocusHandle>,
 }
@@ -84,10 +87,12 @@ impl Default for Strip {
         Self {
             scroll: VirtualListScrollHandle::new(),
             side: DRAWER_HEIGHT - PADDING_Y * 2.0,
+            measured_side: Rc::new(Cell::new(DRAWER_HEIGHT - PADDING_Y * 2.0)),
             sizes: Rc::default(),
             thumbnails: HashMap::new(),
             laid_out: 0..0,
             requesting: false,
+            requested: None,
             focus: HashMap::new(),
         }
     }
@@ -101,6 +106,8 @@ impl Strip {
         self.thumbnails.retain(|identity, _| identities.contains(identity.as_str()));
         let paths: HashSet<&PathBuf> = files.records().iter().map(|record| &record.path).collect();
         self.focus.retain(|path, _| paths.contains(path));
+        // A file opened or closed, or its identity arrived: what the laid-out range wants may differ.
+        self.requested = None;
     }
 
     /// The items the list laid out on the last frame.
@@ -162,6 +169,7 @@ impl Drawer {
         let sizes = self.strip.sizes(count);
         let scroll = self.strip.scroll.clone();
         let entity = cx.entity().downgrade();
+        let measured_side = self.strip.measured_side.clone();
 
         div()
             .debug_selector(|| "drawer-strip".into())
@@ -184,6 +192,9 @@ impl Drawer {
                 canvas(
                     move |bounds, _, cx| {
                         let side = (bounds.size.height - PADDING_Y * 2.0).max(px(0.0));
+                        if measured_side.replace(side) == side {
+                            return;
+                        }
                         cx.defer(move |cx| {
                             let _ = entity.update(cx, |this, cx| {
                                 if this.strip.side != side {
@@ -208,7 +219,9 @@ impl Drawer {
             self.strip.requesting = true;
             cx.defer_in(window, |this, _, cx| {
                 this.strip.requesting = false;
-                this.request_thumbnails(cx);
+                if this.strip.requested.as_ref() != Some(&this.strip.laid_out) {
+                    this.request_thumbnails(cx);
+                }
             });
         }
 
@@ -238,6 +251,7 @@ impl Drawer {
     fn request_thumbnails(&mut self, cx: &mut Context<Self>) {
         let records = self.files.read(cx).records();
         let laid_out = self.strip.laid_out.clone();
+        self.strip.requested = Some(laid_out.clone());
         let around = laid_out.start.saturating_sub(KEPT_AROUND)..(laid_out.end + KEPT_AROUND).min(records.len());
         let wanted: Vec<(PathBuf, String)> = records
             .get(laid_out)
@@ -245,17 +259,17 @@ impl Drawer {
             .iter()
             .filter_map(|record| Some((record.path.clone(), record.identity.clone()?)))
             .collect();
-        let near: HashSet<String> = records
+        let near: HashSet<&str> = records
             .get(around)
             .unwrap_or_default()
             .iter()
-            .filter_map(|record| record.identity.clone())
+            .filter_map(|record| record.identity.as_deref())
             .collect();
 
         let identities: HashSet<&str> = wanted.iter().map(|(_, identity)| identity.as_str()).collect();
         self.strip.thumbnails.retain(|identity, thumb| match thumb {
             Thumb::Pending(_) => identities.contains(identity.as_str()),
-            Thumb::Ready(_) | Thumb::Failed => near.contains(identity),
+            Thumb::Ready(_) | Thumb::Failed => near.contains(identity.as_str()),
         });
 
         for (path, identity) in wanted {
@@ -377,19 +391,11 @@ impl Drawer {
                     )
                     // Drawn disabled until the file options menu arrives. It still takes its own presses, as the
                     // reference's `pointer-events-auto` trigger does, so pressing it does not choose the image.
-                    .child(
-                        div().flex_none().block_mouse_except_scroll().child(
-                            Button::new("drawer-item-options")
-                                .variant(ButtonVariant::Ghost)
-                                .size(ButtonSize::IconSm)
-                                .w(FILE_MENU_GLYPH)
-                                .h(FILE_MENU_GLYPH)
-                                .text_color(bar_text)
-                                .icon(Icon::default().path(icon::ELLIPSIS).size(FILE_MENU_GLYPH).text_color(bar_text))
-                                .accessibility_label(t!("menu.file.options", name = name.clone()).to_string())
-                                .disabled(true),
-                        ),
-                    ),
+                    .child(div().flex_none().block_mouse_except_scroll().child(crate::navbar::file_options_button(
+                        "drawer-item-options",
+                        &name,
+                        bar_text,
+                    ))),
             )
             // Over the button, and taking its own presses, so picking a file does not also choose it.
             .child(

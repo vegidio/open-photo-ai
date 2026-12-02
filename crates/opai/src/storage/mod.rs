@@ -31,7 +31,7 @@ use std::time::{Duration, SystemTime};
 use crate::Opai;
 use crate::cache::CacheMode;
 use crate::error::StorageError;
-use crate::models::Family;
+use crate::models::{Family, VariantEntry};
 use crate::sessions::SessionCache;
 use crate::task::spawn_blocking;
 
@@ -207,19 +207,18 @@ impl Opai {
 fn installed_models(config_dir: &Path, usage: &Usage) -> Result<Vec<InstalledModel>, StorageError> {
     let found = installed::scan(config_dir)?;
 
-    Ok(found
+    found
         .into_iter()
         .map(|found| {
-            let prefix = folder_prefix(found.model);
-            InstalledModel {
+            Ok(InstalledModel {
                 family: found.model.family,
                 codename: found.model.codename,
                 label: found.label,
-                bytes: found.bytes,
-                last_used: usage.last_used(|artifact| artifact.starts_with(&prefix)),
-            }
+                bytes: installed::measure(&found.folders)?,
+                last_used: last_used(usage, found.model),
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// [`Opai::delete_model`]'s body, against any session cache.
@@ -229,8 +228,8 @@ pub(crate) async fn delete<S, E>(
     usage: &Arc<Usage>,
     model: ModelRef,
 ) -> Result<Deleted, StorageError> {
-    let entry = installed::resolve(model)
-        .ok_or_else(|| StorageError::UnknownModel { family: model.family, codename: model.codename.to_string() })?;
+    let entry = VariantEntry::published(model.family, model.codename)
+        .map_err(|_| StorageError::UnknownModel { family: model.family, codename: model.codename.to_string() })?;
 
     let dir = config_dir.to_path_buf();
     let found = spawn_blocking::<_, StorageError, _>(move || installed::scan_one(&dir, model, entry.label))
@@ -255,8 +254,7 @@ pub(crate) async fn sweep<S, E>(
         let listed: Vec<(Found, Option<SystemTime>)> = found
             .into_iter()
             .map(|found| {
-                let prefix = folder_prefix(found.model);
-                let last_used = reading.last_used(|artifact| artifact.starts_with(&prefix));
+                let last_used = last_used(&reading, found.model);
                 (found, last_used)
             })
             .collect();
@@ -337,7 +335,8 @@ async fn remove<S, E>(
         let Some(current) = installed::scan_one(&dir, model, label)? else {
             return Err(StorageError::NotInstalled);
         };
-        let Found { folders, bytes, .. } = current;
+        let Found { folders, .. } = current;
+        let bytes = installed::measure(&folders)?;
 
         for folder in &folders {
             match std::fs::remove_dir_all(folder) {
@@ -348,7 +347,7 @@ async fn remove<S, E>(
         }
 
         // The files are gone either way; a record that could not be rewritten is the record's problem, not the delete's.
-        if let Err(error) = forgetting.forget(|artifact| artifact.starts_with(&owned)) {
+        if let Err(error) = forgetting.forget(&owned) {
             tracing::warn!(%error, "a deleted model's recorded uses could not be removed");
         }
 
@@ -370,6 +369,11 @@ async fn remove<S, E>(
     );
 
     Ok(Deleted { bytes })
+}
+
+/// The latest recorded use of any of `model`'s artifacts.
+fn last_used(usage: &Usage, model: ModelRef) -> Option<SystemTime> {
+    usage.last_used(&folder_prefix(model))
 }
 
 /// The last component of `folder`, which for a model's folder is the artifact's name.

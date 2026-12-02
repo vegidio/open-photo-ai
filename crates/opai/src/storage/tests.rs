@@ -169,8 +169,8 @@ async fn deleting_a_model_removes_its_artifacts_its_engines_and_its_uses() {
     }
     assert!(app_dir.join("models/up_kyoto_4x_fp32.lock").is_file(), "the install lock went too");
     assert!(app_dir.join("models/up_tokyo_4x_fp32").is_dir(), "another model went too");
-    assert_eq!(opai.inner.usage.last_used(|artifact| artifact.starts_with("up_kyoto_")), None);
-    assert!(opai.inner.usage.last_used(|artifact| artifact.starts_with("up_tokyo_")).is_some());
+    assert_eq!(opai.inner.usage.last_used("up_kyoto_"), None);
+    assert!(opai.inner.usage.last_used("up_tokyo_").is_some());
 
     let listed: Vec<&str> = opai.installed_models().await.unwrap().iter().map(|model| model.codename).collect();
     assert_eq!(listed, ["tokyo"]);
@@ -295,7 +295,7 @@ async fn a_folder_that_cannot_be_removed_fails_naming_it_and_keeps_the_models_us
         }
         other => panic!("expected an I/O failure, got {other:?}"),
     }
-    assert!(opai.inner.usage.last_used(|artifact| artifact.starts_with("up_kyoto_")).is_some());
+    assert!(opai.inner.usage.last_used("up_kyoto_").is_some());
     assert!(
         opai.delete_model(KYOTO).await.is_ok(),
         "the model could not be deleted once it was writable again"
@@ -344,7 +344,7 @@ async fn the_first_sweep_over_unrecorded_models_deletes_none_and_starts_their_cl
 
     assert!(swept.deleted.is_empty() && swept.skipped.is_empty(), "{swept:?}");
     for artifact in ["up_saitama_4x_fp32", "up_kyoto_4x_fp32", "up_kyoto_2x_fp16"] {
-        assert_eq!(usage.last_used(|used| used == artifact), Some(hands.now()), "{artifact} was not dated");
+        assert_eq!(usage.last_used(artifact), Some(hands.now()), "{artifact} was not dated");
     }
     assert_eq!(usage.writes(), 1, "the clocks were started in more than one write");
 

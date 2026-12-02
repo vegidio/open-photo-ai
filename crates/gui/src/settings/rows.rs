@@ -2,17 +2,26 @@
 //!
 //! One frame rather than one per control, so a row's padding, label size and description cannot drift between pages.
 
-use gpui_kit::component::notification::{Notification, NotificationType};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::notification::NotificationType;
 use gpui_kit::component::{ActiveTheme, WindowExt};
 use gpui_kit::*;
 
-use crate::theme::{ActiveAppTheme, RADIUS_LG};
-use crate::ui::Switch;
+use super::Settings;
+use super::dialog::SettingsDialog;
+use crate::theme::{ActiveAppTheme, RADIUS_LG, TEXT_13};
+use crate::ui::{Button, ButtonVariant, Switch, tinted_notice};
 
 /// The control column, `h-[34px] w-[180px]`: what the select draws at, and what an action in the column is sized to.
 pub const CONTROL: Size<Pixels> = size(crate::ui::SELECT_WIDTH, crate::ui::SELECT_HEIGHT);
-/// The control column's `text-[13px]`.
-pub const CONTROL_TEXT: Pixels = px(13.0);
+
+/// Writes `edit` into the draft of the dialog a page's control belongs to.
+pub fn edit(dialog: &WeakEntity<SettingsDialog>, cx: &mut App, edit: impl FnOnce(&mut Settings)) {
+    let _ = dialog.update(cx, |dialog, cx| dialog.edit(edit, cx));
+}
 
 /// `SettingsCard`: a bordered group of rows, `rounded-lg`, with a `border` rule between each child, so a row never
 /// draws its own.
@@ -31,20 +40,23 @@ pub fn card(children: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
 }
 
 /// `SettingsRow`'s label over its description: the 14px label and the 12px `foreground-dim` line saying what it means.
-pub fn heading(label: impl Into<SharedString>, description: impl Into<SharedString>, cx: &App) -> Div {
+pub fn heading(label: impl IntoElement, description: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .flex()
         .flex_col()
         .min_w_0()
         .gap_1()
-        .child(div().text_sm().line_height(px(20.0)).child(label.into()))
-        .child(
-            div()
-                .text_xs()
-                .line_height(relative(1.5))
-                .text_color(cx.app_theme().foreground_dim)
-                .child(description.into()),
-        )
+        .child(div().text_sm().line_height(px(20.0)).child(label))
+        .child(self::description(description, cx))
+}
+
+/// The 12px `foreground-dim` line under a label, saying what it means.
+pub fn description(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_xs()
+        .line_height(relative(1.5))
+        .text_color(cx.app_theme().foreground_dim)
+        .child(text.into())
 }
 
 /// `SettingsSwitch`: the switch the settings pages draw, its off track on `input` and its thumb on `foreground` in both
@@ -55,7 +67,7 @@ pub fn switch(id: impl Into<ElementId>, cx: &App) -> Switch {
 
 /// `SettingsRow`: `px-4 py-3.5` with `gap-6`, the [`heading`] on the left and the control on the right.
 pub fn row(
-    label: impl Into<SharedString>,
+    label: impl IntoElement,
     description: impl Into<SharedString>,
     control: impl IntoElement,
     cx: &App,
@@ -70,6 +82,20 @@ pub fn row(
         .child(heading(label, description, cx))
         .child(control)
         .into_any_element()
+}
+
+/// An action in the control column: an outline button sized to the column, transparent with `accent` under the
+/// pointer, as Show logs and Free cache draw.
+pub fn action_button(id: impl Into<ElementId>, cx: &App) -> Button {
+    let theme = cx.theme();
+    Button::new(id)
+        .variant(ButtonVariant::Outline)
+        .w(CONTROL.width)
+        .h(CONTROL.height)
+        .text_size(TEXT_13)
+        .bg(theme.transparent)
+        .shadow_none()
+        .hover_bg(theme.accent)
 }
 
 /// What a typed number commits as: rounded and brought inside `min..=max`, or `None` for text that is not a finite
@@ -89,22 +115,97 @@ pub fn parse_clamped(text: &str, min: f64, max: f64) -> Option<f64> {
 /// Raises an error notice: `gui_tauri`'s error tint, the destructive colour at 12% over the popover for the card and 28%
 /// for its border, with the text in `destructive-bright`. `selector` names the notice's text for tests.
 pub fn notify_failure(selector: &'static str, message: String, window: &mut Window, cx: &mut App) {
-    let theme = cx.theme();
-    let (popover, danger) = (theme.popover, theme.danger);
-    let text = cx.app_theme().destructive_bright;
-
-    let note = Notification::new()
-        .with_type(NotificationType::Error)
-        .content(move |_, _, _| {
-            div()
-                .debug_selector(move || selector.into())
-                .text_sm()
-                .child(message.clone())
-                .into_any_element()
-        })
-        .bg(popover.blend(danger.opacity(0.12)))
-        .border_color(popover.blend(danger.opacity(0.28)))
-        .text_color(text);
-
+    let (danger, text) = (cx.theme().danger, cx.app_theme().destructive_bright);
+    let note = tinted_notice(NotificationType::Error, danger, text, selector, message, cx);
     window.push_notification(note, cx);
+}
+
+/// A box a number is typed into, committed only on Enter or on leaving it: typing "4" on the way to "42" moves nothing.
+/// The Export page's qualities and the Storage page's days.
+///
+/// **The draft stays the only truth.** A commit writes the parsed text into the draft and then puts the draft's value
+/// back into the box, so "500" reads back as the maximum and "abc" as what it held; [`Self::sync`] puts the draft's
+/// value into a box not being edited, so Reset reaches it.
+pub struct CommittedBox {
+    pub input: Entity<InputState>,
+    /// Whether the box holds text typed since its last commit that differs from the value it shows. Set by a keystroke
+    /// that leaves such text, cleared by the commit and by [`Self::flush`].
+    ///
+    /// Not the same as the box having focus: moving focus out of it draws a frame, and syncs the controls, before the
+    /// box reports `Blur`, so a sync that went by focus alone would put the draft's value back over the text the commit
+    /// is about to read.
+    ///
+    /// Also what makes a commit happen at all: Enter or leaving the box with nothing typed records nothing, so a value
+    /// the user never set keeps following its default.
+    editing: Rc<Cell<bool>>,
+    /// The text the box shows for a draft.
+    shown: Rc<dyn Fn(&Settings) -> String>,
+    apply: Rc<Apply>,
+    /// Redraws the dialog as the box changes: the dialog is a cached view, which only what it observes redraws.
+    _redraw: Subscription,
+}
+
+/// Writes typed text into a draft, where it parses; text that does not leaves the draft alone.
+type Apply = dyn Fn(&str, &mut Settings);
+
+impl CommittedBox {
+    /// The box for `draft`, wired to the dialog `cx` belongs to, and the subscription that commits it, which the caller
+    /// keeps.
+    pub fn new(
+        draft: &Settings,
+        shown: impl Fn(&Settings) -> String + 'static,
+        apply: impl Fn(&str, &mut Settings) + 'static,
+        window: &mut Window,
+        cx: &mut Context<SettingsDialog>,
+    ) -> (Self, Subscription) {
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(shown(draft)));
+        let redraw = cx.observe(&input, |_, _, cx| cx.notify());
+        let this = Self {
+            input,
+            editing: Rc::new(Cell::new(false)),
+            shown: Rc::new(shown),
+            apply: Rc::new(apply),
+            _redraw: redraw,
+        };
+
+        let subscription = cx.subscribe_in(&this.input, window, {
+            let (editing, shown, apply) = (this.editing.clone(), this.shown.clone(), this.apply.clone());
+            move |dialog, input, event: &InputEvent, window, cx| match event {
+                // Kit also reports a change that leaves the text as it was (one follows Enter), so what counts is whether
+                // the box now holds something other than the value it shows.
+                InputEvent::Change => editing.set(input.read(cx).value() != shown(&dialog.draft())),
+                InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                    if editing.replace(false) {
+                        let text = input.read(cx).value().to_string();
+                        dialog.edit(|draft| apply(&text, draft), cx);
+                        let shown = shown(&dialog.draft());
+                        if input.read(cx).value() != shown {
+                            input.update(cx, |input, cx| input.set_value(shown, window, cx));
+                        }
+                        cx.notify();
+                    }
+                }
+                InputEvent::Focus => {}
+            }
+        });
+        (this, subscription)
+    }
+
+    /// Commits into `draft` the box's text if typed since its last commit, as leaving the box would.
+    ///
+    /// For Save, Reset and a page change. GPUI reports the box's `Blur` only after the press has run, so without this
+    /// Save would drop the typed value, and a `Blur` arriving after Reset would write it back over the reset.
+    pub fn flush(&self, draft: &mut Settings, cx: &App) {
+        if self.editing.replace(false) {
+            (self.apply)(&self.input.read(cx).value(), draft);
+        }
+    }
+
+    /// Puts the draft's value into the box unless text is being typed in it.
+    pub fn sync(&self, draft: &Settings, window: &mut Window, cx: &mut App) {
+        let shown = (self.shown)(draft);
+        if !self.editing.get() && self.input.read(cx).value() != shown {
+            self.input.update(cx, |input, cx| input.set_value(shown, window, cx));
+        }
+    }
 }

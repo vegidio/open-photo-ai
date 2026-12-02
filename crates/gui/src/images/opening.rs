@@ -5,15 +5,16 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::component::notification::{Notification, NotificationType};
+use gpui_kit::component::notification::NotificationType;
 use gpui_kit::component::{ActiveTheme, Theme, WindowExt};
-use gpui_kit::{Anchor, App, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, px};
+use gpui_kit::{Anchor, App, Window, px};
 use rust_i18n::t;
 
 use super::record::extension_of;
 use super::{backend, files};
 use crate::drawer::{DRAWER_BLEEDING, DRAWER_HEIGHT};
 use crate::i18n::t_plural_with_in;
+use crate::ui::tinted_notice;
 
 /// The gap between a notice and the drawer under it: sonner's own 24px, which `gui_tauri`'s toaster measures from.
 const NOTICE_GAP: gpui_kit::Pixels = px(24.0);
@@ -58,8 +59,13 @@ pub fn drop_paths(paths: &[PathBuf], window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Describes `paths` and admits what they describe to, making the first new file current.
+/// Describes `paths` and admits what they describe to, making the first new file current. Paths already open are left
+/// out before the describe, which reads every byte of a file.
 fn open(paths: Vec<PathBuf>, cx: &mut App) {
+    let paths = files::files(cx).read(cx).unopened(paths);
+    if paths.is_empty() {
+        return;
+    }
     let describing = backend::backend(cx).describe(paths, cx);
 
     cx.spawn(async move |cx| {
@@ -101,25 +107,10 @@ fn name_of(path: &Path) -> String {
 
 /// Raises the warning for `refused`, at the bottom centre of the window and clear of the drawer.
 fn notify_unsupported(refused: &[PathBuf], window: &mut Window, cx: &mut App) {
-    let theme = cx.theme();
-    // `gui_tauri`'s warning tint: the warning colour at 12% over the popover for the card and 28% for its border.
-    let (popover, warning) = (theme.popover, theme.warning);
+    let warning = cx.theme().warning;
     let message = unsupported_message(refused);
-    // The message as content rather than `.message`, drawn the same way (`text-sm`), so a test can find the notice.
-    let note = Notification::new()
-        .with_type(NotificationType::Warning)
-        .content(move |_, _, _| {
-            div()
-                .debug_selector(|| "unsupported-files-notice".into())
-                .text_sm()
-                .child(message.clone())
-                .into_any_element()
-        })
-        .placement(Anchor::BottomCenter)
-        .bg(popover.blend(warning.opacity(0.12)))
-        .border_color(popover.blend(warning.opacity(0.28)))
-        .text_color(warning);
-
+    let note = tinted_notice(NotificationType::Warning, warning, warning, "unsupported-files-notice", message, cx)
+        .placement(Anchor::BottomCenter);
     window.push_notification(note, cx);
 }
 

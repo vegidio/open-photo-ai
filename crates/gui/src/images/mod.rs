@@ -11,6 +11,7 @@
 //! is built from a record in [`Files`], and there is no route by which another path reaches the pipeline.
 
 pub mod backend;
+mod budgeted;
 mod decoded;
 pub mod files;
 pub mod opening;

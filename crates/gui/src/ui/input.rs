@@ -22,12 +22,10 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::input::{Input as KitInput, InputState};
 use gpui_kit::*;
 
-use crate::theme::RADIUS_MD;
+use crate::theme::{RADIUS_MD, TEXT_13};
 
 /// `h-8`.
 const HEIGHT: Pixels = px(32.0);
-/// `text-[13px]`.
-const TEXT: Pixels = px(13.0);
 
 #[derive(IntoElement)]
 pub struct Input {
@@ -80,7 +78,7 @@ impl RenderOnce for Input {
             .border_1()
             .border_color(theme.input)
             .bg(theme.background)
-            .text_size(TEXT)
+            .text_size(TEXT_13)
             .font_family(theme.mono_font_family.clone())
             .text_center();
         if self.disabled { input.opacity(super::DISABLED_OPACITY) } else { input }
@@ -100,7 +98,7 @@ mod tests {
     };
 
     use super::Input;
-    use crate::ui::modal::{self, Dismiss};
+    use crate::ui::modal;
 
     /// A window drawing one box inside a dismissible overlay, counting the dismissals and recording the box's events.
     struct Harness {
@@ -112,7 +110,7 @@ mod tests {
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let dismissed = self.dismissed.clone();
-            let dismiss = Dismiss::Escape(Rc::new(move |_, _| dismissed.set(dismissed.get() + 1)));
+            let dismiss: Option<modal::OnDismiss> = Some(Rc::new(move |_, _| dismissed.set(dismissed.get() + 1)));
             let card = modal::surface("test", px(200.0), cx)
                 .h(px(100.0))
                 .child(div().w(px(56.0)).child(Input::new("box", &self.state).label("JPEG quality")));

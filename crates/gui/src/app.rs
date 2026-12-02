@@ -12,14 +12,14 @@ use gpui_kit::*;
 
 use opai::SupportedProviders;
 
-use crate::drawer::Drawer;
-use crate::navbar::{Navbar, OpenSettings};
-use crate::preview::Preview;
+use crate::drawer::{self, Drawer};
+use crate::navbar::{self, Navbar, OpenSettings};
+use crate::preview::{CanvasBackground, Preview};
 use crate::settings;
 use crate::settings::dialog::{Closed, SettingsDialog};
 use crate::setup::state::Status;
 use crate::setup::{Setup, dialog};
-use crate::sidebar::Sidebar;
+use crate::sidebar::{self, Sidebar};
 use crate::tensorrt;
 
 /// How long "Copied!" stays up: long enough to read, short enough not to sit over the row.
@@ -61,8 +61,13 @@ impl Modal {
 }
 
 /// The window's content.
+///
+/// Each region is its own view, drawn as a cached view: the shell redraws every frame while the particle field animates,
+/// and reuses what the navbar, the canvas, the drawer and the sidebar drew last unless they were notified.
 pub struct Shell {
     navbar: Entity<Navbar>,
+    /// What the canvas draws behind everything on it, the one region drawn afresh every frame while it animates.
+    background: Entity<CanvasBackground>,
     preview: Entity<Preview>,
     drawer: Entity<Drawer>,
     sidebar: Entity<Sidebar>,
@@ -96,6 +101,7 @@ impl Shell {
 
         Self {
             navbar,
+            background: cx.new(CanvasBackground::new),
             preview: cx.new(Preview::new),
             drawer: cx.new(Drawer::new),
             sidebar: cx.new(|cx| Sidebar::new(window, cx)),
@@ -209,7 +215,7 @@ impl Render for Shell {
             .flex_col()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(self.navbar.clone())
+            .child(self.navbar.clone().cached(navbar::place()))
             .child(
                 div()
                     .flex()
@@ -224,10 +230,11 @@ impl Render for Shell {
                             .flex_1()
                             .min_w_0()
                             .overflow_hidden()
-                            .child(self.preview.clone())
-                            .child(self.drawer.clone()),
+                            .child(self.background.clone())
+                            .child(self.preview.clone().cached(crate::preview::place()))
+                            .child(self.drawer.clone().cached(drawer::place())),
                     )
-                    .child(self.sidebar.clone()),
+                    .child(self.sidebar.clone().cached(sidebar::place())),
             )
             .children(modal)
     }
@@ -1037,6 +1044,45 @@ mod tests {
         press("settings-save", cx);
 
         assert!(!cx.update(|_, cx| settings::get(cx).autopilot), "the stale draft overwrote Autopilot");
+    }
+
+    #[gpui::test]
+    fn the_animating_particle_field_redraws_none_of_the_regions_around_it(cx: &mut TestAppContext) {
+        let (_, cx) = super::test_frame(cx);
+        // The field only asks for frames in an active window.
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let shell = cx.update(|window, cx| {
+            let root = gpui_kit::base::Root::read(window, cx).view().clone();
+            root.downcast::<Shell>().unwrap_or_else(|_| panic!("the root draws the shell"))
+        });
+        let renders = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let shell = shell.read(cx);
+                [
+                    shell.background.read(cx).renders,
+                    shell.navbar.read(cx).renders,
+                    shell.drawer.read(cx).renders,
+                    shell.sidebar.read(cx).renders,
+                ]
+            })
+        };
+        let before = renders(cx);
+
+        for _ in 0..3 {
+            cx.update(|window, cx| {
+                assert!(window.simulate_next_frame(cx) > 0, "the particle field asked for no frame");
+                window.draw(cx).clear(cx);
+            });
+        }
+
+        let after = renders(cx);
+        assert_eq!(after[0], before[0] + 3, "the background did not redraw on every frame");
+        assert_eq!(after[1..], before[1..], "a frame of the particle field redrew the navbar, drawer or sidebar");
     }
 
     #[gpui::test]

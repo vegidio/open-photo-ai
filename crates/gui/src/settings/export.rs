@@ -7,13 +7,10 @@
 //! What is added here is how the GUI file spells the record, the typed box's commit rule ([`parse_quality`]) and the
 //! rows, which are presentation.
 
-use std::cell::Cell;
-use std::rc::Rc;
 use std::sync::LazyLock;
 
 use gpui_kit::base::slider::{SliderEvent, SliderState};
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use opai::export::{ExportFormat, ExportFormats, QualityRange, capabilities};
 use rust_i18n::t;
@@ -22,7 +19,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::Settings;
 use super::dialog::SettingsDialog;
-use super::rows::{card, parse_clamped};
+use super::rows::{CommittedBox, card, parse_clamped};
 use crate::ui::{Input, Slider};
 
 /// How many formats an export can be written in: [`ExportFormat::ALL`]'s length.
@@ -145,16 +142,10 @@ struct QualityControl {
     range: QualityRange,
     slider: Entity<SliderState>,
     focus: FocusHandle,
-    input: Entity<InputState>,
-    /// Whether the box holds text typed since its last commit that differs from the value it shows. Set by a keystroke
-    /// that leaves such text, cleared by the commit.
-    ///
-    /// Not the same as the box having focus: moving focus out of it draws a frame, and syncs the controls, before
-    /// the box reports `Blur`, so a sync that went by focus alone would put the draft's value back over the text the
-    /// commit is about to read. Cleared by [`ExportControls::flush`] too.
-    ///
-    /// Also what makes a commit happen at all: Enter or leaving the box with nothing typed records nothing.
-    editing: Rc<Cell<bool>>,
+    /// The box, committed only on Enter or on leaving it, and only for text typed since its last commit: focusing a box
+    /// and leaving it untouched records no choice, so a format the user never set keeps following its published
+    /// default. The reference commits the shown value there.
+    quality_box: CommittedBox,
 }
 
 /// The Export page's controls, one per format that takes a quality, in the order `opai` publishes them.
@@ -182,8 +173,9 @@ impl ExportControls {
                     .step(1.0)
                     .default_value(f32::from(value))
             });
-            let input = cx.new(|cx| InputState::new(window, cx).default_value(value.to_string()));
 
+            // The dialog is a cached view, which only what it observes redraws: the thumb moves as the slider changes.
+            subscriptions.push(cx.observe(&slider, |_, _, cx| cx.notify()));
             // A drag, or an arrow key, sets the quality as it goes, as the reference's `onValueChange` does.
             subscriptions.push(cx.subscribe(&slider, move |dialog, _, event: &SliderEvent, cx| {
                 if let SliderEvent::Change(value) = event {
@@ -191,30 +183,21 @@ impl ExportControls {
                     dialog.edit(|draft| draft.quality.set(format, Some(quality)), cx);
                 }
             }));
-            // Only Enter and leaving the box commit: typing "4" on the way to "42" moves nothing. And only text typed
-            // since the last commit does: focusing a box and leaving it untouched records no choice, so a format the
-            // user never set keeps following its published default. The reference commits the shown value there.
-            let editing = Rc::new(Cell::new(false));
-            subscriptions.push(cx.subscribe_in(&input, window, {
-                let editing = editing.clone();
-                move |dialog, input, event: &InputEvent, window, cx| match event {
-                    // Kit also reports a change that leaves the text as it was (one follows Enter), so what counts is
-                    // whether the box now holds something other than the value it shows.
-                    InputEvent::Change => {
-                        let shown = quality_for(&dialog.draft().quality, format).unwrap_or(range.default);
-                        editing.set(input.read(cx).value() != shown.to_string());
+            let (quality_box, committing) = CommittedBox::new(
+                draft,
+                move |draft| quality_for(&draft.quality, format).unwrap_or(range.default).to_string(),
+                move |text, draft| {
+                    if let Some(quality) = parse_quality(text, range) {
+                        draft.quality.set(format, Some(quality));
                     }
-                    InputEvent::PressEnter { .. } | InputEvent::Blur => {
-                        if editing.replace(false) {
-                            commit(dialog, format, range, input, window, cx);
-                        }
-                    }
-                    InputEvent::Focus => {}
-                }
-            }));
+                },
+                window,
+                cx,
+            );
+            subscriptions.push(committing);
 
             let focus = cx.focus_handle().tab_stop(true);
-            rows.push(QualityControl { format, range, slider, focus, input, editing });
+            rows.push(QualityControl { format, range, slider, focus, quality_box });
         }
         Self { rows, _subscriptions: subscriptions }
     }
@@ -223,27 +206,20 @@ impl ExportControls {
     #[cfg(test)]
     pub fn shown(&self, index: usize, cx: &App) -> (f32, String) {
         let row = &self.rows[index];
-        (row.slider.read(cx).value().end(), row.input.read(cx).value().to_string())
+        (row.slider.read(cx).value().end(), row.quality_box.input.read(cx).value().to_string())
     }
 
     /// Row `index`'s box.
     #[cfg(test)]
-    pub fn input(&self, index: usize) -> Entity<InputState> {
-        self.rows[index].input.clone()
+    pub fn input(&self, index: usize) -> Entity<gpui_kit::component::input::InputState> {
+        self.rows[index].quality_box.input.clone()
     }
 
-    /// Commits into `draft` the text of every box typed in since its last commit, as leaving the box would.
-    ///
-    /// For Save, Reset and a page change. In the reference, pressing one of those takes focus from the box first, so the
-    /// box commits before the press acts. GPUI reports the box's `Blur` only after the press has run, so without this
-    /// Save would drop the typed value, and a `Blur` arriving after Reset would write it back over the reset.
+    /// Commits into `draft` the text of every box typed in since its last commit, as leaving the box would. For Save,
+    /// Reset and a page change: see [`CommittedBox::flush`].
     pub fn flush(&self, draft: &mut Settings, cx: &App) {
         for row in &self.rows {
-            if row.editing.replace(false)
-                && let Some(quality) = parse_quality(&row.input.read(cx).value(), row.range)
-            {
-                draft.quality.set(row.format, Some(quality));
-            }
+            row.quality_box.flush(draft, cx);
         }
     }
 
@@ -255,37 +231,12 @@ impl ExportControls {
     pub fn sync(&self, draft: &Settings, window: &mut Window, cx: &mut App) {
         for row in &self.rows {
             let value = quality_for(&draft.quality, row.format).unwrap_or(row.range.default);
-
             if row.slider.read(cx).value().end() != f32::from(value) {
                 row.slider.update(cx, |slider, cx| slider.set_value(f32::from(value), window, cx));
             }
-            let input = row.input.read(cx);
-            if !row.editing.get() && input.value() != value.to_string() {
-                row.input.update(cx, |input, cx| input.set_value(value.to_string(), window, cx));
-            }
+            row.quality_box.sync(draft, window, cx);
         }
     }
-}
-
-/// Commits what `input` holds as `format`'s quality: a number is rounded, brought inside `range` and written into the
-/// draft; anything else leaves the draft alone. Either way the box then shows the draft's value, as the reference's box
-/// does once it drops its own text, so "250" reads back as "100" and "abc" as what it held.
-fn commit(
-    dialog: &mut SettingsDialog,
-    format: ExportFormat,
-    range: QualityRange,
-    input: &Entity<InputState>,
-    window: &mut Window,
-    cx: &mut Context<SettingsDialog>,
-) {
-    if let Some(quality) = parse_quality(&input.read(cx).value(), range) {
-        dialog.edit(|draft| draft.quality.set(format, Some(quality)), cx);
-    }
-    let shown = quality_for(&dialog.draft().quality, format).unwrap_or(range.default).to_string();
-    if input.read(cx).value() != shown {
-        input.update(cx, |input, cx| input.set_value(shown, window, cx));
-    }
-    cx.notify();
 }
 
 /// A row's `grid-cols-[72px_minmax(0,1fr)_56px]` fixed columns, as a flex row, which GPUI can lay out.
@@ -312,7 +263,7 @@ pub fn body(controls: &ExportControls, cx: &App) -> impl IntoElement {
 fn quality_row(index: usize, row: &QualityControl, cx: &App) -> AnyElement {
     let name = format_name(row.format);
     let slider = Slider::new(&row.slider).track(cx.theme().input).focus(&row.focus).label(name.clone());
-    let input = Input::new(SharedString::from(format!("settings-quality-{index}-box")), &row.input)
+    let input = Input::new(SharedString::from(format!("settings-quality-{index}-box")), &row.quality_box.input)
         .label(t!("settings.export.valueLabel", format = name).to_string());
 
     div()

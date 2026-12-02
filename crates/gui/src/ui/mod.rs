@@ -46,9 +46,13 @@ pub use shine_border::ShineBorder;
 pub use slider::Slider;
 pub use switch::Switch;
 
+use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::{ActiveTheme, ThemeStyled};
-use gpui_kit::{App, ElementId, FocusHandle, Hsla, ParentElement, Pixels, Styled, Window};
+use gpui_kit::{
+    App, BoxShadow, ElementId, FocusHandle, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
+    Window, div, px,
+};
 
 /// The reference's `<Separator orientation="vertical" className="data-[orientation=vertical]:h-<n>">`: a 1px `border`
 /// rule of the given height.
@@ -73,6 +77,40 @@ pub(crate) fn keyboard_focused(handle: &FocusHandle, window: &Window) -> bool {
 /// are set, which the ring is drawn from.
 fn focus_ring<E: Styled + ParentElement>(element: E, focused: bool, border: Hsla, window: &Window, cx: &App) -> E {
     if focused { element.focus_ring_style(window, cx).border_color(border) } else { element }
+}
+
+/// `ring-<width>` in `color` under the shadow `element` already has, as CSS lays a ring beneath `shadow-sm` rather than
+/// replacing it. Call it after the element's shadow is set.
+fn ring_shadow<E: Styled>(mut element: E, width: Pixels, color: Hsla) -> E {
+    let shadow = element.style().box_shadow.get_or_insert_default();
+    shadow.insert(0, BoxShadow::new(px(0.0), px(0.0), color).spread_radius(width));
+    element
+}
+
+/// A notice tinted as `gui_tauri`'s toasts are: `tint` at 12% over the popover for the card and 28% for its border, with
+/// the text in `text`. The message is drawn as content rather than `.message`, the same way (`text-sm`), under the
+/// debug selector `selector`, so a test can find the notice.
+pub fn tinted_notice(
+    kind: NotificationType,
+    tint: Hsla,
+    text: Hsla,
+    selector: &'static str,
+    message: String,
+    cx: &App,
+) -> Notification {
+    let popover = cx.theme().popover;
+    Notification::new()
+        .with_type(kind)
+        .content(move |_, _, _| {
+            div()
+                .debug_selector(move || selector.into())
+                .text_sm()
+                .child(message.clone())
+                .into_any_element()
+        })
+        .bg(popover.blend(tint.opacity(0.12)))
+        .border_color(popover.blend(tint.opacity(0.28)))
+        .text_color(text)
 }
 
 /// What a GPUI test of a control needs: Kit's globals and the application's theme.

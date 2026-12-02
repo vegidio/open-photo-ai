@@ -2,8 +2,8 @@
 //!
 //! **On Kit's base `Dialog`, controlled by the caller** (`gui-kit-base-primitives`, D5). The caller draws it only while
 //! its own state says the dialog is up, so it has no "is open" flag beside that state. A dialog that must be answered
-//! cannot be dismissed: Escape and a press on the backdrop are both turned off. A dismissible one
-//! ([`Dismiss::Escape`]) routes Escape, and its title bar's close control, to the caller; a press on the backdrop is
+//! cannot be dismissed: Escape and a press on the backdrop are both turned off. A dismissible one (given an
+//! [`OnDismiss`] for Escape) routes Escape, and its title bar's close control, to the caller; a press on the backdrop is
 //! ignored either way, as `gui_tauri`'s Settings dialog ignores it. The backdrop is `black/50` over the whole window, occluding
 //! the mouse (the navbar, so the window does not drag, as in `gui_tauri`, and the Autopilot switch included), and the
 //! dialog traps focus, so neither a click nor a key, Tab included, reaches anything behind it. The backdrop and the card
@@ -35,26 +35,19 @@ const CLOSE: Pixels = px(28.0);
 /// What a dismissal calls.
 pub type OnDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// What closes a dialog other than its own answers.
-#[derive(Clone)]
-pub enum Dismiss {
-    /// Nothing: the dialog must be answered.
-    None,
-    /// Escape calls this, as does the title bar's close control ([`closable_title_bar`]).
-    Escape(OnDismiss),
-}
-
 /// The backdrop and `card` on it, for a view to draw last while its dialog is up. `name` prefixes the debug selectors
 /// (`<name>-overlay`) and the animations; `label` is the dialog's accessible name, its title where it has one.
+/// `on_escape` is what Escape calls, as does the title bar's close control ([`closable_title_bar`]); without one the
+/// dialog must be answered.
 pub fn overlay(
     name: &'static str,
     focus: &FocusHandle,
     label: Option<SharedString>,
     card: Div,
-    dismiss: Dismiss,
+    on_escape: Option<OnDismiss>,
     cx: &mut App,
 ) -> AnyElement {
-    stacked(name, 0, focus, label, card, dismiss, cx)
+    stacked(name, 0, focus, label, card, on_escape, cx)
 }
 
 /// [`overlay`] at `layer`, for a dialog opened from inside another: layer 1 is drawn over layer 0, with its own focus
@@ -66,7 +59,7 @@ pub fn stacked(
     focus: &FocusHandle,
     label: Option<SharedString>,
     card: Div,
-    dismiss: Dismiss,
+    on_escape: Option<OnDismiss>,
     cx: &mut App,
 ) -> AnyElement {
     let overlay = SharedString::from(format!("{name}-overlay"));
@@ -76,23 +69,17 @@ pub fn stacked(
         .focus_handle(focus.clone())
         // The caller draws the overlay only while its dialog is up.
         .open(true)
-        .close_on_escape(matches!(dismiss, Dismiss::Escape(_)))
+        .close_on_escape(on_escape.is_some())
         .close_on_backdrop_press(false)
-        .when_some(
-            match dismiss {
-                Dismiss::Escape(on_dismiss) => Some(on_dismiss),
-                Dismiss::None => None,
-            },
-            |dialog, on_dismiss| {
-                // Only Escape reaches here: the backdrop never closes, and the dialog has no trigger or Confirm of its
-                // own to close it.
-                dialog.on_open_change(move |open, reason, window, cx| {
-                    if !open && reason == DialogChangeReason::Cancel {
-                        on_dismiss(window, cx);
-                    }
-                })
-            },
-        )
+        .when_some(on_escape, |dialog, on_dismiss| {
+            // Only Escape reaches here: the backdrop never closes, and the dialog has no trigger or Confirm of its
+            // own to close it.
+            dialog.on_open_change(move |open, reason, window, cx| {
+                if !open && reason == DialogChangeReason::Cancel {
+                    on_dismiss(window, cx);
+                }
+            })
+        })
         .when_some(label, |dialog, label| dialog.accessibility_label(label))
         .backdrop(
             div()
@@ -199,7 +186,7 @@ mod tests {
         VisualTestContext, Window, div, point, px, size,
     };
 
-    use super::{Dismiss, overlay, surface};
+    use super::{OnDismiss, overlay, surface};
 
     /// A window drawing one overlay, dismissible or not, that counts what reached its dismissal.
     struct Harness {
@@ -211,10 +198,10 @@ mod tests {
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let dismissed = self.dismissed.clone();
-            let dismiss = if self.dismissible {
-                Dismiss::Escape(Rc::new(move |_, _| dismissed.set(dismissed.get() + 1)))
+            let dismiss: Option<OnDismiss> = if self.dismissible {
+                Some(Rc::new(move |_, _| dismissed.set(dismissed.get() + 1)))
             } else {
-                Dismiss::None
+                None
             };
             let card = surface("test", px(200.0), cx).h(px(100.0)).child(div().child("card"));
             let overlay: AnyElement = overlay("test", &self.focus, None, card, dismiss, cx);

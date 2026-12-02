@@ -7,7 +7,7 @@ use crate::storage::usage::USAGE_FILE;
 async fn until_recorded(usage: &Usage, id: &ArtifactId) -> Option<std::time::SystemTime> {
     for _ in 0..2_000 {
         if usage.writes() > 0 {
-            return usage.last_used(|artifact| artifact == id.as_str());
+            return usage.last_used(id.as_str());
         }
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
@@ -84,7 +84,7 @@ async fn a_failed_acquisition_records_nothing() {
     settle().await;
 
     assert_eq!(sessions.usage().writes(), 0);
-    assert_eq!(sessions.usage().last_used(|_| true), None);
+    assert_eq!(sessions.usage().last_used(""), None);
 }
 
 #[tokio::test]
@@ -110,7 +110,7 @@ async fn a_stopped_acquisition_records_nothing() {
     };
     assert!(matches!(**error, InitError::Stopped), "the stop was reported as {error}");
     assert_eq!(sessions.usage().writes(), 0);
-    assert_eq!(sessions.usage().last_used(|_| true), None);
+    assert_eq!(sessions.usage().last_used(""), None);
 }
 
 #[tokio::test]

@@ -5,18 +5,19 @@
 //! background, only on Save.
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 use rust_i18n::t;
 
 use super::dialog::SettingsDialog;
-use super::rows::{CONTROL, CONTROL_TEXT, card, heading, notify_failure, row, switch};
+use super::rows::{action_button, card, edit, heading, notify_failure, row, switch};
 use super::{Background, Settings};
 use crate::i18n::Language;
 use crate::surface;
 use crate::theme::RADIUS_MD;
-use crate::ui::{Button, ButtonVariant, Particles, RadioGroup, RadioOption, Select, SelectItem};
+use crate::ui::{Particles, RadioGroup, RadioOption, Select, SelectItem};
 
 /// A background tile's `h-13`.
 const TILE_HEIGHT: Pixels = px(52.0);
@@ -27,20 +28,20 @@ const OUTLINE: Pixels = px(2.0);
 const SAMPLE_QUANTITY: usize = 40;
 const SAMPLE_SIZE: f32 = 0.4;
 
-/// The page's three cards, drawn from `draft` and writing to it through `dialog`.
-pub fn body(draft: &Settings, dialog: &WeakEntity<SettingsDialog>, cx: &App) -> impl IntoElement {
+/// Every shipped language in the order the select lists them, sorted once: the order does not change while the process
+/// runs.
+static BY_ENDONYM: LazyLock<Vec<Language>> = LazyLock::new(Language::by_endonym);
+
+/// The page's three cards, drawn from `draft` and writing to it through `dialog`. `detected` is the language the system
+/// asked for when the dialog opened, which the select shows while none is chosen.
+pub fn body(draft: &Settings, detected: Language, dialog: &WeakEntity<SettingsDialog>, cx: &App) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
         .gap_5()
-        .child(card([language_row(draft, dialog, cx), analytics_row(draft, dialog, cx)], cx))
+        .child(card([language_row(draft, detected, dialog, cx), analytics_row(draft, dialog, cx)], cx))
         .child(background_card(draft, dialog, cx))
         .child(card([logs_row(cx)], cx))
-}
-
-/// Writes `edit` into the dialog's draft.
-fn edit(dialog: &WeakEntity<SettingsDialog>, cx: &mut App, edit: impl FnOnce(&mut Settings)) {
-    let _ = dialog.update(cx, |dialog, cx| dialog.edit(edit, cx));
 }
 
 /// The language the select shows for `chosen`: the one chosen, or, while none is, the one the system would give now.
@@ -50,16 +51,17 @@ pub fn shown_language(chosen: Option<Language>) -> Language {
 
 /// The select's items: every shipped language, named in itself, sorted by that name.
 fn language_items() -> Vec<SelectItem<Language>> {
-    Language::by_endonym()
-        .into_iter()
+    BY_ENDONYM
+        .iter()
+        .copied()
         .map(|language| SelectItem { value: language, label: language.endonym().into(), separator_before: false })
         .collect()
 }
 
 /// The language, named in the languages themselves and sorted by those names.
-fn language_row(draft: &Settings, dialog: &WeakEntity<SettingsDialog>, cx: &App) -> AnyElement {
+fn language_row(draft: &Settings, detected: Language, dialog: &WeakEntity<SettingsDialog>, cx: &App) -> AnyElement {
     let title = t!("settings.app.language.title").to_string();
-    let shown = shown_language(draft.language);
+    let shown = draft.language.unwrap_or(detected);
     let items = language_items();
 
     let select = Select::new("settings-language", items).selected(Some(shown)).label(title.clone()).on_change({
@@ -189,14 +191,7 @@ fn background_card(draft: &Settings, dialog: &WeakEntity<SettingsDialog>, cx: &A
 /// Show logs: an outline action in the control column, transparent with `accent` under the pointer.
 fn logs_row(cx: &App) -> AnyElement {
     let button = div().debug_selector(|| "settings-show-logs".into()).child(
-        Button::new("settings-show-logs")
-            .variant(ButtonVariant::Outline)
-            .w(CONTROL.width)
-            .h(CONTROL.height)
-            .text_size(CONTROL_TEXT)
-            .bg(cx.theme().transparent)
-            .shadow_none()
-            .hover_bg(cx.theme().accent)
+        action_button("settings-show-logs", cx)
             .label(t!("settings.app.logs.button").to_string())
             .on_click(|_, window, cx| show_logs(window, cx)),
     );
