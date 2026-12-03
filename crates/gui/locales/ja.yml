@@ -157,6 +157,8 @@ enhancements:
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
   modelSelector: "AI モデル"
+  bias: "バイアス"
+  strength: "強さ"
   scale:
     title: "倍率"
     max: "最大"

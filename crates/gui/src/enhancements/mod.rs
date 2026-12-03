@@ -7,6 +7,7 @@
 //!   Nothing is persisted.
 
 pub mod entry;
+pub mod intensity;
 pub mod menu;
 pub mod model_tray;
 pub mod options;

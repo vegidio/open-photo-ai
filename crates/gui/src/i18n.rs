@@ -445,6 +445,8 @@ mod tests {
         assert_eq!(descriptions.len(), 19, "the catalogue publishes {descriptions:?}");
         let keys = [
             "enhancements.modelSelector",
+            "enhancements.bias",
+            "enhancements.strength",
             "enhancements.scale.title",
             "enhancements.scale.max",
             "enhancements.scale.custom",

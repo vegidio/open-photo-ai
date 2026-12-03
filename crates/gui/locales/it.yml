@@ -163,6 +163,8 @@ enhancements:
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
   modelSelector: "Modello IA"
+  bias: "Bias"
+  strength: "Intensità"
   scale:
     title: "Scala"
     max: "Max"

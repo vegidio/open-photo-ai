@@ -11,8 +11,8 @@
 //! as it does on hover. The row is a focus stop ahead of its ✕, and the ✕ is revealed while either holds keyboard focus.
 //!
 //! The row is Kit's base `Button`, which owns its focus, its role and Enter/Space activation. The panel's open state is
-//! a Kit base `PopoverState` the row keeps under its key, with the upscale's Scale field beside it, so both survive the
-//! re-render an edit causes and leave with the row.
+//! a Kit base `PopoverState` the row keeps under its key, with the upscale's Scale field or the amount field of a bias
+//! or a strength beside it, so both survive the re-render an edit causes and leave with the row.
 
 use std::path::{Path, PathBuf};
 
@@ -23,6 +23,7 @@ use gpui_kit::*;
 use opai::Family;
 use rust_i18n::t;
 
+use super::intensity::{IntensityField, Kind};
 use super::scale::ScaleField;
 use super::{Enhancement, enhancements, options};
 use crate::assets::icon;
@@ -71,7 +72,10 @@ struct RowState {
     bounds: Bounds<Pixels>,
     /// The Scale field's text, for an upscale's row.
     scale: Option<Entity<ScaleField>>,
+    /// The amount field's text and slider, for a row whose entry carries a bias or a strength.
+    intensity: Option<Entity<IntensityField>>,
     _popover: Subscription,
+    _intensity: Option<Subscription>,
 }
 
 /// Opens the panel `popover` holds, or closes it. `was_open` is whether it was open when the row was drawn: a press on
@@ -113,6 +117,11 @@ impl RenderOnce for EnhancementRow {
             // The panel opening or closing redraws the view the row is in, which the keyed state notifies.
             let subscription = cx.observe(&popover, |_, _, cx| cx.notify());
             let path = self.path.clone();
+            let enhancement = self.enhancement;
+            let intensity = Kind::of(enhancement.amount)
+                .map(|_| cx.new(|cx| IntensityField::new(path.clone(), enhancement, window, cx)));
+            // A drag shown in the field, or a slider rebuilt for a new range, redraws the view as the popover does.
+            let intensity_subscription = intensity.as_ref().map(|field| cx.observe(field, |_, _, cx| cx.notify()));
             RowState {
                 hovered: false,
                 trigger: cx.focus_handle(),
@@ -120,10 +129,12 @@ impl RenderOnce for EnhancementRow {
                 popover,
                 bounds: Bounds::default(),
                 scale: (family == Family::Upscale).then(|| cx.new(|cx| ScaleField::new(path, window, cx))),
+                intensity,
                 _popover: subscription,
+                _intensity: intensity_subscription,
             }
         });
-        let (hovered, trigger_focus, remove_focus, popover, bounds, scale) = {
+        let (hovered, trigger_focus, remove_focus, popover, bounds, scale, intensity) = {
             let state = state.read(cx);
             (
                 state.hovered,
@@ -132,6 +143,7 @@ impl RenderOnce for EnhancementRow {
                 state.popover.clone(),
                 state.bounds,
                 state.scale.clone(),
+                state.intensity.clone(),
             )
         };
         let open = popover.read(cx).is_open();
@@ -268,7 +280,8 @@ impl RenderOnce for EnhancementRow {
         if !open {
             return row.into_any_element();
         }
-        row.child(options::panel(&self.path, self.enhancement, &popover, bounds, scale.as_ref(), window, cx))
+        let fields = options::Fields { scale: scale.as_ref(), intensity: intensity.as_ref() };
+        row.child(options::panel(&self.path, self.enhancement, &popover, bounds, fields, window, cx))
             .into_any_element()
     }
 }

@@ -157,6 +157,8 @@ enhancements:
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
   modelSelector: "Model AI"
+  bias: "Bias"
+  strength: "Kekuatan"
   scale:
     title: "Skala"
     max: "Maks"

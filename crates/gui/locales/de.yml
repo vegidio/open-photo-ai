@@ -160,6 +160,8 @@ enhancements:
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
   modelSelector: "KI-Modell"
+  bias: "Tendenz"
+  strength: "Stärke"
   scale:
     title: "Skalierung"
     max: "Max"
