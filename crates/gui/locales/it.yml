@@ -162,20 +162,52 @@ enhancements:
   info: "%{name}, %{intensity}%, %{quality}"
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
+  modelSelector: "Modello IA"
+  scale:
+    title: "Scala"
+    max: "Max"
+    custom: "Personalizzata"
+    shortcut: "%{scale}x"
   denoise:
     name: "Riduzione rumore"
+    models:
+      stockholm: "Usa questo modello quando ti serve una riduzione rapida e di alta qualità del rumore reale del sensore e l'efficienza computazionale conta. È una buona scelta quando velocità e risorse limitate sono un problema concreto, perché mantiene bassi i tempi di inferenza senza sacrificare la qualità."
+      gothenburg: "Usa questo modello quando le tue foto contengono rumore reale del sensore, quello prodotto scattando con poca luce o a ISO elevati con uno smartphone o una reflex. Gestisce i complessi schemi di rumore generati dalle fotocamere, il che lo rende la scelta giusta per la fotografia."
+      malmo: "Usa questo modello per rimuovere le strisce di pioggia dalle immagini all'aperto, che siano scattate sotto una pioggerella o un acquazzone. Gestisce pioggia di intensità, densità e direzione diverse, ripristinando i dettagli fini dietro le strisce. Una buona scelta quando gli effetti del meteo coprono la scena."
   faceRecovery:
     name: "Recupero volti"
+    models:
+      athens: "Usa questo modello quando la fedeltà all'identità è la cosa più importante. Ti permette di preservare la struttura del volto mentre ripristina i dettagli, anche su volti molto degradati. Ideale quando vuoi un restauro senza cambiare la persona."
+      santorini: "Usa questo modello quando vuoi un miglioramento rapido e deciso e puoi tollerare qualche variazione dell'identità. Produce volti nitidi e piacevoli su degradazioni moderate, ma su immagini di qualità molto bassa può inventare tratti e alterare l'identità."
   colorization:
     name: "Colorazione"
+    models:
+      delhi: "La prima scelta migliore per la maggior parte delle foto in bianco e nero. Osserva l'intera scena per decidere come dovrebbero apparire le cose, producendo colori ricchi e decisi con bordi puliti, anche se a volte si sbilancia con convinzione su un colore che non c'era."
+      mumbai: "Usalo quando i colori di Delhi sembrano troppo intensi o moderni per la foto. Addestrato per un tocco più creativo, tende a toni più morbidi e leggermente stilizzati, adatti a ritratti d'epoca e scansioni di pellicole, anche se le sue scelte variano di più da una foto all'altra."
+      jaipur: "Usalo quando la coerenza è la cosa più importante. I suoi colori sono più tenui rispetto agli altri, ma non produce quasi mai macchie di colore strane o ipotesi bizzarre, il che lo rende una scelta affidabile per vecchi ritratti, paesaggi e scansioni molto deteriorate."
   lightAdjustment:
     name: "Regolazione luce"
+    models:
+      paris: "Usa questo modello quando la luce nella foto è irregolare: scene notturne, soggetti in controluce o un volto perso nell'ombra mentre il resto appare bene. Recupera ciò che il buio nasconde, mantiene i colori naturali ed è molto veloce."
+      lyon: "Usa questo modello quando l'intera foto è venuta troppo chiara o troppo scura: cieli slavati o un soggetto che scompare nell'ombra. Ricostruisce la luminosità dell'intera immagine, recuperando i dettagli a entrambi gli estremi contemporaneamente."
   colorBalance:
     name: "Bilanciamento colore"
+    models:
+      rio: "Usa questo modello quando l'intera foto tende verso un colore: arancione sotto le lampade di casa, blu all'ombra o in una giornata nuvolosa. Rielabora lo scatto come se la fotocamera avesse scelto il bilanciamento del bianco corretto, correggendo la dominante in modo globale."
+      saopaulo: "Usa questo modello quando due sorgenti di luce si scontrano nella stessa inquadratura, come una lampada calda in casa contro la luce del giorno dalla finestra. Elabora la scena con diversi bilanciamenti del bianco e li fonde pixel per pixel, zona per zona."
   sharpen:
     name: "Nitidezza"
+    models:
+      moscow: "Usa questo modello quando la sfocatura deriva da una fotocamera fuori fuoco e non dal movimento, ad esempio ritratti con sfondo o primo piano sfocati, macrofotografie venute morbide o qualsiasi scena in cui l'obiettivo non ha messo a fuoco il piano giusto."
+      petersburg: "Usa questo modello quando ti serve una rimozione del mosso rapida e leggera e l'efficienza conta più dell'ultimo briciolo di qualità. È adatto a riprese d'azione e al tremolio della fotocamera a mano libera, ed è una scelta solida su hardware limitato."
+      novgorod: "Usa questo modello quando la sfocatura è causata dal tremolio della fotocamera o da soggetti in rapido movimento, ad esempio sport, scatti a mano libera con poca luce o qualsiasi foto in cui qualcosa si è mosso durante l'esposizione. Privilegia la massima qualità di ripristino rispetto alla velocità; ideale quando il risultato conta più di tutto."
   upscale:
     name: "Ingrandimento"
+    models:
+      tokyo: "Usa questo modello quando vuoi un ingrandimento naturale senza esagerazioni. Si concentra sul preservare l'aspetto originale e le strutture fini invece di \"inventare\" nuovi dettagli, il che lo rende ideale quando realismo e fedeltà contano più della nitidezza."
+      kyoto: "Usa questo modello per foto reali (persone, paesaggi, prodotti). Eccelle nel ripristinare i dettagli gestendo rumore, sfocatura e artefatti di compressione. Ideale per usi pratici in cui le immagini sono imperfette e vuoi risultati piacevoli e solidi in tempi rapidi."
+      saitama: "Usa questo modello per cartoni animati, disegni, line art e illustrazioni digitali. Preserva linee pulite, colori piatti e ombreggiature stilizzate senza introdurre texture fotografiche. Ideale quando bordi netti e coerenza stilistica contano più del realismo."
+      osaka: "Usalo quando vuoi l'ingrandimento della migliore qualità possibile. Ricostruisce i dettagli invece di limitarsi ad aumentare la nitidezza, ottenendo il massimo su foto morbide o molto compresse. È però lento e richiede una GPU potente per funzionare bene."
 setup:
   title: "Configurazione di %{app}"
   components: "Download dei componenti che eseguono i modelli di IA."

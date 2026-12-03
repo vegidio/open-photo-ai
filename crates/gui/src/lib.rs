@@ -65,6 +65,7 @@ pub fn run(prepared: Result<(), opai::InitError>) {
         ui::tooltip::init(cx);
         file_menu::init(cx);
         enhancements::menu::init(cx);
+        enhancements::options::init(cx);
         // The settings first: the language they hold, if the user chose one, is the one the interface starts in.
         settings::init(cx);
         i18n::init(settings::get(cx).language);

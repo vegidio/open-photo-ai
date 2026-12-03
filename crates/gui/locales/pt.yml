@@ -165,20 +165,52 @@ enhancements:
   info: "%{name}, %{intensity}%, %{quality}"
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
+  modelSelector: "Modelo de IA"
+  scale:
+    title: "Escala"
+    max: "Máx"
+    custom: "Personalizada"
+    shortcut: "%{scale}x"
   denoise:
     name: "Redução de ruído"
+    models:
+      stockholm: "Use este modelo quando você precisa de uma redução de ruído rápida e de alta qualidade em ruído real de sensor e a eficiência computacional importa. É uma boa escolha quando vazão e limites de recursos são preocupações reais, mantendo o tempo de inferência baixo sem sacrificar a qualidade."
+      gothenburg: "Use este modelo quando suas fotos têm ruído real de sensor, o tipo produzido ao fotografar com pouca luz ou ISO alto em um smartphone ou DSLR. Ele lida com os padrões complexos de ruído que as câmeras produzem, sendo a escolha certa para fotografia."
+      malmo: "Use este modelo para remover riscos de chuva em imagens externas, seja em uma garoa leve ou em um temporal. Ele lida com chuva de diferentes escalas, densidades e direções, restaurando os detalhes finos atrás dos riscos. Uma boa escolha quando artefatos do clima encobrem a cena."
   faceRecovery:
     name: "Recuperação de rostos"
+    models:
+      athens: "Use este modelo quando a fidelidade à identidade é o mais importante. Ele preserva a estrutura facial enquanto restaura detalhes, mesmo em rostos muito degradados. Melhor quando você quer restaurar sem mudar a pessoa."
+      santorini: "Use este modelo quando você quer uma melhoria agressiva e rápida e pode tolerar mudanças na identidade. Ele produz rostos nítidos e agradáveis em degradação moderada, mas pode inventar traços e alterar a identidade em imagens de qualidade muito baixa."
   colorization:
     name: "Colorização"
+    models:
+      delhi: "A melhor primeira opção para a maioria das fotos em preto e branco. Ele analisa a cena inteira para decidir como as coisas devem ficar, produzindo cores ricas e seguras com bordas limpas — embora às vezes aposte com ousadia em uma cor que não estava lá."
+      mumbai: "Use quando as cores do Delhi parecerem intensas ou modernas demais para a foto. Treinado com um toque mais criativo, ele tende a tons mais suaves e levemente estilizados, que combinam com retratos antigos e filmes digitalizados — embora suas escolhas variem mais de uma foto para outra."
+      jaipur: "Use quando a consistência for o mais importante. Suas cores são mais discretas que as dos outros, mas ele quase nunca produz manchas de cor estranhas ou palpites errados — uma escolha segura para retratos antigos, paisagens e digitalizações muito deterioradas."
   lightAdjustment:
     name: "Ajuste de luz"
+    models:
+      paris: "Use este modelo quando a luz da foto estiver irregular — cenas noturnas, assuntos em contraluz ou um rosto perdido na sombra enquanto o resto está bom. Ele traz de volta o que o escuro esconde, mantém as cores naturais e é muito rápido."
+      lyon: "Use este modelo quando a foto inteira ficou clara ou escura demais — céus lavados ou um assunto que some na sombra. Ele reconstrói o brilho da imagem inteira e resgata o detalhe nas duas pontas ao mesmo tempo."
   colorBalance:
     name: "Equilíbrio de cores"
+    models:
+      rio: "Use este modelo quando a foto inteira pende para o mesmo lado — alaranjada sob lâmpadas internas, azulada na sombra ou em dia nublado. Ele recria a imagem como se a câmera tivesse escolhido o balanço de branco certo, corrigindo o tom globalmente."
+      saopaulo: "Use este modelo quando duas fontes de luz disputam o mesmo enquadramento, como uma lâmpada quente dentro de casa contra a luz do dia vinda da janela. Ele gera a cena com vários balanços de branco e os mistura pixel a pixel, área por área."
   sharpen:
     name: "Nitidez"
+    models:
+      moscow: "Use este modelo quando o desfoque vem de a câmera estar fora de foco, e não de movimento — por exemplo, retratos com fundo ou primeiro plano borrado, macrofotografia que saiu suave, ou qualquer cena em que a lente não focou no plano certo."
+      petersburg: "Use este modelo quando você precisa remover desfoque de movimento de forma rápida e leve, e a eficiência importa mais do que extrair cada última gota de qualidade. Funciona bem em imagens de ação e tremor de câmera na mão, e é uma boa escolha em hardware limitado."
+      novgorod: "Use este modelo quando o desfoque vem do tremor da câmera ou de objetos em movimento rápido — por exemplo, esportes, fotos na mão com pouca luz, ou qualquer imagem em que algo se moveu durante a exposição. Ele prioriza a máxima qualidade de restauração em vez da velocidade; bom quando o resultado é o que mais importa."
   upscale:
     name: "Ampliação"
+    models:
+      tokyo: "Use este modelo quando você quer uma ampliação natural, sem exageros. Ele foca em preservar a aparência original e as estruturas finas em vez de \"inventar\" novos detalhes, sendo ideal quando realismo e fidelidade importam mais do que nitidez."
+      kyoto: "Use este modelo em fotos do mundo real (pessoas, paisagens, produtos). Ele é excelente em restaurar detalhes enquanto lida com ruído, desfoque e artefatos de compressão. Ideal para uso prático, quando as imagens são imperfeitas e você quer resultados agradáveis e robustos rapidamente."
+      saitama: "Use este modelo para desenhos, arte de linha, quadrinhos e ilustrações digitais. Ele preserva linhas limpas, cores chapadas e sombreamento estilizado sem introduzir texturas fotográficas. Melhor quando bordas nítidas e consistência de estilo importam mais do que realismo."
+      osaka: "Use este modelo quando você quer a melhor qualidade de ampliação possível. Ele reconstrói o detalhe em vez de apenas realçá-lo, e é o que vai mais longe em fotos suaves ou muito comprimidas. No entanto, é lento e precisa de uma GPU potente para rodar bem."
 setup:
   title: "Configurando o %{app}"
   components: "Baixando os componentes que executam os modelos de IA."

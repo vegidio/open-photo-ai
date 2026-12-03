@@ -12,7 +12,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::base::SelectableText;
+use gpui_kit::base::{Placement, SelectableText};
 
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
@@ -301,7 +301,7 @@ fn bubble(cx: &App) -> impl IntoElement {
         .flex_col()
         .items_center()
         .child(tooltip::bubble(div(), cx).child(t!("setup.error.copied").to_string()))
-        .child(tooltip::arrow(cx))
+        .child(tooltip::arrow(Placement::Top, cx))
         .with_animation("setup-error-copied-fade", Animation::new(tooltip::FADE), |bubble, delta| {
             bubble.opacity(delta)
         });

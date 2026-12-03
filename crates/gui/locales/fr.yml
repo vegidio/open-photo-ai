@@ -162,20 +162,52 @@ enhancements:
   info: "%{name}, %{intensity} %, %{quality}"
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
+  modelSelector: "Modèle d'IA"
+  scale:
+    title: "Échelle"
+    max: "Max"
+    custom: "Personnalisée"
+    shortcut: "%{scale}x"
   denoise:
     name: "Débruitage"
+    models:
+      stockholm: "Utilisez ce modèle lorsque vous avez besoin d'un débruitage rapide et de haute qualité du bruit réel des capteurs et que l'efficacité de calcul compte. C'est un bon choix quand le débit et les ressources limitées sont de vraies contraintes : il maintient des temps d'inférence courts sans sacrifier la qualité."
+      gothenburg: "Utilisez ce modèle lorsque vos photos contiennent du bruit de capteur réel, celui produit en basse lumière ou à ISO élevé avec un smartphone ou un reflex. Il gère les motifs de bruit complexes que génèrent les appareils photo, ce qui en fait le bon choix pour la photographie."
+      malmo: "Utilisez ce modèle pour supprimer les traînées de pluie sur les images d'extérieur, qu'elles aient été prises sous une bruine légère ou une forte averse. Il gère la pluie de différentes tailles, densités et directions et restaure les détails fins derrière les traînées. Un bon choix quand les artefacts météo masquent la scène."
   faceRecovery:
     name: "Restauration des visages"
+    models:
+      athens: "Utilisez ce modèle lorsque la fidélité à l'identité prime. Il préserve la structure du visage tout en restaurant les détails, même sur des visages fortement dégradés. Idéal lorsque vous voulez restaurer sans transformer la personne."
+      santorini: "Utilisez ce modèle lorsque vous voulez une amélioration agressive et rapide et que vous tolérez une dérive d'identité. Il produit des visages nets et flatteurs sur des dégradations modérées, mais il peut inventer des traits et modifier l'identité sur des images de très mauvaise qualité."
   colorization:
     name: "Colorisation"
+    models:
+      delhi: "Le meilleur premier choix pour la plupart des photos en noir et blanc. Il analyse toute la scène pour décider de l'apparence des choses et produit des couleurs riches et assurées, aux contours nets — même s'il lui arrive de trancher audacieusement pour une couleur qui n'existait pas."
+      mumbai: "À utiliser lorsque les couleurs de Delhi paraissent trop intenses ou trop modernes pour la photo. Entraîné avec une touche plus créative, il privilégie des tons plus doux et légèrement stylisés qui conviennent aux portraits anciens et aux pellicules numérisées, mais ses choix varient davantage d'une photo à l'autre."
+      jaipur: "À utiliser lorsque la régularité compte avant tout. Ses couleurs sont plus sobres que celles des autres, mais il ne produit presque jamais de taches de couleur étranges ni de choix aberrants — une valeur sûre pour les vieux portraits, les paysages et les numérisations très abîmées."
   lightAdjustment:
     name: "Ajustement de la lumière"
+    models:
+      paris: "Utilisez ce modèle lorsque la lumière de la photo est inégale : scènes de nuit, sujets à contre-jour ou un visage perdu dans l'ombre alors que le reste est correct. Il récupère ce que l'obscurité cache, garde des couleurs naturelles et il est très rapide."
+      lyon: "Utilisez ce modèle lorsque toute la photo est trop claire ou trop sombre : ciels délavés ou sujet qui disparaît dans l'ombre. Il reconstruit la luminosité de l'image entière et récupère les détails aux deux extrêmes à la fois."
   colorBalance:
     name: "Balance des couleurs"
+    models:
+      rio: "Utilisez ce modèle lorsque toute la photo penche du même côté : orangée sous des lampes d'intérieur, bleutée à l'ombre ou par temps couvert. Il recalcule l'image comme si l'appareil avait choisi la bonne balance des blancs, corrigeant la dominante globalement."
+      saopaulo: "Utilisez ce modèle lorsque deux sources de lumière s'affrontent dans le même cadre, comme une lampe chaude en intérieur face à la lumière du jour venant de la fenêtre. Il rend la scène sous plusieurs balances des blancs et les mélange pixel par pixel, zone par zone."
   sharpen:
     name: "Netteté"
+    models:
+      moscow: "Utilisez ce modèle lorsque le flou vient d'une mise au point ratée plutôt que d'un mouvement, par exemple des portraits avec un arrière-plan ou un premier plan flou, une macro devenue molle, ou toute scène où l'objectif a fait le point sur le mauvais plan."
+      petersburg: "Utilisez ce modèle lorsque vous avez besoin d'un traitement du flou de mouvement rapide et léger et que l'efficacité compte plus que le dernier gramme de qualité. Il convient bien aux séquences d'action et au bougé à main levée, et c'est un choix solide sur du matériel limité."
+      novgorod: "Utilisez ce modèle lorsque le flou provient d'un bougé de l'appareil ou de sujets rapides : sport, prises de vue à main levée en basse lumière, ou toute photo où quelque chose a bougé pendant l'exposition. Il privilégie la qualité de restauration maximale à la vitesse ; parfait quand le résultat prime."
   upscale:
     name: "Agrandissement"
+    models:
+      tokyo: "Utilisez ce modèle lorsque vous voulez un agrandissement naturel, sans exagération. Il cherche à préserver l'aspect d'origine et les structures fines plutôt qu'à « inventer » de nouveaux détails, ce qui le rend idéal quand le réalisme et la fidélité comptent plus que la netteté."
+      kyoto: "Utilisez ce modèle pour les photos du monde réel (personnes, paysages, produits). Il excelle à restaurer les détails tout en gérant le bruit, le flou et les artefacts de compression. Idéal pour les usages concrets où les images sont imparfaites et où vous voulez rapidement des résultats robustes et agréables à l'œil."
+      saitama: "Utilisez ce modèle pour les dessins animés, les dessins, le line art et les illustrations numériques. Il préserve les traits nets, les aplats de couleur et les ombrages stylisés sans introduire de textures photographiques. Idéal quand les contours francs et la cohérence stylistique comptent plus que le réalisme."
+      osaka: "Utilisez ce modèle lorsque vous voulez la meilleure qualité d'agrandissement possible. Il reconstruit le détail au lieu de simplement l'accentuer, et c'est lui qui va le plus loin sur les photos floues ou fortement compressées. Il est toutefois lent et exige un GPU puissant pour bien fonctionner."
 setup:
   title: "Configuration de %{app}"
   components: "Téléchargement des composants qui exécutent les modèles d'IA."

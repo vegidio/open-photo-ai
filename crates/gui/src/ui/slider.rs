@@ -20,7 +20,7 @@
 //! on `input`, where `muted` all but vanishes on the card.
 
 use gpui_kit::base::slider::SliderState;
-use gpui_kit::base::{Slider as BaseSlider, SliderIndicator, SliderThumb, SliderTrack};
+use gpui_kit::base::{Placement, Slider as BaseSlider, SliderIndicator, SliderThumb, SliderTrack};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -237,7 +237,7 @@ fn value_bubble(text: SharedString, cx: &App) -> impl IntoElement {
                     .debug_selector(|| "slider-bubble".into())
                     .child(div().debug_selector(move || selector.clone()).child(text)),
             )
-            .child(tooltip::arrow(cx)),
+            .child(tooltip::arrow(Placement::Top, cx)),
     )
     .with_priority(1)
 }
