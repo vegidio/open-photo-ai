@@ -1055,7 +1055,15 @@ pub fn confirmation(dialog: &Entity<SettingsDialog>, cx: &mut App) -> Option<Any
         .child(strip)
         .children(warning)
         .child(footer);
-    Some(modal::stacked("delete-model", 1, &focus, Some(title.into()), card, Some(cancel), cx))
+    Some(modal::stacked(
+        "delete-model",
+        1,
+        &focus,
+        Some(title.into()),
+        card,
+        modal::Dismiss::Escape(cancel),
+        cx,
+    ))
 }
 
 #[cfg(test)]

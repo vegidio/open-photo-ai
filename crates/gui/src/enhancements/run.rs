@@ -2,9 +2,10 @@
 //! holds. `gui_tauri`'s `hooks/useEnhancementRun.ts` and its Rust run slot, re-derived for one process.
 //!
 //! - **What starts a run** is decided in one place: [`Run`] observes the window's [`Files`], its
-//!   [`Enhancements`](super::Enhancements), the settings and the setup, and on every notification works out the run it
-//!   wants. A different one stops the run in flight and starts it; none stops the run in flight and starts nothing; the
-//!   same one does nothing, so picking a file or folding the drawer re-runs nothing.
+//!   [`Enhancements`](super::Enhancements), its [`Faces`](crate::faces::Faces), the settings and the setup, and on
+//!   every notification works out the run it wants. A different one stops the run in flight and starts it; none stops
+//!   the run in flight and starts nothing; the same one does nothing, so picking a file or folding the drawer re-runs
+//!   nothing.
 //! - **One run at a time.** The window holds the run's [`CancellationToken`] rather than a run id, and each run has a
 //!   generation number: an outcome is applied only while its generation is the current one, so a displaced run that
 //!   answers anyway, because stopping is cooperative, is dropped like a stop.
@@ -18,10 +19,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, Global, Subscription, Task};
-use opai::{CancellationToken, ExecutionProvider, Picture, SupportedProviders};
+use opai::{CancellationToken, ExecutionProvider, Family, Picture, SupportedProviders};
 
 use super::Enhancement;
 use super::progress::{self, Indicator};
+use crate::faces::{self, FaceChoice};
 use crate::images::backend::{self, RunOutcome, RunRequest};
 use crate::images::{Files, files};
 use crate::settings;
@@ -41,6 +43,9 @@ pub struct Wanted {
     /// The image's list, in apply order.
     pub operations: Vec<Enhancement>,
     pub provider: ExecutionProvider,
+    /// The image's choice among its faces, only while the list holds a face recovery: a choice applied to an image
+    /// whose list restores no face is not a different run.
+    pub choice: Option<FaceChoice>,
 }
 
 /// The result on hold: what the enhanced pane draws while it belongs to the current image.
@@ -109,10 +114,18 @@ impl Run {
         self.held.as_ref()
     }
 
+    /// The processor a run starts on now: the saved one, as the Settings page shows it against what this machine
+    /// offers. `None` until setup is ready, when nothing runs.
+    pub fn provider(&self, cx: &App) -> Option<ExecutionProvider> {
+        let providers = self.providers.as_ref()?;
+        // A stored choice this machine no longer offers runs as Auto.
+        Some(performance::shown(settings::get(cx).processor, &performance::offered(Some(providers))))
+    }
+
     /// The run the window wants now, or `None`: no current image, one whose bytes could not be read, an empty list, or
     /// setup not ready.
     fn wanted(&self, cx: &App) -> Option<Wanted> {
-        let providers = self.providers.as_ref()?;
+        let provider = self.provider(cx)?;
         let files = files::files(cx);
         let record = files.read(cx).current()?;
         let identity = record.identity.clone()?;
@@ -120,9 +133,9 @@ impl Run {
         if operations.is_empty() {
             return None;
         }
-        // The processor the Settings page shows: a stored choice this machine no longer offers runs as Auto.
-        let provider = performance::shown(settings::get(cx).processor, &performance::offered(Some(providers)));
-        Some(Wanted { path: record.path.clone(), identity, operations, provider })
+        let restores_faces = operations.iter().any(|enhancement| enhancement.family == Family::FaceRecovery);
+        let choice = restores_faces.then(|| faces::faces(cx).read(cx).choice(&record.path));
+        Some(Wanted { path: record.path.clone(), identity, operations, provider, choice })
     }
 
     /// Works out the run wanted now, and starts, replaces or stops runs to match. Releases the held result once it no
@@ -174,6 +187,7 @@ impl Run {
                     identity: wanted.identity.clone(),
                     operations,
                     provider: wanted.provider,
+                    choice: wanted.choice.clone().unwrap_or_default(),
                 };
                 backend::backend(cx).enhance(request, mailbox, cancel.clone(), cx)
             }
@@ -231,8 +245,13 @@ impl Run {
         let path = flight.wanted.path.clone();
 
         match outcome {
-            RunOutcome::Enhanced { picture, faces_failed } => {
+            RunOutcome::Enhanced { picture, faces_failed, found } => {
                 tracing::debug!(path = %path.display(), result = picture.identity(), "an enhancement run landed");
+                // Before the picture: the faces it found are what its row counts. Recording them leaves the choice as
+                // it is, so the run wanted afterwards is this one and nothing starts.
+                if let Some(found) = found {
+                    faces::record(&path, &flight.wanted.identity, found.iter().copied().collect(), cx);
+                }
                 // The previous result's pixels go with it; its renditions age out of the cache as any others do.
                 self.held = Some(Held { path: path.clone(), source_identity: flight.wanted.identity.clone(), picture });
                 if faces_failed {
@@ -265,15 +284,18 @@ struct WindowRun(Entity<Run>);
 
 impl Global for WindowRun {}
 
-/// Creates the window's [`Run`], following [`Files`], the enhancement lists and the settings. Nothing runs until
-/// [`follow_setup`] reports a ready setup. Needs [`files::init`] and [`super::init`].
+/// Creates the window's [`Run`], following [`Files`], the enhancement lists, the faces and the settings. Nothing runs
+/// until [`follow_setup`] reports a ready setup. Needs [`files::init`], [`super::init`] and [`faces::init`].
 pub fn init(cx: &mut App) {
     let files: Entity<Files> = files::files(cx);
     let enhancements = super::enhancements(cx);
+    let faces = faces::faces(cx);
     let run = cx.new(|cx| Run {
         _subscriptions: vec![
             cx.observe(&files, |run: &mut Run, _, cx| run.evaluate(cx)),
             cx.observe(&enhancements, |run: &mut Run, _, cx| run.evaluate(cx)),
+            // An applied choice; recorded faces leave the choice as it was, so they want the same run.
+            cx.observe(&faces, |run: &mut Run, _, cx| run.evaluate(cx)),
             // Only the saved processor: the Settings dialog's draft is not in the settings until it is saved.
             settings::observe_with(cx, Run::evaluate),
         ],
@@ -635,6 +657,107 @@ mod tests {
         land(&scripted, enhanced("late", (80, 60)), cx);
 
         assert_eq!(held_identity(cx), None);
+    }
+
+    // ── Faces ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    fn found(cx: &mut TestAppContext, path: &str) -> Option<Vec<opai::Face>> {
+        cx.update(|cx| crate::faces::faces(cx).read(cx).get(Path::new(path)).and_then(|image| image.found.clone()))
+    }
+
+    /// Writes `choice` for the image at `path`, as the dialog's Apply does.
+    fn apply(path: &str, choice: crate::faces::FaceChoice, cx: &mut TestAppContext) {
+        cx.update(|cx| crate::faces::update(cx, |faces| faces.set_choice(Path::new(path), choice)));
+        cx.run_until_parked();
+    }
+
+    /// A choice that skips `face`, a small one.
+    fn skipping(face: opai::Face) -> crate::faces::FaceChoice {
+        crate::faces::FaceChoice::default().after(&[face], &[face.bounding_box()].into()).unwrap()
+    }
+
+    #[gpui::test]
+    fn a_landed_face_recovery_records_its_faces_and_starts_no_run(cx: &mut TestAppContext) {
+        use crate::faces::choice::tests::face;
+        use crate::images::backend::scripted::enhanced_with_faces;
+
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::FaceRecovery, cx);
+        scripted.last_run(|run| assert_eq!(run.request.choice, crate::faces::FaceChoice::default()));
+        let faces = vec![face(10.0, 10.0, 50.0), face(100.0, 10.0, 50.0)];
+
+        land(&scripted, enhanced_with_faces("r1", (80, 60), faces.clone()), cx);
+
+        assert_eq!(found(cx, A), Some(faces));
+        assert_eq!(held_identity(cx).as_deref(), Some("r1"));
+        assert_eq!(scripted.run_count(), 1, "recording the faces started a run");
+    }
+
+    #[gpui::test]
+    fn applying_a_different_choice_starts_exactly_one_run_that_carries_it(cx: &mut TestAppContext) {
+        use crate::faces::choice::tests::face;
+        use crate::images::backend::scripted::enhanced_with_faces;
+
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::FaceRecovery, cx);
+        let (first, second) = (face(10.0, 10.0, 50.0), face(100.0, 10.0, 50.0));
+        land(&scripted, enhanced_with_faces("r1", (80, 60), vec![first, second]), cx);
+
+        apply(A, skipping(first), cx);
+
+        assert_eq!(scripted.run_count(), 2);
+        scripted.last_run(|run| {
+            assert_eq!(run.request.choice, skipping(first));
+            assert!(!run.request.choice.keeps(&first) && run.request.choice.keeps(&second));
+        });
+
+        apply(A, skipping(first), cx);
+        assert_eq!(scripted.run_count(), 2, "the same choice applied again started a run");
+    }
+
+    #[gpui::test]
+    fn a_choice_changed_on_an_image_with_only_an_upscale_starts_no_run(cx: &mut TestAppContext) {
+        use crate::faces::choice::tests::face;
+
+        let (scripted, _setup) = ready(&[A], cx);
+        let small = face(10.0, 10.0, 50.0);
+        cx.update(|cx| crate::faces::record(Path::new(A), &test_record(A, 40, 30).identity.unwrap(), vec![small], cx));
+        add(A, Family::Upscale, cx);
+        assert_eq!(scripted.run_count(), 1);
+
+        apply(A, skipping(small), cx);
+
+        assert_eq!(scripted.run_count(), 1, "a choice re-ran a list that restores no face");
+    }
+
+    #[gpui::test]
+    fn a_displaced_runs_faces_are_not_recorded(cx: &mut TestAppContext) {
+        use crate::faces::choice::tests::face;
+        use crate::images::backend::scripted::enhanced_with_faces;
+
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::FaceRecovery, cx);
+        add(A, Family::Upscale, cx);
+
+        scripted.state().runs.borrow()[0].answer(enhanced_with_faces("stale", (80, 60), vec![face(0.0, 0.0, 9.0)]));
+        cx.run_until_parked();
+
+        assert_eq!(found(cx, A), None, "a displaced run's faces were recorded");
+    }
+
+    #[gpui::test]
+    fn a_run_landing_after_its_image_was_closed_records_nothing(cx: &mut TestAppContext) {
+        use crate::faces::choice::tests::face;
+        use crate::images::backend::scripted::enhanced_with_faces;
+
+        let (scripted, _setup) = ready(&[A, B], cx);
+        select(A, cx);
+        add(A, Family::FaceRecovery, cx);
+
+        update_files(cx, |files| files.close(Path::new(A)));
+        land(&scripted, enhanced_with_faces("late", (80, 60), vec![face(0.0, 0.0, 9.0)]), cx);
+
+        assert_eq!(found(cx, A), None);
     }
 
     #[gpui::test]

@@ -110,7 +110,7 @@ mod tests {
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let dismissed = self.dismissed.clone();
-            let dismiss: Option<modal::OnDismiss> = Some(Rc::new(move |_, _| dismissed.set(dismissed.get() + 1)));
+            let dismiss = modal::Dismiss::Escape(Rc::new(move |_, _| dismissed.set(dismissed.get() + 1)));
             let card = modal::surface("test", px(200.0), cx)
                 .h(px(100.0))
                 .child(div().w(px(56.0)).child(Input::new("box", &self.state).label("JPEG quality")));

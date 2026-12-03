@@ -159,6 +159,15 @@ enhancements:
   info: "%{name}, %{intensity}%, %{quality}"
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
+  infoFaces: "%{name}, %{faces}, %{quality}"
+  faces_one: "%{count} Face"
+  faces_other: "%{count} Faces"
+  faces_partial_one: "%{enabled}/%{count} Face"
+  faces_partial_other: "%{enabled}/%{count} Faces"
+  faceSelector:
+    title: "Faces"
+    help: "You can select individual\nfaces that you want to enhance."
+    button: "Select faces (%{count})"
   modelSelector: "AI Model"
   bias: "Bias"
   strength: "Strength"
@@ -207,6 +216,12 @@ enhancements:
       kyoto: "Use this model for real-world photos (people, landscapes, products). It excels at restoring details while handling noise, blur, and compression artifacts. Ideal for practical applications where images are imperfect, and you want visually pleasing, robust results fast."
       saitama: "Use this model for cartoon, drawings, line art, and digital illustrations. It preserves clean lines, flat colors, and stylized shading without introducing photo-like textures. Best when sharp edges and stylistic consistency matter more than realism."
       osaka: "Use when you want the best possible quality upscale available. It rebuilds detail rather than just sharpening it, going furthest on photos that are soft or heavily compressed. It's slow, though, and needs a powerful GPU to run well."
+faces:
+  selectFaces: "Select faces"
+  toggleFace: "Toggle face %{number}"
+  hint: "Click a box to include or skip a face."
+  apply_one: "Apply to %{enabled} of %{count} face"
+  apply_other: "Apply to %{enabled} of %{count} faces"
 setup:
   title: "Setting up %{app}"
   components: "Downloading the components that run the AI models."

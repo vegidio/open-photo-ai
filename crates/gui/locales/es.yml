@@ -1,8 +1,8 @@
 # Copied from crates/gui_tauri/frontend/i18n/locales/es.json, never retranslated: `{{x}}` became `%{x}` and
 # `<br/>` became `\n`. Plural suffixes are i18next's CLDR categories, resolved by `i18n::t_plural`.
-# `sidebar.exportImage_many`, `setup.installed_many` and `toasts.unsupportedFiles_many` are not in es.json: CLDR
-# gives es a `many` category (exact millions) the i18next catalogue lacks, so each carries this file's own `_other`
-# text, as fr and it already do.
+# `sidebar.exportImage_many`, `setup.installed_many`, `toasts.unsupportedFiles_many`, `enhancements.faces_many`,
+# `enhancements.faces_partial_many` and `faces.apply_many` are not in es.json: CLDR gives es a `many` category (exact
+# millions) the i18next catalogue lacks, so each carries this file's own `_other` text, as fr and it already do.
 navbar:
   about: "Acerca de"
   version: "v%{version}"
@@ -165,6 +165,17 @@ enhancements:
   info: "%{name}, %{intensity}%, %{quality}"
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
+  infoFaces: "%{name}, %{faces}, %{quality}"
+  faces_one: "%{count} rostro"
+  faces_many: "%{count} rostros"
+  faces_other: "%{count} rostros"
+  faces_partial_one: "%{enabled}/%{count} rostro"
+  faces_partial_many: "%{enabled}/%{count} rostros"
+  faces_partial_other: "%{enabled}/%{count} rostros"
+  faceSelector:
+    title: "Rostros"
+    help: "Puedes seleccionar rostros\nindividuales para mejorar."
+    button: "Seleccionar rostros (%{count})"
   modelSelector: "Modelo de IA"
   bias: "Sesgo"
   strength: "Fuerza"
@@ -213,6 +224,13 @@ enhancements:
       kyoto: "Usa este modelo con fotos del mundo real (personas, paisajes, productos). Destaca restaurando detalles mientras lidia con ruido, desenfoque y artefactos de compresión. Ideal para usos prácticos, cuando las imágenes son imperfectas y quieres resultados robustos y agradables rápido."
       saitama: "Usa este modelo para dibujos animados, dibujos, arte lineal e ilustraciones digitales. Preserva las líneas limpias, los colores planos y el sombreado estilizado sin introducir texturas fotográficas. Ideal cuando los bordes nítidos y la coherencia de estilo importan más que el realismo."
       osaka: "Usa este modelo cuando quieras la mejor calidad de escalado posible. Reconstruye el detalle en lugar de limitarse a afilarlo, y es el que más lejos llega en fotos suaves o muy comprimidas. Eso sí, es lento y necesita una GPU potente para funcionar bien."
+faces:
+  selectFaces: "Seleccionar rostros"
+  toggleFace: "Alternar rostro %{number}"
+  hint: "Haz clic en un recuadro para incluir u omitir un rostro."
+  apply_one: "Aplicar a %{enabled} de %{count} rostro"
+  apply_many: "Aplicar a %{enabled} de %{count} rostros"
+  apply_other: "Aplicar a %{enabled} de %{count} rostros"
 setup:
   title: "Configurando %{app}"
   components: "Descargando los componentes que ejecutan los modelos de IA."

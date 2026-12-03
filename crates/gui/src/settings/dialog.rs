@@ -206,7 +206,7 @@ pub fn overlay(dialog: &Entity<SettingsDialog>, focus: &FocusHandle, cx: &mut Ap
                 .child(dialog.clone().cached(StyleRefinement::default().size_full())),
         );
 
-    let settings = modal::overlay("settings", focus, Some(title), card, Some(cancel), cx);
+    let settings = modal::overlay("settings", focus, Some(title), card, modal::Dismiss::Escape(cancel), cx);
     match storage::confirmation(dialog, cx) {
         Some(confirmation) => div().child(settings).child(confirmation).into_any_element(),
         None => settings,

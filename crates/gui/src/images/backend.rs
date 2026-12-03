@@ -10,8 +10,8 @@ use std::sync::{Arc, Condvar, Mutex, Weak};
 
 use gpui_kit::{App, Global, RenderImage, SharedString, Task};
 use opai::{
-    CancellationToken, ChainFaces, ExecutionProvider, FaceSelection, InferenceError, Operation, OutputDepth, Picture,
-    ProcessOptions,
+    CancellationToken, ChainFaces, Detection, ExecuteOptions, ExecutionProvider, FaceSelection, Faces, InferenceError,
+    Operation, OutputDepth, Picture, ProcessOptions,
 };
 
 use super::ImageRecord;
@@ -20,6 +20,7 @@ use super::pixels::{reduce, render_image};
 use super::record::describe_all;
 use super::renditions::{Claim, Rendition, Renditions};
 use crate::enhancements::progress::Mailbox;
+use crate::faces::FaceChoice;
 use crate::runtime;
 use crate::setup::Ready;
 
@@ -45,6 +46,18 @@ pub trait Backend: 'static {
         cx: &mut App,
     ) -> Task<RunOutcome>;
 
+    /// The faces in the file at `path`, whose bytes are `identity`, found on `provider` by the detection a face
+    /// recovery's run makes: the Select faces picker's own detection, asked for when its panel opens over an image
+    /// whose faces are not known yet. It reports no progress and cannot be stopped, as in the reference: the detector
+    /// sees one fixed square whatever the photograph's size. The error is its reason, for the log.
+    fn detect(
+        &self,
+        path: PathBuf,
+        identity: String,
+        provider: ExecutionProvider,
+        cx: &mut App,
+    ) -> Task<Result<Faces, String>>;
+
     /// An enhanced result held in memory, reduced to `rendition`'s bound through the same rendition cache a file's
     /// renditions are kept in, keyed by the picture's own identity. `None` where the reduction could not be kept.
     fn render_picture(&self, picture: Picture, rendition: Rendition, cx: &mut App) -> Task<Option<Arc<RenderImage>>>;
@@ -66,13 +79,17 @@ pub struct RunRequest {
     pub operations: Vec<Operation>,
     /// The processor to run on: the saved one, resolved against what this machine offers.
     pub provider: ExecutionProvider,
+    /// Which of the faces its face recovery finds it restores. Read only by a chain that carries one.
+    pub choice: FaceChoice,
 }
 
 /// How a run ended.
 #[derive(Debug, Clone)]
 pub enum RunOutcome {
     /// It produced `picture`. `faces_failed` when its face recovery's detection failed: the rest of the chain still ran.
-    Enhanced { picture: Picture, faces_failed: bool },
+    /// `found` is every face its detection found, kept or not, for the window to record: empty for a detection that
+    /// failed, and `None` for a chain that looked for none.
+    Enhanced { picture: Picture, faces_failed: bool, found: Option<Faces> },
     /// It was stopped, displaced, or the runtime went down under it. Nothing to show and nothing to say.
     Stopped,
     /// It failed, for the reason given: the error's `Display`, for the log.
@@ -87,21 +104,25 @@ pub enum RunOutcome {
 /// | `Cancelled` or `Shutdown` | stopped |
 /// | any other error | failed |
 /// | a result, after the token was cancelled | stopped: the run landed after it was displaced |
-/// | a result | enhanced, with `faces_failed` from [`ChainFaces::Failed`] |
+/// | a result | enhanced, with what its detection found |
+///
+/// What the detection found is [`ChainFaces::Found`]'s faces; no faces and `faces_failed` for [`ChainFaces::Failed`],
+/// so a photograph whose detection failed offers nothing to choose among; and nothing for [`ChainFaces::NotAsked`].
 pub fn outcome(result: Result<(Picture, ChainFaces), InferenceError>, cancelled: bool) -> RunOutcome {
     match result {
         Err(InferenceError::Cancelled | InferenceError::Shutdown) => RunOutcome::Stopped,
         Err(error) => RunOutcome::Failed(error.to_string()),
         Ok(_) if cancelled => RunOutcome::Stopped,
         Ok((picture, faces)) => {
-            let faces_failed = match faces {
+            let (faces_failed, found) = match faces {
                 ChainFaces::Failed(error) => {
                     tracing::warn!(%error, "the faces could not be detected; the chain ran without restoring any");
-                    true
+                    (true, Some(Faces::empty()))
                 }
-                ChainFaces::NotAsked | ChainFaces::Found(_) => false,
+                ChainFaces::Found(found) => (false, Some(found)),
+                ChainFaces::NotAsked => (false, None),
             };
-            RunOutcome::Enhanced { picture, faces_failed }
+            RunOutcome::Enhanced { picture, faces_failed, found }
         }
     }
 }
@@ -232,6 +253,28 @@ impl Backend for Native {
             .spawn(async move { running.await.unwrap_or_else(|error| RunOutcome::Failed(error.to_string())) })
     }
 
+    fn detect(
+        &self,
+        path: PathBuf,
+        identity: String,
+        provider: ExecutionProvider,
+        cx: &mut App,
+    ) -> Task<Result<Faces, String>> {
+        // Asked for only once setup is ready, which is when this global is set.
+        let Some(opai) = cx.try_global::<Ready>().map(|ready| ready.opai.clone()) else {
+            return Task::ready(Err("the application is not ready to run models".into()));
+        };
+        let handle = match runtime::handle(cx) {
+            Ok(handle) => handle,
+            Err(reason) => return Task::ready(Err(format!("there is no async runtime: {reason}"))),
+        };
+        let options = ExecuteOptions { provider, ..Default::default() };
+        let detecting = handle.spawn(detect_faces(opai, self.pipeline.clone(), path, identity, options));
+
+        cx.foreground_executor()
+            .spawn(async move { detecting.await.unwrap_or_else(|error| Err(error.to_string())) })
+    }
+
     fn render_picture(&self, picture: Picture, rendition: Rendition, cx: &mut App) -> Task<Option<Arc<RenderImage>>> {
         let handle = match runtime::handle(cx) {
             Ok(handle) => handle,
@@ -269,7 +312,7 @@ async fn run_chain(
     reports: Mailbox,
     cancel: CancellationToken,
 ) -> RunOutcome {
-    let RunRequest { path, identity, operations, provider } = request;
+    let RunRequest { path, identity, operations, provider, choice } = request;
 
     let loading = {
         let identity = identity.clone();
@@ -290,7 +333,8 @@ async fn run_chain(
         depth: OutputDepth::Eight,
         on_progress: Some(reports.callback()),
         cancel: cancel.clone(),
-        faces: FaceSelection::restorable(),
+        // The faces the image's choice keeps, decided per face as the detection finds them.
+        faces: FaceSelection::Detect(Arc::new(move |_, face| choice.keeps(face))),
         ..Default::default()
     };
     let result = opai.process(&source, &operations, Some(options)).await;
@@ -298,6 +342,34 @@ async fn run_chain(
         tracing::debug!(providers = ?enhanced.providers, "the run executed on these providers");
     }
     outcome(result.map(|enhanced| (enhanced.picture, enhanced.faces)), cancel.is_cancelled())
+}
+
+/// The picker's detection, on the tokio runtime: the source read through the shared decoded cache, as [`run_chain`]
+/// reads it, then `opai`'s detection for a face recovery under `options`: the window passes no progress and no
+/// cancellation. The same detection a run makes, so `opai`'s run store serves whichever asks second.
+async fn detect_faces(
+    opai: opai::Opai,
+    pipeline: Arc<Pipeline>,
+    path: PathBuf,
+    identity: String,
+    options: ExecuteOptions,
+) -> Result<Faces, String> {
+    let loading = {
+        let identity = identity.clone();
+        tokio::task::spawn_blocking(move || pipeline.decoded.load_blocking(&identity, &path))
+    };
+    let source = match loading.await {
+        Ok(Ok(source)) => source,
+        Ok(Err(error)) => return Err(format!("the photograph could not be read: {error}")),
+        Err(error) => return Err(error.to_string()),
+    };
+    // Faces found in other pixels than the window was told about would be recorded under the wrong name.
+    if source.identity() != identity {
+        return Err("the file changed after it was opened".into());
+    }
+
+    let executed = opai.execute(&source, &Detection::for_face_recovery(), Some(options)).await;
+    executed.map(|executed| executed.value).map_err(|error| error.to_string())
 }
 
 /// How many passing decodes run at once. Each is a whole photograph in memory (a 45-megapixel RAW developed to 16 bits
@@ -479,7 +551,7 @@ pub(crate) mod scripted {
 
     use gpui_kit::{App, RenderImage, SharedString, Task};
     use image::{DynamicImage, Rgb, RgbImage, RgbaImage};
-    use opai::{CancellationToken, InferenceProgress, Picture};
+    use opai::{CancellationToken, ExecutionProvider, Faces, InferenceProgress, Picture};
 
     use super::{Backend, Keep, Rendition, RunOutcome, RunRequest};
     use crate::enhancements::progress::Mailbox;
@@ -507,7 +579,28 @@ pub(crate) mod scripted {
     /// An enhanced result: a `width` x `height` picture of one colour, under `identity`.
     pub fn enhanced(identity: &str, (width, height): (u32, u32)) -> RunOutcome {
         let pixels = DynamicImage::ImageRgb8(RgbImage::from_pixel(width, height, Rgb([200, 120, 40])));
-        RunOutcome::Enhanced { picture: Picture::new("/enhanced", pixels, identity), faces_failed: false }
+        RunOutcome::Enhanced { picture: Picture::new("/enhanced", pixels, identity), faces_failed: false, found: None }
+    }
+
+    /// One picker detection asked for: what was asked, and where its answer goes.
+    pub struct AskedDetection {
+        pub path: PathBuf,
+        pub identity: String,
+        pub provider: ExecutionProvider,
+        answer: async_channel::Sender<Result<Faces, String>>,
+    }
+
+    impl AskedDetection {
+        /// Answers this detection with `answer`. Nothing happens if its task was already dropped.
+        pub fn answer(&self, answer: Result<Vec<opai::Face>, String>) {
+            let _ = self.answer.try_send(answer.map(Faces::from));
+        }
+    }
+
+    /// [`enhanced`], from a chain whose detection found `found`.
+    pub fn enhanced_with_faces(identity: &str, size: (u32, u32), found: Vec<opai::Face>) -> RunOutcome {
+        let RunOutcome::Enhanced { picture, .. } = enhanced(identity, size) else { unreachable!() };
+        RunOutcome::Enhanced { picture, faces_failed: false, found: Some(found.into()) }
     }
 
     /// The scripted backend. Clone it to keep a handle after installing it.
@@ -532,6 +625,8 @@ pub(crate) mod scripted {
         pub runs: RefCell<Vec<AskedRun>>,
         /// The identities whose renditions were forgotten, in order.
         pub forgotten: RefCell<Vec<String>>,
+        /// Every picker detection asked for, in order, answered or not.
+        pub detections: RefCell<Vec<AskedDetection>>,
     }
 
     impl Scripted {
@@ -592,6 +687,16 @@ pub(crate) mod scripted {
             self.last_run(|run| run.answer(outcome));
         }
 
+        /// How many picker detections were asked for.
+        pub fn detection_count(&self) -> usize {
+            self.0.detections.borrow().len()
+        }
+
+        /// Answers the picker detection asked for last with `answer`. Panics if none was.
+        pub fn answer_detection(&self, answer: Result<Vec<opai::Face>, String>) {
+            self.0.detections.borrow().last().expect("a detection was asked for").answer(answer);
+        }
+
         /// Reports `report` from the run asked for last.
         pub fn report_last(&self, report: &InferenceProgress) {
             self.last_run(|run| run.reports.post(report));
@@ -644,6 +749,20 @@ pub(crate) mod scripted {
                 .spawn(async move { answered.recv().await.unwrap_or(RunOutcome::Stopped) })
         }
 
+        fn detect(
+            &self,
+            path: PathBuf,
+            identity: String,
+            provider: ExecutionProvider,
+            cx: &mut App,
+        ) -> Task<Result<Faces, String>> {
+            let (answer, answered) = async_channel::bounded(1);
+            self.0.detections.borrow_mut().push(AskedDetection { path, identity, provider, answer });
+            // Dropped unanswered, it is a failure, as a runtime going down is.
+            cx.foreground_executor()
+                .spawn(async move { answered.recv().await.unwrap_or_else(|_| Err("the detection was dropped".into())) })
+        }
+
         fn render_picture(&self, _: Picture, rendition: Rendition, cx: &mut App) -> Task<Option<Arc<RenderImage>>> {
             self.render(PathBuf::new(), rendition, Keep::Decoded, cx)
         }
@@ -694,17 +813,37 @@ mod tests {
 
     #[test]
     fn a_result_is_enhanced_and_a_failed_detection_is_carried_beside_it() {
-        let RunOutcome::Enhanced { picture, faces_failed } = outcome(produced(ChainFaces::NotAsked), false) else {
+        let RunOutcome::Enhanced { picture, faces_failed, found } = outcome(produced(ChainFaces::NotAsked), false)
+        else {
             panic!("a result was not enhanced");
         };
         assert_eq!(picture.identity(), "result");
         assert!(!faces_failed);
-
-        let found = outcome(produced(ChainFaces::Found(Faces::default())), false);
-        assert!(matches!(found, RunOutcome::Enhanced { faces_failed: false, .. }));
+        assert_eq!(found, None, "a chain that looked for no faces reported some");
 
         let failed = outcome(produced(ChainFaces::Failed(InferenceError::Shutdown)), false);
-        assert!(matches!(failed, RunOutcome::Enhanced { faces_failed: true, .. }), "{failed:?}");
+        let RunOutcome::Enhanced { faces_failed, found, .. } = failed else {
+            panic!("a result was not enhanced")
+        };
+        assert!(faces_failed);
+        assert_eq!(found, Some(Faces::empty()), "a failed detection is not recorded as nobody");
+    }
+
+    #[test]
+    fn the_faces_a_run_found_are_carried_out_of_it_in_detector_order() {
+        use crate::faces::choice::tests::face;
+
+        let faces = Faces::new([face(50.0, 0.0, 10.0), face(0.0, 0.0, 600.0)]);
+        let RunOutcome::Enhanced { faces_failed, found, .. } =
+            outcome(produced(ChainFaces::Found(faces.clone())), false)
+        else {
+            panic!("a result was not enhanced");
+        };
+        assert!(!faces_failed);
+        assert_eq!(found, Some(faces), "the faces found were not carried, or were reordered");
+
+        let nobody = outcome(produced(ChainFaces::Found(Faces::empty())), false);
+        assert!(matches!(nobody, RunOutcome::Enhanced { found: Some(found), .. } if found.is_empty()));
     }
 
     #[test]
@@ -752,6 +891,7 @@ mod tests {
             identity,
             operations: vec![enhancement.operation().expect("the default denoise builds")],
             provider: ExecutionProvider::Cpu,
+            choice: crate::faces::FaceChoice::default(),
         };
 
         let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
@@ -765,6 +905,59 @@ mod tests {
             panic!("the denoise did not land: {landed:?}")
         };
         assert_eq!(picture.dimensions(), source.dimensions());
+    }
+
+    #[gpui_kit::test]
+    fn the_scripted_backend_records_each_detection_and_answers_it_on_demand(cx: &mut gpui_kit::TestAppContext) {
+        use opai::ExecutionProvider;
+
+        use crate::faces::choice::tests::face;
+
+        let scripted = cx.update(super::scripted::Scripted::install);
+        let task =
+            cx.update(|cx| super::backend(cx).detect("/photos/a.jpg".into(), "abc".into(), ExecutionProvider::Cpu, cx));
+
+        assert_eq!(scripted.detection_count(), 1);
+        {
+            let asked = &scripted.state().detections.borrow()[0];
+            assert_eq!(asked.path, std::path::Path::new("/photos/a.jpg"));
+            assert_eq!((asked.identity.as_str(), asked.provider), ("abc", ExecutionProvider::Cpu));
+        }
+        scripted.answer_detection(Ok(vec![face(1.0, 2.0, 30.0)]));
+        let answered = cx.foreground_executor().block_test(task).expect("answered");
+        assert_eq!(answered.as_slice(), [face(1.0, 2.0, 30.0)]);
+    }
+
+    /// The picker's real detection over `fixtures/test.dat` on `provider`, through the native backend's path. Not
+    /// served from the run store, so each provider really executes.
+    fn detect_on_the_fixture(provider: opai::ExecutionProvider) -> Faces {
+        let options = opai::ExecuteOptions { provider, cache: false, ..Default::default() };
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/test.dat");
+        let identity = opai::image::identity_blocking(&path).expect("the fixture is readable");
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
+        runtime.block_on(async {
+            let opai = opai::Opai::initialize(opai::APP_NAME, None).await.expect("opai initializes");
+            super::detect_faces(opai, Arc::default(), path, identity, options)
+                .await
+                .expect("the detection ran")
+        })
+    }
+
+    /// Ignored for the reason the denoise run above gives: it needs the installed runtime and the detector on disk
+    /// (downloaded on first run). Run with `cargo test -p gui -- --ignored`.
+    #[test]
+    #[ignore = "runs a real model: needs the installed runtime and the detector (downloaded on first run)"]
+    fn the_picker_finds_a_face_in_the_fixture_on_the_cpu() {
+        let faces = detect_on_the_fixture(opai::ExecutionProvider::Cpu);
+        assert!(!faces.is_empty(), "no face was found in the fixture");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "runs a real model: needs the installed runtime and the detector (downloaded on first run)"]
+    fn the_picker_finds_a_face_in_the_fixture_on_coreml() {
+        let faces = detect_on_the_fixture(opai::ExecutionProvider::CoreMl);
+        assert!(!faces.is_empty(), "no face was found in the fixture");
     }
 
     #[test]

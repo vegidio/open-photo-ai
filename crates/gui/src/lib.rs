@@ -9,6 +9,7 @@ mod app_menu;
 mod assets;
 mod drawer;
 mod enhancements;
+mod faces;
 mod file_menu;
 mod fonts;
 mod i18n;

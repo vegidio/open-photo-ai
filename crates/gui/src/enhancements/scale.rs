@@ -485,7 +485,7 @@ mod tests {
         assert_eq!(scale(cx), 1.5);
         assert_eq!(text(cx), "1.5");
         assert_eq!(chosen(cx), 3);
-        assert_eq!(entry(Family::Upscale, cx).info_in("en"), "Tokyo, 1.5x, HD");
+        assert_eq!(entry(Family::Upscale, cx).info_in("en", None), "Tokyo, 1.5x, HD");
     }
 
     #[gpui::test]

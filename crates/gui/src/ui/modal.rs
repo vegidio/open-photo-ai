@@ -1,10 +1,11 @@
 //! What every dialog is drawn on: the backdrop, the card surface and the title bar.
 //!
 //! **On Kit's base `Dialog`, controlled by the caller** (`gui-kit-base-primitives`, D5). The caller draws it only while
-//! its own state says the dialog is up, so it has no "is open" flag beside that state. A dialog that must be answered
-//! cannot be dismissed: Escape and a press on the backdrop are both turned off. A dismissible one (given an
-//! [`OnDismiss`] for Escape) routes Escape, and its title bar's close control, to the caller; a press on the backdrop is
-//! ignored either way, as `gui_tauri`'s Settings dialog ignores it. The backdrop is `black/50` over the whole window, occluding
+//! its own state says the dialog is up, so it has no "is open" flag beside that state. How a dialog may be dismissed is
+//! the caller's [`Dismiss`]: one that must be answered cannot be, as Escape and a press on the backdrop are both turned
+//! off; a dismissible one routes Escape, and its title bar's close control, to the caller, and ignores a press on the
+//! backdrop, as `gui_tauri`'s Settings dialog does; and one that any way out answers, the Select faces dialog, routes a
+//! press on the backdrop to the same callback as Escape. The backdrop is `black/50` over the whole window, occluding
 //! the mouse (the navbar, so the window does not drag, as in `gui_tauri`, and the Autopilot switch included), and the
 //! dialog traps focus, so neither a click nor a key, Tab included, reaches anything behind it. The backdrop and the card
 //! keep Radix's 200ms fade in; the dialog adds no motion of its own. Kit's *styled* `Dialog` stays rejected: it is
@@ -35,19 +36,40 @@ const CLOSE: Pixels = px(28.0);
 /// What a dismissal calls.
 pub type OnDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// How a dialog may be dismissed.
+#[derive(Clone)]
+pub enum Dismiss {
+    /// It must be answered: neither Escape nor a press on the backdrop closes it (setup, TensorRT).
+    None,
+    /// Escape, and the title bar's close control ([`closable_title_bar`]), call this; a press on the backdrop does
+    /// nothing (Settings).
+    Escape(OnDismiss),
+    /// Escape, the close control and a press on the backdrop all call this: a dialog where a stray click is an answer
+    /// (Select faces).
+    Anywhere(OnDismiss),
+}
+
+impl Dismiss {
+    fn callback(&self) -> Option<&OnDismiss> {
+        match self {
+            Self::None => None,
+            Self::Escape(on_dismiss) | Self::Anywhere(on_dismiss) => Some(on_dismiss),
+        }
+    }
+}
+
 /// The backdrop and `card` on it, for a view to draw last while its dialog is up. `name` prefixes the debug selectors
 /// (`<name>-overlay`) and the animations; `label` is the dialog's accessible name, its title where it has one.
-/// `on_escape` is what Escape calls, as does the title bar's close control ([`closable_title_bar`]); without one the
-/// dialog must be answered.
+/// `dismiss` says what Escape and a press on the backdrop do.
 pub fn overlay(
     name: &'static str,
     focus: &FocusHandle,
     label: Option<SharedString>,
     card: Div,
-    on_escape: Option<OnDismiss>,
+    dismiss: Dismiss,
     cx: &mut App,
 ) -> AnyElement {
-    stacked(name, 0, focus, label, card, on_escape, cx)
+    stacked(name, 0, focus, label, card, dismiss, cx)
 }
 
 /// [`overlay`] at `layer`, for a dialog opened from inside another: layer 1 is drawn over layer 0, with its own focus
@@ -59,20 +81,27 @@ pub fn stacked(
     focus: &FocusHandle,
     label: Option<SharedString>,
     card: Div,
-    on_escape: Option<OnDismiss>,
+    dismiss: Dismiss,
     cx: &mut App,
 ) -> AnyElement {
     let overlay = SharedString::from(format!("{name}-overlay"));
+    // The press is taken on the backdrop drawn here rather than through Kit's `close_on_backdrop_press`: Kit listens on
+    // the host beneath, and this backdrop occludes it, which is what keeps a press from reaching the navbar.
+    let answers_backdrop = matches!(dismiss, Dismiss::Anywhere(_));
+    let on_backdrop = match &dismiss {
+        Dismiss::Anywhere(on_dismiss) => Some(on_dismiss.clone()),
+        Dismiss::None | Dismiss::Escape(_) => None,
+    };
 
     gpui_kit::base::Dialog::new(cx)
         .layer(layer, true)
         .focus_handle(focus.clone())
         // The caller draws the overlay only while its dialog is up.
         .open(true)
-        .close_on_escape(on_escape.is_some())
+        .close_on_escape(dismiss.callback().is_some())
         .close_on_backdrop_press(false)
-        .when_some(on_escape, |dialog, on_dismiss| {
-            // Only Escape reaches here: the backdrop never closes, and the dialog has no trigger or Confirm of its
+        .when_some(dismiss.callback().cloned(), |dialog, on_dismiss| {
+            // Only Escape reaches here: the backdrop is answered below, and the dialog has no trigger or Confirm of its
             // own to close it.
             dialog.on_open_change(move |open, reason, window, cx| {
                 if !open && reason == DialogChangeReason::Cancel {
@@ -90,6 +119,12 @@ pub fn stacked(
                 })
                 .size_full()
                 .occlude()
+                .when_some(on_backdrop, |backdrop, on_dismiss| {
+                    backdrop.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        cx.stop_propagation();
+                        on_dismiss(window, cx);
+                    })
+                })
                 .bg(black().opacity(0.5))
                 .with_animation(
                     SharedString::from(format!("{overlay}-fade")),
@@ -97,7 +132,8 @@ pub fn stacked(
                     |overlay, delta| overlay.opacity(delta),
                 ),
         )
-        .popup(card.with_animation(
+        // A press on the card is not one on the backdrop beneath it.
+        .popup(card.when(answers_backdrop, Div::occlude).with_animation(
             SharedString::from(format!("{name}-card-fade")),
             Animation::new(FADE),
             |card, delta| card.opacity(delta),
@@ -186,22 +222,31 @@ mod tests {
         VisualTestContext, Window, div, point, px, size,
     };
 
-    use super::{OnDismiss, overlay, surface};
+    use super::{Dismiss, OnDismiss, overlay, surface};
+
+    /// How the harness's overlay may be dismissed.
+    #[derive(Clone, Copy, Debug)]
+    enum Kind {
+        Answered,
+        Escape,
+        Anywhere,
+    }
 
     /// A window drawing one overlay, dismissible or not, that counts what reached its dismissal.
     struct Harness {
         focus: FocusHandle,
-        dismissible: bool,
+        kind: Kind,
         dismissed: Rc<Cell<usize>>,
     }
 
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let dismissed = self.dismissed.clone();
-            let dismiss: Option<OnDismiss> = if self.dismissible {
-                Some(Rc::new(move |_, _| dismissed.set(dismissed.get() + 1)))
-            } else {
-                None
+            let count: OnDismiss = Rc::new(move |_, _| dismissed.set(dismissed.get() + 1));
+            let dismiss = match self.kind {
+                Kind::Answered => Dismiss::None,
+                Kind::Escape => Dismiss::Escape(count),
+                Kind::Anywhere => Dismiss::Anywhere(count),
             };
             let card = surface("test", px(200.0), cx).h(px(100.0)).child(div().child("card"));
             let overlay: AnyElement = overlay("test", &self.focus, None, card, dismiss, cx);
@@ -209,7 +254,7 @@ mod tests {
         }
     }
 
-    fn harness(dismissible: bool, cx: &mut TestAppContext) -> (Rc<Cell<usize>>, &mut VisualTestContext) {
+    fn harness(kind: Kind, cx: &mut TestAppContext) -> (Rc<Cell<usize>>, &mut VisualTestContext) {
         cx.update(crate::ui::test_init);
         let dismissed = Rc::new(Cell::new(0));
         let (_, cx) = cx.add_window_view({
@@ -217,7 +262,7 @@ mod tests {
             move |window, cx| {
                 let focus = cx.focus_handle();
                 focus.focus(window, cx);
-                Harness { focus, dismissible, dismissed }
+                Harness { focus, kind, dismissed }
             }
         });
         cx.simulate_resize(size(px(800.0), px(600.0)));
@@ -227,25 +272,41 @@ mod tests {
 
     #[gpui::test]
     fn escape_reaches_a_dismissible_overlay(cx: &mut TestAppContext) {
-        let (dismissed, cx) = harness(true, cx);
+        let (dismissed, cx) = harness(Kind::Escape, cx);
         cx.simulate_keystrokes("escape");
         assert_eq!(dismissed.get(), 1);
     }
 
     #[gpui::test]
     fn escape_does_nothing_to_an_overlay_that_must_be_answered(cx: &mut TestAppContext) {
-        let (dismissed, cx) = harness(false, cx);
+        let (dismissed, cx) = harness(Kind::Answered, cx);
         cx.simulate_keystrokes("escape");
         assert_eq!(dismissed.get(), 0);
         assert!(cx.debug_bounds("test-overlay").is_some());
     }
 
     #[gpui::test]
-    fn a_backdrop_press_never_dismisses(cx: &mut TestAppContext) {
-        for dismissible in [true, false] {
-            let (dismissed, cx) = harness(dismissible, cx);
+    fn a_backdrop_press_never_dismisses_a_dialog_that_does_not_ask_for_it(cx: &mut TestAppContext) {
+        for kind in [Kind::Escape, Kind::Answered] {
+            let (dismissed, cx) = harness(kind, cx);
             cx.simulate_click(point(px(10.0), px(10.0)), Modifiers::default());
-            assert_eq!(dismissed.get(), 0, "dismissible: {dismissible}");
+            assert_eq!(dismissed.get(), 0, "{kind:?}");
         }
+    }
+
+    #[gpui::test]
+    fn a_dialog_dismissed_anywhere_answers_a_backdrop_press_and_escape(cx: &mut TestAppContext) {
+        let (dismissed, cx) = harness(Kind::Anywhere, cx);
+        cx.simulate_click(point(px(10.0), px(10.0)), Modifiers::default());
+        assert_eq!(dismissed.get(), 1, "a backdrop press did not dismiss");
+
+        let (dismissed, cx) = harness(Kind::Anywhere, cx);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(dismissed.get(), 1, "Escape did not dismiss");
+
+        // A press on the card itself is not one on the backdrop.
+        let (dismissed, cx) = harness(Kind::Anywhere, cx);
+        cx.simulate_click(point(px(400.0), px(300.0)), Modifiers::default());
+        assert_eq!(dismissed.get(), 0, "a press on the card dismissed");
     }
 }
