@@ -8,9 +8,12 @@
 
 pub mod entry;
 pub mod menu;
+pub mod model_tray;
+pub mod options;
 pub mod progress;
 pub mod row;
 pub mod run;
+pub mod scale;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -89,6 +92,31 @@ impl Enhancements {
         Ok(true)
     }
 
+    /// Puts `enhancement` in place of the entry of its family in the list of the image at `path`: a model or an amount
+    /// changed from its options. The family is unchanged, so the entry keeps its place in the apply order. Answers
+    /// whether anything changed: an identical value, or a family the list does not carry, changes nothing, so nobody
+    /// is told and no run is asked for.
+    ///
+    /// # Errors
+    ///
+    /// The catalogue's refusal to build its operation. Such an edit is not written, so the list holds only what can
+    /// run.
+    pub fn replace(&mut self, path: &Path, enhancement: Enhancement) -> Result<bool, BuildError> {
+        enhancement.operation()?;
+        let Some(entry) = self
+            .lists
+            .get_mut(path)
+            .and_then(|list| list.iter_mut().find(|existing| existing.family == enhancement.family))
+        else {
+            return Ok(false);
+        };
+        if *entry == enhancement {
+            return Ok(false);
+        }
+        *entry = enhancement;
+        Ok(true)
+    }
+
     /// Removes the enhancement of `family` from the list of the image at `path`, leaving the rest in order. Answers
     /// whether anything was removed.
     pub fn remove(&mut self, path: &Path, family: Family) -> bool {
@@ -134,6 +162,19 @@ pub fn init(cx: &mut App) {
 /// The window's [`Enhancements`]. Panics if [`init`] has not run.
 pub fn enhancements(cx: &App) -> Entity<Enhancements> {
     cx.global::<OpenEnhancements>().0.clone()
+}
+
+/// Writes `enhancement` in place of its family's entry in the list of the image at `path`, telling observers only if
+/// it changed. A refused build writes nothing and is logged: the option controls offer only what the catalogue
+/// publishes, so it is reachable only through catalogue drift.
+pub fn replace(path: &Path, enhancement: Enhancement, cx: &mut App) {
+    update(cx, |list| match list.replace(path, enhancement) {
+        Ok(changed) => changed,
+        Err(error) => {
+            tracing::warn!(family = ?enhancement.family, %error, "the enhancement could not be changed");
+            false
+        }
+    });
 }
 
 /// Runs `write` on the window's [`Enhancements`], and tells its observers when it answers that something changed.
@@ -235,6 +276,42 @@ mod tests {
 
         assert!(list.add(Path::new("/a.jpg"), stale).is_err());
         assert!(list.get(Path::new("/a.jpg")).is_empty());
+    }
+
+    #[test]
+    fn replacing_an_entry_edits_it_in_place() {
+        let mut list = Enhancements::default();
+        for family in [Family::Denoise, Family::Sharpen, Family::Upscale] {
+            add(&mut list, "/a.jpg", family);
+        }
+        let path = Path::new("/a.jpg");
+        let edited = list.get(path)[2].with_scale(4.0);
+
+        assert!(list.replace(path, edited).unwrap());
+        assert_eq!(families(&list, "/a.jpg"), [Family::Denoise, Family::Sharpen, Family::Upscale]);
+        assert_eq!(list.get(path)[2], edited);
+
+        assert!(!list.replace(path, edited).unwrap(), "an identical value changed something");
+        assert!(
+            !list.replace(path, added(Family::Colorization)).unwrap(),
+            "a family not in the list was written"
+        );
+        assert!(!list.replace(Path::new("/b.jpg"), edited).unwrap(), "another image's list was written");
+        assert_eq!(families(&list, "/a.jpg"), [Family::Denoise, Family::Sharpen, Family::Upscale]);
+    }
+
+    #[test]
+    fn a_refused_replacement_writes_nothing() {
+        let mut list = Enhancements::default();
+        add(&mut list, "/a.jpg", Family::Sharpen);
+        let before = list.get(Path::new("/a.jpg")).to_vec();
+        let stale = Enhancement {
+            model: ModelChoice { codename: "abacus", ..added(Family::Sharpen).model },
+            ..added(Family::Sharpen)
+        };
+
+        assert!(list.replace(Path::new("/a.jpg"), stale).is_err());
+        assert_eq!(list.get(Path::new("/a.jpg")), before.as_slice());
     }
 
     #[test]

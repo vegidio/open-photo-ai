@@ -314,6 +314,7 @@ mod tests {
     use crate::images::backend::RunOutcome;
     use crate::images::backend::scripted::{Scripted, enhanced};
     use crate::images::{Files, files, test_record};
+    use crate::settings::enhancements::model_options;
     use crate::settings::{self, Settings};
     use crate::setup::Setup;
 
@@ -438,6 +439,36 @@ mod tests {
         assert!(token_cancelled(&scripted, 0), "the displaced run's token was not cancelled");
         assert!(!token_cancelled(&scripted, 1));
         scripted.last_run(|run| assert_eq!(run.request.operations.len(), 2));
+    }
+
+    #[gpui::test]
+    fn changing_a_model_replaces_the_run_in_flight_and_an_identical_edit_asks_nothing(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::Upscale, cx);
+        assert_eq!(scripted.run_count(), 1);
+        let current = |cx: &mut TestAppContext| {
+            cx.update(|cx| crate::enhancements::enhancements(cx).read(cx).get(Path::new(A))[0])
+        };
+
+        let before = current(cx);
+        let other = model_options(Family::Upscale)
+            .into_iter()
+            .map(|option| option.choice)
+            .find(|choice| choice.codename != before.model.codename)
+            .unwrap();
+        let switched = before.with_model(other);
+        cx.update(|cx| crate::enhancements::replace(Path::new(A), switched, cx));
+        cx.run_until_parked();
+
+        assert_eq!(scripted.run_count(), 2, "a changed model did not start exactly one run");
+        assert!(token_cancelled(&scripted, 0), "the displaced run's token was not cancelled");
+        scripted.last_run(|run| assert_eq!(run.request.operations, [switched.operation().unwrap()]));
+
+        let same = current(cx);
+        cx.update(|cx| crate::enhancements::replace(Path::new(A), same, cx));
+        cx.run_until_parked();
+        assert_eq!(scripted.run_count(), 2, "an identical replace started a run");
+        assert!(!token_cancelled(&scripted, 1));
     }
 
     #[gpui::test]

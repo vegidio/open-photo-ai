@@ -6,16 +6,25 @@
 //! reference's `group-hover:opacity-100 focus-visible:opacity-100`: hover alone keeps a list reading as a list rather
 //! than as a column of buttons, and focus is how the keyboard reaches it.
 //!
-//! In this slice a row is not a button and only its ✕ is focusable; slice 3 makes the row the options trigger.
+//! **The row is the trigger for its options** (`OptionsPanel`, [`options`](super::options)): a click, or Enter or Space
+//! with the row focused, opens the panel anchored to it, and while it is open the row keeps the `secondary` background,
+//! as it does on hover. The row is a focus stop ahead of its ✕, and the ✕ is revealed while either holds keyboard focus.
+//!
+//! The row is Kit's base `Button`, which owns its focus, its role and Enter/Space activation. The panel's open state is
+//! a Kit base `PopoverState` the row keeps under its key, with the upscale's Scale field beside it, so both survive the
+//! re-render an edit causes and leave with the row.
 
 use std::path::{Path, PathBuf};
 
+use gpui_kit::base::{Button as BaseButton, PopoverState};
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use opai::Family;
 use rust_i18n::t;
 
-use super::{Enhancement, enhancements};
+use super::scale::ScaleField;
+use super::{Enhancement, enhancements, options};
 use crate::assets::icon;
 use crate::settings::enhancements::ENHANCEMENTS;
 use crate::theme::{ActiveAppTheme, TEXT_13};
@@ -52,8 +61,32 @@ pub fn list(path: &Path, cx: &App) -> Option<Div> {
 /// What one row keeps between frames.
 struct RowState {
     hovered: bool,
+    /// The row's own focus: the options trigger's.
+    trigger: FocusHandle,
     /// The remove control's focus, which reveals it.
     remove: FocusHandle,
+    /// Whether the options panel is open, and the focus it returns.
+    popover: Entity<PopoverState>,
+    /// Where the row was last laid out, which the panel is placed from.
+    bounds: Bounds<Pixels>,
+    /// The Scale field's text, for an upscale's row.
+    scale: Option<Entity<ScaleField>>,
+    _popover: Subscription,
+}
+
+/// Opens the panel `popover` holds, or closes it. `was_open` is whether it was open when the row was drawn: a press on
+/// the row of an open panel has already closed it as a press outside the panel, and must not reopen it.
+fn toggle(popover: &Entity<PopoverState>, was_open: bool, window: &mut Window, cx: &mut App) {
+    if popover.read(cx).is_open() != was_open {
+        return;
+    }
+    popover.update(cx, |popover, cx| {
+        if was_open {
+            popover.dismiss(window, cx);
+        } else {
+            popover.show(window, cx);
+        }
+    });
 }
 
 /// One enhancement on the list.
@@ -75,15 +108,34 @@ impl RenderOnce for EnhancementRow {
         // Keyed by path and family, which the one-entry-per-family rule makes unique, so a row keeps its state as rows
         // before it come and go.
         let key = SharedString::from(format!("enhancement-row-{}-{index}", self.path.display()));
-        let state = window.use_keyed_state(ElementId::Name(key.clone()), cx, |_, cx| RowState {
-            hovered: false,
-            remove: cx.focus_handle(),
+        let state = window.use_keyed_state(ElementId::Name(key.clone()), cx, |window, cx| {
+            let popover = cx.new(|cx| PopoverState::new(false, cx));
+            // The panel opening or closing redraws the view the row is in, which the keyed state notifies.
+            let subscription = cx.observe(&popover, |_, _, cx| cx.notify());
+            let path = self.path.clone();
+            RowState {
+                hovered: false,
+                trigger: cx.focus_handle(),
+                remove: cx.focus_handle(),
+                popover,
+                bounds: Bounds::default(),
+                scale: (family == Family::Upscale).then(|| cx.new(|cx| ScaleField::new(path, window, cx))),
+                _popover: subscription,
+            }
         });
-        let (hovered, remove_focus) = {
+        let (hovered, trigger_focus, remove_focus, popover, bounds, scale) = {
             let state = state.read(cx);
-            (state.hovered, state.remove.clone())
+            (
+                state.hovered,
+                state.trigger.clone(),
+                state.remove.clone(),
+                state.popover.clone(),
+                state.bounds,
+                state.scale.clone(),
+            )
         };
-        let revealed = hovered || keyboard_focused(&remove_focus, window);
+        let open = popover.read(cx).is_open();
+        let revealed = hovered || keyboard_focused(&remove_focus, window) || keyboard_focused(&trigger_focus, window);
 
         let theme = cx.theme();
         let app = cx.app_theme();
@@ -104,8 +156,36 @@ impl RenderOnce for EnhancementRow {
                 move |_, _, cx| super::update(cx, |list| list.remove(&path, family))
             });
 
-        div()
-            .id(ElementId::Name(key))
+        let trigger = BaseButton::new(ElementId::Name(format!("{key}-trigger").into()))
+            .debug_selector(move || format!("enhancement-trigger-{index}"))
+            .track_focus(&trigger_focus)
+            .accessibility_label(t!(presented.name).to_string())
+            // The pointer opens and closes the panel on the press, below; Enter and Space reach it as a click.
+            .on_click({
+                let popover = popover.clone();
+                move |event, window, cx| {
+                    if event.is_keyboard() {
+                        let was_open = popover.read(cx).is_open();
+                        toggle(&popover, was_open, window, cx);
+                    }
+                }
+            })
+            .on_mouse_down(MouseButton::Left, {
+                let (popover, trigger_focus) = (popover.clone(), trigger_focus.clone());
+                move |_, window, cx| {
+                    cx.stop_propagation();
+                    // The press opens the panel before the row would take focus from it, and the popover gives focus
+                    // back on close to whatever held it on open: so the row takes it first, and Escape, the close
+                    // control or a press outside returns it to the row, as they do after Enter.
+                    if !open {
+                        trigger_focus.focus(window, cx);
+                    }
+                    toggle(&popover, open, window, cx);
+                }
+            });
+
+        let row = div()
+            .id(ElementId::Name(key.clone()))
             .debug_selector(move || format!("enhancement-row-{index}"))
             .relative()
             .border_b_1()
@@ -122,16 +202,19 @@ impl RenderOnce for EnhancementRow {
                 }
             })
             .child(
-                div()
+                trigger
                     .flex()
                     .items_center()
+                    .justify_start()
                     .gap_3()
                     .w_full()
                     .min_h(ROW_MIN_HEIGHT)
                     .py_2()
                     .pr(px(40.0))
                     .pl_4()
-                    .when(hovered, |this| this.bg(secondary))
+                    .text_left()
+                    // An open row is drawn as a hovered one (screen 11): a panel with no visible source reads as lost.
+                    .when(hovered || open, |this| this.bg(secondary))
                     .child(Icon::default().path(presented.icon).size(ROW_GLYPH).flex_none().text_color(foreground))
                     .child(
                         div()
@@ -153,15 +236,39 @@ impl RenderOnce for EnhancementRow {
                     ),
             )
             // Drawn at zero opacity rather than not drawn while hidden, which keeps it in the tab order. Its selector is
-            // given only while it shows, so a test reads "drawn" as "visible".
+            // given only while it shows, so a test reads "drawn" as "visible". A press on it stops here, so it removes
+            // the row without also toggling the row's panel.
             .child(
                 div().absolute().top_0().bottom_0().right_2().flex().items_center().child(
                     div()
+                        .id(ElementId::Name(format!("{key}-remove-slot").into()))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .when(revealed, |this| this.debug_selector(move || format!("enhancement-remove-{index}")))
                         .when(!revealed, |this| this.opacity(0.0))
                         .child(remove),
                 ),
             )
+            // Measures the row, which the panel is placed from.
+            .child({
+                let state = state.clone();
+                canvas(
+                    move |laid_out, _, cx| {
+                        if state.read(cx).bounds != laid_out {
+                            state.update(cx, |state, _| state.bounds = laid_out);
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+            });
+
+        if !open {
+            return row.into_any_element();
+        }
+        row.child(options::panel(&self.path, self.enhancement, &popover, bounds, scale.as_ref(), window, cx))
             .into_any_element()
     }
 }
@@ -272,10 +379,15 @@ mod tests {
         cx.run_until_parked();
 
         assert_eq!(families("/photos/a.jpg", cx), [Family::Denoise, Family::Upscale]);
+        assert!(cx.debug_bounds("enhancement-options").is_none(), "the press on the control opened the options");
     }
 
-    /// Tabs until the remove control of `family`'s row is revealed, which is focus reaching it.
-    fn tab_to_remove(family: Family, cx: &mut VisualTestContext) {
+    fn panel(cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+        cx.debug_bounds("enhancement-options")
+    }
+
+    /// Tabs until `family`'s row is revealed, which is focus reaching the row: the row is the first of its two stops.
+    fn tab_to_row(family: Family, cx: &mut VisualTestContext) {
         for _ in 0..40 {
             cx.simulate_keystrokes("tab");
             cx.run_until_parked();
@@ -283,25 +395,119 @@ mod tests {
                 return;
             }
         }
-        panic!("Tab never reached the remove control of {family:?}");
+        panic!("Tab never reached the row of {family:?}");
+    }
+
+    fn press(key: &str, cx: &mut VisualTestContext) {
+        crate::ui::test_press(key, cx);
+        cx.run_until_parked();
     }
 
     #[gpui::test]
-    fn tabbing_to_the_remove_control_reveals_it_and_enter_or_space_removes_the_row(cx: &mut TestAppContext) {
+    fn tab_reaches_the_row_then_its_remove_control_and_enter_opens_the_options(cx: &mut TestAppContext) {
         let cx = shell(cx);
         add("/photos/a.jpg", Family::Colorization, cx);
         add("/photos/a.jpg", Family::Sharpen, cx);
 
-        tab_to_remove(Family::Colorization, cx);
-        crate::ui::test_press("enter", cx);
-        cx.run_until_parked();
-        assert_eq!(families("/photos/a.jpg", cx), [Family::Sharpen], "Enter did not remove only its row");
+        tab_to_row(Family::Colorization, cx);
+        press("enter", cx);
+        assert!(panel(cx).is_some(), "Enter on the row did not open its options");
+        assert_eq!(families("/photos/a.jpg", cx), [Family::Colorization, Family::Sharpen], "opening wrote the list");
 
-        tab_to_remove(Family::Sharpen, cx);
-        crate::ui::test_press("space", cx);
+        cx.simulate_keystrokes("escape");
         cx.run_until_parked();
+        assert!(panel(cx).is_none(), "Escape did not close the options");
+        press("enter", cx);
+        assert!(panel(cx).is_some(), "Escape did not return focus to the row");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+
+        // The second stop is the remove control, still revealed.
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds(selector("remove", Family::Colorization)).is_some(),
+            "Tab left the row's control"
+        );
+        press("enter", cx);
+        assert_eq!(families("/photos/a.jpg", cx), [Family::Sharpen], "Enter did not remove only its row");
+        assert!(panel(cx).is_none(), "removing opened the options");
+
+        tab_to_row(Family::Sharpen, cx);
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        press("space", cx);
         assert!(families("/photos/a.jpg", cx).is_empty(), "Space did not remove the row");
         assert!(cx.debug_bounds("enhancement-list").is_none());
+    }
+
+    #[gpui::test]
+    fn a_click_opens_the_options_a_second_closes_them_and_the_open_row_stays_lit(cx: &mut TestAppContext) {
+        let cx = shell(cx);
+        add("/photos/a.jpg", Family::Denoise, cx);
+        add("/photos/a.jpg", Family::Upscale, cx);
+        let upscale = row(Family::Upscale, cx).unwrap();
+
+        cx.simulate_click(upscale.center(), Modifiers::default());
+        cx.run_until_parked();
+        assert!(panel(cx).is_some(), "a click did not open the options");
+        // Moving away leaves the row lit, as the open row is drawn as a hovered one. Its control hides again.
+        cx.simulate_mouse_move(gpui_kit::point(gpui_kit::px(5.0), gpui_kit::px(5.0)), None, Modifiers::default());
+        cx.run_until_parked();
+        assert!(panel(cx).is_some());
+
+        cx.simulate_click(upscale.center(), Modifiers::default());
+        cx.run_until_parked();
+        assert!(panel(cx).is_none(), "a second click did not close the options");
+    }
+
+    #[gpui::test]
+    fn closing_a_panel_opened_by_a_click_returns_focus_to_its_row(cx: &mut TestAppContext) {
+        let cx = shell(cx);
+        add("/photos/a.jpg", Family::Denoise, cx);
+        let at = row(Family::Denoise, cx).unwrap().center();
+
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+        assert!(panel(cx).is_some(), "a click did not open the options");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(panel(cx).is_none(), "Escape did not close the options");
+
+        // Focus is back on the row, so Enter opens it again.
+        press("enter", cx);
+        assert!(panel(cx).is_some(), "Escape did not return focus to the row a click opened it from");
+    }
+
+    #[gpui::test]
+    fn removing_another_row_leaves_the_open_panel_open_beside_its_row(cx: &mut TestAppContext) {
+        let cx = shell(cx);
+        // Tall enough that the panel is not held inside the window's bottom edge.
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1280.0), gpui_kit::px(1200.0)));
+        cx.run_until_parked();
+        add("/photos/a.jpg", Family::Denoise, cx);
+        add("/photos/a.jpg", Family::Upscale, cx);
+        let at = row(Family::Upscale, cx).unwrap().center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            crate::enhancements::update(cx, |list| list.remove(Path::new("/photos/a.jpg"), Family::Denoise))
+        });
+        cx.run_until_parked();
+        // Laid out at the row's new place on the frame after it moved.
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+
+        let upscale = row(Family::Upscale, cx).unwrap();
+        let panel = panel(cx).expect("removing another row closed the panel");
+        let centre = upscale.top() + crate::enhancements::options::PANEL_ALIGN;
+        assert!((panel.top() - centre).abs() <= gpui_kit::px(0.5), "{panel:?} beside {upscale:?}");
+        let gap = crate::enhancements::options::PANEL_GAP;
+        assert!(
+            (panel.right() - (upscale.left() - gap)).abs() <= gpui_kit::px(0.5),
+            "{panel:?} beside {upscale:?}"
+        );
     }
 
     #[gpui::test]

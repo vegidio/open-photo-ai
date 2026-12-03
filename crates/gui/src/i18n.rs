@@ -428,6 +428,58 @@ mod tests {
     }
 
     #[test]
+    fn the_options_strings_and_every_model_description_are_in_every_locale() {
+        use crate::enhancements::model_tray::description_key;
+        use crate::settings::enhancements::ENHANCEMENTS;
+
+        let descriptions: Vec<String> = ENHANCEMENTS
+            .iter()
+            .flat_map(|enhancement| {
+                opai::catalogue()
+                    .iter()
+                    .filter(move |entry| entry.family == enhancement.family)
+                    .flat_map(|entry| entry.variants.iter())
+                    .map(move |variant| description_key(enhancement.family, variant.codename).unwrap())
+            })
+            .collect();
+        assert_eq!(descriptions.len(), 19, "the catalogue publishes {descriptions:?}");
+        let keys = [
+            "enhancements.modelSelector",
+            "enhancements.scale.title",
+            "enhancements.scale.max",
+            "enhancements.scale.custom",
+            "enhancements.scale.shortcut",
+        ]
+        .into_iter()
+        .map(String::from)
+        .chain(descriptions);
+        let keys: Vec<String> = keys.collect();
+        let mut problems = Vec::new();
+
+        for language in LANGUAGES {
+            // Read from the file, so a key reached only through the fallback to `en` is seen as missing.
+            let catalogue = catalogue(language);
+            for key in &keys {
+                let Some(text) = catalogue.get(key) else {
+                    problems.push(format!("{language}: missing {key}"));
+                    continue;
+                };
+                if text.contains("{{") || text.contains("}}") {
+                    problems.push(format!("{language}: {key} keeps an i18next placeholder: {text}"));
+                }
+            }
+            let shortcut = catalogue.get("enhancements.scale.shortcut").map(String::as_str).unwrap_or("");
+            if placeholders(shortcut) != BTreeSet::from(["scale"]) {
+                problems.push(format!("{language}: enhancements.scale.shortcut does not carry %{{scale}}"));
+            }
+        }
+
+        assert!(problems.is_empty(), "the options strings are wrong:\n{}", problems.join("\n"));
+        assert_eq!(t!("enhancements.scale.shortcut", locale = "en", scale = 2), "2x");
+        assert_eq!(t!("enhancements.scale.shortcut", locale = "en", scale = ""), "x");
+    }
+
+    #[test]
     fn the_run_strings_are_in_every_locale_with_rust_i18n_placeholders() {
         const KEYS: [&str; 11] = [
             "preview.progress.downloading",

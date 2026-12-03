@@ -62,7 +62,7 @@ pub fn vertical_separator(height: Pixels, cx: &App) -> Separator {
 
 /// The focus handle a control keeps under its id across frames. It is handed to the control's primitive, which tracks
 /// it, so the control can tell when to draw its focus ring.
-fn focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+pub(crate) fn focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
     window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone()
 }
 
@@ -75,7 +75,13 @@ pub(crate) fn keyboard_focused(handle: &FocusHandle, window: &Window) -> bool {
 /// that 3px band at half the `ring` colour. Kit also tints the border `ring`, which shadcn does only for the toggle,
 /// whose border is never drawn, so the control's own border colour is put back. Call it after the border and radius
 /// are set, which the ring is drawn from.
-fn focus_ring<E: Styled + ParentElement>(element: E, focused: bool, border: Hsla, window: &Window, cx: &App) -> E {
+pub(crate) fn focus_ring<E: Styled + ParentElement>(
+    element: E,
+    focused: bool,
+    border: Hsla,
+    window: &Window,
+    cx: &App,
+) -> E {
     if focused { element.focus_ring_style(window, cx).border_color(border) } else { element }
 }
 
@@ -121,6 +127,7 @@ pub fn test_init(cx: &mut App) {
     tooltip::init(cx);
     crate::file_menu::init(cx);
     crate::enhancements::menu::init(cx);
+    crate::enhancements::options::init(cx);
 }
 
 /// What a control under test has reported, in order.

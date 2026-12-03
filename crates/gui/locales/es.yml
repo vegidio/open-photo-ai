@@ -165,20 +165,52 @@ enhancements:
   info: "%{name}, %{intensity}%, %{quality}"
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
+  modelSelector: "Modelo de IA"
+  scale:
+    title: "Escala"
+    max: "Máx"
+    custom: "Personalizada"
+    shortcut: "%{scale}x"
   denoise:
     name: "Reducción de ruido"
+    models:
+      stockholm: "Usa este modelo cuando necesites una reducción de ruido rápida y de alta calidad del ruido real del sensor y la eficiencia sea importante. Es una buena elección cuando el rendimiento y los recursos son limitaciones reales, ya que mantiene bajos los tiempos de inferencia sin sacrificar calidad."
+      gothenburg: "Usa este modelo cuando tus fotos tengan ruido real del sensor, del tipo que se produce al disparar con poca luz o con ISO alto en un móvil o una réflex. Maneja los patrones de ruido complejos que generan las cámaras, siendo la opción adecuada para fotografía."
+      malmo: "Usa este modelo para eliminar las rayas de lluvia en imágenes de exteriores, tanto con llovizna ligera como con aguaceros intensos. Maneja lluvia de distinta escala, densidad y dirección, restaurando los detalles finos tras las rayas. Buena elección cuando los artefactos meteorológicos tapan la escena."
   faceRecovery:
     name: "Recuperación de rostros"
+    models:
+      athens: "Usa este modelo cuando la fidelidad de la identidad sea lo más importante. Te permite preservar la estructura facial mientras restauras detalles, incluso en rostros muy degradados. Ideal cuando quieres restaurar sin cambiar a la persona."
+      santorini: "Usa este modelo cuando quieras una mejora agresiva y rápida y puedas tolerar cierta desviación de la identidad. Produce rostros nítidos y visualmente agradables con degradación moderada, pero puede alucinar rasgos y alterar la identidad con entradas de muy baja calidad."
   colorization:
     name: "Colorización"
+    models:
+      delhi: "La mejor primera opción para la mayoría de las fotos en blanco y negro. Analiza toda la escena para decidir cómo deberían verse las cosas, produciendo colores ricos y seguros con bordes limpios, aunque a veces se decide con audacia por un color que no estaba ahí."
+      mumbai: "Úsalo cuando los colores de Delhi resulten demasiado intensos o modernos para la foto. Entrenado con un toque más creativo, tiende a tonos más suaves y ligeramente estilizados que sientan bien a retratos antiguos y película escaneada, aunque sus decisiones varían más de una foto a otra."
+      jaipur: "Úsalo cuando la consistencia sea lo más importante. Sus colores son más apagados que los de los demás, pero casi nunca produce manchas de color extrañas ni fallos raros, lo que lo convierte en una opción segura para retratos antiguos, paisajes y escaneos muy deteriorados."
   lightAdjustment:
     name: "Ajuste de luz"
+    models:
+      paris: "Usa este modelo cuando la luz de la foto sea desigual: escenas nocturnas, sujetos a contraluz o una cara perdida en la sombra mientras el resto se ve bien. Recupera lo que oculta la oscuridad, mantiene los colores naturales y es muy rápido."
+      lyon: "Usa este modelo cuando la foto entera haya salido demasiado clara o demasiado oscura: cielos lavados o un sujeto que desaparece en la sombra. Reconstruye el brillo de toda la imagen y rescata el detalle en ambos extremos a la vez."
   colorBalance:
     name: "Balance de color"
+    models:
+      rio: "Usa este modelo cuando toda la foto se inclina hacia el mismo tono: anaranjada bajo lámparas de interior, azulada en la sombra o en un día nublado. Reconstruye la toma como si la cámara hubiera elegido el balance de blancos correcto, corrigiendo el tinte de forma global."
+      saopaulo: "Usa este modelo cuando dos fuentes de luz compiten en el mismo encuadre, como una lámpara cálida en interior frente a la luz de día que entra por la ventana. Renderiza la escena con varios balances de blancos y los mezcla píxel a píxel, zona por zona."
   sharpen:
     name: "Enfoque"
+    models:
+      moscow: "Usa este modelo cuando el desenfoque venga de una cámara desenfocada y no del movimiento, por ejemplo retratos con el fondo o el primer plano borrosos, macrofotografía que salió suave, o cualquier escena donde el objetivo no enfocó el plano correcto."
+      petersburg: "Usa este modelo cuando necesites un desenfoque de movimiento rápido y ligero y la eficiencia importe más que exprimir hasta la última gota de calidad. Encaja bien con escenas de acción y trepidación de cámara, y es una opción sólida en hardware limitado."
+      novgorod: "Usa este modelo cuando el desenfoque venga de la trepidación de la cámara o de sujetos en movimiento rápido, por ejemplo deportes, tomas a pulso con poca luz o cualquier foto donde algo se movió durante la exposición. Prioriza la máxima calidad de restauración sobre la velocidad; ideal cuando el resultado es lo que más importa."
   upscale:
     name: "Escalado"
+    models:
+      tokyo: "Usa este modelo cuando quieras un escalado natural, sin exageraciones. Se centra en preservar el aspecto original y las estructuras finas en lugar de \"inventar\" nuevos detalles, siendo ideal cuando el realismo y la fidelidad importan más que la nitidez."
+      kyoto: "Usa este modelo con fotos del mundo real (personas, paisajes, productos). Destaca restaurando detalles mientras lidia con ruido, desenfoque y artefactos de compresión. Ideal para usos prácticos, cuando las imágenes son imperfectas y quieres resultados robustos y agradables rápido."
+      saitama: "Usa este modelo para dibujos animados, dibujos, arte lineal e ilustraciones digitales. Preserva las líneas limpias, los colores planos y el sombreado estilizado sin introducir texturas fotográficas. Ideal cuando los bordes nítidos y la coherencia de estilo importan más que el realismo."
+      osaka: "Usa este modelo cuando quieras la mejor calidad de escalado posible. Reconstruye el detalle en lugar de limitarse a afilarlo, y es el que más lejos llega en fotos suaves o muy comprimidas. Eso sí, es lento y necesita una GPU potente para funcionar bien."
 setup:
   title: "Configurando %{app}"
   components: "Descargando los componentes que ejecutan los modelos de IA."

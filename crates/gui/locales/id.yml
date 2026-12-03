@@ -156,20 +156,52 @@ enhancements:
   info: "%{name}, %{intensity}%, %{quality}"
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
+  modelSelector: "Model AI"
+  scale:
+    title: "Skala"
+    max: "Maks"
+    custom: "Kustom"
+    shortcut: "%{scale}x"
   denoise:
     name: "Reduksi Noise"
+    models:
+      stockholm: "Gunakan model ini saat Anda membutuhkan reduksi noise sensor yang cepat dan berkualitas tinggi serta efisiensi komputasi menjadi pertimbangan. Pilihan yang baik ketika throughput dan keterbatasan sumber daya benar-benar menjadi kendala, karena waktu inferensinya tetap singkat tanpa mengorbankan kualitas."
+      gothenburg: "Gunakan model ini saat foto Anda mengandung noise sensor nyata, jenis yang muncul ketika memotret dalam cahaya redup atau pada ISO tinggi dengan ponsel atau DSLR. Model ini menangani pola noise kompleks yang dihasilkan kamera, sehingga menjadi pilihan tepat untuk fotografi."
+      malmo: "Gunakan model ini untuk menghilangkan garis-garis hujan pada gambar luar ruangan, baik yang diambil saat gerimis ringan maupun hujan deras. Model ini menangani hujan dengan berbagai ukuran, kerapatan, dan arah, serta memulihkan detail halus di balik garis hujan. Pilihan yang baik ketika artefak cuaca menutupi pemandangan."
   faceRecovery:
     name: "Pemulihan Wajah"
+    models:
+      athens: "Gunakan model ini saat kesetiaan pada identitas paling penting. Model ini mempertahankan struktur wajah sambil memulihkan detail, bahkan pada wajah yang rusak berat. Terbaik ketika Anda ingin memulihkan tanpa mengubah orangnya."
+      santorini: "Gunakan model ini saat Anda menginginkan peningkatan agresif dan cepat serta dapat menoleransi perubahan identitas. Model ini menghasilkan wajah yang tajam dan enak dipandang pada kerusakan sedang, tetapi dapat mengarang fitur dan mengubah identitas pada masukan berkualitas sangat rendah."
   colorization:
     name: "Pewarnaan"
+    models:
+      delhi: "Pilihan pertama terbaik untuk sebagian besar foto hitam-putih. Model ini mengamati seluruh adegan untuk menentukan seperti apa seharusnya warna setiap objek, menghasilkan warna yang kaya dan meyakinkan dengan tepian bersih — meski sesekali berani memilih warna yang sebenarnya tidak ada."
+      mumbai: "Gunakan saat warna Delhi terasa terlalu kuat atau terlalu modern untuk foto tersebut. Dilatih dengan sentuhan lebih kreatif, model ini condong ke warna yang lebih lembut dan sedikit bergaya, cocok untuk potret lawas dan film hasil pindaian, meski hasilnya lebih bervariasi dari satu foto ke foto lain."
+      jaipur: "Gunakan saat konsistensi paling penting. Warnanya lebih kalem daripada model lain, tetapi hampir tidak pernah menghasilkan bercak warna aneh atau tebakan yang keliru — pilihan yang andal untuk potret lama, pemandangan, dan pindaian yang sudah sangat rusak."
   lightAdjustment:
     name: "Penyesuaian Cahaya"
+    models:
+      paris: "Gunakan model ini saat cahaya pada foto tidak merata — pemandangan malam, subjek backlit, atau wajah yang hilang dalam bayangan sementara bagian lain terlihat baik. Model ini memunculkan kembali apa yang disembunyikan gelap, menjaga warna tetap alami, dan sangat cepat."
+      lyon: "Gunakan model ini saat seluruh foto keluar terlalu terang atau terlalu gelap — langit yang pudar, atau subjek yang lenyap dalam bayangan. Model ini menyusun ulang kecerahan seluruh gambar dan menyelamatkan detail di kedua ujungnya sekaligus."
   colorBalance:
     name: "Keseimbangan Warna"
+    models:
+      rio: "Gunakan model ini saat seluruh foto condong ke satu arah — oranye di bawah lampu dalam ruangan, biru di tempat teduh atau saat berawan. Model ini merender ulang foto seolah kamera memilih white balance yang tepat, memperbaiki rona secara menyeluruh."
+      saopaulo: "Gunakan model ini saat dua sumber cahaya beradu dalam satu bingkai, misalnya lampu hangat di dalam ruangan melawan cahaya siang dari jendela. Model ini merender adegan dengan beberapa white balance lalu memadukannya piksel demi piksel, area demi area."
   sharpen:
     name: "Penajaman"
+    models:
+      moscow: "Gunakan model ini saat keburaman berasal dari kamera yang tidak fokus, bukan dari gerakan, misalnya potret dengan latar belakang atau latar depan yang buram, foto makro yang menjadi lembut, atau pemandangan apa pun ketika lensa gagal fokus pada bidang yang tepat."
+      petersburg: "Gunakan model ini saat Anda membutuhkan penghilangan blur gerakan yang cepat dan ringan, serta efisiensi lebih penting daripada mengejar kualitas terakhir. Cocok untuk rekaman aksi dan guncangan kamera saat dipegang, dan merupakan pilihan solid pada perangkat keras terbatas."
+      novgorod: "Gunakan model ini saat keburaman disebabkan oleh guncangan kamera atau subjek yang bergerak cepat, misalnya olahraga, foto genggam dalam cahaya redup, atau foto apa pun yang objeknya bergerak saat pencahayaan. Model ini mengutamakan kualitas pemulihan maksimal dibanding kecepatan; bagus ketika hasil adalah yang utama."
   upscale:
     name: "Perbesaran"
+    models:
+      tokyo: "Gunakan model ini saat Anda menginginkan perbesaran yang alami tanpa berlebihan. Model ini berfokus mempertahankan tampilan asli dan struktur halus alih-alih \"mengarang\" detail baru, sehingga ideal ketika realisme dan kesetiaan pada gambar asli lebih penting daripada ketajaman."
+      kyoto: "Gunakan model ini untuk foto dunia nyata (orang, lanskap, produk). Model ini unggul dalam memulihkan detail sekaligus menangani noise, blur, dan artefak kompresi. Ideal untuk penggunaan praktis dengan gambar yang tidak sempurna, ketika Anda menginginkan hasil yang enak dipandang dan andal secara cepat."
+      saitama: "Gunakan model ini untuk kartun, gambar tangan, line art, dan ilustrasi digital. Model ini mempertahankan garis yang bersih, warna datar, dan bayangan bergaya tanpa menambahkan tekstur seperti foto. Terbaik ketika tepi yang tajam dan konsistensi gaya lebih penting daripada realisme."
+      osaka: "Gunakan model ini saat Anda menginginkan kualitas perbesaran terbaik yang tersedia. Model ini membangun ulang detail alih-alih sekadar menajamkannya, dan hasilnya paling jauh pada foto yang lembut atau sangat terkompresi. Namun, model ini lambat dan membutuhkan GPU yang bertenaga agar berjalan dengan baik."
 setup:
   title: "Menyiapkan %{app}"
   components: "Mengunduh komponen yang menjalankan model AI."

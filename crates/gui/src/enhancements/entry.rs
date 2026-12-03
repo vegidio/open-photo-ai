@@ -46,6 +46,21 @@ impl Amount {
             .unwrap_or(Self::None)
     }
 
+    /// This amount brought inside the range `variant` publishes for it. An amount the variant publishes no range for
+    /// is only bounded by its own type, which is what every variant's range is today.
+    fn within(self, variant: &VariantEntry) -> Self {
+        let bounded = |name: &str, value: f64| match published_range(variant, name) {
+            Some((min, max)) => value.clamp(min, max),
+            None => value,
+        };
+        match self {
+            Self::None => Self::None,
+            Self::Scale(scale) => Self::Scale(Scale::clamped(bounded(Scale::NAME, scale.get()))),
+            Self::Strength(strength) => Self::Strength(Strength::clamped(bounded(Strength::NAME, strength.get()))),
+            Self::Bias(bias) => Self::Bias(Bias::clamped(bounded(Bias::NAME, bias.get()))),
+        }
+    }
+
     /// `values` carrying this amount.
     fn apply(self, values: ParameterValues) -> ParameterValues {
         match self {
@@ -55,6 +70,15 @@ impl Amount {
             Self::Bias(bias) => values.with_bias(bias),
         }
     }
+}
+
+/// The `min..=max` that `variant` publishes for the parameter called `name`, or `None` where it publishes no range
+/// under that name. `gui_tauri`'s `publishedRange`: the selected model's own bounds, never the family's.
+pub fn published_range(variant: &VariantEntry, name: &str) -> Option<(f64, f64)> {
+    variant.parameters.iter().find_map(|parameter| match parameter.kind {
+        ParameterKind::Range { min, max, .. } if parameter.name == name => Some((min, max)),
+        _ => None,
+    })
 }
 
 /// One enhancement on an image's list.
@@ -83,6 +107,36 @@ impl Enhancement {
                 Err(BuildError::UnknownModel { family: self.family, codename: self.model.codename.to_string() })
             }
         }
+    }
+
+    /// This enhancement switched to `model`, keeping its amount: `gui_tauri`'s `withModel`, which keeps the
+    /// parameters. The amount is brought inside the range the new model publishes, so a model with a narrower range
+    /// than the one it replaces still builds. Every variant of a family publishes the same range today, so in practice
+    /// the amount is kept as it is.
+    #[must_use]
+    pub fn with_model(self, model: ModelChoice) -> Self {
+        let amount = match VariantEntry::published(self.family, model.codename) {
+            Ok(variant) => self.amount.within(variant),
+            Err(_) => self.amount,
+        };
+        Self { model, amount, ..self }
+    }
+
+    /// This upscale set to `scale`, brought inside the range its model publishes and quantized as [`Scale::clamped`]
+    /// does. An enhancement that carries no scale is returned unchanged.
+    #[must_use]
+    pub fn with_scale(self, scale: f64) -> Self {
+        let Amount::Scale(_) = self.amount else { return self };
+        // A NaN is left to `Scale::clamped`, which bounds it to the factor that changes an image least.
+        let bounded = self.scale_range().filter(|_| !scale.is_nan()).map_or(scale, |(min, max)| scale.clamp(min, max));
+        Self { amount: Amount::Scale(Scale::clamped(bounded)), ..self }
+    }
+
+    /// The `min..=max` its model publishes for its scale: the Scale control's bounds. `None` for an enhancement whose
+    /// model publishes no scale.
+    pub fn scale_range(&self) -> Option<(f64, f64)> {
+        let variant = VariantEntry::published(self.family, self.model.codename).ok()?;
+        published_range(variant, Scale::NAME)
     }
 
     /// The info line a row draws under the name, in the window's language: `Kyoto, 2x, HD`.
@@ -129,8 +183,9 @@ fn percent(value: f64) -> i64 {
     (value * 100.0).round() as i64
 }
 
-/// A scale to at most three decimals, with no trailing zeros: `2`, `1.5`.
-fn scale_text(scale: Scale) -> String {
+/// A scale to at most three decimals, with no trailing zeros: `2`, `1.5`. The info line and the Scale field both
+/// write a scale this way, so the two read the same.
+pub fn scale_text(scale: Scale) -> String {
     let text = format!("{:.3}", scale.get());
     text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
@@ -285,6 +340,61 @@ mod tests {
             info(Family::Upscale, "osaka", Precision::Int8, Amount::Scale(Scale::clamped(4.0))),
             "Osaka, 4x, SD"
         );
+    }
+
+    // ── Editing ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    fn kyoto(scale: f64) -> Enhancement {
+        Enhancement {
+            family: Family::Upscale,
+            model: model(Family::Upscale, "kyoto", Precision::Fp32),
+            amount: Amount::Scale(Scale::clamped(scale)),
+        }
+    }
+
+    fn scale_of(enhancement: Enhancement) -> f64 {
+        match enhancement.amount {
+            Amount::Scale(scale) => scale.get(),
+            other => panic!("an upscale carries {other:?}"),
+        }
+    }
+
+    #[test]
+    fn switching_the_model_keeps_the_amount_and_the_line_follows() {
+        let tokyo_sd = model(Family::Upscale, "tokyo", Precision::Fp16);
+        let switched = kyoto(4.0).with_model(tokyo_sd);
+        assert_eq!(switched.model, tokyo_sd);
+        assert_eq!(scale_of(switched), 4.0);
+        assert_eq!(switched.info_in("en"), "Tokyo, 4x, SD");
+        switched.operation().expect("the switched upscale builds");
+
+        let denoise = Enhancement {
+            family: Family::Denoise,
+            model: model(Family::Denoise, "stockholm", Precision::Fp32),
+            amount: Amount::Strength(Strength::clamped(2.5)),
+        };
+        let gothenburg = model(Family::Denoise, "gothenburg", Precision::Fp16);
+        let switched = denoise.with_model(gothenburg);
+        assert_eq!(switched.amount, Amount::Strength(Strength::clamped(2.5)));
+        assert_eq!(switched.info_in("en"), "Gothenburg, 250%, SD");
+    }
+
+    #[test]
+    fn a_scale_is_brought_inside_the_published_range() {
+        assert_eq!(kyoto(2.0).scale_range(), Some((Scale::MIN, Scale::MAX)));
+        assert_eq!(scale_of(kyoto(2.0).with_scale(12.0)), 8.0);
+        assert_eq!(scale_of(kyoto(2.0).with_scale(1.5)), 1.5);
+        assert_eq!(scale_of(kyoto(2.0).with_scale(0.2)), 1.0);
+        assert_eq!(scale_of(kyoto(2.0).with_scale(f64::NAN)), Scale::MIN);
+        assert_eq!(kyoto(2.0).with_scale(1.5).info_in("en"), "Kyoto, 1.5x, HD");
+        assert_eq!(kyoto(2.0).with_scale(12.0).info_in("en"), "Kyoto, 8x, HD");
+    }
+
+    #[test]
+    fn an_enhancement_without_a_scale_ignores_one() {
+        let colorization = added(Family::Colorization);
+        assert_eq!(colorization.with_scale(4.0), colorization);
+        assert_eq!(colorization.scale_range(), None);
     }
 
     #[test]
