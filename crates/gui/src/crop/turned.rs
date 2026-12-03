@@ -3,6 +3,8 @@
 //!
 //! [`turn`] is the pixels: the `image` crate's mirrors, then `rust_sak::image::rotate`, over the BGRA bytes GPUI draws.
 //! [`Turned`] is the request: on the background executor, latest wins, so a slider drag never queues stale turns.
+//! [`warp`] is an in-between frame of an animated action: the draft through the pose's linear map
+//! (`rust_sak::image::transform`), and [`Turned`] holds those frames while the cropper's pose moves (design D4).
 //!
 //! Not through `Rendition { crop: Some(..) }`, which slice 1's `frame` could answer: every slider position would become
 //! an entry in the rendition cache's byte budget, evicting the canvas's renditions for angles never asked for again.
@@ -59,7 +61,30 @@ pub fn turn(source: &Arc<RenderImage>, transform: Transform) -> Arc<RenderImage>
     render_image(pixels)
 }
 
-/// The longest edge of the draft a burst of requests is turned from (design D7).
+/// `source` through the 2x2 linear `map` about its centre, onto the expanded canvas `rust_sak::image::transform`
+/// draws. Blocking. Blind to the channel order for the same reasons as [`turn`].
+pub fn warp(source: &Arc<RenderImage>, map: [[f64; 2]; 2]) -> Arc<RenderImage> {
+    let size = source.size(0);
+    let bytes = source.as_bytes(0).map(<[u8]>::to_vec).unwrap_or_default();
+    let Some(pixels) = RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, bytes) else {
+        return source.clone();
+    };
+    render_image(rust_sak::image::transform(&DynamicImage::ImageRgba8(pixels), map).into_rgba8())
+}
+
+/// The longest edge of an image's pixels.
+fn longest(image: &RenderImage) -> u32 {
+    let size = image.size(0);
+    size.width.0.max(size.height.0).max(0) as u32
+}
+
+/// The longest edge of the draft a burst of requests is turned from (design D7), and the in-between frames of an
+/// animated action are warped from (design D4).
+///
+/// Kept at 1024 by gui-crop-motion's measurement (`warp_speed`, release build, Apple Silicon): a 1024x1024 draft of
+/// `fixtures/test.dat` warped at 0, 12, 45 and 89 degrees by mirror scales of 1, 0.5, 0.05 and -0.7 took a median of
+/// 7.0 ms overall (p95 14.5 ms), against a budget of 16 ms. The dearest case, the whole draft unsquashed at 45 degrees,
+/// had a median of 14.5 ms; a half squash about 7 ms, and a squash near the mirror's midpoint under 2 ms.
 pub const DRAFT_BOUND: u32 = 1024;
 
 /// How long the requests must stop for before the full source is turned (design D7).
@@ -82,6 +107,13 @@ fn draft_of(source: &Arc<RenderImage>) -> Arc<RenderImage> {
     render_image(reduced.into_rgba8())
 }
 
+/// A turned image and the longest edge of the picture it was turned from, the source or the draft, which says how many
+/// of the source's pixels each of its own is worth.
+type Drawn = (Arc<RenderImage>, Transform, u32);
+
+/// An in-between frame of a motion, and the longest edge of the picture it was warped from.
+type Frame = (Arc<RenderImage>, u32);
+
 /// The turned photograph the cropper draws, and the one turn being made for it.
 ///
 /// - **Latest wins.** A request bumps the generation and replaces the task. Dropping the old task cancels a turn that
@@ -95,6 +127,12 @@ fn draft_of(source: &Arc<RenderImage>) -> Arc<RenderImage> {
 /// - **Sprites are released.** Each turned image is dropped from GPUI's atlas once it is replaced or the cropper goes
 ///   away, so a slider drag does not fill the atlas with a few hundred 37 MB textures. The source is never dropped: it
 ///   is the rendition cache's, and the canvas may be drawing it too.
+/// - **Frames while the pose moves** (design D4). [`Turned::start_motion`] takes what is drawn as the first frame, so
+///   the motion's first instant shows the picture as it was rather than the settled result of the action. Each
+///   [`Turned::request_frame`] warps the draft through the pose's map on the background executor, one warp at a time
+///   and always the latest asked for, so a slow warp lowers the frame rate instead of adding lag. The settled turn
+///   still lands in [`Turned::drawn`] as soon as it is made; the cropper draws the frame instead while moving, and
+///   [`Turned::frame`] stays up after [`Turned::end_motion`] until the settled turn of the last request has landed.
 pub struct Turned {
     /// The unframed rendition, once it has arrived.
     source: Option<Arc<RenderImage>>,
@@ -105,15 +143,28 @@ pub struct Turned {
     asked: Option<Instant>,
     /// Bumped by every request; a turn landing under an older one is discarded.
     generation: u64,
-    /// What is drawn, and what it was turned for.
-    drawn: Option<(Arc<RenderImage>, Transform)>,
+    /// What is drawn, what it was turned for, and the longest edge of what it was turned from.
+    drawn: Option<Drawn>,
     /// The turn in flight, if any. Replacing it cancels the one before.
     task: Option<Task<()>>,
+    /// Whether the cropper's pose is moving: frames land only then.
+    moving: bool,
+    /// The in-between frame drawn while moving, or left up after it until the settled turn lands.
+    frame: Option<Frame>,
+    /// The latest frame asked for and not yet started, and the last one asked for at all.
+    frame_wanted: Option<[[f64; 2]; 2]>,
+    frame_asked: Option<[[f64; 2]; 2]>,
+    /// The warp loop, while one is running: it takes the latest wanted map each time round.
+    frame_task: Option<Task<()>>,
 }
 
 impl Turned {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        cx.on_release(|this: &mut Self, cx| this.release_drawn(cx)).detach();
+        cx.on_release(|this: &mut Self, cx| {
+            this.release_drawn(cx);
+            this.release_frame(cx);
+        })
+        .detach();
         Self {
             source: None,
             draft: None,
@@ -122,13 +173,121 @@ impl Turned {
             generation: 0,
             drawn: None,
             task: None,
+            moving: false,
+            frame: None,
+            frame_wanted: None,
+            frame_asked: None,
+            frame_task: None,
         }
     }
 
     /// The image to draw, and the transform it was turned for: the most recent turn that landed. `None` until the
     /// source has arrived.
     pub fn drawn(&self) -> Option<(&Arc<RenderImage>, Transform)> {
-        self.drawn.as_ref().map(|(image, transform)| (image, *transform))
+        self.drawn.as_ref().map(|(image, transform, _)| (image, *transform))
+    }
+
+    /// The in-between frame to draw, and the longest edge of the picture it was warped from: while moving, and after
+    /// it until the settled turn of the last request lands.
+    pub fn frame(&self) -> Option<(&Arc<RenderImage>, u32)> {
+        self.frame.as_ref().map(|(image, base)| (image, *base))
+    }
+
+    /// Whether the drawn image is the settled turn of the last request.
+    pub fn is_settled(&self) -> bool {
+        self.drawn.as_ref().is_some_and(|(_, transform, _)| *transform == self.wanted)
+    }
+
+    /// The cropper's pose started moving. What is drawn becomes the first frame, unless a motion already left one up:
+    /// a second action carries on from the frame on screen, never from a settled turn that landed in the meantime.
+    pub fn start_motion(&mut self) {
+        self.moving = true;
+        if self.frame.is_none() {
+            self.frame = self.drawn.as_ref().map(|(image, _, base)| (image.clone(), *base));
+        }
+    }
+
+    /// The pose stopped moving. No further frame lands; the last one stays up until the settled turn has landed.
+    pub fn end_motion(&mut self, cx: &mut Context<Self>) {
+        if !self.moving {
+            return;
+        }
+        self.moving = false;
+        self.frame_wanted = None;
+        self.frame_asked = None;
+        if self.is_settled() {
+            self.release_frame(cx);
+        }
+    }
+
+    /// Asks for an in-between frame: the draft through `map`. Ignored unless moving, and when it is the map asked for
+    /// last. One warp runs at a time; a request made while one runs replaces any other waiting behind it.
+    pub fn request_frame(&mut self, map: [[f64; 2]; 2], cx: &mut Context<Self>) {
+        if !self.moving || self.frame_asked == Some(map) {
+            return;
+        }
+        self.frame_asked = Some(map);
+        self.frame_wanted = Some(map);
+        if self.frame_task.is_none() && self.source.is_some() {
+            self.frame_task = Some(self.warp_loop(cx));
+        }
+    }
+
+    /// Warps the latest wanted map, lands it, and goes round again until nothing is wanted. Started on the foreground
+    /// and reading the wanted map only once it runs, so a burst of requests in one frame warps the last of them alone.
+    fn warp_loop(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let next = this.update(cx, |this, _| {
+                    let map = this.frame_wanted.take()?;
+                    Some((map, this.source.clone()?, this.draft.clone()))
+                });
+                let Ok(Some((map, source, draft))) = next else { break };
+                let (draft, warped) = executor
+                    .spawn(async move {
+                        let draft = draft.unwrap_or_else(|| draft_of(&source));
+                        let warped = warp(&draft, map);
+                        (draft, warped)
+                    })
+                    .await;
+                let landed = this.update(cx, |this, cx| {
+                    this.draft.get_or_insert(draft.clone());
+                    this.land_frame(warped, longest(&draft), cx);
+                });
+                if landed.is_err() {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |this, _| this.frame_task = None);
+        })
+    }
+
+    /// A frame landed: drawn while moving, discarded once the motion has ended.
+    fn land_frame(&mut self, image: Arc<RenderImage>, base: u32, cx: &mut Context<Self>) {
+        if !self.moving {
+            cx.drop_image(image, None);
+            return;
+        }
+        self.release_frame(cx);
+        self.frame = Some((image, base));
+        cx.notify();
+    }
+
+    /// Drops the frame from GPUI's atlas, unless the source or the drawn image is the same picture.
+    fn release_frame(&mut self, cx: &mut App) {
+        let Some((image, _)) = self.frame.take() else { return };
+        if !self.shared(&image) {
+            cx.drop_image(image, None);
+        }
+    }
+
+    /// Whether `image` is the source, the drawn image or the frame, which another holder may still draw.
+    fn shared(&self, image: &Arc<RenderImage>) -> bool {
+        let same = |other: Option<&Arc<RenderImage>>| other.is_some_and(|other| Arc::ptr_eq(other, image));
+        same(self.source.as_ref())
+            || same(self.drawn.as_ref().map(|(drawn, _, _)| drawn))
+            || same(self.frame.as_ref().map(|(frame, _)| frame))
     }
 
     /// The source arrived: turns it as last asked, from the full source.
@@ -158,7 +317,8 @@ impl Turned {
         let Some(source) = self.source.clone() else { return };
         let (generation, transform) = (self.generation, self.wanted);
         if transform.is_identity() {
-            self.land(generation, transform, source, cx);
+            let base = longest(&source);
+            self.land(generation, transform, source, base, cx);
             return;
         }
         let draft = self.draft.clone();
@@ -174,34 +334,46 @@ impl Turned {
                     })
                     .await;
                 let landed = this.update(cx, |this, cx| {
+                    let base = longest(&draft);
                     this.draft.get_or_insert(draft);
-                    this.land(generation, transform, turned, cx);
+                    this.land(generation, transform, turned, base, cx);
                 });
                 if landed.is_err() {
                     return;
                 }
                 executor.timer(SETTLE).await;
             }
+            let base = longest(&source);
             let turned = executor.spawn(async move { turn(&source, transform) }).await;
-            let _ = this.update(cx, |this, cx| this.land(generation, transform, turned, cx));
+            let _ = this.update(cx, |this, cx| this.land(generation, transform, turned, base, cx));
         }));
     }
 
-    /// A turn landed: drawn if it is the latest one asked for, discarded otherwise.
-    fn land(&mut self, generation: u64, transform: Transform, image: Arc<RenderImage>, cx: &mut Context<Self>) {
+    /// A turn landed: drawn if it is the latest one asked for, discarded otherwise. Once a motion has ended, the settled
+    /// turn of the last request replaces the frame left up.
+    fn land(
+        &mut self,
+        generation: u64,
+        transform: Transform,
+        image: Arc<RenderImage>,
+        base: u32,
+        cx: &mut Context<Self>,
+    ) {
         if generation != self.generation {
             return;
         }
         self.release_drawn(cx);
-        self.drawn = Some((image, transform));
+        self.drawn = Some((image, transform, base));
+        if !self.moving && self.is_settled() {
+            self.release_frame(cx);
+        }
         cx.notify();
     }
 
-    /// Drops what is drawn from GPUI's atlas, unless it is the source.
+    /// Drops what is drawn from GPUI's atlas, unless the source or the frame is the same picture.
     fn release_drawn(&mut self, cx: &mut App) {
-        let Some((image, _)) = self.drawn.take() else { return };
-        let is_source = self.source.as_ref().is_some_and(|source| Arc::ptr_eq(source, &image));
-        if !is_source {
+        let Some((image, _, _)) = self.drawn.take() else { return };
+        if !self.shared(&image) {
             cx.drop_image(image, None);
         }
     }
@@ -326,7 +498,7 @@ mod tests {
         let stale = render_image(RgbaImage::new(7, 7));
         turned.update(cx, |turned, cx| {
             let generation = turned.generation - 1;
-            turned.land(generation, super::tests::turned(4_000), stale.clone(), cx);
+            turned.land(generation, super::tests::turned(4_000), stale.clone(), 7, cx);
         });
 
         let (image, transform) = drawn(&turned, cx).unwrap();
@@ -398,6 +570,101 @@ mod tests {
         assert_eq!(landed.load(std::sync::atomic::Ordering::SeqCst), 1, "more than one full-size turn landed");
     }
 
+    // gui-crop-motion, 4.1
+
+    fn mirrored_halfway(sx: f64) -> [[f64; 2]; 2] {
+        [[sx, 0.0], [0.0, 1.0]]
+    }
+
+    fn frame_size(turned: &Entity<Turned>, cx: &mut TestAppContext) -> Option<(i32, i32)> {
+        turned
+            .read_with(cx, |turned, _| turned.frame().map(|(image, _)| (image.size(0).width.0, image.size(0).height.0)))
+    }
+
+    #[gpui::test]
+    fn a_motion_starts_on_the_picture_drawn_and_a_burst_of_frames_lands_only_the_latest(cx: &mut TestAppContext) {
+        let (turned, source) = setup(cx);
+        turned.update(cx, |turned, _| turned.start_motion());
+        let first = turned.read_with(cx, |turned, _| turned.frame().map(|(image, _)| image.clone()));
+        assert!(
+            Arc::ptr_eq(&first.expect("no first frame"), &source),
+            "the motion did not start on what was drawn"
+        );
+
+        let landed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        cx.update(|cx| {
+            let landed = landed.clone();
+            cx.observe(&turned, move |_, _| {
+                landed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            })
+            .detach();
+        });
+        turned.update(cx, |turned, cx| {
+            turned.request_frame(mirrored_halfway(0.75), cx);
+            turned.request_frame(mirrored_halfway(0.5), cx);
+            turned.request_frame(mirrored_halfway(0.25), cx);
+        });
+        cx.run_until_parked();
+
+        // 64 wide at a quarter of its width is 16.
+        assert_eq!(frame_size(&turned, cx), Some((16, 48)), "the latest frame is not the one drawn");
+        assert_eq!(landed.load(std::sync::atomic::Ordering::SeqCst), 1, "a superseded frame landed");
+    }
+
+    #[gpui::test]
+    fn a_sweep_of_frames_leaves_at_most_two_turned_images_alive(cx: &mut TestAppContext) {
+        let (turned, source) = setup(cx);
+        turned.update(cx, |turned, cx| {
+            turned.request(super::tests::turned(90_000), cx);
+            turned.start_motion();
+        });
+        let mut seen: Vec<Weak<RenderImage>> = Vec::new();
+        for step in 1..=40 {
+            let sx = 1.0 - f64::from(step) / 20.0;
+            turned.update(cx, |turned, cx| turned.request_frame(mirrored_halfway(sx), cx));
+            if step % 2 == 0 {
+                cx.run_until_parked();
+                let frame = turned.read_with(cx, |turned, _| turned.frame().map(|(image, _)| image.clone()));
+                seen.extend(frame.map(|image| Arc::downgrade(&image)));
+            }
+        }
+        cx.run_until_parked();
+        let drawn = drawn(&turned, cx).map(|(image, _)| image);
+
+        let alive = seen.iter().filter_map(Weak::upgrade).filter(|image| !Arc::ptr_eq(image, &source)).count();
+        assert!(alive <= 2, "{alive} frames outlived the sweep");
+        let settled = drawn.expect("the settled turn landed");
+        assert_eq!(settled.size(0).width.0, 48, "the settled turn is not the quarter turn");
+    }
+
+    #[gpui::test]
+    fn the_last_frame_stays_up_until_the_settled_turn_lands(cx: &mut TestAppContext) {
+        let (turned, _) = setup(cx);
+        turned.update(cx, |turned, cx| {
+            turned.start_motion();
+            turned.request_frame(mirrored_halfway(0.5), cx);
+        });
+        cx.run_until_parked();
+        assert!(frame_size(&turned, cx).is_some());
+
+        // The motion ends before the settled turn of a newer request lands: the frame stays.
+        turned.update(cx, |turned, cx| {
+            turned.request(super::tests::turned(90_000), cx);
+            turned.end_motion(cx);
+        });
+        assert!(frame_size(&turned, cx).is_some(), "the frame went before the settled turn landed");
+        assert!(!turned.read_with(cx, |turned, _| turned.is_settled()));
+
+        cx.run_until_parked();
+        assert_eq!(frame_size(&turned, cx), None, "the frame outlived the settled turn");
+        assert!(turned.read_with(cx, |turned, _| turned.is_settled()));
+
+        // And no frame lands once the motion has ended.
+        turned.update(cx, |turned, cx| turned.request_frame(mirrored_halfway(0.3), cx));
+        cx.run_until_parked();
+        assert_eq!(frame_size(&turned, cx), None, "a frame landed after the motion");
+    }
+
     /// Design D7's measurement: a 3072-pixel source made from `fixtures/test.dat` turned at 1, 12, 45 and 89 degrees, 20
     /// times each. The budget is a median of 33 ms (two frames at 60 Hz) per turn, in a release build.
     ///
@@ -454,5 +721,61 @@ mod tests {
                 times[18]
             );
         }
+    }
+
+    /// gui-crop-motion's measurement (design D4): the in-between warp of a draft of `fixtures/test.dat` at
+    /// [`DRAFT_BOUND`](super::DRAFT_BOUND), through the pose's map at several angles and mirror scales, 20 times each.
+    /// The draft bound is 1024 if the median warp is at most 16 ms (one frame at 60 Hz), otherwise 768.
+    ///
+    /// `cargo test -p gui --release -- --ignored warp_speed --nocapture`
+    #[test]
+    #[ignore = "a timing measurement, run by hand in a release build"]
+    fn warp_speed() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/test.dat");
+        let picture = opai::image::load_blocking(path).expect("fixtures/test.dat decodes");
+        let pixels = picture.pixels();
+        // Enlarged to the bound when the fixture is smaller, since the measurement is about a draft at the bound.
+        let (width, height) = (pixels.width(), pixels.height());
+        let factor = f64::from(super::DRAFT_BOUND) / f64::from(width.max(height));
+        let sized = pixels.resize_exact(
+            (f64::from(width) * factor).round() as u32,
+            (f64::from(height) * factor).round() as u32,
+            image::imageops::FilterType::Triangle,
+        );
+        let draft = render_image(crate::images::pixels::reduce(&sized, 0));
+        println!("draft: {}x{}", draft.size(0).width.0, draft.size(0).height.0);
+
+        let mut all = Vec::new();
+        for degrees in [0.0_f64, 12.0, 45.0, 89.0] {
+            for (sx, sy) in [(1.0, 1.0), (0.5, 1.0), (0.05, 1.0), (-0.7, -0.7)] {
+                // The map the cropper asks for: only the turn and the mirror take part in it.
+                let map = crate::crop::pose::Pose {
+                    degrees,
+                    mirror: (sx, sy),
+                    centre: (0.0, 0.0),
+                    scale: 1.0,
+                    rect: gpui_kit::Bounds::default(),
+                }
+                .linear_map();
+                let mut times: Vec<f64> = (0..20)
+                    .map(|_| {
+                        let started = std::time::Instant::now();
+                        let result = super::warp(&draft, map);
+                        let elapsed = started.elapsed().as_secs_f64() * 1_000.0;
+                        assert!(result.size(0).width.0 > 0);
+                        elapsed
+                    })
+                    .collect();
+                times.sort_by(f64::total_cmp);
+                println!(
+                    "{degrees:>2} degrees, scale ({sx:>5}, {sy:>5}): median {:.1} ms, p95 {:.1} ms",
+                    (times[9] + times[10]) / 2.0,
+                    times[18]
+                );
+                all.extend(times);
+            }
+        }
+        all.sort_by(f64::total_cmp);
+        println!("overall: median {:.1} ms, p95 {:.1} ms", all[all.len() / 2], all[all.len() * 95 / 100]);
     }
 }

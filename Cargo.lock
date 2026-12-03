@@ -6762,7 +6762,7 @@ checksum = "6aa2c4e539b869820a2b82e1aef6ff40aa85e65decdd5185e83fb4b1249cd00f"
 [[package]]
 name = "o11y-macros"
 version = "26.12.0"
-source = "git+https://github.com/vegidio/rust-sak?tag=26.12.0#edb65d4b3d71a7512257fc4b886a4eced5c44735"
+source = "git+https://github.com/vegidio/rust-sak?tag=26.12.0#d6da163d928e0136e709a0f46f0a10a7976b3c62"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -8936,7 +8936,7 @@ dependencies = [
 [[package]]
 name = "rust-sak"
 version = "26.12.0"
-source = "git+https://github.com/vegidio/rust-sak?tag=26.12.0#edb65d4b3d71a7512257fc4b886a4eced5c44735"
+source = "git+https://github.com/vegidio/rust-sak?tag=26.12.0#d6da163d928e0136e709a0f46f0a10a7976b3c62"
 dependencies = [
  "avif-rs",
  "cap-std",
