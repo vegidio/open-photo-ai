@@ -275,6 +275,7 @@
         }
     },
     "toasts": {
+        "guardKept": "{{enhancement}} ने इस फ़ोटो का {{share}} हिस्सा अपरिवर्तित छोड़ दिया: यह मॉडल उस हिस्से को प्रोसेस नहीं कर सका। कोई दूसरा मॉडल आज़माएँ।",
         "unsupportedFiles_one": "फ़ाइल \"{{names}}\" समर्थित नहीं है।",
         "unsupportedFiles_other": "{{count}} फ़ाइलें समर्थित नहीं हैं: {{names}}"
     },

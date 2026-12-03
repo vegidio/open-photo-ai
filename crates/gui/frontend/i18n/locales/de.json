@@ -275,6 +275,7 @@
         }
     },
     "toasts": {
+        "guardKept": "{{enhancement}} hat {{share}} dieses Fotos unverändert gelassen: Dieses Modell konnte diesen Teil nicht verarbeiten. Versuchen Sie ein anderes Modell.",
         "unsupportedFiles_one": "Die Datei „{{names}}“ wird nicht unterstützt.",
         "unsupportedFiles_other": "{{count}} Dateien werden nicht unterstützt: {{names}}"
     },
