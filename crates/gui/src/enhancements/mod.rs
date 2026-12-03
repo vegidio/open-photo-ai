@@ -72,7 +72,12 @@ impl Enhancements {
 
     /// Whether the image at `path` already carries an enhancement of `family`.
     pub fn contains(&self, path: &Path, family: Family) -> bool {
-        self.get(path).iter().any(|enhancement| enhancement.family == family)
+        self.find(path, family).is_some()
+    }
+
+    /// The entry of `family` on the list of the image at `path`, if it carries one.
+    pub fn find(&self, path: &Path, family: Family) -> Option<Enhancement> {
+        self.get(path).iter().find(|enhancement| enhancement.family == family).copied()
     }
 
     /// Adds `enhancement` to the list of the image at `path`, in apply order. Answers whether it was added: a family
@@ -135,7 +140,8 @@ impl Enhancements {
     /// of [`Files`] reaches this through one rule, so a closed image's list cannot outlive it by any route.
     pub fn prune(&mut self, files: &Files) -> bool {
         let before = self.lists.len();
-        self.lists.retain(|path, _| files.records().iter().any(|record| &record.path == path));
+        let open = files.open_paths();
+        self.lists.retain(|path, _| open.contains(path.as_path()));
         self.lists.len() != before
     }
 }
@@ -185,6 +191,38 @@ pub fn update(cx: &mut App, write: impl FnOnce(&mut Enhancements) -> bool) {
             cx.notify();
         }
     });
+}
+
+/// A typed amount's text box: `input` with `unit` after the number, `height` tall and `padding` in from either side,
+/// drawn as the reference's bordered mono field. The caller sizes its width.
+fn amount_input(
+    input: gpui_kit::component::input::Input,
+    unit: String,
+    height: gpui_kit::Pixels,
+    padding: gpui_kit::Pixels,
+    cx: &App,
+) -> gpui_kit::component::input::Input {
+    use gpui_kit::component::ActiveTheme;
+    use gpui_kit::{ParentElement, Styled, div};
+
+    let theme = cx.theme();
+    let unit = div()
+        .flex_none()
+        .text_size(crate::theme::TEXT_13)
+        .font_family(theme.font_family.clone())
+        .text_color(theme.muted_foreground)
+        .child(unit);
+    // `Styled::h` by name: Kit's own `h` sets only a multi-line input's height.
+    Styled::h(input.suffix(unit), height)
+        .min_w_0()
+        .px(padding)
+        .py_0()
+        .rounded(crate::theme::RADIUS_MD)
+        .border_1()
+        .border_color(theme.input)
+        .bg(theme.background)
+        .text_size(crate::theme::TEXT_13)
+        .font_family(theme.mono_font_family.clone())
 }
 
 #[cfg(test)]

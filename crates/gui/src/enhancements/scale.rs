@@ -42,6 +42,7 @@ use rust_i18n::t;
 use super::entry::{Amount, scale_text};
 use super::{Enhancement, enhancements};
 use crate::theme::{RADIUS_LG, RADIUS_MD, TEXT_13};
+use crate::ui::roving::rover;
 use crate::ui::{Button, ButtonVariant, focus_handle, focus_ring, keyboard_focused};
 
 /// The shortcuts' key context, where the arrows move between them.
@@ -101,12 +102,7 @@ impl ScaleField {
 
     /// The upscale on the list now, if it is still there.
     fn current(&self, cx: &App) -> Option<Enhancement> {
-        enhancements(cx)
-            .read(cx)
-            .get(&self.path)
-            .iter()
-            .find(|entry| entry.family == Family::Upscale)
-            .copied()
+        enhancements(cx).read(cx).find(&self.path, Family::Upscale)
     }
 
     fn text(&self, cx: &App) -> String {
@@ -161,12 +157,6 @@ fn number(text: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|value| value.is_finite())
 }
 
-/// An arrow's handler: moves focus `by` places along the shortcuts' `focus`, as the model tray's arrows do.
-fn rover<A: Action>(by: isize, focus: &[FocusHandle]) -> impl Fn(&A, &mut Window, &mut App) + 'static {
-    let focus = focus.to_vec();
-    move |_, window, cx| super::model_tray::rove(&focus, by, window, cx)
-}
-
 /// The scale `enhancement` carries, if it carries one.
 fn scale_of(enhancement: Enhancement) -> Option<Scale> {
     match enhancement.amount {
@@ -209,30 +199,16 @@ impl RenderOnce for ScaleControl {
         let shortcut_focus: Vec<FocusHandle> = shortcut_ids.iter().map(|id| focus_handle(id, window, cx)).collect();
         let theme = cx.theme();
 
-        let unit = div()
-            .flex_none()
-            .text_size(TEXT_13)
-            .font_family(theme.font_family.clone())
-            .text_color(theme.muted_foreground)
-            .child(t!("enhancements.scale.shortcut", scale = "").to_string());
-        // `Styled::h` by name: Kit's own `h` sets only a multi-line input's height.
-        let field = Styled::h(
+        let field = super::amount_input(
             KitInput::new(&input)
                 .id("enhancement-scale-input")
-                .aria_label(t!("enhancements.scale.title").to_string())
-                .suffix(unit),
+                .aria_label(t!("enhancements.scale.title").to_string()),
+            t!("enhancements.scale.shortcut", scale = "").to_string(),
             FIELD_HEIGHT,
+            FIELD_PADDING,
+            cx,
         )
-        .flex_1()
-        .min_w_0()
-        .px(FIELD_PADDING)
-        .py_0()
-        .rounded(RADIUS_MD)
-        .border_1()
-        .border_color(theme.input)
-        .bg(theme.background)
-        .text_size(TEXT_13)
-        .font_family(theme.mono_font_family.clone());
+        .flex_1();
 
         let max_button = Button::new("enhancement-scale-max")
             .variant(ButtonVariant::Secondary)

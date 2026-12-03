@@ -85,8 +85,7 @@ impl Faces {
     /// for other bytes than the stored ones replaces the whole entry, choice included. Otherwise the choice is never
     /// touched: a detection does not write one.
     pub fn record(&mut self, files: &Files, path: &Path, identity: &str, found: Vec<Face>) -> bool {
-        let open = files.records().iter().find(|record| record.path == path);
-        if open.and_then(|record| record.identity.as_deref()) != Some(identity) {
+        if files.record(path).and_then(|record| record.identity.as_deref()) != Some(identity) {
             return false;
         }
         match self.images.get_mut(path) {
@@ -130,9 +129,9 @@ impl Faces {
     /// forgotten. Every remover of [`Files`] reaches this through one rule, so a closed image's faces cannot outlive it.
     pub fn prune(&mut self, files: &Files) -> bool {
         let before = self.images.len();
-        let open = |path: &Path| files.records().iter().any(|record| record.path == path);
-        self.images.retain(|path, _| open(path));
-        self.detecting.retain(|(path, _)| open(path));
+        let open = files.open_paths();
+        self.images.retain(|path, _| open.contains(path.as_path()));
+        self.detecting.retain(|(path, _)| open.contains(path.as_path()));
         self.images.len() != before
     }
 }
@@ -194,8 +193,9 @@ pub fn open(path: &Path, cx: &mut App) {
 /// It cannot be stopped and draws nothing on the progress chip, as in the reference.
 pub fn detect_unknown(path: &Path, cx: &mut App) {
     let files = files::files(cx);
-    let open = files.read(cx).records().iter().find(|record| record.path == path);
-    let Some(identity) = open.and_then(|record| record.identity.clone()) else { return };
+    let Some(identity) = files.read(cx).record(path).and_then(|record| record.identity.clone()) else {
+        return;
+    };
     let faces = faces(cx);
     if faces
         .read(cx)

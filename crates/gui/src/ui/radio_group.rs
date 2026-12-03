@@ -267,8 +267,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for RadioGroup<T> {
 
         // The arrow keys move the choice, wrapping at either end, from whichever radio has focus.
         let step = move |delta: isize, window: &mut Window, cx: &mut App| {
-            let Some(from) = focus.iter().position(|handle| handle.is_focused(window)) else { return };
-            let to = (from as isize + delta).rem_euclid(count as isize) as usize;
+            let Some(to) = super::roving::step(&focus, delta, window) else { return };
             choose(to, window, cx);
         };
 

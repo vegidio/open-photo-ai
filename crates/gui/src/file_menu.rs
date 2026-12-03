@@ -21,7 +21,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectUp};
+use gpui_kit::base::actions::{Confirm, SelectDown, SelectUp};
 use gpui_kit::base::{Align, POPUP_PRIORITY, Placement, PopoverState, Positioner};
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
@@ -31,7 +31,7 @@ use rust_i18n::t;
 use crate::assets::icon;
 use crate::images::{ImageRecord, files, reveal};
 use crate::theme::{RADIUS_MD, RADIUS_SM, TEXT_13};
-use crate::ui::{Button, ButtonSize, ButtonVariant};
+use crate::ui::{Button, ButtonSize, ButtonVariant, popup};
 
 /// The trigger's box: the glyph's own size, so the control is the glyph (`FILE_MENU_GLYPH`).
 pub const FILE_MENU_GLYPH: Pixels = px(15.0);
@@ -50,13 +50,7 @@ const ITEMS: usize = 3;
 
 /// Installs the menu's keys: Escape dismisses it, the arrows move the highlight, Enter and Space choose.
 pub fn init(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("escape", Cancel, Some(CONTEXT)),
-        KeyBinding::new("up", SelectUp, Some(CONTEXT)),
-        KeyBinding::new("down", SelectDown, Some(CONTEXT)),
-        KeyBinding::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
-        KeyBinding::new("space", Confirm { secondary: false }, Some(CONTEXT)),
-    ]);
+    popup::bind_menu_keys(CONTEXT, cx);
 }
 
 /// Where the menu sits relative to the control that opened it.
@@ -196,11 +190,7 @@ fn toggle(
     cx: &mut App,
 ) {
     let popover = state.read(cx).popover.clone();
-    if popover.read(cx).is_open() != was_open {
-        return;
-    }
-    if was_open {
-        popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+    if !popup::toggle(&popover, was_open, window, cx) {
         return;
     }
 
@@ -209,7 +199,7 @@ fn toggle(
     if let Some((_, other)) = open_menu(cx)
         && other != popover
     {
-        other.update(cx, |other, cx| other.dismiss(window, cx));
+        popup::dismiss(&other, window, cx);
     }
     let bounds = state.update(cx, |state, _| {
         state.path = Some(path.to_path_buf());
@@ -228,7 +218,7 @@ fn act(state: &Entity<MenuState>, index: usize, window: &mut Window, cx: &mut Ap
         let state = state.read(cx);
         (state.popover.clone(), state.path.clone())
     };
-    popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+    popup::dismiss(&popover, window, cx);
     let Some(path) = path else { return };
 
     match index {
@@ -246,12 +236,12 @@ fn act(state: &Entity<MenuState>, index: usize, window: &mut Window, cx: &mut Ap
 
 /// Moves the highlight of `state` to `index`, or clears it.
 fn highlight(state: &Entity<MenuState>, index: Option<usize>, cx: &mut App) {
-    state.update(cx, |state, cx| {
-        if state.highlighted != index {
-            state.highlighted = index;
-            cx.notify();
-        }
-    });
+    popup::highlight(state, highlight_slot, index, cx);
+}
+
+/// The highlight a [`MenuState`] keeps.
+fn highlight_slot(state: &mut MenuState) -> &mut Option<usize> {
+    &mut state.highlighted
 }
 
 impl RenderOnce for FileMenu {
@@ -298,21 +288,7 @@ impl RenderOnce for FileMenu {
             })
             .child(trigger)
             // Measures the trigger, which the menu is placed from.
-            .child({
-                let state = state.clone();
-                canvas(
-                    move |laid_out, _, cx| {
-                        if state.read(cx).trigger != laid_out {
-                            state.update(cx, |state, _| state.trigger = laid_out);
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-            });
+            .child(popup::measure(state.clone(), |state| &mut state.trigger));
 
         if !open {
             return root;
@@ -336,17 +312,7 @@ impl RenderOnce for FileMenu {
                 .line_height(px(19.5))
                 .whitespace_nowrap()
                 .when(highlighted == Some(index), |this| this.bg(accent).text_color(accent_foreground))
-                .on_hover({
-                    let state = state.clone();
-                    move |hovered, _, cx| {
-                        let now = state.read(cx).highlighted;
-                        if *hovered {
-                            highlight(&state, Some(index), cx);
-                        } else if now == Some(index) {
-                            highlight(&state, None, cx);
-                        }
-                    }
-                })
+                .on_hover(popup::hover_highlight(state.clone(), highlight_slot, index))
                 .on_click({
                     let state = state.clone();
                     move |_, window, cx| act(&state, index, window, cx)
@@ -355,15 +321,10 @@ impl RenderOnce for FileMenu {
         };
         let [close, close_all, show_in] = item_keys().map(|key| t!(key).to_string());
 
-        let surface = div()
-            .id("file-menu")
+        // A press anywhere else dismisses it, the trigger's included: the trigger then sees the menu has already closed
+        // and leaves it closed. A press on another file menu's trigger opens that one in the same press.
+        let surface = popup::surface("file-menu", &popover, CONTEXT, RADIUS_MD, cx)
             .debug_selector(|| "file-menu".into())
-            .track_focus(&popover.focus_handle(cx))
-            .key_context(CONTEXT)
-            .on_action({
-                let popover = popover.clone();
-                move |_: &Cancel, window, cx| popover.update(cx, |popover, cx| popover.dismiss(window, cx))
-            })
             .on_action({
                 let state = state.clone();
                 move |_: &SelectUp, _, cx| {
@@ -386,22 +347,8 @@ impl RenderOnce for FileMenu {
                     }
                 }
             })
-            // A press anywhere else dismisses it, the trigger's included: the trigger then sees the menu has already
-            // closed and leaves it closed. A press on another file menu's trigger opens that one in the same press.
-            .on_mouse_down_out({
-                let popover = popover.clone();
-                move |_, window, cx| popover.update(cx, |popover, cx| popover.dismiss(window, cx))
-            })
-            .flex()
-            .flex_col()
             .min_w(MENU_MIN_WIDTH)
             .p_1()
-            .rounded(RADIUS_MD)
-            .border_1()
-            .border_color(border)
-            .bg(theme.popover)
-            .text_color(theme.popover_foreground)
-            .shadow_md()
             .child(item(0, "file-menu-close", close))
             .child(item(1, "file-menu-close-all", close_all))
             // `-mx-1 my-1 h-px bg-border`, out to the menu's padding.

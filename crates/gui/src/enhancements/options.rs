@@ -17,10 +17,10 @@
 
 use std::path::Path;
 
-use gpui_kit::base::actions::{Cancel, SelectDown, SelectLeft, SelectRight, SelectUp};
-use gpui_kit::base::{Align, Button as BaseButton, POPUP_PRIORITY, Placement, PopoverState, Positioner};
+use gpui_kit::base::PopoverState;
+use gpui_kit::base::actions::Cancel;
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::separator::Separator;
-use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::*;
 use opai::Family;
 use rust_i18n::t;
@@ -29,10 +29,9 @@ use super::Enhancement;
 use super::intensity::{IntensityControl, IntensityField};
 use super::model_tray::{self, ModelTray};
 use super::scale::{self, ScaleControl, ScaleField};
-use crate::assets::icon;
-use crate::settings::enhancements::ENHANCEMENTS;
-use crate::theme::{RADIUS_MD, TEXT_13};
-use crate::ui::{Button, ButtonVariant, focus_handle, focus_ring, keyboard_focused};
+use crate::settings::enhancements::presented;
+use crate::theme::TEXT_13;
+use crate::ui::{Button, ButtonVariant, focus_handle, focus_ring, keyboard_focused, modal, popup, roving};
 
 /// The panel's key context, where Escape closes it.
 const CONTEXT: &str = "EnhancementOptions";
@@ -54,38 +53,15 @@ const PANEL_RADIUS: Pixels = px(10.0);
 /// The header's `h-10`.
 const HEADER_HEIGHT: Pixels = px(40.0);
 
-/// The close control's `size-7`, and its glyph's `size-4`.
-const CLOSE_SIZE: Pixels = px(28.0);
-const CLOSE_GLYPH: Pixels = px(16.0);
-
 /// The body's `py-3.5`.
 const BODY_PADDING_Y: Pixels = px(14.0);
 
 /// Installs the panel's keys: Escape closes it, and the arrows move between the model tray's options and between the
 /// Scale shortcuts.
 pub fn init(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("escape", Cancel, Some(CONTEXT)),
-        KeyBinding::new("left", SelectLeft, Some(model_tray::CONTEXT)),
-        KeyBinding::new("right", SelectRight, Some(model_tray::CONTEXT)),
-        KeyBinding::new("up", SelectUp, Some(model_tray::CONTEXT)),
-        KeyBinding::new("down", SelectDown, Some(model_tray::CONTEXT)),
-        KeyBinding::new("left", SelectLeft, Some(scale::CONTEXT)),
-        KeyBinding::new("right", SelectRight, Some(scale::CONTEXT)),
-        KeyBinding::new("up", SelectUp, Some(scale::CONTEXT)),
-        KeyBinding::new("down", SelectDown, Some(scale::CONTEXT)),
-    ]);
-}
-
-/// The bounds the panel is placed beside: the row's, walked [`PANEL_ALIGN`] down, so the panel's top edge, aligned to
-/// their start, sits at the row's centre. Kit's positioner has no cross-axis offset of its own.
-fn anchor(row: Bounds<Pixels>) -> Bounds<Pixels> {
-    Bounds { origin: point(row.origin.x, row.origin.y + PANEL_ALIGN), size: row.size }
-}
-
-/// Closes the panel `popover` holds.
-fn dismiss(popover: &Entity<PopoverState>, window: &mut Window, cx: &mut App) {
-    popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+    cx.bind_keys([KeyBinding::new("escape", Cancel, Some(CONTEXT))]);
+    roving::bind_keys(model_tray::CONTEXT, cx);
+    roving::bind_keys(scale::CONTEXT, cx);
 }
 
 /// The fields a row keeps for its panel's controls, each only where its entry has the control.
@@ -107,7 +83,7 @@ pub(super) fn panel(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
-    let Some(presented) = ENHANCEMENTS.iter().find(|entry| entry.family == enhancement.family) else {
+    let Some(presented) = presented(enhancement.family) else {
         return div().into_any_element();
     };
     let title = t!(presented.name).to_string();
@@ -121,8 +97,8 @@ pub(super) fn panel(
         (Family::Upscale, Some(scale), _) => {
             vec![tray, separator(), ScaleControl::new(scale, enhancement).into_any_element()]
         }
-        // The amount: Bias for the first two, Strength for the others, as the kind of amount each carries says.
-        (Family::LightAdjustment | Family::ColorBalance | Family::Denoise | Family::Sharpen, _, Some(intensity)) => {
+        // The amount, Bias or Strength: the row makes an intensity field only for an entry whose amount has a kind.
+        (_, _, Some(intensity)) => {
             vec![tray, separator(), IntensityControl::new(intensity, enhancement).into_any_element()]
         }
         (Family::FaceRecovery, _, _) => vec![tray, separator(), faces_block(path, popover, cx)],
@@ -130,22 +106,16 @@ pub(super) fn panel(
     };
 
     let close_focus = focus_handle(&ElementId::Name("enhancement-options-close".into()), window, cx);
-    let theme = cx.theme();
-    let close = BaseButton::new("enhancement-options-close")
-        .debug_selector(|| "enhancement-options-close".into())
-        .accessibility_label(t!("common.close").to_string())
-        .track_focus(&close_focus)
-        .size(CLOSE_SIZE)
-        .flex_none()
-        .rounded(RADIUS_MD)
-        .text_color(theme.muted_foreground)
-        .hover(|style| style.bg(theme.accent).text_color(theme.foreground))
-        .on_click({
+    let close = modal::close_button(
+        "enhancement-options-close",
+        {
             let popover = popover.clone();
-            move |_, window, cx| dismiss(&popover, window, cx)
-        })
-        // The heavier 1.75 stroke every close box in this design is drawn at.
-        .child(Icon::default().path(icon::X).size(CLOSE_GLYPH));
+            move |window, cx| popup::dismiss(&popover, window, cx)
+        },
+        cx,
+    )
+    .track_focus(&close_focus);
+    let theme = cx.theme();
     let close = focus_ring(close, keyboard_focused(&close_focus, window), theme.transparent, window, cx);
 
     let header = div()
@@ -168,46 +138,16 @@ pub(super) fn panel(
         )
         .child(close);
 
-    let surface = div()
-        .id("enhancement-options")
+    // A press anywhere else closes it, the row's included: the row then sees the panel has already closed and leaves it
+    // closed. Its top edge sits at the row's centre.
+    let surface = popup::surface("enhancement-options", popover, CONTEXT, PANEL_RADIUS, cx)
         .debug_selector(|| "enhancement-options".into())
-        .track_focus(&popover.focus_handle(cx))
-        .key_context(CONTEXT)
-        .on_action({
-            let popover = popover.clone();
-            move |_: &Cancel, window, cx| dismiss(&popover, window, cx)
-        })
-        // A press anywhere else closes it, the row's included: the row then sees the panel has already closed and
-        // leaves it closed.
-        .on_mouse_down_out({
-            let popover = popover.clone();
-            move |_, window, cx| dismiss(&popover, window, cx)
-        })
-        .flex()
-        .flex_col()
         .w(PANEL_WIDTH)
         .overflow_hidden()
-        .rounded(PANEL_RADIUS)
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.popover)
-        .text_color(theme.popover_foreground)
-        .shadow_md()
         .child(header)
         .child(div().flex().flex_col().gap_4().px_3().py(BODY_PADDING_Y).children(body));
 
-    deferred(
-        Positioner::side(anchor(row))
-            .placement(Placement::Left)
-            .align(Align::Start)
-            .offset(PANEL_GAP)
-            // Radix's collision padding is 0: the panel may reach the window's edge, and no further.
-            .margin(px(0.0))
-            .occlude()
-            .child(surface),
-    )
-    .with_priority(POPUP_PRIORITY)
-    .into_any_element()
+    popup::beside_left(row, PANEL_ALIGN, PANEL_GAP, surface).into_any_element()
 }
 
 /// The line height of the Faces block's 13px text: the reference's inherited `leading-normal`, 1.5.
@@ -238,7 +178,7 @@ fn faces_block(path: &Path, popover: &Entity<PopoverState>, cx: &App) -> AnyElem
             let (path, popover) = (path.to_path_buf(), popover.clone());
             // The panel goes first, so only one surface is on screen.
             move |_, window, cx| {
-                dismiss(&popover, window, cx);
+                popup::dismiss(&popover, window, cx);
                 crate::faces::open(&path, cx);
             }
         });

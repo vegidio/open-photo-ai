@@ -30,8 +30,9 @@ use rust_i18n::t;
 
 use super::Enhancement;
 use crate::assets::icon;
-use crate::settings::enhancements::{ENHANCEMENTS, model_options};
+use crate::settings::enhancements::{model_options, presented};
 use crate::theme::{RADIUS_LG, RADIUS_MD, TEXT_13};
+use crate::ui::roving::rover;
 use crate::ui::tooltip::{self, HoverOptions};
 use crate::ui::{focus_handle, focus_ring, keyboard_focused};
 
@@ -56,7 +57,7 @@ const DESCRIPTION: HoverOptions =
 /// `.name` replaced, `enhancements.upscale.models.kyoto`. `gui_tauri`'s `descriptionKey`, so the family's segment is
 /// spelled once, in [`ENHANCEMENTS`]. `None` for a family with no entry there.
 pub fn description_key(family: Family, codename: &str) -> Option<String> {
-    let name = ENHANCEMENTS.iter().find(|enhancement| enhancement.family == family)?.name;
+    let name = presented(family)?.name;
     Some(format!("{}.models.{codename}", name.strip_suffix(".name")?))
 }
 
@@ -80,16 +81,6 @@ impl ModelTray {
     pub fn new(id: impl Into<ElementId>, path: &Path, enhancement: Enhancement) -> Self {
         Self { id: id.into(), path: path.to_path_buf(), enhancement }
     }
-}
-
-/// Moves focus from the focused option `by` places along `focus`, wrapping at either end: Radix's roving focus, whose
-/// arrows move focus without choosing. Nothing moves while no option has focus.
-pub(super) fn rove(focus: &[FocusHandle], by: isize, window: &mut Window, cx: &mut App) {
-    let Some(at) = focus.iter().position(|handle| handle.is_focused(window)) else { return };
-    let count = focus.len() as isize;
-    let next = (at as isize + by).rem_euclid(count) as usize;
-    focus[next].focus(window, cx);
-    window.refresh();
 }
 
 impl RenderOnce for ModelTray {
@@ -167,20 +158,13 @@ impl RenderOnce for ModelTray {
             focus_ring(item, ring, theme.transparent, window, cx)
         });
 
-        let rover = |by: isize| {
-            let focus = focus.clone();
-            move |window: &mut Window, cx: &mut App| rove(&focus, by, window, cx)
-        };
-        let (back, forward) = (rover(-1), rover(1));
-        let (up, down) = (rover(-1), rover(1));
-
         let group = ToggleGroup::new(self.id.clone())
             .debug_selector(|| "model-tray".into())
             .key_context(CONTEXT)
-            .on_action(move |_: &SelectLeft, window, cx| back(window, cx))
-            .on_action(move |_: &SelectRight, window, cx| forward(window, cx))
-            .on_action(move |_: &SelectUp, window, cx| up(window, cx))
-            .on_action(move |_: &SelectDown, window, cx| down(window, cx))
+            .on_action(rover::<SelectLeft>(-1, &focus))
+            .on_action(rover::<SelectRight>(1, &focus))
+            .on_action(rover::<SelectUp>(-1, &focus))
+            .on_action(rover::<SelectDown>(1, &focus))
             .grid()
             .grid_cols(2)
             .gap_1()

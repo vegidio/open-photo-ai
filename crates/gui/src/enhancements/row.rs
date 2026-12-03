@@ -29,7 +29,7 @@ use super::{Enhancement, enhancements, options};
 use crate::assets::icon;
 use crate::settings::enhancements::ENHANCEMENTS;
 use crate::theme::{ActiveAppTheme, TEXT_13};
-use crate::ui::{Button, ButtonSize, ButtonVariant, keyboard_focused};
+use crate::ui::{Button, ButtonSize, ButtonVariant, keyboard_focused, popup};
 
 /// A row's `min-h-13`.
 const ROW_MIN_HEIGHT: Pixels = px(52.0);
@@ -81,16 +81,9 @@ struct RowState {
 /// Opens the panel `popover` holds, or closes it. `was_open` is whether it was open when the row was drawn: a press on
 /// the row of an open panel has already closed it as a press outside the panel, and must not reopen it.
 fn toggle(popover: &Entity<PopoverState>, was_open: bool, window: &mut Window, cx: &mut App) {
-    if popover.read(cx).is_open() != was_open {
-        return;
+    if popup::toggle(popover, was_open, window, cx) {
+        popover.update(cx, |popover, cx| popover.show(window, cx));
     }
-    popover.update(cx, |popover, cx| {
-        if was_open {
-            popover.dismiss(window, cx);
-        } else {
-            popover.show(window, cx);
-        }
-    });
 }
 
 /// One enhancement on the list.
@@ -278,21 +271,7 @@ impl RenderOnce for EnhancementRow {
                 ),
             )
             // Measures the row, which the panel is placed from.
-            .child({
-                let state = state.clone();
-                canvas(
-                    move |laid_out, _, cx| {
-                        if state.read(cx).bounds != laid_out {
-                            state.update(cx, |state, _| state.bounds = laid_out);
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-            });
+            .child(popup::measure(state.clone(), |state| &mut state.bounds));
 
         if !open {
             return row.into_any_element();
