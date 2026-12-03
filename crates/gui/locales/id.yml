@@ -148,6 +148,7 @@ drawer:
   zoomScale: "%{scale}x"
 sidebar:
   autopilot: "Autopilot"
+  analysing: "Menganalisis gambar..."
   noPreview: "Pratinjau tidak tersedia"
   exportImage_other: "Ekspor gambar"
 enhancements:
@@ -279,6 +280,7 @@ appMenu:
   paste: "Tempel"
   selectAll: "Pilih Semua"
 errors:
+  autopilotFailed: "Terjadi kesalahan. Gagal menjalankan autopilot."
   showLogsFailed: "Tidak dapat membuka file log. Anda bisa menemukannya di folder konfigurasi aplikasi."
   revealFileFailed: "Tidak dapat membuka pengelola berkas."
   enhanceFailed: "Terjadi kesalahan. Gagal meningkatkan gambar."

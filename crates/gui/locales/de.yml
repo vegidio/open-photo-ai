@@ -150,6 +150,7 @@ drawer:
   zoomScale: "%{scale}x"
 sidebar:
   autopilot: "Autopilot"
+  analysing: "Bild wird analysiert..."
   noPreview: "Keine Vorschau verfügbar"
   exportImage_one: "Bild exportieren"
   exportImage_other: "Bilder exportieren"
@@ -288,6 +289,7 @@ appMenu:
   paste: "Einsetzen"
   selectAll: "Alles auswählen"
 errors:
+  autopilotFailed: "Etwas ist schiefgelaufen. Der Autopilot konnte nicht ausgeführt werden."
   showLogsFailed: "Die Protokolldatei konnte nicht geöffnet werden. Sie befindet sich im Konfigurationsordner der App."
   revealFileFailed: "Der Dateimanager konnte nicht geöffnet werden."
   enhanceFailed: "Etwas ist schiefgelaufen. Das Bild konnte nicht verbessert werden."

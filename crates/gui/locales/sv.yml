@@ -150,6 +150,7 @@ drawer:
   zoomScale: "%{scale}x"
 sidebar:
   autopilot: "Autopilot"
+  analysing: "Analyserar bild..."
   noPreview: "Ingen förhandsvisning tillgänglig"
   exportImage_one: "Exportera bild"
   exportImage_other: "Exportera bilder"
@@ -288,6 +289,7 @@ appMenu:
   paste: "Klistra in"
   selectAll: "Markera alla"
 errors:
+  autopilotFailed: "Något gick fel. Kunde inte köra autopiloten."
   showLogsFailed: "Det gick inte att öppna loggfilen. Du hittar den i appens konfigurationsmapp."
   revealFileFailed: "Det gick inte att öppna filhanteraren."
   enhanceFailed: "Något gick fel. Kunde inte förbättra bilden."

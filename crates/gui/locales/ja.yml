@@ -148,6 +148,7 @@ drawer:
   zoomScale: "%{scale}倍"
 sidebar:
   autopilot: "自動補正"
+  analysing: "画像を解析中..."
   noPreview: "プレビューはありません"
   exportImage_other: "画像を書き出す"
 enhancements:
@@ -279,6 +280,7 @@ appMenu:
   paste: "ペースト"
   selectAll: "すべてを選択"
 errors:
+  autopilotFailed: "問題が発生しました。自動補正を実行できませんでした。"
   showLogsFailed: "ログファイルを開けませんでした。アプリの設定フォルダー内にあります。"
   revealFileFailed: "ファイルマネージャーを開けませんでした。"
   enhanceFailed: "問題が発生しました。画像を補正できませんでした。"

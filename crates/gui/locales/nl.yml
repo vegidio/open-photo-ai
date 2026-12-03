@@ -150,6 +150,7 @@ drawer:
   zoomScale: "%{scale}x"
 sidebar:
   autopilot: "Autopilot"
+  analysing: "Afbeelding analyseren..."
   noPreview: "Geen voorbeeld beschikbaar"
   exportImage_one: "Afbeelding exporteren"
   exportImage_other: "Afbeeldingen exporteren"
@@ -288,6 +289,7 @@ appMenu:
   paste: "Plak"
   selectAll: "Selecteer alles"
 errors:
+  autopilotFailed: "Er is iets misgegaan. Autopilot kon niet worden uitgevoerd."
   showLogsFailed: "Kan het logbestand niet openen. Je vindt het in de configuratiemap van de app."
   revealFileFailed: "Kon de bestandsbeheerder niet openen."
   enhanceFailed: "Er is iets misgegaan. De afbeelding kon niet worden verbeterd."

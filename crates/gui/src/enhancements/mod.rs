@@ -3,8 +3,9 @@
 //!
 //! - [`entry`]: one enhancement, what it starts with, the operation it builds and the line its row reports.
 //! - this module: one list per open image, kept beside [`Files`] rather than on its records, so editing a list redraws
-//!   only what draws lists. A path that closes is forgotten ([`Enhancements::prune`]), so a reopened image starts empty.
-//!   Nothing is persisted.
+//!   only what draws lists. A list emptied by the user is kept, empty, so an image that has had a list stays told apart
+//!   from one that never had one ([`Enhancements::has_list`]), which is what Autopilot analyses. A path that closes is
+//!   forgotten ([`Enhancements::prune`]), so a reopened image starts with no list. Nothing is persisted.
 
 pub mod entry;
 pub mod intensity;
@@ -65,6 +66,12 @@ pub struct Enhancements {
 }
 
 impl Enhancements {
+    /// Whether the image at `path` has had a list since it was opened: one added to, by hand or by an analysis, even if
+    /// it was emptied since or the analysis answered that it needs nothing. What tells Autopilot it was looked at.
+    pub fn has_list(&self, path: &Path) -> bool {
+        self.lists.contains_key(path)
+    }
+
     /// The list of the image at `path`, in apply order: empty for one with nothing added, or not open.
     pub fn get(&self, path: &Path) -> &[Enhancement] {
         self.lists.get(path).map_or(&[], Vec::as_slice)
@@ -92,10 +99,31 @@ impl Enhancements {
         if self.contains(path, enhancement.family) {
             return Ok(false);
         }
-        let list = self.lists.entry(path.to_path_buf()).or_default();
-        let at = list.partition_point(|existing| apply_rank(existing.family) <= apply_rank(enhancement.family));
-        list.insert(at, enhancement);
+        insert(self.lists.entry(path.to_path_buf()).or_default(), enhancement);
         Ok(true)
+    }
+
+    /// Adds `entries` to the list of the image at `path`, each in apply order: what an Autopilot analysis suggested.
+    /// A family the list already carries, added by hand during the analysis, is kept as it is and its suggestion
+    /// dropped. Creates the list even for no `entries`, so a photograph that needs nothing has had one. Answers whether
+    /// anything changed, so the whole batch is one notification.
+    ///
+    /// An entry whose operation the catalogue refuses is skipped and logged, as [`Self::add`] refuses it.
+    pub fn add_all(&mut self, path: &Path, entries: impl IntoIterator<Item = Enhancement>) -> bool {
+        let mut changed = !self.has_list(path);
+        let list = self.lists.entry(path.to_path_buf()).or_default();
+        for enhancement in entries {
+            if let Err(error) = enhancement.operation() {
+                tracing::warn!(family = ?enhancement.family, %error, "a suggested enhancement could not be added");
+                continue;
+            }
+            if list.iter().any(|existing| existing.family == enhancement.family) {
+                continue;
+            }
+            insert(list, enhancement);
+            changed = true;
+        }
+        changed
     }
 
     /// Puts `enhancement` in place of the entry of its family in the list of the image at `path`: a model or an amount
@@ -124,16 +152,13 @@ impl Enhancements {
     }
 
     /// Removes the enhancement of `family` from the list of the image at `path`, leaving the rest in order. Answers
-    /// whether anything was removed.
+    /// whether anything was removed. A list emptied this way is kept, empty, until its image closes: see
+    /// [`Self::has_list`].
     pub fn remove(&mut self, path: &Path, family: Family) -> bool {
         let Some(list) = self.lists.get_mut(path) else { return false };
         let before = list.len();
         list.retain(|enhancement| enhancement.family != family);
-        let removed = list.len() != before;
-        if list.is_empty() {
-            self.lists.remove(path);
-        }
-        removed
+        list.len() != before
     }
 
     /// Forgets the list of every image that is no longer open. Answers whether anything was forgotten. Every remover
@@ -144,6 +169,12 @@ impl Enhancements {
         self.lists.retain(|path, _| open.contains(path.as_path()));
         self.lists.len() != before
     }
+}
+
+/// Inserts `enhancement` into `list` at its family's place in the apply order.
+fn insert(list: &mut Vec<Enhancement>, enhancement: Enhancement) {
+    let at = list.partition_point(|existing| apply_rank(existing.family) <= apply_rank(enhancement.family));
+    list.insert(at, enhancement);
 }
 
 /// The window's [`Enhancements`], as a global handle.
@@ -364,6 +395,57 @@ mod tests {
         assert_eq!(families(&list, "/a.jpg"), [Family::Denoise, Family::Upscale]);
         assert!(!list.remove(Path::new("/a.jpg"), Family::Sharpen), "a family not there was removed");
         assert!(!list.remove(Path::new("/b.jpg"), Family::Denoise));
+    }
+
+    #[test]
+    fn removing_the_last_entry_keeps_an_empty_list() {
+        let mut list = Enhancements::default();
+        assert!(!list.has_list(Path::new("/a.jpg")), "an image never added to has a list");
+        add(&mut list, "/a.jpg", Family::Sharpen);
+
+        assert!(list.remove(Path::new("/a.jpg"), Family::Sharpen));
+
+        assert!(list.has_list(Path::new("/a.jpg")), "an emptied list was forgotten");
+        assert!(list.get(Path::new("/a.jpg")).is_empty());
+    }
+
+    #[test]
+    fn closing_an_image_forgets_its_emptied_list() {
+        let mut files = Files::default();
+        files.admit(vec![record("/a.jpg", 4, 3), record("/b.jpg", 4, 3)]);
+        let mut list = Enhancements::default();
+        add(&mut list, "/a.jpg", Family::Sharpen);
+        list.remove(Path::new("/a.jpg"), Family::Sharpen);
+
+        files.close(Path::new("/a.jpg"));
+        assert!(list.prune(&files));
+
+        assert!(!list.has_list(Path::new("/a.jpg")), "a closed image kept its emptied list");
+    }
+
+    #[test]
+    fn adding_nothing_makes_a_list_once() {
+        let mut list = Enhancements::default();
+
+        assert!(list.add_all(Path::new("/a.jpg"), []), "the first empty batch changed nothing");
+        assert!(list.has_list(Path::new("/a.jpg")));
+        assert!(list.get(Path::new("/a.jpg")).is_empty());
+        assert!(!list.add_all(Path::new("/a.jpg"), []), "a second empty batch changed something");
+    }
+
+    #[test]
+    fn adding_a_batch_keeps_a_hand_added_family_and_adds_the_rest_in_apply_order() {
+        let mut list = Enhancements::default();
+        let by_hand = added(Family::Upscale).with_scale(2.0);
+        list.add(Path::new("/a.jpg"), by_hand).unwrap();
+
+        let suggested = [Family::Colorization, Family::Upscale, Family::Denoise]
+            .map(|family| if family == Family::Upscale { added(family).with_scale(4.0) } else { added(family) });
+        assert!(list.add_all(Path::new("/a.jpg"), suggested));
+
+        assert_eq!(families(&list, "/a.jpg"), [Family::Denoise, Family::Colorization, Family::Upscale]);
+        assert_eq!(list.find(Path::new("/a.jpg"), Family::Upscale), Some(by_hand), "the hand-added upscale changed");
+        assert!(!list.add_all(Path::new("/a.jpg"), suggested), "a batch already there changed something");
     }
 
     #[test]

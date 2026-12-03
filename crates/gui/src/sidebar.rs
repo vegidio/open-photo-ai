@@ -10,6 +10,7 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 use crate::assets::icon;
+use crate::autopilot;
 use crate::enhancements::{self, menu::AddEnhancement, row};
 use crate::i18n::t_plural;
 use crate::images::showing::{Showing, fit_inside};
@@ -62,6 +63,8 @@ pub struct Sidebar {
     _enhancements: Subscription,
     /// Faces found or chosen change a face recovery's info line and its panel's button.
     _faces: Subscription,
+    /// An analysis starting or ending swaps the analysing row and the list.
+    _autopilot: Subscription,
 }
 
 impl Sidebar {
@@ -71,6 +74,7 @@ impl Sidebar {
         // Every list edit redraws the rows; only this view draws them.
         let enhancements_changed = cx.observe(&enhancements::enhancements(cx), |_, _, cx| cx.notify());
         let faces_changed = cx.observe(&crate::faces::faces(cx), |_, _, cx| cx.notify());
+        let autopilot_changed = cx.observe(&autopilot::autopilot(cx), |_, _, cx| cx.notify());
         Self {
             files,
             miniature: cx.new(|cx| Miniature::new(window, cx)),
@@ -80,6 +84,7 @@ impl Sidebar {
             _files: subscription,
             _enhancements: enhancements_changed,
             _faces: faces_changed,
+            _autopilot: autopilot_changed,
         }
     }
 }
@@ -219,7 +224,15 @@ impl Render for Sidebar {
             let files = self.files.read(cx);
             (files.has_images(), files.picked_count(), files.current().map(|record| record.path.clone()))
         };
-        let list = current.as_deref().and_then(|path| row::list(path, cx));
+        // While the current photograph is analysed, the row stands in place of its list, hiding an entry added by hand
+        // meanwhile until the analysis ends, as design screen 04 and the reference do.
+        let list = current.as_deref().and_then(|path| {
+            if autopilot::is_analysing(path, cx) {
+                Some(autopilot::row(cx).into_any_element())
+            } else {
+                row::list(path, cx).map(IntoElement::into_any_element)
+            }
+        });
         let theme = cx.theme();
         let app = cx.app_theme();
         let autopilot = settings::get(cx).autopilot;
@@ -468,5 +481,130 @@ mod tests {
         scripted.land(other.identity.as_deref().unwrap(), Some((512, 512)));
         cx.run_until_parked();
         assert_outline((0.0, 0.0, 1.0, 1.0), cx);
+    }
+
+    // ── The analysing row ───────────────────────────────────────────────────────────────────────────────────────────
+
+    use std::path::Path;
+
+    use opai::{Family, Suggestion};
+
+    use crate::images::backend::scripted::{Scripted, suggests};
+
+    const A: &str = "/photos/a.jpg";
+    const B: &str = "/photos/b.jpg";
+
+    /// The shell with analyses held, and `paths` open, the first current and being analysed.
+    fn analysing<'a>(paths: &[&str], cx: &'a mut TestAppContext) -> (Scripted, &'a mut VisualTestContext) {
+        let (scripted, cx) = crate::app::test_frame(cx);
+        scripted.hold_suggestions();
+        test_admit(paths.iter().map(|path| test_record(path, 4000, 3000)).collect(), cx);
+        (scripted, cx)
+    }
+
+    fn drawn(cx: &mut VisualTestContext) -> (bool, bool) {
+        (cx.debug_bounds("autopilot-analysing").is_some(), cx.debug_bounds("enhancement-list").is_some())
+    }
+
+    fn add_by_hand(path: &str, family: Family, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| {
+            let entry = crate::enhancements::new_enhancement(
+                family,
+                &test_record(path, 4000, 3000),
+                &settings::Settings::default(),
+            )
+            .unwrap();
+            crate::enhancements::update(cx, |list| list.add(Path::new(path), entry).unwrap());
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_row_stands_in_place_of_the_list_and_the_answer_replaces_it(cx: &mut TestAppContext) {
+        let (scripted, cx) = analysing(&[A], cx);
+        assert_eq!(drawn(cx), (true, false), "the row is not drawn alone");
+        let row = cx.debug_bounds("autopilot-analysing").expect("the row is drawn");
+        let add = cx.debug_bounds("add-enhancement").expect("Add enhancement is drawn");
+        assert!(row.top() >= add.bottom(), "the row is not under Add enhancement");
+
+        scripted.answer_suggest(suggests([Suggestion::Denoise]));
+        cx.run_until_parked();
+
+        assert_eq!(drawn(cx), (false, true), "the suggested list did not replace the row");
+    }
+
+    #[gpui::test]
+    fn the_row_belongs_to_its_photograph(cx: &mut TestAppContext) {
+        let (_, cx) = analysing(&[A, B], cx);
+        add_by_hand(B, Family::Sharpen, cx);
+
+        cx.update(|_, cx| {
+            crate::images::files::files(cx).update(cx, |files, cx| {
+                files.set_current(1);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+
+        assert_eq!(drawn(cx), (false, true), "another photograph showed the analysing row");
+    }
+
+    #[gpui::test]
+    fn an_entry_added_by_hand_is_hidden_during_the_analysis_and_shown_after(cx: &mut TestAppContext) {
+        let (scripted, cx) = analysing(&[A], cx);
+        assert!(!add_enhancement_disabled(cx), "Add enhancement is unavailable during the analysis");
+
+        add_by_hand(A, Family::Sharpen, cx);
+        assert_eq!(drawn(cx), (true, false), "a hand-added entry showed during the analysis");
+
+        scripted.answer_suggest(suggests([]));
+        cx.run_until_parked();
+        assert_eq!(drawn(cx), (false, true));
+        let list = cx.update(|_, cx| crate::enhancements::enhancements(cx).read(cx).get(Path::new(A)).to_vec());
+        assert_eq!(list.iter().map(|entry| entry.family).collect::<Vec<_>>(), [Family::Sharpen]);
+    }
+
+    #[gpui::test]
+    fn a_face_recovery_suggestions_row_reads_the_faces_the_analysis_found(cx: &mut TestAppContext) {
+        use crate::faces::choice::tests::face;
+
+        let (scripted, cx) = analysing(&[A], cx);
+        scripted.answer_suggest(suggests([Suggestion::FaceRecovery]));
+        cx.run_until_parked();
+
+        scripted.answer_detection(Ok(vec![face(10.0, 10.0, 50.0), face(100.0, 10.0, 50.0)]));
+        cx.run_until_parked();
+
+        assert!(
+            cx.debug_bounds("enhancement-info:Athens, 2 Faces, HD").is_some(),
+            "the face recovery's row did not read the faces the analysis found"
+        );
+    }
+
+    #[gpui::test]
+    fn an_analysis_draws_no_progress_chip(cx: &mut TestAppContext) {
+        let (_, cx) = analysing(&[A], cx);
+
+        assert!(cx.debug_bounds("autopilot-analysing").is_some());
+        assert!(cx.debug_bounds("preview-progress").is_none(), "the chip reported an analysis");
+    }
+
+    #[gpui::test]
+    fn switching_autopilot_off_clears_the_row(cx: &mut TestAppContext) {
+        let (scripted, cx) = analysing(&[A], cx);
+
+        click_switch(cx);
+
+        assert_eq!(drawn(cx), (false, false));
+        assert!(scripted.last_suggest(|asked| asked.cancel.is_cancelled()));
+    }
+
+    /// Whether Add enhancement is unavailable, as the sidebar decides it.
+    fn add_enhancement_disabled(cx: &mut VisualTestContext) -> bool {
+        cx.update(|_, cx| {
+            let files = crate::images::files::files(cx);
+            let files = files.read(cx);
+            Availability::new(files.has_images(), files.picked_count()).add_enhancement
+        })
     }
 }

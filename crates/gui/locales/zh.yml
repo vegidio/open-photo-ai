@@ -148,6 +148,7 @@ drawer:
   zoomScale: "%{scale}倍"
 sidebar:
   autopilot: "自动优化"
+  analysing: "正在分析图片…"
   noPreview: "没有可用的预览"
   exportImage_other: "导出图像"
 enhancements:
@@ -279,6 +280,7 @@ appMenu:
   paste: "粘贴"
   selectAll: "全选"
 errors:
+  autopilotFailed: "出了点问题。自动优化运行失败。"
   showLogsFailed: "无法打开日志文件。你可以在应用的配置文件夹中找到它。"
   revealFileFailed: "无法打开文件管理器。"
   enhanceFailed: "出了点问题。图片增强失败。"
