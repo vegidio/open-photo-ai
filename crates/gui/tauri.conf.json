@@ -18,7 +18,7 @@
                 "height": 720,
                 "minWidth": 1280,
                 "minHeight": 720,
-                "maximized": true,
+                "center": true,
                 "visible": false,
                 "backgroundColor": "#09090b",
                 "titleBarStyle": "Overlay",
