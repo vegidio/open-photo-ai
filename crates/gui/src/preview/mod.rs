@@ -25,7 +25,7 @@ use crate::drawer::{DRAWER_BLEEDING, DRAWER_HEIGHT};
 use crate::enhancements::run::{self, Run};
 use crate::images::showing::{Showing, Shown, fit_inside};
 use crate::images::views::{self, View, Viewport, Views, ZOOM_WHEEL_STEP};
-use crate::images::{Files, files, opening, pixels};
+use crate::images::{Files, files, framings, opening, pixels};
 use crate::settings;
 use crate::theme::{ActiveAppTheme, RADIUS_XL};
 use crate::ui::{Button, ShineBorder};
@@ -195,6 +195,7 @@ pub struct Preview {
     _drawer: Subscription,
     _settings: Subscription,
     _run: Subscription,
+    _framings: Subscription,
 }
 
 impl Preview {
@@ -217,6 +218,8 @@ impl Preview {
         });
         // A change of comparison changes the pane's size, and so the bound its pixels are asked for at, as a resize does.
         let settings_changed = settings::observe_with(cx, |this, cx| this.refresh(cx));
+        // A new framing is a new rendition of the current image, at the framing's shape.
+        let framings_changed = cx.observe(&framings::framings(cx), |this, _, cx| this.refresh(cx));
 
         // A result landing or let go changes what the enhanced pane draws; a report changes the chip.
         let run = run::run(cx);
@@ -253,6 +256,7 @@ impl Preview {
             _drawer: drawer_changed,
             _settings: settings_changed,
             _run: run_changed,
+            _framings: framings_changed,
         }
     }
 
@@ -280,12 +284,18 @@ impl Preview {
             return;
         }
 
+        let crop = record.as_ref().and_then(|record| framings::get(&record.path, cx));
+        // The ladder is measured against what is drawn: the framing, where the photograph has one.
         let (scale, photo) = record.as_ref().map_or((1.0, (0, 0)), |record| {
-            (self.views.read(cx).get(&record.path).scale, record.dimensions.unwrap_or_default())
+            (
+                self.views.read(cx).get(&record.path).scale,
+                framings::dimensions(record, cx).unwrap_or_default(),
+            )
         });
         let device = f32::from(pane.width.max(pane.height)) * self.scale;
         self.showing.follow(
             record.as_ref(),
+            crop,
             pixels::ladder_bound(device, scale, photo),
             |this: &mut Self| &mut this.showing,
             cx,
@@ -297,7 +307,11 @@ impl Preview {
             self.run
                 .read(cx)
                 .held()
-                .filter(|held| held.path == record.path && record.identity.as_ref() == Some(&held.source_identity))
+                .filter(|held| {
+                    held.path == record.path
+                        && record.identity.as_ref() == Some(&held.source_identity)
+                        && held.crop == crop
+                })
                 .cloned()
         });
         let bound = held.as_ref().map_or(0, |held| pixels::ladder_bound(device, scale, held.picture.dimensions()));

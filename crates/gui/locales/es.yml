@@ -9,6 +9,7 @@ navbar:
   dimensions:
     title: "Dimensiones"
     original: "Original"
+    cropped: "Recortada"
     output: "Salida"
 settings:
   title: "Ajustes"

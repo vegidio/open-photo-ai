@@ -6,6 +6,7 @@ navbar:
   dimensions:
     title: "Dimensi"
     original: "Asli"
+    cropped: "Terpotong"
     output: "Keluaran"
 settings:
   title: "Pengaturan"

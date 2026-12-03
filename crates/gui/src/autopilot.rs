@@ -29,7 +29,8 @@ use crate::assets::icon;
 use crate::enhancements::{self, Enhancement, new_enhancement};
 use crate::faces;
 use crate::images::backend::{self, SuggestError, SuggestRequest};
-use crate::images::{Files, files};
+use crate::images::crop::Crop;
+use crate::images::{Files, files, framings};
 use crate::settings::{self, Settings, performance};
 use crate::setup::Setup;
 use crate::theme::ActiveAppTheme;
@@ -37,9 +38,10 @@ use crate::theme::ActiveAppTheme;
 /// One analysis in flight.
 struct InFlight {
     generation: u64,
-    /// What the photograph's bytes were when it was asked about, and the processor it was asked on: what the follow-up
-    /// face detection is asked with.
+    /// What the photograph's bytes were when it was asked about, the framing it was asked at, and the processor it was
+    /// asked on: what the follow-up face detection is asked with. A new framing re-asks it.
     identity: String,
+    crop: Option<Crop>,
     provider: ExecutionProvider,
     cancel: CancellationToken,
     /// Awaits the answer. `None` once it is being applied.
@@ -94,7 +96,8 @@ impl Autopilot {
         Some(performance::shown(settings.processor, &performance::offered(Some(providers))))
     }
 
-    /// Stops the analyses of photographs no longer open, then walks the trigger, in order:
+    /// Stops the analyses of photographs no longer open, re-asks those whose framing changed, then walks the trigger,
+    /// in order:
     ///
     /// 0. Another photograph is current, or Autopilot was just switched on: lift the decline.
     /// 1. Autopilot off: stop every analysis in flight. Done.
@@ -125,6 +128,27 @@ impl Autopilot {
             self.analysing.remove(&path);
         }
 
+        // An analysis asked at another framing than the photograph has now is about pixels that are no longer what is
+        // drawn: it is stopped and asked again at the new one, as `gui-autopilot` requires. Only one in flight: a
+        // photograph that already has a list is never analysed, so a framing never starts an analysis by itself.
+        let reframed: Vec<(PathBuf, String)> = self
+            .analysing
+            .iter()
+            .filter(|(path, flight)| framings::get(path, cx) != flight.crop)
+            .map(|(path, flight)| (path.clone(), flight.identity.clone()))
+            .collect();
+        for (path, identity) in reframed {
+            let Some(flight) = self.analysing.remove(&path) else { continue };
+            let provider = flight.provider;
+            drop(flight);
+            tracing::debug!(path = %path.display(), "the framing changed during an analysis; it is asked again");
+            if settings.autopilot {
+                let crop = framings::get(&path, cx);
+                self.analyse(path, identity, crop, provider, &settings, cx);
+            }
+            changed = true;
+        }
+
         let path = current.as_ref().map(|record| record.path.clone());
         if self.seen.0 != path || (settings.autopilot && !self.seen.1) {
             self.declined = None;
@@ -144,7 +168,8 @@ impl Autopilot {
             && !enhancements::enhancements(cx).read(cx).has_list(&record.path)
             && self.declined.as_ref() != Some(&record.path)
         {
-            self.analyse(record.path, identity, provider, &settings, cx);
+            let crop = framings::get(&record.path, cx);
+            self.analyse(record.path, identity, crop, provider, &settings, cx);
             changed = true;
         }
 
@@ -153,12 +178,13 @@ impl Autopilot {
         }
     }
 
-    /// Asks for an analysis of the photograph at `path`, among the families the user allows Autopilot as the switches
-    /// stand now, under a new generation.
+    /// Asks for an analysis of the photograph at `path`, framed as `crop` describes, among the families the user allows
+    /// Autopilot as the switches stand now, under a new generation.
     fn analyse(
         &mut self,
         path: PathBuf,
         identity: String,
+        crop: Option<Crop>,
         provider: ExecutionProvider,
         settings: &Settings,
         cx: &mut Context<Self>,
@@ -172,7 +198,7 @@ impl Autopilot {
             .filter(|family| !settings.autopilot_excluded.contains(*family))
             .collect();
         let cancel = CancellationToken::new();
-        let request = SuggestRequest { path: path.clone(), identity: identity.clone(), families, provider };
+        let request = SuggestRequest { path: path.clone(), identity: identity.clone(), crop, families, provider };
         let asking = backend::backend(cx).suggest(request, cancel.clone(), cx);
 
         let landing = {
@@ -184,7 +210,7 @@ impl Autopilot {
         };
         tracing::debug!(path = %path.display(), generation, "an Autopilot analysis was asked for");
         self.analysing
-            .insert(path, InFlight { generation, identity, provider, cancel, landing: Some(landing) });
+            .insert(path, InFlight { generation, identity, crop, provider, cancel, landing: Some(landing) });
     }
 
     /// Applies the answer of the analysis of `generation` for `path`, if it is still the one in flight there. Anything
@@ -211,10 +237,10 @@ impl Autopilot {
                     tracing::warn!(path = %path.display(), %error, "the analysis could not read every signal");
                 }
                 let flight = &self.analysing[&path];
-                let (identity, provider) = (flight.identity.clone(), flight.provider);
+                let (identity, crop, provider) = (flight.identity.clone(), flight.crop, flight.provider);
                 let added = self.apply(&path, &suggested, cx);
                 if added.contains(&Family::FaceRecovery) {
-                    record_faces(path.clone(), identity, provider, cx);
+                    record_faces(path.clone(), identity, crop, provider, cx);
                 }
             }
             Err(error) => {
@@ -272,17 +298,18 @@ impl Autopilot {
     }
 }
 
-/// Asks for the faces of the photograph at `path`, whose bytes are `identity`, after a face-recovery suggestion, and
-/// records them, so its row's face count and Select faces are ready at once. `opai`'s run store serves it from the
-/// analysis's own detection. Not part of the analysis: the row does not wait for it, and it cannot be stopped, as the
-/// picker's detection cannot. A failure records nothing and is logged; the face recovery's run detects again and says
-/// so.
-fn record_faces(path: PathBuf, identity: String, provider: ExecutionProvider, cx: &mut App) {
-    let detecting = backend::backend(cx).detect(path.clone(), identity.clone(), provider, cx);
+/// Asks for the faces of the photograph at `path`, whose bytes are `identity`, framed as `crop` describes, after a
+/// face-recovery suggestion, and records them under the framed identity, so its row's face count and Select faces are
+/// ready at once. `opai`'s run store serves it from the analysis's own detection. Not part of the analysis: the row does
+/// not wait for it, and it cannot be stopped, as the picker's detection cannot. A failure records nothing and is
+/// logged; the face recovery's run detects again and says so.
+fn record_faces(path: PathBuf, identity: String, crop: Option<Crop>, provider: ExecutionProvider, cx: &mut App) {
+    let detecting = backend::backend(cx).detect(path.clone(), identity.clone(), crop, provider, cx);
+    let identity = framings::identity_under(&identity, crop);
     cx.spawn(async move |cx| {
         let answer = detecting.await;
         match answer {
-            // Refused by `record` where the photograph closed or was rewritten meanwhile.
+            // Refused by `record` where the photograph closed, was rewritten or was framed anew meanwhile.
             Ok(found) => cx.update(|cx| faces::record(&path, &identity, found.iter().copied().collect(), cx)),
             Err(reason) => {
                 tracing::warn!(path = %path.display(), %reason, "the faces of a face-recovery suggestion were not found");
@@ -302,8 +329,11 @@ impl Global for WindowAutopilot {}
 pub fn init(cx: &mut App) {
     let files = files::files(cx);
     let enhancements = enhancements::enhancements(cx);
+    let framings = framings::framings(cx);
     let autopilot = cx.new(|cx| Autopilot {
         _subscriptions: vec![
+            // A new framing re-asks an analysis in flight for it.
+            cx.observe(&framings, |autopilot: &mut Autopilot, _, cx| autopilot.evaluate(cx)),
             cx.observe(&files, |autopilot: &mut Autopilot, _, cx| autopilot.evaluate(cx)),
             cx.observe(&enhancements, |autopilot: &mut Autopilot, _, cx| autopilot.evaluate(cx)),
             // The switch, its exclusions and the saved processor: the Settings dialog's draft is not in the settings
@@ -922,5 +952,117 @@ mod tests {
         assert_eq!(list(A, cx), None);
         assert!(!analysing(A, cx));
         assert_eq!(scripted.suggest_count(), 1, "a stop the window did not ask for was retried in a loop");
+    }
+
+    // ── Framing ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    fn frame(path: &str, framing: Option<crate::images::crop::Crop>, cx: &mut TestAppContext) {
+        cx.update(|cx| crate::images::framings::set(Path::new(path), framing, cx));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_new_framing_mid_analysis_stops_it_and_asks_again_at_the_framing(cx: &mut TestAppContext) {
+        use crate::images::crop::tests::crop;
+
+        let scripted = opened(&[A], cx);
+        assert_eq!(scripted.last_suggest(|asked| asked.request.crop), None, "an unframed photograph sent a framing");
+        let framing = crop(100, 100, 2000, 1500, 6_000, true, false);
+
+        frame(A, Some(framing), cx);
+
+        assert_eq!(asked_paths(&scripted), [A, A], "the analysis was not asked again");
+        assert_eq!(cancelled(&scripted), [true, false], "the first analysis was not the one stopped");
+        assert_eq!(scripted.last_suggest(|asked| asked.request.crop), Some(framing));
+        assert!(analysing(A, cx));
+
+        // The first answers anyway: dropped. The second's suggestions are the ones applied.
+        scripted.state().suggestions.borrow()[0].answer(suggests([Suggestion::Denoise]));
+        cx.run_until_parked();
+        assert_eq!(list(A, cx), None, "the stopped analysis's suggestions were applied");
+        answer(&scripted, suggests([upscale(2.0)]), cx);
+        assert_eq!(families(A, cx), [Family::Upscale]);
+        assert!(!analysing(A, cx));
+    }
+
+    #[gpui::test]
+    fn a_new_framing_as_autopilot_is_switched_off_stops_the_analysis_and_asks_nothing(cx: &mut TestAppContext) {
+        use crate::images::crop::tests::crop;
+
+        let scripted = opened(&[A], cx);
+        assert!(analysing(A, cx));
+
+        // Both land before Autopilot looks again, so the reframed analysis meets the switch already off.
+        cx.update(|cx| {
+            crate::images::framings::set(Path::new(A), Some(crop(100, 100, 2000, 1500, 6_000, true, false)), cx);
+            settings::update(cx, |settings| settings.autopilot = false);
+        });
+        cx.run_until_parked();
+
+        assert_eq!(cancelled(&scripted), [true], "the analysis was not stopped, or was asked again while off");
+        assert!(!analysing(A, cx), "an analysis is still in flight with Autopilot off");
+        assert_eq!(list(A, cx), None, "a list was written with Autopilot off");
+    }
+
+    #[gpui::test]
+    fn a_new_framing_of_a_photograph_that_has_a_list_asks_nothing(cx: &mut TestAppContext) {
+        use crate::images::crop::tests::crop;
+
+        let scripted = opened(&[A], cx);
+        answer(&scripted, suggests([Suggestion::Denoise]), cx);
+        assert_eq!(scripted.suggest_count(), 1);
+
+        frame(A, Some(crop(100, 100, 2000, 1500, 0, true, false)), cx);
+        frame(A, None, cx);
+
+        assert_eq!(scripted.suggest_count(), 1, "a framing analysed a photograph that already has a list");
+    }
+
+    #[gpui::test]
+    fn the_faces_of_a_suggestion_at_a_framing_are_found_and_recorded_there(cx: &mut TestAppContext) {
+        use crate::faces::choice::tests::face;
+        use crate::images::crop::tests::crop;
+
+        let (scripted, _setup) = window(true, cx);
+        open(&[A], cx);
+        let framing = crop(100, 100, 2000, 1500, 0, false, true);
+        frame(A, Some(framing), cx);
+
+        answer(&scripted, suggests([Suggestion::FaceRecovery]), cx);
+        assert_eq!(scripted.detection_count(), 1);
+        let asked = scripted.state().detections.borrow()[0].crop;
+        assert_eq!(asked, Some(framing), "the faces were not looked for in the framing");
+        scripted.answer_detection(Ok(vec![face(1.0, 1.0, 60.0)]));
+        cx.run_until_parked();
+
+        let found = cx.update(|cx| crate::faces::faces(cx).read(cx).counts(Path::new(A)));
+        assert_eq!(found, Some((1, 1)), "the faces found at the framing were not recorded under it");
+    }
+
+    #[gpui::test]
+    fn one_framing_change_stops_and_reasks_the_analysis_runs_once_and_fits_the_view(cx: &mut TestAppContext) {
+        use crate::images::crop::tests::crop;
+        use crate::images::views::{View, views};
+
+        let (scripted, setup) = window(true, cx);
+        cx.update(|cx| crate::enhancements::run::follow_setup(&setup, cx));
+        open(&[A], cx);
+        assert!(analysing(A, cx));
+        // A face recovery added by hand while the analysis is in flight, so the list runs and restores faces.
+        add_by_hand(A, Family::FaceRecovery, None, cx);
+        let runs = scripted.run_count();
+        let panned = View { scale: 3.0, centre: gpui_kit::point(0.3, 0.6) };
+        cx.update(|cx| crate::images::views::update(cx, |views| views.set(Path::new(A), panned)));
+        let framing = crop(100, 100, 2000, 1500, 6_000, false, false);
+
+        frame(A, Some(framing), cx);
+
+        assert_eq!(cancelled(&scripted), [true, false], "not exactly one analysis was stopped and one asked");
+        assert_eq!(scripted.last_suggest(|asked| asked.request.crop), Some(framing));
+        assert_eq!(scripted.run_count(), runs + 1, "the framing did not start exactly one run");
+        assert_eq!(scripted.last_run(|run| run.request.crop), Some(framing));
+        let stale = scripted.state().detections.borrow().iter().filter(|asked| asked.crop != Some(framing)).count();
+        assert_eq!(stale, 0, "a detection was asked at the previous framing");
+        assert_eq!(cx.update(|cx| views(cx).read(cx).get(Path::new(A))), View::FITTED, "the view was not fitted");
     }
 }

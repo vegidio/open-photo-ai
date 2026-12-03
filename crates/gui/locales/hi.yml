@@ -6,6 +6,7 @@ navbar:
   dimensions:
     title: "आयाम"
     original: "मूल"
+    cropped: "क्रॉप किया गया"
     output: "आउटपुट"
 settings:
   title: "सेटिंग्स"

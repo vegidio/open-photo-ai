@@ -14,8 +14,10 @@
 
 pub mod backend;
 mod budgeted;
+pub mod crop;
 mod decoded;
 pub mod files;
+pub mod framings;
 pub mod opening;
 pub mod pixels;
 mod record;
@@ -47,6 +49,7 @@ pub fn test_admit(records: Vec<ImageRecord>, cx: &mut gpui_kit::VisualTestContex
 /// [`Backend`](backend::Backend), and the notices' place above the folded drawer.
 pub fn init(cx: &mut gpui_kit::App) {
     files::init(cx);
+    framings::init(cx);
     views::init(cx);
     crate::enhancements::init(cx);
     crate::faces::init(cx);
@@ -62,6 +65,7 @@ pub fn init(cx: &mut gpui_kit::App) {
 #[cfg(test)]
 pub fn test_init(cx: &mut gpui_kit::App) -> backend::scripted::Scripted {
     files::init(cx);
+    framings::init(cx);
     views::init(cx);
     crate::enhancements::init(cx);
     crate::faces::init(cx);

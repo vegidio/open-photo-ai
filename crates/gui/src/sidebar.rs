@@ -15,7 +15,7 @@ use crate::enhancements::{self, menu::AddEnhancement, row};
 use crate::i18n::t_plural;
 use crate::images::showing::{Showing, fit_inside};
 use crate::images::views::{self, Viewport};
-use crate::images::{Files, files};
+use crate::images::{Files, files, framings};
 use crate::settings;
 use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::{Button, ButtonVariant, Switch};
@@ -101,6 +101,7 @@ pub struct Miniature {
     scale: f32,
     _files: Subscription,
     _views: Subscription,
+    _framings: Subscription,
 }
 
 impl Miniature {
@@ -119,6 +120,11 @@ impl Miniature {
                 cx.notify();
             }
         });
+        // The miniature draws the framed photograph, so a new framing is a new rendition at its shape.
+        let framings_changed = cx.observe_in(&framings::framings(cx), window, |this, _, window, cx| {
+            this.follow(window.scale_factor(), cx);
+            cx.notify();
+        });
         Self {
             files,
             showing: Showing::default(),
@@ -126,6 +132,7 @@ impl Miniature {
             scale: window.scale_factor(),
             _files: subscription,
             _views: views_changed,
+            _framings: framings_changed,
         }
     }
 
@@ -134,7 +141,8 @@ impl Miniature {
         self.scale = scale;
         let record = self.files.read(cx).current().cloned();
         let bound = (f32::from(WIDTH.max(MINIATURE_HEIGHT)) * scale).ceil() as u32;
-        self.showing.follow(record.as_ref(), bound, |this: &mut Self| &mut this.showing, cx);
+        let crop = record.as_ref().and_then(|record| framings::get(&record.path, cx));
+        self.showing.follow(record.as_ref(), crop, bound, |this: &mut Self| &mut this.showing, cx);
     }
 }
 

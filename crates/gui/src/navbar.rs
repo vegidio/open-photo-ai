@@ -17,7 +17,8 @@ use rust_i18n::t;
 use crate::assets::icon;
 use crate::enhancements::{self, upscale_factor};
 use crate::file_menu::{MenuAnchor, file_menu};
-use crate::images::{Files, ImageRecord, files};
+use crate::images::crop::Crop;
+use crate::images::{Files, ImageRecord, files, framings};
 use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::{Button, ButtonSize, ButtonVariant, vertical_separator};
 
@@ -54,6 +55,8 @@ pub struct Navbar {
     _files: Subscription,
     /// An image's list decides the output size its dimensions report.
     _enhancements: Subscription,
+    /// An image's framing decides the size its dimensions report.
+    _framings: Subscription,
 }
 
 impl Navbar {
@@ -61,6 +64,7 @@ impl Navbar {
         let files = files::files(cx);
         let subscription = cx.observe(&files, |_, _, cx| cx.notify());
         let enhancements_changed = cx.observe(&enhancements::enhancements(cx), |_, _, cx| cx.notify());
+        let framings_changed = cx.observe(&framings::framings(cx), |_, _, cx| cx.notify());
         Self {
             files,
             should_move: false,
@@ -68,6 +72,7 @@ impl Navbar {
             renders: 0,
             _files: subscription,
             _enhancements: enhancements_changed,
+            _framings: framings_changed,
         }
     }
 }
@@ -123,7 +128,8 @@ impl Render for Navbar {
             .child(div().flex_1())
             .children(current.as_ref().and_then(|file| {
                 let scale = upscale_factor(enhancements::enhancements(cx).read(cx).get(&file.path));
-                dimensions(file, scale, &trigger_width, cx)
+                let crop = framings::get(&file.path, cx);
+                dimensions(file, crop, scale, &trigger_width, cx)
             }))
             // Kit's button prevents the default on press, so pressing one never starts a window move. About is inert
             // until its dialog lands.
@@ -205,30 +211,60 @@ fn output_dimensions((width, height): (u32, u32), scale: f64) -> (u32, u32) {
     (enlarge(width), enlarge(height))
 }
 
-/// What the block reports: the size the user is working towards, so the output's where the list enlarges the
-/// photograph and the file's own otherwise. The framing's arrives with Crop.
-fn reported_dimensions(dimensions: (u32, u32), scale: f64) -> (u32, u32) {
-    if scale > 1.0 { output_dimensions(dimensions, scale) } else { dimensions }
+/// The size what is worked on starts at: the framing's where the photograph has one, the `file`'s own otherwise.
+fn framed_size(file: (u32, u32), crop: Option<Crop>) -> (u32, u32) {
+    crop.map_or(file, |crop| (crop.width(), crop.height()))
 }
 
-/// What the current image measures, and on hover the file's own size against the output's, which its list's upscale
-/// enlarges by `scale`. Absent for a file whose header could not be read: a block reading nothing is a worse answer than
-/// none.
-fn dimensions(file: &ImageRecord, scale: f64, trigger_width: &Entity<Pixels>, cx: &App) -> Option<impl IntoElement> {
+/// What the block reports: the size the user is working towards, so the output's where the list enlarges the
+/// photograph, and otherwise the framing's, falling back to the `file`'s own.
+fn reported_dimensions(file: (u32, u32), crop: Option<Crop>, scale: f64) -> (u32, u32) {
+    let framed = framed_size(file, crop);
+    if scale > 1.0 { output_dimensions(framed, scale) } else { framed }
+}
+
+/// The sizes the comparison lists, in order, as (label key, dimensions): the file's own, the framing's only where one
+/// is set (with none the two are one number), and the output's, which the list's upscale enlarges the framing by.
+fn compared_dimensions(file: (u32, u32), crop: Option<Crop>, scale: f64) -> Vec<(&'static str, (u32, u32))> {
+    let framed = framed_size(file, crop);
+    let mut rows = vec![("navbar.dimensions.original", file)];
+    if crop.is_some() {
+        rows.push(("navbar.dimensions.cropped", framed));
+    }
+    rows.push(("navbar.dimensions.output", output_dimensions(framed, scale)));
+    rows
+}
+
+/// What the current image measures, and on hover the file's own size against the framing's and the output's, which its
+/// list's upscale enlarges by `scale`. Absent for a file whose header could not be read: a block reading nothing is a
+/// worse answer than none, and such a file cannot be framed.
+fn dimensions(
+    file: &ImageRecord,
+    crop: Option<Crop>,
+    scale: f64,
+    trigger_width: &Entity<Pixels>,
+    cx: &App,
+) -> Option<impl IntoElement> {
     let dimensions = file.dimensions?;
-    let original = format_dimensions(dimensions);
-    let output = format_dimensions(output_dimensions(dimensions, scale));
-    let reported = format_dimensions(reported_dimensions(dimensions, scale));
+    // Each row's value is findable by its key's last word (`navbar-dimensions-cropped`), for the tests.
+    let compared: Vec<(String, String, String)> = compared_dimensions(dimensions, crop, scale)
+        .into_iter()
+        .map(|(key, size)| {
+            let selector = format!("navbar-dimensions-{}", key.rsplit('.').next().unwrap_or(key));
+            (t!(key).to_string(), format_dimensions(size), selector)
+        })
+        .collect();
+    let reported = format_dimensions(reported_dimensions(dimensions, crop, scale));
     let theme = cx.theme();
     let (muted, mono) = (theme.muted_foreground, theme.mono_font_family.clone());
     let hover = theme.accent.opacity(0.5);
 
     let row = {
         let mono = mono.clone();
-        move |label: String, text: String| {
+        move |label: String, text: String, selector: String| {
             [
                 div().text_size(px(12.0)).line_height(px(16.0)).child(label).into_any_element(),
-                mono_value(text, mono.clone(), muted).into_any_element(),
+                mono_value(text, mono.clone(), muted).debug_selector(move || selector).into_any_element(),
             ]
         }
     };
@@ -294,15 +330,11 @@ fn dimensions(file: &ImageRecord, scale: f64, trigger_width: &Entity<Pixels>, cx
                 )
                 // `grid-cols-[minmax(56px,auto)_auto] gap-x-3 gap-y-2`.
                 .child(
-                    div()
-                        .mt_2()
-                        .ml_7()
-                        .grid()
-                        .grid_cols(2)
-                        .gap_x_3()
-                        .gap_y_2()
-                        .children(row(t!("navbar.dimensions.original").to_string(), original.clone()))
-                        .children(row(t!("navbar.dimensions.output").to_string(), output.clone())),
+                    div().mt_2().ml_7().grid().grid_cols(2).gap_x_3().gap_y_2().children(
+                        compared
+                            .iter()
+                            .flat_map(|(label, size, selector)| row(label.clone(), size.clone(), selector.clone())),
+                    ),
                 )
         });
 
@@ -315,7 +347,7 @@ mod tests {
     use gpui_kit as gpui;
     use gpui_kit::{TestAppContext, VisualTestContext, px};
 
-    use super::{format_dimensions, output_dimensions, reported_dimensions};
+    use super::{compared_dimensions, format_dimensions, output_dimensions, reported_dimensions};
     use crate::app::test_frame;
     use crate::images::{ImageRecord, test_admit, test_record};
 
@@ -372,11 +404,71 @@ mod tests {
 
     #[test]
     fn an_upscale_reports_the_enlarged_size_and_nothing_else_does() {
-        assert_eq!(reported_dimensions((640, 640), 4.0), (2560, 2560));
-        assert_eq!(reported_dimensions((1001, 667), 1.5), (1502, 1001), "each edge is rounded");
-        assert_eq!(reported_dimensions((640, 640), 1.0), (640, 640));
+        assert_eq!(reported_dimensions((640, 640), None, 4.0), (2560, 2560));
+        assert_eq!(reported_dimensions((1001, 667), None, 1.5), (1502, 1001), "each edge is rounded");
+        assert_eq!(reported_dimensions((640, 640), None, 1.0), (640, 640));
         // The comparison's output row follows the scale even at 1x.
         assert_eq!(output_dimensions((640, 480), 1.0), (640, 480));
+    }
+
+    #[test]
+    fn a_framing_reports_its_own_size_and_an_upscale_enlarges_it() {
+        use crate::images::crop::tests::crop;
+
+        let framing = Some(crop(100, 50, 1200, 800, 3_000, true, false));
+
+        assert_eq!(reported_dimensions((4000, 3000), framing, 1.0), (1200, 800), "a framed image reported the file");
+        assert_eq!(reported_dimensions((4000, 3000), framing, 2.0), (2400, 1600), "the upscale did not enlarge it");
+        assert_eq!(
+            reported_dimensions((4000, 3000), framing, 0.5),
+            (1200, 800),
+            "a reduction is not what is reported"
+        );
+    }
+
+    #[test]
+    fn the_comparison_lists_the_framing_only_where_one_is_set() {
+        use crate::images::crop::tests::crop;
+
+        assert_eq!(
+            compared_dimensions((4000, 3000), None, 2.0),
+            [("navbar.dimensions.original", (4000, 3000)), ("navbar.dimensions.output", (8000, 6000))]
+        );
+        assert_eq!(
+            compared_dimensions((4000, 3000), Some(crop(0, 0, 1200, 800, 0, true, false)), 2.0),
+            [
+                ("navbar.dimensions.original", (4000, 3000)),
+                ("navbar.dimensions.cropped", (1200, 800)),
+                ("navbar.dimensions.output", (2400, 1600)),
+            ]
+        );
+    }
+
+    /// Rests the pointer on the dimensions block and answers which of the comparison's rows are drawn.
+    fn compared_rows(cx: &mut VisualTestContext) -> [bool; 3] {
+        let trigger = cx.debug_bounds("navbar-dimensions").expect("the block is drawn");
+        cx.simulate_mouse_move(trigger.center(), None, Default::default());
+        cx.run_until_parked();
+        ["navbar-dimensions-original", "navbar-dimensions-cropped", "navbar-dimensions-output"]
+            .map(|selector| cx.debug_bounds(selector).is_some())
+    }
+
+    #[gpui::test]
+    fn a_framed_image_reports_the_framing_and_compares_three_sizes(cx: &mut TestAppContext) {
+        use crate::images::crop::tests::crop;
+        use crate::images::framings;
+
+        let (_, cx) = test_frame(cx);
+        let record = test_record("/photos/a.jpg", 4000, 3000);
+        test_admit(vec![record.clone()], cx);
+        assert_eq!(compared_rows(cx), [true, false, true], "an unframed image compared other than two sizes");
+        cx.simulate_mouse_move(gpui_kit::point(px(1.0), px(400.0)), None, Default::default());
+        cx.run_until_parked();
+
+        cx.update(|_, cx| framings::set(&record.path, Some(crop(0, 0, 1200, 800, 0, true, false)), cx));
+        cx.run_until_parked();
+
+        assert_eq!(compared_rows(cx), [true, true, true], "a framed image did not compare three sizes");
     }
 
     #[test]

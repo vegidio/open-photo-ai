@@ -15,8 +15,9 @@ use opai::{
 };
 
 use super::ImageRecord;
+use super::crop::{Crop, cropped};
 use super::decoded::Decoded;
-use super::pixels::{reduce, render_image};
+use super::pixels::{reduce, reduce_framed, render_image};
 use super::record::describe_all;
 use super::renditions::{Claim, Rendition, Renditions};
 use crate::enhancements::progress::Mailbox;
@@ -46,14 +47,16 @@ pub trait Backend: 'static {
         cx: &mut App,
     ) -> Task<RunOutcome>;
 
-    /// The faces in the file at `path`, whose bytes are `identity`, found on `provider` by the detection a face
-    /// recovery's run makes: the Select faces picker's own detection, asked for when its panel opens over an image
-    /// whose faces are not known yet. It reports no progress and cannot be stopped, as in the reference: the detector
-    /// sees one fixed square whatever the photograph's size. The error is its reason, for the log.
+    /// The faces in the file at `path`, whose bytes are `identity`, framed as `crop` describes, found on `provider` by
+    /// the detection a face recovery's run makes: the Select faces picker's own detection, asked for when its panel
+    /// opens over an image whose faces are not known yet, and Autopilot's after a face-recovery suggestion. The faces'
+    /// boxes are in the framed photograph. It reports no progress and cannot be stopped, as in the reference: the
+    /// detector sees one fixed square whatever the photograph's size. The error is its reason, for the log.
     fn detect(
         &self,
         path: PathBuf,
         identity: String,
+        crop: Option<Crop>,
         provider: ExecutionProvider,
         cx: &mut App,
     ) -> Task<Result<Faces, String>>;
@@ -85,6 +88,8 @@ pub struct RunRequest {
     pub path: PathBuf,
     /// The identity the window was told about when it opened the file. A file rewritten since is refused.
     pub identity: String,
+    /// The image's framing, which the chain is run over: `None` runs over the whole file.
+    pub crop: Option<Crop>,
     /// The chain, built from the image's list.
     pub operations: Vec<Operation>,
     /// The processor to run on: the saved one, resolved against what this machine offers.
@@ -114,6 +119,8 @@ pub struct SuggestRequest {
     pub path: PathBuf,
     /// The identity the window was told about when it opened the file. A file rewritten since is refused.
     pub identity: String,
+    /// The image's framing, which is what is analysed: `None` analyses the whole file.
+    pub crop: Option<Crop>,
     /// The families the analysis may suggest: those the user allows Autopilot. Empty asks about nothing.
     pub families: Vec<Family>,
     /// The processor its face detection runs on: the saved one, resolved against what this machine offers.
@@ -286,6 +293,7 @@ impl Backend for Native {
         &self,
         path: PathBuf,
         identity: String,
+        crop: Option<Crop>,
         provider: ExecutionProvider,
         cx: &mut App,
     ) -> Task<Result<Faces, String>> {
@@ -294,7 +302,7 @@ impl Backend for Native {
             Err(reason) => return Task::ready(Err(reason)),
         };
         let options = ExecuteOptions { provider, ..Default::default() };
-        let detecting = handle.spawn(detect_faces(opai, self.pipeline.clone(), path, identity, options));
+        let detecting = handle.spawn(detect_faces(opai, self.pipeline.clone(), path, identity, crop, options));
 
         cx.foreground_executor()
             .spawn(async move { detecting.await.unwrap_or_else(|error| Err(error.to_string())) })
@@ -347,10 +355,11 @@ async fn run_chain(
     reports: Mailbox,
     cancel: CancellationToken,
 ) -> RunOutcome {
-    let RunRequest { path, identity, operations, provider, choice } = request;
+    let RunRequest { path, identity, crop, operations, provider, choice } = request;
 
-    // Pixels other than the ones the window was told about are not enhanced under that name.
-    let source = match load_verified(pipeline, path, identity).await {
+    // Pixels other than the ones the window was told about are not enhanced under that name. The chain runs over the
+    // framed photograph, under the identity its framing derives, so `opai`'s run store serves a framing already run.
+    let source = match load_framed(pipeline, path, identity, crop).await {
         Ok(source) => source,
         Err(reason) => return RunOutcome::Failed(reason),
     };
@@ -371,18 +380,19 @@ async fn run_chain(
     outcome(result.map(|enhanced| (enhanced.picture, enhanced.faces)), cancel.is_cancelled())
 }
 
-/// The picker's detection, on the tokio runtime: the source read through the shared decoded cache, as [`run_chain`]
-/// reads it, then `opai`'s detection for a face recovery under `options`: the window passes no progress and no
-/// cancellation. The same detection a run makes, so `opai`'s run store serves whichever asks second.
+/// The picker's detection, on the tokio runtime: the source read and framed as [`run_chain`] reads it, then `opai`'s
+/// detection for a face recovery under `options`: the window passes no progress and no cancellation. The same
+/// detection a run makes, so `opai`'s run store serves whichever asks second.
 async fn detect_faces(
     opai: opai::Opai,
     pipeline: Arc<Pipeline>,
     path: PathBuf,
     identity: String,
+    crop: Option<Crop>,
     options: ExecuteOptions,
 ) -> Result<Faces, String> {
     // Faces found in other pixels than the window was told about would be recorded under the wrong name.
-    let source = load_verified(pipeline, path, identity).await?;
+    let source = load_framed(pipeline, path, identity, crop).await?;
 
     let executed = opai.execute(&source, &Detection::for_face_recovery(), Some(options)).await;
     executed.map(|executed| executed.value).map_err(|error| error.to_string())
@@ -396,10 +406,10 @@ async fn analyse(
     request: SuggestRequest,
     cancel: CancellationToken,
 ) -> Result<Suggestions, SuggestError> {
-    let SuggestRequest { path, identity, families, provider } = request;
+    let SuggestRequest { path, identity, crop, families, provider } = request;
 
     // Suggestions for other pixels than the window was told about would be applied under the wrong name.
-    let source = load_verified(pipeline, path, identity).await.map_err(SuggestError::Failed)?;
+    let source = load_framed(pipeline, path, identity, crop).await.map_err(SuggestError::Failed)?;
     let options = ExecuteOptions { provider, cancel: cancel.clone(), ..Default::default() };
     let result = opai.suggest(&source, Some(&families), Some(options)).await;
     suggestion(result, cancel.is_cancelled())
@@ -417,22 +427,34 @@ fn opai_and_runtime(cx: &App) -> Result<(opai::Opai, tokio::runtime::Handle), St
     Ok((opai, handle))
 }
 
-/// The photograph at `path`, read through the shared decoded cache on the blocking pool, and refused where its bytes
-/// are no longer `identity`.
-async fn load_verified(pipeline: Arc<Pipeline>, path: PathBuf, identity: String) -> Result<Picture, String> {
-    let loading = {
-        let identity = identity.clone();
-        tokio::task::spawn_blocking(move || pipeline.decoded.load_blocking(&identity, &path))
-    };
-    let source = match loading.await {
-        Ok(Ok(source)) => source,
-        Ok(Err(error)) => return Err(format!("the photograph could not be read: {error}")),
-        Err(error) => return Err(error.to_string()),
-    };
-    if source.identity() != identity {
-        return Err("the file changed after it was opened".into());
+/// The photograph at `path`, read through the shared decoded cache on the blocking pool, refused where its bytes are no
+/// longer `identity`, then framed as `crop` describes on the same blocking thread: [`cropped`]'s picture, under the
+/// identity its framing derives. The one loader a run, a detection and an analysis reach their input through.
+async fn load_framed(
+    pipeline: Arc<Pipeline>,
+    path: PathBuf,
+    identity: String,
+    crop: Option<Crop>,
+) -> Result<Picture, String> {
+    // A framing on an inference path is the expensive one (a sixty-megapixel turn is 240 million samples before the
+    // first model runs), so it stays on the blocking thread that decoded the file rather than on a runtime worker.
+    let loading = tokio::task::spawn_blocking(move || {
+        // `None` is a rewritten file, and `Some` a read that failed, for its reason.
+        let source = pipeline.decoded.load_blocking(&identity, &path).map_err(|error| Some(error.to_string()))?;
+        if source.identity() != identity {
+            return Err(None::<String>);
+        }
+        Ok(match crop {
+            Some(crop) => cropped(&source, crop),
+            None => source,
+        })
+    });
+    match loading.await {
+        Ok(Ok(source)) => Ok(source),
+        Ok(Err(None)) => Err("the file changed after it was opened".into()),
+        Ok(Err(Some(error))) => Err(format!("the photograph could not be read: {error}")),
+        Err(error) => Err(error.to_string()),
     }
-    Ok(source)
 }
 
 /// The rendition `rendering` makes, on the foreground: a failure is logged as `failed`, and what the cache let go of
@@ -587,7 +609,11 @@ impl Pipeline {
             return (None, Vec::new());
         }
 
-        let image = render_image(reduce(picture.pixels(), rendition.bound));
+        // A framed rendition reduces first and frames the small copy; the identity checked above stays the file's.
+        let image = render_image(match rendition.crop {
+            None => reduce(picture.pixels(), rendition.bound),
+            Some(crop) => reduce_framed(picture.pixels(), crop, rendition.bound),
+        });
         drop(picture);
         let evicted = job.keep(&image);
         (Some(image), evicted)
@@ -652,6 +678,7 @@ pub(crate) mod scripted {
     use super::{Backend, Keep, Rendition, RunOutcome, RunRequest, SuggestError, SuggestRequest};
     use crate::enhancements::progress::Mailbox;
     use crate::images::ImageRecord;
+    use crate::images::crop::Crop;
     use crate::images::pixels::render_image;
 
     /// Where a pending render's answer goes.
@@ -682,6 +709,7 @@ pub(crate) mod scripted {
     pub struct AskedDetection {
         pub path: PathBuf,
         pub identity: String,
+        pub crop: Option<Crop>,
         pub provider: ExecutionProvider,
         answer: async_channel::Sender<Result<Faces, String>>,
     }
@@ -893,11 +921,12 @@ pub(crate) mod scripted {
             &self,
             path: PathBuf,
             identity: String,
+            crop: Option<Crop>,
             provider: ExecutionProvider,
             cx: &mut App,
         ) -> Task<Result<Faces, String>> {
             let (answer, answered) = async_channel::bounded(1);
-            self.0.detections.borrow_mut().push(AskedDetection { path, identity, provider, answer });
+            self.0.detections.borrow_mut().push(AskedDetection { path, identity, crop, provider, answer });
             // Dropped unanswered, it is a failure, as a runtime going down is.
             cx.foreground_executor()
                 .spawn(async move { answered.recv().await.unwrap_or_else(|_| Err("the detection was dropped".into())) })
@@ -1022,7 +1051,7 @@ mod tests {
     fn a_pictures_rendition_is_made_once_per_bound_and_then_served_from_the_cache() {
         let pipeline = Pipeline::default();
         let result = picture("result", 800, 600);
-        let small = Rendition { identity: "result".into(), bound: 100 };
+        let small = Rendition { identity: "result".into(), bound: 100, crop: None };
         let wanted = Arc::new(());
         let wanted = Arc::downgrade(&wanted);
 
@@ -1032,8 +1061,11 @@ mod tests {
         let (again, _) = pipeline.render_picture_blocking(&picture("result", 1, 1), &small, &wanted);
         assert_eq!(again.expect("served").id, first.id, "the same bound was made a second time");
 
-        let (larger, _) =
-            pipeline.render_picture_blocking(&result, &Rendition { identity: "result".into(), bound: 400 }, &wanted);
+        let (larger, _) = pipeline.render_picture_blocking(
+            &result,
+            &Rendition { identity: "result".into(), bound: 400, crop: None },
+            &wanted,
+        );
         assert_ne!(larger.expect("made").id, first.id, "another bound was served from the first");
         assert_eq!(pipeline.renditions.forget("result").len(), 2);
     }
@@ -1041,7 +1073,7 @@ mod tests {
     #[test]
     fn a_pictures_rendition_no_longer_wanted_is_not_made() {
         let pipeline = Pipeline::default();
-        let rendition = Rendition { identity: "result".into(), bound: 100 };
+        let rendition = Rendition { identity: "result".into(), bound: 100, crop: None };
         let gone = Arc::downgrade(&Arc::new(()));
 
         let (image, _) = pipeline.render_picture_blocking(&picture("result", 800, 600), &rendition, &gone);
@@ -1074,6 +1106,7 @@ mod tests {
         let request = super::RunRequest {
             path,
             identity,
+            crop: None,
             operations: vec![enhancement.operation().expect("the default denoise builds")],
             provider: ExecutionProvider::Cpu,
             choice: crate::faces::FaceChoice::default(),
@@ -1099,8 +1132,9 @@ mod tests {
         use crate::faces::choice::tests::face;
 
         let scripted = cx.update(super::scripted::Scripted::install);
-        let task =
-            cx.update(|cx| super::backend(cx).detect("/photos/a.jpg".into(), "abc".into(), ExecutionProvider::Cpu, cx));
+        let task = cx.update(|cx| {
+            super::backend(cx).detect("/photos/a.jpg".into(), "abc".into(), None, ExecutionProvider::Cpu, cx)
+        });
 
         assert_eq!(scripted.detection_count(), 1);
         {
@@ -1117,12 +1151,11 @@ mod tests {
     /// served from the run store, so each provider really executes.
     fn detect_on_the_fixture(provider: opai::ExecutionProvider) -> Faces {
         let options = opai::ExecuteOptions { provider, cache: false, ..Default::default() };
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/test.dat");
-        let identity = opai::image::identity_blocking(&path).expect("the fixture is readable");
+        let (path, identity) = fixture();
         let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
         runtime.block_on(async {
             let opai = opai::Opai::initialize(opai::APP_NAME, None).await.expect("opai initializes");
-            super::detect_faces(opai, Arc::default(), path, identity, options)
+            super::detect_faces(opai, Arc::default(), path, identity, None, options)
                 .await
                 .expect("the detection ran")
         })
@@ -1143,6 +1176,130 @@ mod tests {
     fn the_picker_finds_a_face_in_the_fixture_on_coreml() {
         let faces = detect_on_the_fixture(opai::ExecutionProvider::CoreMl);
         assert!(!faces.is_empty(), "no face was found in the fixture");
+    }
+
+    /// The fixture's path and identity.
+    fn fixture() -> (std::path::PathBuf, String) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/test.dat");
+        let identity = opai::image::identity_blocking(&path).expect("the fixture is readable");
+        (path, identity)
+    }
+
+    /// A framed chain over the fixture on `provider`: a 12-degree turn and a cut, through the default denoise, run
+    /// through the native backend's chain. Then the same chain over the same framing a second time, which `opai`'s run
+    /// store serves: no session is built for it and it answers the same picture.
+    fn framed_run_on_the_fixture(provider: opai::ExecutionProvider) {
+        use opai::{CancellationToken, Family, OutputDepth, ProcessOptions};
+
+        let (path, identity) = fixture();
+        let framing = crate::images::crop::Crop::new(80, 80, 480, 400, 12_000, false, false).expect("legal");
+        let record = crate::images::ImageRecord {
+            path: path.clone(),
+            identity: Some(identity.clone()),
+            dimensions: Some((640, 640)),
+            extension: "jpg".into(),
+            size: None,
+        };
+        let enhancement =
+            crate::enhancements::new_enhancement(Family::Denoise, &record, &crate::settings::Settings::default())
+                .expect("denoise is published");
+        let operations = vec![enhancement.operation().expect("the default denoise builds")];
+        let request = super::RunRequest {
+            path: path.clone(),
+            identity: identity.clone(),
+            crop: Some(framing),
+            operations: operations.clone(),
+            provider,
+            choice: crate::faces::FaceChoice::default(),
+        };
+
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
+        runtime.block_on(async {
+            let opai = opai::Opai::initialize(opai::APP_NAME, None).await.expect("opai initializes");
+            let pipeline: Arc<Pipeline> = Arc::default();
+            let (mailbox, _inbox) = crate::enhancements::progress::mailbox();
+            let landed =
+                super::run_chain(opai.clone(), pipeline.clone(), request, mailbox, CancellationToken::new()).await;
+            let RunOutcome::Enhanced { picture: first, .. } = landed else {
+                panic!("the framed denoise did not land: {landed:?}")
+            };
+            assert_eq!(first.dimensions(), (480, 400), "the framed run did not land at the framing's dimensions");
+
+            let source = super::load_framed(pipeline, path, identity, Some(framing)).await.expect("the framing loads");
+            let options = ProcessOptions { provider, depth: OutputDepth::Eight, ..Default::default() };
+            let again = opai.process(&source, &operations, Some(options)).await.expect("the second run lands");
+            assert!(again.providers.actual.is_empty(), "the second run built a session: {:?}", again.providers);
+            assert_eq!(again.picture.identity(), first.identity(), "the second run was not the first one's result");
+        });
+    }
+
+    /// Ignored for the reason the denoise run above gives. Run with `cargo test -p gui -- --ignored framed`.
+    #[test]
+    #[ignore = "runs a real model: needs the installed runtime and the denoise model (downloaded on first run)"]
+    fn a_framed_run_on_the_fixture_lands_at_the_framing_and_is_served_again_on_the_cpu() {
+        framed_run_on_the_fixture(opai::ExecutionProvider::Cpu);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "runs a real model: needs the installed runtime and the denoise model (downloaded on first run)"]
+    fn a_framed_run_on_the_fixture_lands_at_the_framing_and_is_served_again_on_coreml() {
+        framed_run_on_the_fixture(opai::ExecutionProvider::CoreMl);
+    }
+
+    /// The picker's detection over the fixture framed by a cut that moves the photograph up and left, on `provider`:
+    /// each face is found where the whole photograph's detection found it, less the cut's origin.
+    fn framed_detection_on_the_fixture(provider: opai::ExecutionProvider) {
+        let options = opai::ExecuteOptions { provider, cache: false, ..Default::default() };
+        let whole = detect_on_the_fixture(provider);
+        let largest = whole
+            .iter()
+            .max_by(|a, b| {
+                let area = |face: &&opai::Face| {
+                    let rect = face.bounding_box();
+                    (rect.max.x - rect.min.x) * (rect.max.y - rect.min.y)
+                };
+                area(a).total_cmp(&area(b))
+            })
+            .expect("a face in the whole photograph");
+        let face = largest.bounding_box();
+        let (left, top) = ((face.min.x / 2.0) as u32, (face.min.y / 2.0) as u32);
+        let framing = crate::images::crop::Crop::new(left, top, 640 - left, 640 - top, 0, false, false).expect("legal");
+
+        let (path, identity) = fixture();
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
+        let framed = runtime.block_on(async {
+            let opai = opai::Opai::initialize(opai::APP_NAME, None).await.expect("opai initializes");
+            super::detect_faces(opai, Arc::default(), path, identity, Some(framing), options)
+                .await
+                .expect("the framed detection ran")
+        });
+
+        let (dx, dy) = (left as f32, top as f32);
+        let tolerance = ((face.max.x - face.min.x) * 0.05).max(4.0);
+        let moved = framed.iter().map(opai::Face::bounding_box).any(|rect| {
+            (rect.min.x - (face.min.x - dx)).abs() <= tolerance
+                && (rect.min.y - (face.min.y - dy)).abs() <= tolerance
+                && (rect.max.x - (face.max.x - dx)).abs() <= tolerance
+                && (rect.max.y - (face.max.y - dy)).abs() <= tolerance
+        });
+        assert!(
+            moved,
+            "the face at {face:?} was not found at the framing's coordinates, less ({dx}, {dy}): {framed:?}"
+        );
+    }
+
+    #[test]
+    #[ignore = "runs a real model: needs the installed runtime and the detector (downloaded on first run)"]
+    fn a_framed_detection_on_the_fixture_reports_framed_coordinates_on_the_cpu() {
+        framed_detection_on_the_fixture(opai::ExecutionProvider::Cpu);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "runs a real model: needs the installed runtime and the detector (downloaded on first run)"]
+    fn a_framed_detection_on_the_fixture_reports_framed_coordinates_on_coreml() {
+        framed_detection_on_the_fixture(opai::ExecutionProvider::CoreMl);
     }
 
     #[test]
@@ -1191,7 +1348,7 @@ mod tests {
         let dir = crate::images::record::tests::temp_dir();
         let path = crate::images::record::tests::write_image(dir.path(), "a.png", 8, 6, opai::ImageFormat::Png);
         let identity = opai::image::identity_blocking(&path).expect("readable");
-        let rendition = Rendition { identity, bound: 384 };
+        let rendition = Rendition { identity, bound: 384, crop: None };
         let pipeline = Pipeline::default();
 
         let gone = Arc::downgrade(&Arc::new(()));
@@ -1201,6 +1358,156 @@ mod tests {
         let (image, _) = pipeline.render_blocking(&path, &rendition, Keep::Passing, &Arc::downgrade(&wanted));
         assert!(image.is_some(), "a wanted render was skipped");
         assert_eq!(*pipeline.passing.lock(), 0, "the render kept its slot");
+    }
+
+    /// A `width` x `height` PNG written to a fresh directory, its identity, and the directory that holds it.
+    fn photograph(width: u32, height: u32) -> (rust_sak::fs::TempDir, std::path::PathBuf, String) {
+        let dir = crate::images::record::tests::temp_dir();
+        let path =
+            crate::images::record::tests::write_image(dir.path(), "a.png", width, height, opai::ImageFormat::Png);
+        let identity = opai::image::identity_blocking(&path).expect("readable");
+        (dir, path, identity)
+    }
+
+    /// The rendition `rendition` of the file at `path`, made through a fresh pipeline or `pipeline`.
+    fn rendered(pipeline: &Pipeline, path: &std::path::Path, rendition: &Rendition) -> Arc<gpui_kit::RenderImage> {
+        let wanted = Arc::new(());
+        let (image, _) = pipeline.render_blocking(path, rendition, Keep::Decoded, &Arc::downgrade(&wanted));
+        image.expect("the rendition is made")
+    }
+
+    fn size_of(image: &gpui_kit::RenderImage) -> (u32, u32) {
+        let size = image.size(0);
+        (size.width.0 as u32, size.height.0 as u32)
+    }
+
+    #[test]
+    fn a_framed_rendition_is_the_framings_shape_within_the_bound() {
+        use crate::images::crop::tests::crop;
+
+        let (_dir, path, identity) = photograph(400, 300);
+        let pipeline = Pipeline::default();
+        let framing = crop(10, 20, 200, 100, 0, true, false);
+
+        let whole =
+            rendered(&pipeline, &path, &Rendition { identity: identity.clone(), bound: 0, crop: Some(framing) });
+        assert_eq!(size_of(&whole), (200, 100), "an unbounded framed rendition is not the rectangle's size");
+
+        let bounded =
+            rendered(&pipeline, &path, &Rendition { identity: identity.clone(), bound: 50, crop: Some(framing) });
+        assert_eq!(
+            size_of(&bounded),
+            (50, 25),
+            "a bounded framed rendition is not the framing's shape at the bound"
+        );
+
+        // A turn: the rectangle is in the turned photograph, and the result is still its shape within the bound.
+        let turned = crop(30, 30, 300, 180, 12_000, false, false);
+        let image = rendered(&pipeline, &path, &Rendition { identity, bound: 64, crop: Some(turned) });
+        let (width, height) = size_of(&image);
+        assert!(width <= 64 && height <= 64, "a framed rendition ran past its bound: {width}x{height}");
+        assert!((f64::from(width) / f64::from(height) - 300.0 / 180.0).abs() < 0.05, "{width}x{height}");
+    }
+
+    #[test]
+    fn framed_and_unframed_renditions_of_one_file_are_cached_apart() {
+        use crate::images::crop::tests::crop;
+
+        let (_dir, path, identity) = photograph(400, 300);
+        let pipeline = Pipeline::default();
+        let plain = Rendition { identity: identity.clone(), bound: 100, crop: None };
+        let framed =
+            Rendition { identity: identity.clone(), bound: 100, crop: Some(crop(0, 0, 100, 100, 0, false, false)) };
+
+        let first = rendered(&pipeline, &path, &plain);
+        let second = rendered(&pipeline, &path, &framed);
+
+        assert_ne!(first.id, second.id, "a framing was served the unframed rendition");
+        assert_eq!(size_of(&first), (100, 75));
+        assert_eq!(size_of(&second), (100, 100));
+        assert_eq!(rendered(&pipeline, &path, &framed).id, second.id, "a framed rendition was made twice");
+        assert_eq!(pipeline.renditions.forget(&identity).len(), 2, "forgetting the file missed one of its framings");
+    }
+
+    #[test]
+    fn a_bounded_framed_rendition_matches_the_unbounded_one_downscaled() {
+        use crate::images::crop::tests::crop;
+        use crate::images::pixels::reduce;
+
+        // A smooth gradient, so a reduction taken in either order agrees closely away from the edges.
+        let dir = crate::images::record::tests::temp_dir();
+        let path = dir.path().join("smooth.png");
+        let pixels = DynamicImage::ImageRgb8(RgbImage::from_fn(800, 600, |x, y| {
+            image::Rgb([(x * 255 / 800) as u8, (y * 255 / 600) as u8, ((x + y) * 255 / 1400) as u8])
+        }));
+        opai::image::save_blocking(&pixels, &path, opai::ImageFormat::Png, None).expect("writable");
+        let identity = opai::image::identity_blocking(&path).expect("readable");
+        let pipeline = Pipeline::default();
+        // Wholly inside the turned photograph, so no exposed corner's hard edge is compared across two resamplings.
+        let framing = crop(183, 171, 500, 350, 7_000, false, true);
+
+        let full = rendered(&pipeline, &path, &Rendition { identity: identity.clone(), bound: 0, crop: Some(framing) });
+        let bounded = rendered(&pipeline, &path, &Rendition { identity, bound: 100, crop: Some(framing) });
+        let full = image::RgbaImage::from_raw(500, 350, full.as_bytes(0).expect("one frame").to_vec()).expect("BGRA");
+        // `reduce` swizzles, so the full-size rendition's BGRA comes back as RGBA order swapped twice: compare as is.
+        let downscaled = reduce(&DynamicImage::ImageRgba8(full), 100);
+        let bounded = bounded.as_bytes(0).expect("one frame");
+
+        assert_eq!(bounded.len(), downscaled.as_raw().len(), "the two reductions are not one size");
+        let (width, height) = (downscaled.width() as usize, downscaled.height() as usize);
+        let mut worst = 0u8;
+        for y in 2..height - 2 {
+            for x in 2..width - 2 {
+                for channel in 0..3 {
+                    let at = (y * width + x) * 4;
+                    // `downscaled` is the full rendition's BGRA swizzled once more, so its blue and red are swapped back.
+                    let other = downscaled.as_raw()[at + [2, 1, 0][channel]];
+                    worst = worst.max(bounded[at + channel].abs_diff(other));
+                }
+            }
+        }
+        assert!(worst <= 8, "the bounded framing strayed from the downscaled full one by {worst}");
+    }
+
+    #[test]
+    fn a_framed_load_answers_the_framing_and_an_unframed_one_the_file() {
+        use crate::images::crop::tests::crop;
+        use crate::images::crop::{cropped, identity_of};
+
+        let (_dir, path, identity) = photograph(400, 300);
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
+        let pipeline = Arc::new(Pipeline::default());
+        let load = |crop| runtime.block_on(super::load_framed(pipeline.clone(), path.clone(), identity.clone(), crop));
+        let framing = crop(10, 20, 120, 90, 12_000, false, true);
+
+        let whole = load(None).expect("the file loads");
+        assert_eq!((whole.dimensions(), whole.identity()), ((400, 300), identity.as_str()));
+
+        let framed = load(Some(framing)).expect("the framing loads");
+        assert_eq!(framed.dimensions(), (120, 90), "a framed load is not the framing's size");
+        assert_eq!(framed.identity(), identity_of(&identity, framing), "a framed load is not named for its framing");
+        assert_eq!(framed.pixels(), cropped(&whole, framing).pixels(), "a framed load is not the framed pixels");
+
+        // A file rewritten since it was opened is refused, framed or not.
+        let stale = runtime.block_on(super::load_framed(pipeline.clone(), path.clone(), "0".into(), Some(framing)));
+        assert!(stale.is_err_and(|reason| reason.contains("changed")), "a rewritten file was framed");
+    }
+
+    #[test]
+    fn an_unframed_rendition_is_the_plain_reduction() {
+        use crate::images::pixels::reduce;
+
+        let (_dir, path, identity) = photograph(400, 300);
+        let pipeline = Pipeline::default();
+
+        let image = rendered(&pipeline, &path, &Rendition { identity, bound: 128, crop: None });
+
+        let expected = reduce(opai::image::load_blocking(&path).expect("decodes").pixels(), 128);
+        assert_eq!(
+            image.as_bytes(0).expect("one frame"),
+            expected.as_raw().as_slice(),
+            "an unframed rendition changed"
+        );
     }
 
     #[test]

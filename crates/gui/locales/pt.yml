@@ -9,6 +9,7 @@ navbar:
   dimensions:
     title: "Dimensões"
     original: "Original"
+    cropped: "Recortada"
     output: "Saída"
 settings:
   title: "Configurações"
@@ -302,7 +303,7 @@ appMenu:
   selectAll: "Selecionar tudo"
 errors:
   autopilotFailed: "Algo deu errado. Falha ao executar o piloto automático."
-  showLogsFailed: "Não foi possível abrir o ficheiro de registo. Encontra-o na pasta de configuração da aplicação."
+  showLogsFailed: "Não foi possível abrir o arquivo de log. Você pode encontrá-lo na pasta de configurações do aplicativo."
   revealFileFailed: "Não foi possível abrir o gerenciador de arquivos."
   enhanceFailed: "Algo deu errado. Falha ao melhorar a imagem."
   faceDetectFailed: "Algo deu errado. Falha ao detectar rostos."

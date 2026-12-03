@@ -6,6 +6,7 @@ navbar:
   dimensions:
     title: "Размеры"
     original: "Оригинал"
+    cropped: "Обрезка"
     output: "Результат"
 settings:
   title: "Настройки"

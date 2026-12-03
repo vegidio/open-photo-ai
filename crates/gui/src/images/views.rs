@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, AppContext, Bounds, Entity, Global, Pixels, Point, Size, Subscription, point, px, size};
 
+use super::framings::{self, Reframed};
 use super::{Files, files};
 
 /// The magnification a photograph is drawn whole at: `ZOOM_MIN`.
@@ -175,6 +176,7 @@ pub struct Views {
     views: HashMap<PathBuf, View>,
     viewport: Option<Viewport>,
     _files: Option<Subscription>,
+    _framings: Option<Subscription>,
 }
 
 impl Views {
@@ -247,12 +249,21 @@ struct OpenViews(Entity<Views>);
 
 impl Global for OpenViews {}
 
-/// Creates the window's [`Views`], empty, forgetting a view as soon as [`Files`] closes its image. Needs [`files::init`].
+/// Creates the window's [`Views`], empty, forgetting a view as soon as [`Files`] closes its image, and returning an
+/// image to fitted as soon as its framing changes. Needs [`files::init`] and [`framings::init`].
 pub fn init(cx: &mut App) {
     let files = files::files(cx);
+    let framings = framings::framings(cx);
     let views = cx.new(|cx| Views {
         _files: Some(cx.observe(&files, |views: &mut Views, files, cx| {
             if views.prune(files.read(cx)) {
+                cx.notify();
+            }
+        })),
+        // The pan and the zoom were measured against a photograph of another shape. Here, where the framing changes,
+        // rather than in the dialog's Apply, so every way a framing can change returns the view to fitted.
+        _framings: Some(cx.subscribe(&framings, |views: &mut Views, _, Reframed(path), cx| {
+            if views.set(path, View::FITTED) {
                 cx.notify();
             }
         })),
@@ -481,9 +492,42 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_new_framing_returns_its_image_to_fitted_and_leaves_the_others(cx: &mut TestAppContext) {
+        use crate::images::crop::tests::crop;
+        use crate::images::framings;
+
+        cx.update(|cx| {
+            files::init(cx);
+            framings::init(cx);
+            super::init(cx);
+            files::files(cx).update(cx, |files, cx| {
+                files.admit(vec![record("/a.jpg", 40, 30), record("/b.jpg", 40, 30)]);
+                cx.notify();
+            });
+        });
+        let (a, b) = (Path::new("/a.jpg"), Path::new("/b.jpg"));
+        let panned = view(3.0, 0.3, 0.7);
+        cx.update(|cx| super::update(cx, |views| views.set(a, panned) | views.set(b, panned)));
+
+        cx.update(|cx| framings::set(a, Some(crop(2, 2, 20, 20, 5_000, false, false)), cx));
+        cx.run_until_parked();
+
+        let read = |cx: &mut TestAppContext, path: &Path| cx.update(|cx| views(cx).read(cx).get(path));
+        assert_eq!(read(cx, a), View::FITTED, "a reframed image kept a view measured against another shape");
+        assert_eq!(read(cx, b), panned, "a framing set on one image moved another's view");
+
+        // Clearing the framing is a change of shape too.
+        cx.update(|cx| super::update(cx, |views| views.set(a, panned)));
+        cx.update(|cx| framings::set(a, None, cx));
+        cx.run_until_parked();
+        assert_eq!(read(cx, a), View::FITTED);
+    }
+
+    #[gpui::test]
     fn closing_an_image_and_reopening_it_reads_fitted(cx: &mut TestAppContext) {
         cx.update(|cx| {
             files::init(cx);
+            crate::images::framings::init(cx);
             super::init(cx);
         });
         let path = Path::new("/a.jpg");

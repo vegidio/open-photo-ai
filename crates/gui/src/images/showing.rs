@@ -10,12 +10,13 @@ use std::sync::Arc;
 
 use gpui_kit::{Context, RenderImage, Task};
 
+use super::crop::Crop;
 use super::{ImageRecord, Rendition, backend};
 use crate::enhancements::run::Held;
 
-/// What a view follows: a file the window has open, or an enhanced result held in memory.
+/// What a view follows: a file the window has open, under its framing, or an enhanced result held in memory.
 pub enum Source<'a> {
-    File(&'a ImageRecord),
+    File(&'a ImageRecord, Option<Crop>),
     Result(&'a Held),
 }
 
@@ -24,7 +25,8 @@ pub enum Source<'a> {
 pub struct Shown {
     pub rendition: Rendition,
     pub image: Arc<RenderImage>,
-    /// The photograph's dimensions, from its record's header: what the plate's shape comes from.
+    /// The photograph's dimensions as drawn: its framing's, or its record's header where it has none. What the plate's
+    /// shape comes from.
     pub dimensions: (u32, u32),
     /// The open image it is a rendition of, whose [`View`](super::views::View) the canvas draws it at, so a photograph
     /// still shown while the next one decodes keeps its own magnification.
@@ -38,10 +40,10 @@ pub struct Showing {
     /// The rendition asked for and not yet landed. A result for anything else is dropped.
     wanted: Option<Rendition>,
     rendering: Option<Task<()>>,
-    /// The identity whose last render failed. It is not asked for again while it is still the one followed: a file
-    /// that cannot be decoded would otherwise be read and decoded again on every refresh (a pick, a settings change,
-    /// a resize). A rewritten file has another identity and is tried afresh.
-    failed: Option<String>,
+    /// The identity and framing whose last render failed. It is not asked for again while it is still the one
+    /// followed: a file that cannot be decoded would otherwise be read and decoded again on every refresh (a pick, a
+    /// settings change, a resize). A rewritten file has another identity and is tried afresh.
+    failed: Option<(String, Option<Crop>)>,
 }
 
 impl Showing {
@@ -50,12 +52,14 @@ impl Showing {
         self.shown.as_ref()
     }
 
-    /// Follows `record` at `bound`: asks for its rendition and keeps drawing what is shown until the result lands.
+    /// Follows `record`, framed as `crop` describes, at `bound`: asks for its rendition and keeps drawing what is shown
+    /// until the result lands. The plate takes the framing's dimensions.
     ///
     /// - No record, or one with no identity or no dimensions (its bytes or its header could not be read), clears at
     ///   once: the view is empty, with no stale photograph and no spinner, as `gui_tauri` draws it.
-    /// - A record already shown at this bound or larger asks for nothing, and drops anything else in flight, so choosing
-    ///   one image and back while the other decodes draws the one chosen last.
+    /// - A record already shown under this framing, at this bound or larger, asks for nothing, and drops anything else
+    ///   in flight, so choosing one image and back while the other decodes draws the one chosen last. Another framing
+    ///   is another rendition: the old one stays drawn until it lands, as on a change of zoom level.
     /// - A result that is not the one last asked for is dropped. A failed render clears, and is not retried while the
     ///   same photograph is followed.
     ///
@@ -63,11 +67,12 @@ impl Showing {
     pub fn follow<V: 'static>(
         &mut self,
         record: Option<&ImageRecord>,
+        crop: Option<Crop>,
         bound: u32,
         slot: fn(&mut V) -> &mut Self,
         cx: &mut Context<V>,
     ) {
-        self.follow_source(record.map(Source::File), bound, slot, cx);
+        self.follow_source(record.map(|record| Source::File(record, crop)), bound, slot, cx);
     }
 
     /// [`Self::follow`] for an enhanced result held in memory, or for nothing: the same rules, its pixels reduced
@@ -94,12 +99,15 @@ impl Showing {
         // Borrowed until a render is actually asked for: this runs on every pan step and every refresh, and nearly
         // always returns early.
         let target = source.and_then(|source| match source {
-            Source::File(record) => Some((&record.path, record.identity.as_deref()?, record.dimensions?, None)),
+            Source::File(record, crop) => {
+                let dimensions = crop.map_or(record.dimensions?, |crop| (crop.width(), crop.height()));
+                Some((&record.path, record.identity.as_deref()?, dimensions, crop, None))
+            }
             Source::Result(held) => {
-                Some((&held.path, held.picture.identity(), held.picture.dimensions(), Some(&held.picture)))
+                Some((&held.path, held.picture.identity(), held.picture.dimensions(), None, Some(&held.picture)))
             }
         });
-        let Some((path, identity, dimensions, picture)) = target else {
+        let Some((path, identity, dimensions, crop, picture)) = target else {
             if self.shown.is_some() || self.wanted.is_some() {
                 *self = Self::default();
                 cx.notify();
@@ -107,23 +115,24 @@ impl Showing {
             return;
         };
 
+        let same = |rendition: &Rendition| rendition.identity == identity && rendition.crop == crop;
         if self
             .shown
             .as_ref()
-            .is_some_and(|shown| shown.rendition.identity == identity && shown.rendition.bound >= bound)
+            .is_some_and(|shown| same(&shown.rendition) && shown.rendition.bound >= bound)
         {
             self.wanted = None;
             self.rendering = None;
             return;
         }
-        if self.failed.as_deref() == Some(identity) {
+        if self.failed.as_ref().is_some_and(|(failed, framing)| failed == identity && *framing == crop) {
             return;
         }
-        if self.wanted.as_ref().is_some_and(|wanted| wanted.identity == identity && wanted.bound == bound) {
+        if self.wanted.as_ref().is_some_and(|wanted| same(wanted) && wanted.bound == bound) {
             return;
         }
 
-        let rendition = Rendition { identity: identity.to_string(), bound };
+        let rendition = Rendition { identity: identity.to_string(), bound, crop };
         let path = path.clone();
 
         self.wanted = Some(rendition.clone());
@@ -147,7 +156,7 @@ impl Showing {
                         this.shown = Some(Shown { rendition, image, dimensions, path });
                     }
                     None => {
-                        this.failed = Some(rendition.identity);
+                        this.failed = Some((rendition.identity, rendition.crop));
                         this.shown = None;
                     }
                 }
