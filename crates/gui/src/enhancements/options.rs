@@ -26,6 +26,7 @@ use opai::Family;
 use rust_i18n::t;
 
 use super::Enhancement;
+use super::intensity::{IntensityControl, IntensityField};
 use super::model_tray::{self, ModelTray};
 use super::scale::{self, ScaleControl, ScaleField};
 use crate::assets::icon;
@@ -87,14 +88,22 @@ fn dismiss(popover: &Entity<PopoverState>, window: &mut Window, cx: &mut App) {
     popover.update(cx, |popover, cx| popover.dismiss(window, cx));
 }
 
-/// The open panel of `enhancement` on the image at `path`, beside the row laid out at `row`. `scale` is the row's
-/// Scale field, which only an upscale's row keeps.
+/// The fields a row keeps for its panel's controls, each only where its entry has the control.
+pub(super) struct Fields<'a> {
+    /// The Scale field, which only an upscale's row keeps.
+    pub scale: Option<&'a Entity<ScaleField>>,
+    /// The amount field, which the row of a bias or a strength keeps.
+    pub intensity: Option<&'a Entity<IntensityField>>,
+}
+
+/// The open panel of `enhancement` on the image at `path`, beside the row laid out at `row`, its controls editing
+/// through the row's `fields`.
 pub(super) fn panel(
     path: &Path,
     enhancement: Enhancement,
     popover: &Entity<PopoverState>,
     row: Bounds<Pixels>,
-    scale: Option<&Entity<ScaleField>>,
+    fields: Fields<'_>,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
@@ -104,15 +113,18 @@ pub(super) fn panel(
     let title = t!(presented.name).to_string();
 
     // The family's controls: the reference's switch in `EnhancementRow.tsx`, and the only place this crate chooses
-    // options by family. Slice 4 adds the amount under the tray, and slice 5 face recovery's Select faces.
+    // options by family. Slice 5 adds face recovery's Select faces.
     let tray = ModelTray::new("enhancement-options-tray", path, enhancement).into_any_element();
-    let body: Vec<AnyElement> = match (enhancement.family, scale) {
-        (Family::Upscale, Some(scale)) => vec![
-            tray,
-            // shadcn's `h-px`: Kit draws the line absolutely inside a box with no height of its own.
-            Separator::horizontal().color(cx.theme().border).w_full().h(px(1.0)).into_any_element(),
-            ScaleControl::new(scale, enhancement).into_any_element(),
-        ],
+    // shadcn's `h-px`: Kit draws the line absolutely inside a box with no height of its own.
+    let separator = || Separator::horizontal().color(cx.theme().border).w_full().h(px(1.0)).into_any_element();
+    let body: Vec<AnyElement> = match (enhancement.family, fields.scale, fields.intensity) {
+        (Family::Upscale, Some(scale), _) => {
+            vec![tray, separator(), ScaleControl::new(scale, enhancement).into_any_element()]
+        }
+        // The amount: Bias for the first two, Strength for the others, as the kind of amount each carries says.
+        (Family::LightAdjustment | Family::ColorBalance | Family::Denoise | Family::Sharpen, _, Some(intensity)) => {
+            vec![tray, separator(), IntensityControl::new(intensity, enhancement).into_any_element()]
+        }
         _ => vec![tray],
     };
 
@@ -282,7 +294,7 @@ mod tests {
     use gpui_kit::{Modifiers, TestAppContext, point, px};
     use opai::Family;
 
-    use super::testing::{add, bounds, click, open, panel, row, shell};
+    use super::testing::{add, bounds, click, entry, open, panel, row, shell};
     use super::{PANEL_ALIGN, PANEL_GAP, PANEL_WIDTH};
     use crate::enhancements::enhancements;
 
@@ -379,5 +391,95 @@ mod tests {
             cx.simulate_keystrokes("escape");
             cx.run_until_parked();
         }
+    }
+
+    /// The amount's label, and the mark beneath its track, for each family carrying one.
+    const AMOUNTS: [(Family, &str, &str); 4] = [
+        (Family::LightAdjustment, "intensity-label:Bias", "intensity-mark:0"),
+        (Family::ColorBalance, "intensity-label:Bias", "intensity-mark:0"),
+        (Family::Denoise, "intensity-label:Strength", "intensity-mark:100"),
+        (Family::Sharpen, "intensity-label:Strength", "intensity-mark:100"),
+    ];
+
+    #[gpui::test]
+    fn the_four_amount_families_show_their_label_and_mark_under_a_separator(cx: &mut TestAppContext) {
+        let (_, cx) = shell(cx);
+        cx.simulate_resize(gpui_kit::size(px(1280.0), px(1200.0)));
+        for (family, _, _) in AMOUNTS {
+            add(family, cx);
+        }
+        for (family, label, mark) in AMOUNTS {
+            open(family, cx);
+            assert!(cx.debug_bounds(label).is_some(), "{family:?}'s panel is not labelled {label}");
+            assert!(cx.debug_bounds(mark).is_some(), "{family:?}'s panel is not marked {mark}");
+            // The body's 16px gap either side of the 1px separator, as under the upscale's tray.
+            let (tray, control) = (bounds("model-tray", cx), bounds("intensity-control", cx));
+            let between = control.top() - tray.bottom();
+            assert!(
+                (between - px(33.0)).abs() <= px(0.5),
+                "{family:?}: the tray and the amount are {between:?} apart"
+            );
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+        }
+    }
+
+    #[gpui::test]
+    fn face_recovery_and_colorization_show_no_amount(cx: &mut TestAppContext) {
+        let (_, cx) = shell(cx);
+        for family in [Family::FaceRecovery, Family::Colorization, Family::Upscale] {
+            add(family, cx);
+            open(family, cx);
+            assert!(cx.debug_bounds("intensity-control").is_none(), "{family:?}'s panel shows an amount");
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+        }
+    }
+
+    #[gpui::test]
+    fn opening_and_closing_a_denoise_writes_nothing_and_starts_no_run(cx: &mut TestAppContext) {
+        let (scripted, cx) = shell(cx);
+        add(Family::Denoise, cx);
+        let runs = scripted.run_count();
+        let written = Rc::new(Cell::new(0));
+        cx.update(|_, cx| {
+            let written = written.clone();
+            cx.observe(&enhancements(cx), move |_, _| written.set(written.get() + 1)).detach();
+        });
+
+        open(Family::Denoise, cx);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        open(Family::Denoise, cx);
+        click("enhancement-options-close", cx);
+
+        assert_eq!(written.get(), 0, "opening or closing the panel wrote the list");
+        assert_eq!(scripted.run_count(), runs, "opening or closing the panel started a run");
+    }
+
+    #[gpui::test]
+    fn a_committed_amount_updates_the_line_with_the_panel_still_open_beside_its_row(cx: &mut TestAppContext) {
+        let (scripted, cx) = shell(cx);
+        cx.simulate_resize(gpui_kit::size(px(1280.0), px(1200.0)));
+        add(Family::LightAdjustment, cx);
+        let runs = scripted.run_count();
+        open(Family::LightAdjustment, cx);
+        // The close control, the tray's stop, the field, then the slider.
+        for _ in 0..4 {
+            crate::ui::test_tab(cx);
+            cx.run_until_parked();
+        }
+
+        crate::ui::test_press("left", cx);
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+
+        assert_eq!(entry(Family::LightAdjustment, cx).info_in("en"), "Paris, 45%, HD");
+        assert_eq!(scripted.run_count(), runs + 1);
+        let row = row(Family::LightAdjustment, cx);
+        let panel = panel(cx).expect("committing an amount closed the panel");
+        assert!((panel.top() - (row.top() + PANEL_ALIGN)).abs() <= px(0.5), "{panel:?} beside {row:?}");
+        assert!((panel.right() - (row.left() - PANEL_GAP)).abs() <= px(0.5), "{panel:?} beside {row:?}");
     }
 }

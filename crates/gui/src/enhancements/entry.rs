@@ -139,6 +139,33 @@ impl Enhancement {
         published_range(variant, Scale::NAME)
     }
 
+    /// The `min..=max` its model publishes for the amount it carries as a bias or a strength: the amount control's
+    /// bounds, in `opai`'s unit values. `None` for an enhancement that carries neither, or whose model publishes no range
+    /// for it.
+    pub fn amount_range(&self) -> Option<(f64, f64)> {
+        let name = match self.amount {
+            Amount::Bias(_) => Bias::NAME,
+            Amount::Strength(_) => Strength::NAME,
+            Amount::None | Amount::Scale(_) => return None,
+        };
+        let variant = VariantEntry::published(self.family, self.model.codename).ok()?;
+        published_range(variant, name)
+    }
+
+    /// This enhancement's bias or strength set to `unit`, brought inside the range its model publishes and quantized as
+    /// [`Bias::clamped`] or [`Strength::clamped`] does. An enhancement that carries neither is returned unchanged.
+    #[must_use]
+    pub fn with_amount(self, unit: f64) -> Self {
+        // A NaN is left to the type's own `clamped`, as `with_scale` leaves it.
+        let bounded = self.amount_range().filter(|_| !unit.is_nan()).map_or(unit, |(min, max)| unit.clamp(min, max));
+        let amount = match self.amount {
+            Amount::Bias(_) => Amount::Bias(Bias::clamped(bounded)),
+            Amount::Strength(_) => Amount::Strength(Strength::clamped(bounded)),
+            Amount::None | Amount::Scale(_) => return self,
+        };
+        Self { amount, ..self }
+    }
+
     /// The info line a row draws under the name, in the window's language: `Kyoto, 2x, HD`.
     pub fn info(&self) -> String {
         self.info_in(&rust_i18n::locale())
@@ -178,8 +205,9 @@ impl Enhancement {
     }
 }
 
-/// A fraction as a whole percent, keeping a negative bias's sign: 0.5 is `50`.
-fn percent(value: f64) -> i64 {
+/// A fraction as a whole percent, keeping a negative bias's sign: 0.5 is `50`. The info line and the amount control
+/// both read an amount this way, so the two show the same number.
+pub fn percent(value: f64) -> i64 {
     (value * 100.0).round() as i64
 }
 
@@ -395,6 +423,50 @@ mod tests {
         let colorization = added(Family::Colorization);
         assert_eq!(colorization.with_scale(4.0), colorization);
         assert_eq!(colorization.scale_range(), None);
+    }
+
+    fn amount_of(enhancement: Enhancement) -> f64 {
+        match enhancement.amount {
+            Amount::Bias(bias) => bias.get(),
+            Amount::Strength(strength) => strength.get(),
+            other => panic!("the entry carries {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_bias_and_a_strength_are_bounded_by_the_published_range() {
+        assert_eq!(added(Family::LightAdjustment).amount_range(), Some((-1.0, 1.0)));
+        assert_eq!(added(Family::ColorBalance).amount_range(), Some((-1.0, 1.0)));
+        assert_eq!(added(Family::Denoise).amount_range(), Some((0.0, 3.0)));
+        assert_eq!(added(Family::Sharpen).amount_range(), Some((0.0, 3.0)));
+
+        let light = added(Family::LightAdjustment).with_amount(0.25);
+        assert_eq!(amount_of(light), 0.25);
+        assert_eq!(light.info_in("en"), "Paris, 25%, HD");
+        assert_eq!(amount_of(light.with_amount(-2.0)), -1.0);
+        assert_eq!(amount_of(added(Family::Sharpen).with_amount(4.0)), 3.0);
+        assert_eq!(amount_of(added(Family::Denoise).with_amount(-0.2)), 0.0);
+        assert_eq!(amount_of(added(Family::Denoise).with_amount(f64::NAN)), Strength::MIN);
+    }
+
+    #[test]
+    fn an_enhancement_without_a_bias_or_strength_ignores_one() {
+        for family in [Family::Upscale, Family::Colorization, Family::FaceRecovery] {
+            let entry = added(family);
+            assert_eq!(entry.with_amount(0.25), entry, "{family:?}");
+            assert_eq!(entry.amount_range(), None, "{family:?}");
+        }
+    }
+
+    #[test]
+    fn switching_the_denoise_model_keeps_its_strength() {
+        let stockholm = Enhancement {
+            family: Family::Denoise,
+            model: model(Family::Denoise, "stockholm", Precision::Fp32),
+            amount: Amount::Strength(Strength::clamped(1.5)),
+        };
+        let malmo = stockholm.with_model(model(Family::Denoise, "malmo", Precision::Fp32));
+        assert_eq!(amount_of(malmo), 1.5);
     }
 
     #[test]

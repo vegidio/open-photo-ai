@@ -166,6 +166,8 @@ enhancements:
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
   modelSelector: "ИИ-модель"
+  bias: "Смещение"
+  strength: "Сила"
   scale:
     title: "Масштаб"
     max: "Макс"

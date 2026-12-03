@@ -160,6 +160,8 @@ enhancements:
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
   modelSelector: "AI मॉडल"
+  bias: "झुकाव"
+  strength: "शक्ति"
   scale:
     title: "स्केल"
     max: "अधिकतम"

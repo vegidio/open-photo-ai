@@ -160,6 +160,8 @@ enhancements:
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
   modelSelector: "Μοντέλο AI"
+  bias: "Απόκλιση"
+  strength: "Ισχύς"
   scale:
     title: "Κλίμακα"
     max: "Μέγιστη"

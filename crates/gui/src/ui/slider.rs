@@ -18,6 +18,10 @@
 //!
 //! The track is `muted` unless the caller names another ([`Slider::track`]): the Settings dialog's Export page draws it
 //! on `input`, where `muted` all but vanishes on the card.
+//!
+//! The `primary` range fills the track from its start to the thumb unless the caller turns it off ([`Slider::fill`]),
+//! the reference's `track={false}`: a bare track about a neutral value, where a fill would read as "this much of a
+//! quantity".
 
 use gpui_kit::base::slider::SliderState;
 use gpui_kit::base::{Placement, Slider as BaseSlider, SliderIndicator, SliderThumb, SliderTrack};
@@ -59,6 +63,7 @@ pub struct Slider {
     disabled: bool,
     label: Option<SharedString>,
     track: Option<Hsla>,
+    fill: bool,
     focus: Option<FocusHandle>,
     value_label: Option<ValueLabel>,
 }
@@ -66,7 +71,15 @@ pub struct Slider {
 impl Slider {
     /// A slider drawing, and dragging, the value in `state`.
     pub fn new(state: &Entity<SliderState>) -> Self {
-        Self { state: state.clone(), disabled: false, label: None, track: None, focus: None, value_label: None }
+        Self {
+            state: state.clone(),
+            disabled: false,
+            label: None,
+            track: None,
+            fill: true,
+            focus: None,
+            value_label: None,
+        }
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -83,6 +96,13 @@ impl Slider {
     /// The colour of the track behind the range, in place of `muted`.
     pub fn track(mut self, color: impl Into<Hsla>) -> Self {
         self.track = Some(color.into());
+        self
+    }
+
+    /// Whether the `primary` range is drawn from the start to the thumb, which it is by default. Without it only the
+    /// track is drawn: the reference's `track={false}`.
+    pub fn fill(mut self, fill: bool) -> Self {
+        self.fill = fill;
         self
     }
 
@@ -122,6 +142,8 @@ impl RenderOnce for Slider {
             .value_label
             .filter(|_| !disabled && (now.hovered || now.dragging || (now.adjusting && focused)))
             .map(|label| label(value));
+        // The thumb of a named slider also answers to `slider-thumb:<name>`, so a test can tell it from another slider's.
+        let thumb_selector = self.label.as_ref().map(|label| format!("slider-thumb:{label}"));
         let theme = cx.theme();
         let track = self.track.unwrap_or(theme.muted);
         let ring_color = theme.ring.opacity(0.5);
@@ -180,7 +202,18 @@ impl RenderOnce for Slider {
                             .rounded_full()
                             .overflow_hidden()
                             .bg(track)
-                            .child(div().absolute().top_0().left_0().h_full().w(relative(fraction)).bg(theme.primary)),
+                            .when(self.fill, |this| {
+                                this.child(
+                                    div()
+                                        .debug_selector(|| "slider-range".into())
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .h_full()
+                                        .w(relative(fraction))
+                                        .bg(theme.primary),
+                                )
+                            }),
                     )
                     // The thumb stays inside the track, as Radix keeps it: its left edge travels the track's width
                     // less its own, so it is flush with the start at the minimum and with the end at the maximum.
@@ -200,6 +233,9 @@ impl RenderOnce for Slider {
                                 .shadow_sm()
                                 .when(ring, |this| ring_shadow(this, RING, ring_color))
                                 .when(!disabled, |this| this.on_hover(hover))
+                                .when_some(thumb_selector, |this, selector| {
+                                    this.child(div().absolute().inset_0().debug_selector(move || selector.clone()))
+                                })
                                 .when_some(bubble, |this, text| this.child(value_bubble(text, cx))),
                         ),
                     ),
@@ -258,11 +294,12 @@ mod tests {
         disabled: bool,
         focus: Option<FocusHandle>,
         bubble: bool,
+        fill: bool,
     }
 
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let slider = Slider::new(&self.state).disabled(self.disabled);
+            let slider = Slider::new(&self.state).disabled(self.disabled).fill(self.fill);
             let slider = if self.bubble { slider.value_label(|value| format!("{value:.1}x").into()) } else { slider };
             let slider = match &self.focus {
                 Some(focus) => slider.focus(focus),
@@ -278,7 +315,7 @@ mod tests {
         let state = cx.new(|_| SliderState::new().min(1.0).max(8.0).step(0.1).default_value(value));
         let (_, cx) = cx.add_window_view({
             let state = state.clone();
-            move |_, _| Harness { state, disabled, focus: None, bubble: false }
+            move |_, _| Harness { state, disabled, focus: None, bubble: false, fill: true }
         });
         cx.run_until_parked();
         (state, cx)
@@ -338,6 +375,7 @@ mod tests {
                 disabled: false,
                 focus: focusable.then(|| cx.focus_handle().tab_stop(true)),
                 bubble: false,
+                fill: true,
             }
         });
         cx.run_until_parked();
@@ -369,7 +407,8 @@ mod tests {
     fn with_bubble(bubble: bool, cx: &mut TestAppContext) -> &mut VisualTestContext {
         cx.update(crate::ui::test_init);
         let state = cx.new(|_| SliderState::new().min(1.0).max(8.0).step(0.1).default_value(1.0));
-        let (_, cx) = cx.add_window_view(move |_, _| Harness { state, disabled: false, focus: None, bubble });
+        let (_, cx) =
+            cx.add_window_view(move |_, _| Harness { state, disabled: false, focus: None, bubble, fill: true });
         cx.run_until_parked();
         cx
     }
@@ -402,5 +441,29 @@ mod tests {
         cx.run_until_parked();
 
         assert!(cx.debug_bounds("slider-bubble").is_none());
+    }
+
+    /// A 116px slider over `1..=8` at 4.5, with or without its range fill.
+    fn filled(fill: bool, cx: &mut TestAppContext) -> &mut VisualTestContext {
+        cx.update(crate::ui::test_init);
+        let state = cx.new(|_| SliderState::new().min(1.0).max(8.0).step(0.1).default_value(4.5));
+        let (_, cx) =
+            cx.add_window_view(move |_, _| Harness { state, disabled: false, focus: None, bubble: false, fill });
+        cx.run_until_parked();
+        cx
+    }
+
+    #[gpui::test]
+    fn the_range_is_filled_by_default(cx: &mut TestAppContext) {
+        let cx = filled(true, cx);
+        let range = cx.debug_bounds("slider-range").expect("the range is not drawn");
+        assert_eq!(range.size.width, px(58.0));
+    }
+
+    #[gpui::test]
+    fn without_its_fill_only_the_track_is_drawn(cx: &mut TestAppContext) {
+        let cx = filled(false, cx);
+        assert!(cx.debug_bounds("slider-range").is_none(), "the range is drawn");
+        assert!(cx.debug_bounds("slider-thumb").is_some(), "the thumb is not drawn");
     }
 }
