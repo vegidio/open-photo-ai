@@ -142,6 +142,11 @@ impl Model {
         self.rect
     }
 
+    /// The photograph's longest edge, in its own pixels.
+    pub fn photo_longest_edge(&self) -> f64 {
+        f64::from(self.photo.0.max(self.photo.1))
+    }
+
     pub fn ratio(&self) -> Option<f64> {
         self.ratio
     }

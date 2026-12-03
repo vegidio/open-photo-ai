@@ -2,7 +2,9 @@
 //!
 //! - [`geometry`]: the model, GPUI-free: the turn, the mirrors, the rectangle, the locked ratio and every rule about
 //!   where the rectangle may be, in the photograph's own pixels.
-//! - [`turned`]: the turned preview: a bounded rendition mirrored and turned on the CPU, latest request wins.
+//! - [`turned`]: the turned preview: a bounded rendition mirrored and turned on the CPU, latest request wins, and the
+//!   in-between frames of an animated action.
+//! - [`pose`]: the drawing of the model in window pixels, which the cropper animates while the model jumps.
 //! - [`cropper`]: the `Cropper` entity and its raw-GPUI element, which maps the pane to the model and the model to
 //!   paint calls.
 //! - [`ratios`]: the aspect-ratio grid's ten options, as data.
@@ -16,6 +18,7 @@
 pub mod cropper;
 pub mod dialog;
 pub mod geometry;
+pub mod pose;
 pub mod ratios;
 pub mod turned;
 

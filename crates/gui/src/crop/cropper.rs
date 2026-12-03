@@ -14,11 +14,20 @@
 //! | boundary | the pane inset by [`HANDLE_RING`]; the extent is fitted (contain) and centred inside it at scale 1. |
 //! | photograph clip | the boundary, so a magnified photograph never fills the ring and every pixel drawn is reachable. |
 //! | stencil clip | the pane, so a handle on the photograph's edge overhangs into the ring and is drawn whole. |
+//!
+//! **Motion** (design D1, D2). Every operation changes the [`Model`] at once. What is drawn is a [`Pose`], the model's
+//! drawing in window pixels, sampled each render through Kit's `transition_with_status`: over [`MOTION`] on GPUI's
+//! `ease_in_out` after a mirror, a quarter turn, a reset or a ratio, and at once after anything else. While it moves,
+//! the photograph is the latest in-between frame [`Turned`] warped through the pose's map, and no press, wheel or
+//! pinch is taken (design D5).
 
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::base::motion::{MotionStatus, ReducedMotion, Transition, transition_with_status};
 
 use gpui_kit::{
     App, AppContext, Bounds, Context, CursorStyle, DispatchPhase, Entity, EventEmitter, Hitbox, HitboxBehavior, Hsla,
@@ -28,6 +37,7 @@ use gpui_kit::{
 };
 
 use super::geometry::{Grip, Model, Rect};
+use super::pose::Pose;
 use super::turned::{Transform, Turned};
 use crate::images::backend::{self, Keep};
 use crate::images::crop::Crop;
@@ -48,6 +58,9 @@ const HANDLE_HIT: f32 = 20.0;
 
 /// How far either side of an edge's line the edge takes the pointer.
 const EDGE_BAND: f32 = 6.0;
+
+/// How long a mirror, a quarter turn, a reset or a ratio takes to draw: `react-advanced-cropper`'s default transition.
+pub const MOTION: Duration = Duration::from_millis(350);
 
 /// How much one wheel or pinch event magnifies, as a ratio of the current scale: `CROP_ZOOM_WHEEL_RATIO`.
 const ZOOM_RATIO: f64 = 0.025;
@@ -118,7 +131,7 @@ impl Layout {
     }
 
     /// Screen pixels per model pixel.
-    fn scale(&self) -> f64 {
+    pub fn scale(&self) -> f64 {
         self.fit * self.zoom.scale
     }
 
@@ -291,6 +304,20 @@ pub struct Cropper {
     pane: Rc<Cell<Option<Bounds<Pixels>>>>,
     hovered: Option<Target>,
     drag: Option<Drag>,
+    /// The photograph's turn as drawn, unwrapped: every change adds the shortest way from the model's previous turn to
+    /// its new one, so a reset from 90 runs back to 0 and a quarter turn from 350 runs on to 360 (design D1).
+    degrees: f64,
+    /// The model's turn when `degrees` was last moved, in millidegrees.
+    millidegrees: i32,
+    /// Set by a mirror, a quarter turn, a reset or a ratio, and consumed by the next render: that render's change of
+    /// pose is animated. Every other change lands at once.
+    animate: bool,
+    /// Whether the pose was moving at the last render: presses, the wheel and the pinch are ignored meanwhile.
+    moving: bool,
+    /// The pose drawn at the last render.
+    pose: Option<Pose>,
+    /// The pose the last render moved towards.
+    target: Option<Pose>,
     _source: Task<()>,
     _turned: Subscription,
 }
@@ -317,6 +344,12 @@ impl Cropper {
             pane: Rc::default(),
             hovered: None,
             drag: None,
+            degrees: 0.0,
+            millidegrees: 0,
+            animate: false,
+            moving: false,
+            pose: None,
+            target: None,
             _source: source,
             _turned: observing,
         }
@@ -343,31 +376,31 @@ impl Cropper {
     /// Sets the fine rotation, in degrees, held to -90..=90.
     pub fn set_fine_rotation(&mut self, degrees: f64, cx: &mut Context<Self>) {
         let changed = self.model.set_fine_rotation(degrees);
-        self.changed(changed, true, cx);
+        self.changed(changed, true, false, cx);
     }
 
     /// Turns a quarter clockwise from the quarter turn at or below the current turn, zeroing the fine rotation.
     pub fn quarter_turn(&mut self, cx: &mut Context<Self>) {
         let changed = self.model.quarter_turn();
-        self.changed(changed, true, cx);
+        self.changed(changed, true, true, cx);
     }
 
     /// Mirrors the photograph left to right.
     pub fn flip_horizontal(&mut self, cx: &mut Context<Self>) {
         let changed = self.model.flip_horizontal();
-        self.changed(changed, true, cx);
+        self.changed(changed, true, true, cx);
     }
 
     /// Mirrors the photograph top to bottom.
     pub fn flip_vertical(&mut self, cx: &mut Context<Self>) {
         let changed = self.model.flip_vertical();
-        self.changed(changed, true, cx);
+        self.changed(changed, true, true, cx);
     }
 
     /// Locks the ratio (width over height), or releases it for `None`.
     pub fn set_ratio(&mut self, ratio: Option<f64>, cx: &mut Context<Self>) {
         let changed = self.model.set_ratio(ratio);
-        self.changed(changed, false, cx);
+        self.changed(changed, false, true, cx);
     }
 
     /// Opens the cropper on a recorded framing: its mirrors, its turn and its rectangle, the ratio free.
@@ -375,25 +408,25 @@ impl Cropper {
         let before = self.transform();
         let changed = self.model.seed(crop);
         let turned = self.transform() != before;
-        self.changed(changed, turned, cx);
+        self.changed(changed, turned, false, cx);
     }
 
     /// Swaps the rectangle's width and height, locking `ratio` (the inverse of the one in force) or none.
     pub fn swap(&mut self, ratio: Option<f64>, cx: &mut Context<Self>) {
         let changed = self.model.swap(ratio);
-        self.changed(changed, false, cx);
+        self.changed(changed, false, false, cx);
     }
 
     /// Sets the rectangle's width to `pixels` of the photograph; under a lock the height follows.
     pub fn set_width(&mut self, pixels: u32, cx: &mut Context<Self>) {
         let changed = self.model.set_width(pixels);
-        self.changed(changed, false, cx);
+        self.changed(changed, false, false, cx);
     }
 
     /// Sets the rectangle's height to `pixels` of the photograph; under a lock the width follows.
     pub fn set_height(&mut self, pixels: u32, cx: &mut Context<Self>) {
         let changed = self.model.set_height(pixels);
-        self.changed(changed, false, cx);
+        self.changed(changed, false, false, cx);
     }
 
     /// Every control back at its default, and the view back to fitted. A rectangle covering the whole photograph
@@ -405,20 +438,34 @@ impl Cropper {
         let extent = self.model.extent();
         let fitted = Zoom { scale: 1.0, centre: (extent.0 / 2.0, extent.1 / 2.0) };
         if std::mem::replace(&mut self.zoom, fitted) != fitted {
+            self.animate = true;
             cx.notify();
         }
-        self.changed(changed, turned, cx);
+        self.changed(changed, turned, true, cx);
     }
 
-    /// After an operation: asks for a new turned picture where the turn or a mirror may have moved, keeps the zoom
-    /// valid for the new extent and rectangle, and tells the owner.
-    fn changed(&mut self, changed: bool, transform: bool, cx: &mut Context<Self>) {
+    /// After an operation: moves the drawn turn, asks for a new turned picture where the turn or a mirror may have
+    /// moved, keeps the zoom valid for the new extent and rectangle, and tells the owner. `animate` says whether the
+    /// next render moves the pose over [`MOTION`] or at once.
+    fn changed(&mut self, changed: bool, transform: bool, animate: bool, cx: &mut Context<Self>) {
         if !changed {
             return;
         }
+        self.animate = animate;
+        let millidegrees = self.model.millidegrees();
+        let delta = (millidegrees - self.millidegrees + 180_000).rem_euclid(360_000) - 180_000;
+        self.degrees += f64::from(delta) / 1_000.0;
+        self.millidegrees = millidegrees;
         if transform {
             let wanted = self.transform();
-            self.turned.update(cx, |turned, cx| turned.request(wanted, cx));
+            let moving = animate && !cx.reduce_motion();
+            self.turned.update(cx, |turned, cx| {
+                // The picture on screen becomes the motion's first frame before the settled turn is asked for.
+                if moving {
+                    turned.start_motion();
+                }
+                turned.request(wanted, cx);
+            });
         }
         self.zoom = self.clamped(self.zoom);
         cx.emit(CropperChanged);
@@ -462,6 +509,27 @@ impl Cropper {
         self.model.crop()
     }
 
+    /// The pose drawn at the last render, and whether it was moving.
+    #[cfg(test)]
+    pub fn drawn_pose(&self) -> Option<(Pose, bool)> {
+        self.pose.map(|pose| (pose, self.moving))
+    }
+
+    /// The pose the model is drawn at, at rest: what a motion ends on.
+    fn target_pose(&self, layout: &Layout) -> Pose {
+        let extent = self.model.extent();
+        let centre = layout.to_screen((extent.0 / 2.0, extent.1 / 2.0));
+        let (flip_horizontal, flip_vertical) = self.model.flips();
+        let sign = |mirrored: bool| if mirrored { -1.0 } else { 1.0 };
+        Pose {
+            degrees: self.degrees,
+            mirror: (sign(flip_horizontal), sign(flip_vertical)),
+            centre: (f64::from(f32::from(centre.x)), f64::from(f32::from(centre.y))),
+            scale: layout.scale(),
+            rect: layout.to_screen_rect(self.model.rect()),
+        }
+    }
+
     /// The layout as last measured, at the current zoom.
     pub fn layout(&self) -> Option<Layout> {
         self.pane.get().map(|pane| Layout::new(pane, self.model.extent(), self.zoom))
@@ -481,7 +549,7 @@ impl Cropper {
     /// magnitude: the point of the photograph under `at` stays under it, unless the clamp has to move it.
     fn zoom_by(&mut self, direction: f32, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(layout) = self.layout() else { return };
-        if direction == 0.0 || !direction.is_finite() || self.drag.is_some() {
+        if direction == 0.0 || !direction.is_finite() || self.drag.is_some() || self.moving {
             return;
         }
         let factor = if direction > 0.0 { 1.0 + ZOOM_RATIO } else { 1.0 - ZOOM_RATIO };
@@ -517,6 +585,10 @@ impl Cropper {
     }
 
     fn press(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        // `gui_tauri`'s `disabled: transitions.active`: nothing is taken hold of while the pose moves.
+        if self.moving {
+            return;
+        }
         let Some(target) = self.target_at(at) else { return };
         self.drag = Some(Drag { target, start: at, rect: self.model.rect(), zoom: self.zoom });
         cx.notify();
@@ -576,6 +648,14 @@ impl Cropper {
     }
 }
 
+/// The photograph to paint: a settled turn filling the extent, or a frame placed by the pose.
+enum Picture {
+    /// Painted into the extent's screen rectangle, whatever its own pixel size.
+    Fitted(Arc<RenderImage>),
+    /// Centred on the pose's centre, `per_pixel` window pixels for each of its own.
+    Posed { image: Arc<RenderImage>, per_pixel: f64 },
+}
+
 /// What one frame paints, captured when it is rendered.
 struct Frame {
     entity: WeakEntity<Cropper>,
@@ -583,21 +663,50 @@ struct Frame {
     extent: (f64, f64),
     zoom: Zoom,
     rect: Rect,
-    picture: Option<Arc<RenderImage>>,
+    /// The pose to draw, once the pane has been measured; `None` draws the model as it stands.
+    pose: Option<Pose>,
+    picture: Option<Picture>,
     lit: Option<Grip>,
     /// The cursor a drag holds, whatever the pointer is over now.
     held: Option<CursorStyle>,
 }
 
 impl Render for Cropper {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let animate = std::mem::take(&mut self.animate);
+        let pose = self.layout().map(|layout| {
+            let target = self.target_pose(&layout);
+            // Zero only for a render whose target moved without an action asking for motion: Kit's zero-duration
+            // policy adopts the target whenever the motion's start differs from it, so passing it on a render that
+            // changed nothing (a frame landing, a hover) would cut a running motion short. While the target stands
+            // still Kit keeps the policy the motion started with, whatever is passed.
+            let policy = if self.target == Some(target) || animate {
+                Transition::new(MOTION).ease(gpui_kit::ease_in_out).reduced_motion(ReducedMotion::Finish)
+            } else {
+                Transition::new(Duration::ZERO)
+            };
+            self.target = Some(target);
+            transition_with_status("crop-pose", target, policy, window, cx)
+        });
+        self.moving = pose.is_some_and(|pose| matches!(pose.status, MotionStatus::Running | MotionStatus::Delayed));
+        let pose = pose.map(|pose| pose.value);
+        self.pose = pose;
+
+        let moving = self.moving;
+        self.turned.update(cx, |turned, cx| match pose {
+            Some(pose) if moving => turned.request_frame(pose.linear_map(), cx),
+            _ => turned.end_motion(cx),
+        });
+        let picture = self.picture(pose, cx);
+
         let frame = Frame {
             entity: cx.entity().downgrade(),
             measured: self.pane.clone(),
             extent: self.model.extent(),
             zoom: self.zoom,
             rect: self.model.rect(),
-            picture: self.turned.read(cx).drawn().map(|(image, _)| image.clone()),
+            pose,
+            picture,
             lit: self.lit(),
             held: self.drag.map(|drag| cursor_for(Some(drag.target), true)),
         };
@@ -635,6 +744,49 @@ impl Render for Cropper {
     }
 }
 
+impl Cropper {
+    /// What to paint the photograph with: the in-between frame while one is up (moving, or waiting for the settled
+    /// turn), placed by the pose; otherwise the settled turn, filling the extent.
+    fn picture(&self, pose: Option<Pose>, cx: &App) -> Option<Picture> {
+        let turned = self.turned.read(cx);
+        let photo = self.model.photo_longest_edge();
+        if let (Some(pose), Some((image, base))) = (pose, turned.frame())
+            && base > 0
+        {
+            let per_pixel = pose.scale * photo / f64::from(base);
+            return Some(Picture::Posed { image: image.clone(), per_pixel });
+        }
+        turned.drawn().map(|(image, _)| Picture::Fitted(image.clone()))
+    }
+}
+
+/// Where `picture` is painted, in window pixels. Both kinds follow the pose once there is one, so the photograph moves
+/// with the rectangle even when no in-between frame is up: a reset that only returns the magnification, or a ratio
+/// whose clamp moves the view, slides the settled picture rather than snapping it. A settled picture fills the extent
+/// at the pose's scale, centred on the pose's centre; at rest that is the layout's own placement of the extent.
+fn picture_bounds(
+    picture: &Picture,
+    pose: Option<Pose>,
+    extent: (f64, f64),
+    layout: &Layout,
+) -> Option<Bounds<Pixels>> {
+    let centred = |pose: Pose, width: f64, height: f64| {
+        Bounds::new(
+            point(px((pose.centre.0 - width / 2.0) as f32), px((pose.centre.1 - height / 2.0) as f32)),
+            gpui_kit::size(px(width as f32), px(height as f32)),
+        )
+    };
+    match (picture, pose) {
+        (Picture::Fitted(_), None) => Some(layout.extent_on_screen()),
+        (Picture::Fitted(_), Some(pose)) => Some(centred(pose, extent.0 * pose.scale, extent.1 * pose.scale)),
+        (Picture::Posed { image, per_pixel }, Some(pose)) => {
+            let size = image.size(0);
+            Some(centred(pose, f64::from(size.width.0) * per_pixel, f64::from(size.height.0) * per_pixel))
+        }
+        (Picture::Posed { .. }, None) => None,
+    }
+}
+
 /// Paints one frame; see the module's layout table for the two clips.
 fn paint(frame: &Frame, pane: Bounds<Pixels>, hitbox: &Hitbox, window: &mut Window, cx: &mut App) {
     if frame.measured.replace(Some(pane)) != Some(pane) {
@@ -653,10 +805,16 @@ fn paint(frame: &Frame, pane: Bounds<Pixels>, hitbox: &Hitbox, window: &mut Wind
     let layout = Layout::new(pane, frame.extent, frame.zoom);
 
     // Clipped to the boundary, not the pane: `ClippedBackground`.
-    if let Some(picture) = frame.picture.clone() {
-        let _ = window.paint_image(layout.boundary, layout.extent_on_screen(), Default::default(), picture, 0, false);
+    if let Some(picture) = &frame.picture
+        && let Some(placed) = picture_bounds(picture, frame.pose, frame.extent, &layout)
+    {
+        let image = match picture {
+            Picture::Fitted(image) | Picture::Posed { image, .. } => image.clone(),
+        };
+        let _ = window.paint_image(layout.boundary, placed, Default::default(), image, 0, false);
     }
-    paint_stencil(&layout, frame.rect, frame.lit, window);
+    let stencil = frame.pose.map_or_else(|| layout.to_screen_rect(frame.rect), |pose| pose.rect);
+    paint_stencil(stencil, frame.lit, window);
 
     let cursor = frame
         .held
@@ -680,8 +838,7 @@ fn paint(frame: &Frame, pane: Bounds<Pixels>, hitbox: &Hitbox, window: &mut Wind
 
 /// The outline, the thirds grid and the handles, under the pane's mask (the element's own). Nothing outside the
 /// rectangle is painted: the surround is not dimmed.
-fn paint_stencil(layout: &Layout, rect: Rect, lit: Option<Grip>, window: &mut Window) {
-    let on_screen = layout.to_screen_rect(rect);
+fn paint_stencil(on_screen: Bounds<Pixels>, lit: Option<Grip>, window: &mut Window) {
     let (left, top) = (on_screen.left(), on_screen.top());
     let (width, height) = (on_screen.size.width, on_screen.size.height);
     let one = px(1.0);
@@ -723,6 +880,7 @@ mod tests {
     use std::path::Path;
     use std::rc::Rc;
     use std::sync::Arc;
+    use std::time::Duration;
 
     use gpui_kit as gpui;
     use gpui_kit::{
@@ -730,8 +888,12 @@ mod tests {
         TestAppContext, VisualTestContext, point, px, size,
     };
 
-    use super::{CROPPER_BOUND, Cropper, CropperChanged, HANDLE_RING, Layout, Zoom, handle_centre, handle_squares};
-    use crate::crop::geometry::{Grip, Rect};
+    use super::{
+        CROPPER_BOUND, Cropper, CropperChanged, HANDLE_RING, Layout, MOTION, Picture, Zoom, handle_centre,
+        handle_squares, picture_bounds,
+    };
+    use crate::crop::geometry::{Grip, Model, Rect};
+    use crate::crop::pose::Pose;
     use crate::images::backend::Keep;
     use crate::images::backend::scripted::Scripted;
     use crate::images::crop::tests::crop;
@@ -1248,5 +1410,340 @@ mod tests {
         cx.simulate_event(PinchEvent { position: at, delta: -0.3, ..Default::default() });
         cx.run_until_parked();
         near(zoom(&cropper, cx).scale, 1.025 * 1.025 * 0.975, 1e-12, "a pinch out, whatever its size");
+    }
+
+    // gui-crop-motion
+
+    fn next_frame(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    /// The pose drawn at the last render, and whether it was moving.
+    fn drawn_pose(cropper: &Entity<Cropper>, cx: &mut VisualTestContext) -> (Pose, bool) {
+        cropper.read_with(cx, |cropper, _| cropper.drawn_pose()).expect("the cropper was rendered")
+    }
+
+    /// The pose the model is drawn at, at rest.
+    fn target(cropper: &Entity<Cropper>, cx: &mut VisualTestContext) -> Pose {
+        cropper.read_with(cx, |cropper, _| cropper.target_pose(&cropper.layout().unwrap()))
+    }
+
+    /// Operates, renders, and moves the clock `after` on to draw the frame there.
+    fn act(
+        cropper: &Entity<Cropper>,
+        operate: impl FnOnce(&mut Cropper, &mut gpui_kit::Context<Cropper>),
+        after: Duration,
+        cx: &mut VisualTestContext,
+    ) -> (Pose, bool) {
+        cropper.update(cx, operate);
+        cx.run_until_parked();
+        step(cropper, after, cx)
+    }
+
+    fn step(cropper: &Entity<Cropper>, by: Duration, cx: &mut VisualTestContext) -> (Pose, bool) {
+        cx.executor().advance_clock(by);
+        next_frame(cx);
+        cx.run_until_parked();
+        drawn_pose(cropper, cx)
+    }
+
+    const HALFWAY: Duration = Duration::from_millis(175);
+
+    type Operation = fn(&mut Cropper, &mut gpui_kit::Context<Cropper>);
+
+    #[gpui::test]
+    fn each_animated_action_is_on_its_way_at_half_time_and_lands_on_the_models_drawing(cx: &mut TestAppContext) {
+        let (cropper, _, cx) = open(cx);
+        let actions: [(&str, Operation); 4] = [
+            ("a horizontal mirror", |c, cx| c.flip_horizontal(cx)),
+            ("a quarter turn", |c, cx| c.quarter_turn(cx)),
+            ("a ratio", |c, cx| c.set_ratio(Some(0.8), cx)),
+            ("a reset", |c, cx| c.reset(cx)),
+        ];
+        for (what, operate) in actions {
+            let before = drawn_pose(&cropper, cx).0;
+            let (halfway, moving) = act(&cropper, operate, HALFWAY, cx);
+            let end = target(&cropper, cx);
+            assert!(moving, "{what} was not moving at 175 ms");
+            assert_ne!(halfway, before, "{what} had not started");
+            assert_ne!(halfway, end, "{what} had already landed");
+
+            let (landed, moving) = step(&cropper, MOTION - HALFWAY + Duration::from_millis(1), cx);
+            assert!(!moving, "{what} was still moving after 350 ms");
+            assert_eq!(landed, end, "{what} did not land on the model's drawing");
+        }
+    }
+
+    #[gpui::test]
+    fn the_slider_a_drag_typing_the_swap_and_the_zoom_land_at_once(cx: &mut TestAppContext) {
+        let (cropper, _, cx) = open(cx);
+        let immediate: [(&str, Operation); 5] = [
+            ("the slider", |c, cx| c.set_fine_rotation(12.0, cx)),
+            ("a typed width", |c, cx| c.set_width(500, cx)),
+            ("a typed height", |c, cx| c.set_height(300, cx)),
+            ("the swap", |c, cx| c.swap(None, cx)),
+            ("the slider back", |c, cx| c.set_fine_rotation(0.0, cx)),
+        ];
+        for (what, operate) in immediate {
+            cropper.update(cx, operate);
+            cx.run_until_parked();
+            let (pose, moving) = drawn_pose(&cropper, cx);
+            assert!(!moving, "{what} animated");
+            assert_eq!(pose, target(&cropper, cx), "{what} did not land at once");
+        }
+
+        // A drag.
+        let layout = layout(&cropper, cx);
+        let at = handle(&layout, rect(&cropper, cx), Grip::SOUTH_EAST);
+        drag(at, point(at.x - px(40.0), at.y - px(20.0)), cx);
+        let (pose, moving) = drawn_pose(&cropper, cx);
+        assert!(!moving, "a drag animated");
+        assert_eq!(pose, target(&cropper, cx), "a drag did not land at once");
+
+        // The zoom.
+        let at = layout.boundary.center();
+        wheel(at, true, cx);
+        assert!(zoom(&cropper, cx).scale > 1.0, "the fixture did not magnify");
+        let (pose, moving) = drawn_pose(&cropper, cx);
+        assert!(!moving, "a zoom animated");
+        assert_eq!(pose, target(&cropper, cx), "a zoom did not land at once");
+    }
+
+    #[gpui::test]
+    fn the_drawn_angle_runs_the_way_the_action_took_it(cx: &mut TestAppContext) {
+        let (cropper, _, cx) = open(cx);
+        act(&cropper, |c, cx| c.quarter_turn(cx), MOTION * 2, cx);
+        assert_eq!(drawn_pose(&cropper, cx).0.degrees, 90.0);
+
+        // A reset from 90 turns back to 0, not on to 360.
+        let (halfway, _) = act(&cropper, |c, cx| c.reset(cx), HALFWAY, cx);
+        assert!(
+            halfway.degrees > 0.0 && halfway.degrees < 90.0,
+            "a reset from 90 ran through {}",
+            halfway.degrees
+        );
+        assert_eq!(step(&cropper, MOTION, cx).0.degrees, 0.0);
+
+        // Three quarter turns and 80 more is 350; a quarter turn from there runs on to 360, not back to 0.
+        for _ in 0..3 {
+            act(&cropper, |c, cx| c.quarter_turn(cx), MOTION * 2, cx);
+        }
+        act(&cropper, |c, cx| c.set_fine_rotation(80.0, cx), Duration::ZERO, cx);
+        assert_eq!(drawn_pose(&cropper, cx).0.degrees, 350.0);
+        let (halfway, _) = act(&cropper, |c, cx| c.quarter_turn(cx), HALFWAY, cx);
+        assert!(
+            halfway.degrees > 350.0 && halfway.degrees < 360.0,
+            "a quarter turn from 350 ran through {}",
+            halfway.degrees
+        );
+        assert_eq!(step(&cropper, MOTION, cx).0.degrees, 360.0);
+    }
+
+    #[gpui::test]
+    fn the_settled_picture_is_not_drawn_while_moving(cx: &mut TestAppContext) {
+        let (cropper, _, cx) = open(cx);
+        act(&cropper, |c, cx| c.quarter_turn(cx), HALFWAY, cx);
+        let (settled, painted) = cropper.read_with(cx, |c, cx| {
+            let settled = c.turned.read(cx).drawn().map(|(image, transform)| (image.clone(), transform));
+            (settled, c.picture(c.pose, cx))
+        });
+        let (settled, transform) = settled.expect("the settled turn landed");
+        assert_eq!(transform.millidegrees, 90_000, "the fixture's settled turn has not landed");
+        let Some(Picture::Posed { image, .. }) = painted else {
+            panic!("a moving photograph is painted fitted")
+        };
+        assert!(!Arc::ptr_eq(&image, &settled), "the settled turn is drawn while moving");
+
+        step(&cropper, MOTION, cx);
+        let painted = cropper.read_with(cx, |c, cx| c.picture(c.pose, cx));
+        let Some(Picture::Fitted(image)) = painted else {
+            panic!("the settled turn is not drawn after the motion")
+        };
+        assert!(Arc::ptr_eq(&image, &settled));
+    }
+
+    #[gpui::test]
+    fn halfway_through_a_ratio_the_stencil_is_between_the_two_rectangles(cx: &mut TestAppContext) {
+        let (cropper, _, cx) = open(cx);
+        let from = drawn_pose(&cropper, cx).0.rect;
+        let (halfway, _) = act(&cropper, |c, cx| c.set_ratio(Some(0.8), cx), HALFWAY, cx);
+        let to = target(&cropper, cx).rect;
+        let photograph = drawn_pose(&cropper, cx).0;
+        let (fx, tx, hx) = (from.left(), to.left(), halfway.rect.left());
+        let (fw, tw, hw) = (from.size.width, to.size.width, halfway.rect.size.width);
+        assert!(fx < hx && hx < tx, "the left edge {hx:?} is not between {fx:?} and {tx:?}");
+        assert!(tw < hw && hw < fw, "the width {hw:?} is not between {tw:?} and {fw:?}");
+        assert_eq!((halfway.rect.top(), halfway.rect.size.height), (to.top(), to.size.height));
+        assert_eq!(
+            (photograph.degrees, photograph.mirror, photograph.centre, photograph.scale),
+            (0.0, (1.0, 1.0), target(&cropper, cx).centre, target(&cropper, cx).scale),
+            "a ratio moved the photograph"
+        );
+    }
+
+    #[gpui::test]
+    fn a_press_while_moving_starts_no_drag_and_the_same_press_after_it_does(cx: &mut TestAppContext) {
+        let (cropper, _, cx) = open(cx);
+        act(&cropper, |c, cx| c.quarter_turn(cx), Duration::from_millis(100), cx);
+        let turned_rect = rect(&cropper, cx);
+        let at = handle(&layout(&cropper, cx), turned_rect, Grip::SOUTH_EAST);
+        let to = point(at.x - px(60.0), at.y - px(60.0));
+
+        drag(at, to, cx);
+        assert_eq!(rect(&cropper, cx), turned_rect, "a press during the turn dragged the rectangle");
+        let changes = count_changes(&cropper, cx);
+        let at_rest = step(&cropper, MOTION, cx).0;
+        assert_eq!(at_rest.rect, layout(&cropper, cx).to_screen_rect(turned_rect), "the turn did not end in place");
+        assert_eq!(changes.get(), 0);
+
+        drag(at, to, cx);
+        assert_ne!(rect(&cropper, cx), turned_rect, "the same press after the turn did not drag");
+    }
+
+    #[gpui::test]
+    fn the_wheel_and_the_pinch_are_ignored_while_moving(cx: &mut TestAppContext) {
+        let (cropper, _, cx) = open(cx);
+        shrink_to_middle(&cropper, cx);
+        let at = layout(&cropper, cx).boundary.center();
+        act(&cropper, |c, cx| c.flip_vertical(cx), Duration::from_millis(100), cx);
+        wheel(at, true, cx);
+        cx.simulate_event(PinchEvent { position: at, delta: 0.4, ..Default::default() });
+        cx.run_until_parked();
+        assert_eq!(zoom(&cropper, cx).scale, 1.0, "the view magnified mid-motion");
+    }
+
+    #[gpui::test]
+    fn a_second_quarter_turn_mid_motion_carries_on_to_a_half_turn(cx: &mut TestAppContext) {
+        let (cropper, _, cx) = open(cx);
+        let (first, _) = act(&cropper, |c, cx| c.quarter_turn(cx), HALFWAY, cx);
+        assert!(first.degrees > 0.0 && first.degrees < 90.0);
+
+        // Pressed again at this instant: the drawing carries on from where it is.
+        cropper.update(cx, |c, cx| c.quarter_turn(cx));
+        cx.run_until_parked();
+        let (carried, moving) = drawn_pose(&cropper, cx);
+        assert!(moving);
+        assert!(
+            (carried.degrees - first.degrees).abs() < 1e-9,
+            "the angle jumped from {} to {}",
+            first.degrees,
+            carried.degrees
+        );
+
+        let mut last = carried.degrees;
+        for _ in 0..7 {
+            let (now, _) = step(&cropper, Duration::from_millis(50), cx);
+            assert!(
+                now.degrees >= last && now.degrees - last < 45.0,
+                "the angle jumped from {last} to {}",
+                now.degrees
+            );
+            last = now.degrees;
+        }
+        assert_eq!(step(&cropper, MOTION, cx).0.degrees, 180.0);
+    }
+
+    #[gpui::test]
+    fn applying_mid_motion_records_the_actions_result(cx: &mut TestAppContext) {
+        let (cropper, _, cx) = open(cx);
+        let (_, moving) = act(&cropper, |c, cx| c.set_ratio(Some(16.0 / 9.0), cx), HALFWAY, cx);
+        assert!(moving);
+        let mut model = Model::new((1200, 800), 1200);
+        model.set_ratio(Some(16.0 / 9.0));
+        assert_eq!(cropper.read_with(cx, |c, _| c.crop()), model.crop());
+        assert_eq!(cropper.read_with(cx, |c, _| c.rectangle()), (1200, 675));
+    }
+
+    #[gpui::test]
+    fn under_reduced_motion_every_action_lands_in_one_render(cx: &mut TestAppContext) {
+        let (cropper, _, cx) = open(cx);
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        let actions: [(&str, Operation); 5] = [
+            ("a horizontal mirror", |c, cx| c.flip_horizontal(cx)),
+            ("a vertical mirror", |c, cx| c.flip_vertical(cx)),
+            ("a quarter turn", |c, cx| c.quarter_turn(cx)),
+            ("a ratio", |c, cx| c.set_ratio(Some(0.8), cx)),
+            ("a reset", |c, cx| c.reset(cx)),
+        ];
+        for (what, operate) in actions {
+            cropper.update(cx, operate);
+            cx.run_until_parked();
+            let (pose, moving) = drawn_pose(&cropper, cx);
+            assert!(!moving, "{what} moved under reduced motion");
+            assert_eq!(pose, target(&cropper, cx), "{what} did not land at once");
+        }
+    }
+
+    /// Where the photograph was painted at the last render.
+    fn painted(cropper: &Entity<Cropper>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+        cropper
+            .read_with(cx, |c, cx| {
+                let picture = c.picture(c.pose, cx)?;
+                picture_bounds(&picture, c.pose, c.model.extent(), &c.layout()?)
+            })
+            .expect("the photograph was painted")
+    }
+
+    #[gpui::test]
+    fn a_reset_that_only_returns_the_magnification_slides_the_photograph_with_the_rectangle(cx: &mut TestAppContext) {
+        let (cropper, _, cx) = open(cx);
+        // Magnifying needs a rectangle smaller than the photograph. Nothing here turns or mirrors it, so the reset
+        // starts no in-between frames: the settled picture itself has to follow the pose.
+        shrink_to_middle(&cropper, cx);
+        let at = layout(&cropper, cx).boundary.center();
+        for _ in 0..8 {
+            wheel(at, true, cx);
+        }
+        assert!(zoom(&cropper, cx).scale > 1.0, "the fixture did not magnify");
+        let zoomed = painted(&cropper, cx);
+
+        let (halfway, moving) = act(&cropper, |c, cx| c.reset(cx), HALFWAY, cx);
+        assert!(moving, "the reset did not animate");
+        let fitted = layout(&cropper, cx).extent_on_screen();
+        let drawn = painted(&cropper, cx);
+        let (wz, wf, wd) = (zoomed.size.width, fitted.size.width, drawn.size.width);
+        assert!(wf < wd && wd < wz, "the photograph is {wd:?} wide halfway, not between {wf:?} and {wz:?}");
+        assert!(halfway.rect.size.width < wz, "the rectangle did not move with the photograph");
+
+        step(&cropper, MOTION, cx);
+        let rest = painted(&cropper, cx);
+        for (got, want) in [
+            (rest.left(), fitted.left()),
+            (rest.top(), fitted.top()),
+            (rest.size.width, fitted.size.width),
+            (rest.size.height, fitted.size.height),
+        ] {
+            assert!((got - want).abs() < px(0.01), "at rest the photograph is at {rest:?}, not {fitted:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn resetting_a_turned_photograph_mirrored_both_ways_narrows_it_to_a_point_midway(cx: &mut TestAppContext) {
+        let (cropper, _, cx) = open(cx);
+        for operate in [
+            (|c, cx| c.quarter_turn(cx)) as Operation,
+            |c, cx| c.flip_horizontal(cx),
+            |c, cx| c.flip_vertical(cx),
+            |c, cx| c.set_ratio(Some(0.8), cx),
+        ] {
+            act(&cropper, operate, MOTION * 2, cx);
+        }
+        let before = drawn_pose(&cropper, cx).0;
+        assert_eq!((before.degrees, before.mirror), (90.0, (-1.0, -1.0)));
+
+        let (halfway, moving) = act(&cropper, |c, cx| c.reset(cx), HALFWAY, cx);
+        let end = target(&cropper, cx);
+        assert!(moving);
+        let (sx, sy) = halfway.mirror;
+        assert!(sx.abs() < 0.2 && sy.abs() < 0.2, "the photograph is not near a point midway: ({sx}, {sy})");
+        assert!(halfway.degrees > 0.0 && halfway.degrees < 90.0, "the turn ran through {}", halfway.degrees);
+        assert!(halfway.rect != before.rect && halfway.rect != end.rect, "the rectangle is not on its way");
+
+        let (landed, moving) = step(&cropper, MOTION, cx);
+        assert!(!moving);
+        assert_eq!((landed.degrees, landed.mirror, landed.rect), (0.0, (1.0, 1.0), end.rect));
     }
 }
