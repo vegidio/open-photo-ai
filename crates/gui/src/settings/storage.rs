@@ -33,7 +33,7 @@ use super::lenient_or;
 
 use super::Settings;
 use super::dialog::SettingsDialog;
-use super::enhancements::{ENHANCEMENTS, resolved};
+use super::enhancements::{presented, resolved};
 use super::rows::{CommittedBox, action_button, card, description, edit, notify_failure, parse_clamped, row, switch};
 use crate::assets::icon;
 use crate::i18n::{t_plural, t_plural_with, t_plural_with_in};
@@ -207,7 +207,7 @@ pub fn family_label(family: Family) -> String {
 
 /// [`family_label`] in `locale`.
 fn family_label_in(family: Family, locale: &str) -> String {
-    match ENHANCEMENTS.iter().find(|enhancement| enhancement.family == family) {
+    match presented(family) {
         Some(enhancement) => t!(enhancement.name, locale = locale).to_string(),
         None => t!("settings.storage.faceDetection", locale = locale).to_string(),
     }

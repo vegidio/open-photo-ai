@@ -217,19 +217,7 @@ impl Backend for Native {
         let wanted = Arc::new(());
         let still_wanted = Arc::downgrade(&wanted);
         let rendering = handle.spawn_blocking(move || pipeline.render_blocking(&path, &rendition, keep, &still_wanted));
-
-        cx.spawn(async move |cx| {
-            let _wanted = wanted;
-            let (image, evicted) = rendering.await.unwrap_or_else(|error| {
-                tracing::error!(%error, "the photograph could not be drawn");
-                (None, Vec::new())
-            });
-            // What the cache let go of leaves GPUI's sprite atlas too.
-            if !evicted.is_empty() {
-                cx.update(|cx| drop_from_atlas(evicted, cx));
-            }
-            image
-        })
+        land_rendition(rendering, wanted, "the photograph could not be drawn", cx)
     }
 
     fn enhance(
@@ -239,13 +227,9 @@ impl Backend for Native {
         cancel: CancellationToken,
         cx: &mut App,
     ) -> Task<RunOutcome> {
-        // A run is asked for only once setup is ready, which is when this global is set.
-        let Some(opai) = cx.try_global::<Ready>().map(|ready| ready.opai.clone()) else {
-            return Task::ready(RunOutcome::Failed("the application is not ready to run models".into()));
-        };
-        let handle = match runtime::handle(cx) {
-            Ok(handle) => handle,
-            Err(reason) => return Task::ready(RunOutcome::Failed(format!("there is no async runtime: {reason}"))),
+        let (opai, handle) = match opai_and_runtime(cx) {
+            Ok(ready) => ready,
+            Err(reason) => return Task::ready(RunOutcome::Failed(reason)),
         };
         let running = handle.spawn(run_chain(opai, self.pipeline.clone(), request, reports, cancel));
 
@@ -260,13 +244,9 @@ impl Backend for Native {
         provider: ExecutionProvider,
         cx: &mut App,
     ) -> Task<Result<Faces, String>> {
-        // Asked for only once setup is ready, which is when this global is set.
-        let Some(opai) = cx.try_global::<Ready>().map(|ready| ready.opai.clone()) else {
-            return Task::ready(Err("the application is not ready to run models".into()));
-        };
-        let handle = match runtime::handle(cx) {
-            Ok(handle) => handle,
-            Err(reason) => return Task::ready(Err(format!("there is no async runtime: {reason}"))),
+        let (opai, handle) = match opai_and_runtime(cx) {
+            Ok(ready) => ready,
+            Err(reason) => return Task::ready(Err(reason)),
         };
         let options = ExecuteOptions { provider, ..Default::default() };
         let detecting = handle.spawn(detect_faces(opai, self.pipeline.clone(), path, identity, options));
@@ -284,18 +264,12 @@ impl Backend for Native {
             }
         };
         let pipeline = self.pipeline.clone();
-        let rendering = handle.spawn_blocking(move || pipeline.render_picture_blocking(&picture, &rendition));
-
-        cx.spawn(async move |cx| {
-            let (image, evicted) = rendering.await.unwrap_or_else(|error| {
-                tracing::error!(%error, "the enhanced image could not be drawn");
-                (None, Vec::new())
-            });
-            if !evicted.is_empty() {
-                cx.update(|cx| drop_from_atlas(evicted, cx));
-            }
-            image
-        })
+        // Alive while the returned task is: a rendition no longer wanted when its turn comes is not reduced.
+        let wanted = Arc::new(());
+        let still_wanted = Arc::downgrade(&wanted);
+        let rendering =
+            handle.spawn_blocking(move || pipeline.render_picture_blocking(&picture, &rendition, &still_wanted));
+        land_rendition(rendering, wanted, "the enhanced image could not be drawn", cx)
     }
 
     fn forget(&self, identity: &str, cx: &mut App) {
@@ -314,19 +288,11 @@ async fn run_chain(
 ) -> RunOutcome {
     let RunRequest { path, identity, operations, provider, choice } = request;
 
-    let loading = {
-        let identity = identity.clone();
-        tokio::task::spawn_blocking(move || pipeline.decoded.load_blocking(&identity, &path))
+    // Pixels other than the ones the window was told about are not enhanced under that name.
+    let source = match load_verified(pipeline, path, identity).await {
+        Ok(source) => source,
+        Err(reason) => return RunOutcome::Failed(reason),
     };
-    let source = match loading.await {
-        Ok(Ok(source)) => source,
-        Ok(Err(error)) => return RunOutcome::Failed(format!("the photograph could not be read: {error}")),
-        Err(error) => return RunOutcome::Failed(error.to_string()),
-    };
-    // These are not the pixels the window was told about, so they are not enhanced under that name.
-    if source.identity() != identity {
-        return RunOutcome::Failed("the file changed after it was opened".into());
-    }
 
     let options = ProcessOptions {
         provider,
@@ -354,6 +320,28 @@ async fn detect_faces(
     identity: String,
     options: ExecuteOptions,
 ) -> Result<Faces, String> {
+    // Faces found in other pixels than the window was told about would be recorded under the wrong name.
+    let source = load_verified(pipeline, path, identity).await?;
+
+    let executed = opai.execute(&source, &Detection::for_face_recovery(), Some(options)).await;
+    executed.map(|executed| executed.value).map_err(|error| error.to_string())
+}
+
+/// A rendition, if one was made, and what the cache evicted to keep it.
+type Rendered = (Option<Arc<RenderImage>>, Vec<Arc<RenderImage>>);
+
+/// `opai` and the tokio runtime's handle, which a run and a detection both need. `opai` is asked for only once setup
+/// is ready, which is when its global is set.
+fn opai_and_runtime(cx: &App) -> Result<(opai::Opai, tokio::runtime::Handle), String> {
+    let opai = cx.try_global::<Ready>().map(|ready| ready.opai.clone());
+    let opai = opai.ok_or_else(|| "the application is not ready to run models".to_string())?;
+    let handle = runtime::handle(cx).map_err(|reason| format!("there is no async runtime: {reason}"))?;
+    Ok((opai, handle))
+}
+
+/// The photograph at `path`, read through the shared decoded cache on the blocking pool, and refused where its bytes
+/// are no longer `identity`.
+async fn load_verified(pipeline: Arc<Pipeline>, path: PathBuf, identity: String) -> Result<Picture, String> {
     let loading = {
         let identity = identity.clone();
         tokio::task::spawn_blocking(move || pipeline.decoded.load_blocking(&identity, &path))
@@ -363,13 +351,32 @@ async fn detect_faces(
         Ok(Err(error)) => return Err(format!("the photograph could not be read: {error}")),
         Err(error) => return Err(error.to_string()),
     };
-    // Faces found in other pixels than the window was told about would be recorded under the wrong name.
     if source.identity() != identity {
         return Err("the file changed after it was opened".into());
     }
+    Ok(source)
+}
 
-    let executed = opai.execute(&source, &Detection::for_face_recovery(), Some(options)).await;
-    executed.map(|executed| executed.value).map_err(|error| error.to_string())
+/// The rendition `rendering` makes, on the foreground: a failure is logged as `failed`, and what the cache let go of
+/// leaves GPUI's sprite atlas too. `wanted` stays alive as long as the returned task, which is what tells the blocking
+/// render it is still wanted.
+fn land_rendition(
+    rendering: tokio::task::JoinHandle<Rendered>,
+    wanted: Arc<()>,
+    failed: &'static str,
+    cx: &mut App,
+) -> Task<Option<Arc<RenderImage>>> {
+    cx.spawn(async move |cx| {
+        let _wanted = wanted;
+        let (image, evicted) = rendering.await.unwrap_or_else(|error| {
+            tracing::error!(%error, "{failed}");
+            (None, Vec::new())
+        });
+        if !evicted.is_empty() {
+            cx.update(|cx| drop_from_atlas(evicted, cx));
+        }
+        image
+    })
 }
 
 /// How many passing decodes run at once. Each is a whole photograph in memory (a 45-megapixel RAW developed to 16 bits
@@ -453,13 +460,7 @@ impl Pipeline {
     /// A passing render takes one of [`PASSING_DECODES`] slots for its decode and reduction, and gives it back once the
     /// photograph is let go. One whose `still_wanted` goes while it queues, because the thumbnail that asked scrolled
     /// away, leaves the queue and decodes nothing.
-    fn render_blocking(
-        &self,
-        path: &Path,
-        rendition: &Rendition,
-        keep: Keep,
-        still_wanted: &Weak<()>,
-    ) -> (Option<Arc<RenderImage>>, Vec<Arc<RenderImage>>) {
+    fn render_blocking(&self, path: &Path, rendition: &Rendition, keep: Keep, still_wanted: &Weak<()>) -> Rendered {
         let job = match self.renditions.claim(rendition) {
             Claim::Ready(image) => return (Some(image), Vec::new()),
             Claim::Produce(job) => job,
@@ -490,6 +491,11 @@ impl Pipeline {
             tracing::warn!(path = %path.display(), "the file changed after it was opened; it is not drawn");
             return (None, Vec::new());
         }
+        // A render no longer wanted, because a newer zoom level replaced it while it decoded, reduces nothing and
+        // keeps nothing: the job drops unsettled, and a later request for the same rendition makes it.
+        if still_wanted.strong_count() == 0 {
+            return (None, Vec::new());
+        }
 
         let image = render_image(reduce(picture.pixels(), rendition.bound));
         drop(picture);
@@ -499,14 +505,12 @@ impl Pipeline {
 
     /// The rendition of an in-memory `picture`, and what the cache evicted to keep it. Blocking.
     ///
-    /// Made once per bound: a second request for the same rendition is served from the cache, as a file's is.
-    fn render_picture_blocking(
-        &self,
-        picture: &Picture,
-        rendition: &Rendition,
-    ) -> (Option<Arc<RenderImage>>, Vec<Arc<RenderImage>>) {
+    /// Made once per bound: a second request for the same rendition is served from the cache, as a file's is. One whose
+    /// `still_wanted` is gone by the time it is to be made makes nothing.
+    fn render_picture_blocking(&self, picture: &Picture, rendition: &Rendition, still_wanted: &Weak<()>) -> Rendered {
         match self.renditions.claim(rendition) {
             Claim::Ready(image) => (Some(image), Vec::new()),
+            Claim::Produce(_) if still_wanted.strong_count() == 0 => (None, Vec::new()),
             Claim::Produce(job) => {
                 let image = render_image(reduce(picture.pixels(), rendition.bound));
                 let evicted = job.keep(&image);
@@ -851,17 +855,30 @@ mod tests {
         let pipeline = Pipeline::default();
         let result = picture("result", 800, 600);
         let small = Rendition { identity: "result".into(), bound: 100 };
+        let wanted = Arc::new(());
+        let wanted = Arc::downgrade(&wanted);
 
-        let (first, _) = pipeline.render_picture_blocking(&result, &small);
+        let (first, _) = pipeline.render_picture_blocking(&result, &small, &wanted);
         let first = first.expect("the rendition is made");
         assert_eq!(first.size(0).width.0, 100, "the picture was not reduced to the bound");
-        let (again, _) = pipeline.render_picture_blocking(&picture("result", 1, 1), &small);
+        let (again, _) = pipeline.render_picture_blocking(&picture("result", 1, 1), &small, &wanted);
         assert_eq!(again.expect("served").id, first.id, "the same bound was made a second time");
 
         let (larger, _) =
-            pipeline.render_picture_blocking(&result, &Rendition { identity: "result".into(), bound: 400 });
+            pipeline.render_picture_blocking(&result, &Rendition { identity: "result".into(), bound: 400 }, &wanted);
         assert_ne!(larger.expect("made").id, first.id, "another bound was served from the first");
         assert_eq!(pipeline.renditions.forget("result").len(), 2);
+    }
+
+    #[test]
+    fn a_pictures_rendition_no_longer_wanted_is_not_made() {
+        let pipeline = Pipeline::default();
+        let rendition = Rendition { identity: "result".into(), bound: 100 };
+        let gone = Arc::downgrade(&Arc::new(()));
+
+        let (image, _) = pipeline.render_picture_blocking(&picture("result", 800, 600), &rendition, &gone);
+        assert!(image.is_none(), "a rendition nobody wants was made");
+        assert!(pipeline.renditions.forget("result").is_empty(), "a rendition nobody wants was kept");
     }
 
     /// The real run, on the CPU, of the default denoise over `fixtures/test.dat`, through the native backend's chain.

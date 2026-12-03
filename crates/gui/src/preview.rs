@@ -85,12 +85,25 @@ struct Pan {
     pending: Option<View>,
 }
 
+/// What tells one result `run` holds from another: the photograph and identity it was made from, and its own.
+fn held_key(run: &Run) -> Option<(PathBuf, String, String)> {
+    run.held()
+        .map(|held| (held.path.clone(), held.source_identity.clone(), held.picture.identity().to_string()))
+}
+
 /// What the canvas draws a view of: the photograph it shows, its size fitted whole in a pane, and the pane's size, in
 /// pixels. What [`views`]' geometry takes.
 struct Geometry {
     path: PathBuf,
     fitted: Size<f32>,
     pane: Size<f32>,
+}
+
+impl Geometry {
+    /// The view `views` holds for this photograph, brought inside what this geometry allows.
+    fn view(&self, views: &views::Views) -> View {
+        views::clamp(views.get(&self.path), self.fitted, self.pane)
+    }
 }
 
 /// The three ways the canvas compares the current image, in the order the control offers them: `gui_tauri`'s
@@ -161,6 +174,10 @@ pub struct Preview {
     views: Entity<Views>,
     /// The pan in progress, from the press on a pane to the release: what draws the closed hand.
     panning: Option<Pan>,
+    /// Which result the run held when it was last followed: its source and its own identity.
+    held: Option<(PathBuf, String, String)>,
+    /// The stored views [`Self::drawn_views`] found when the canvas was last drawn.
+    drawn: [Option<View>; 2],
     _files: Subscription,
     _views: Subscription,
     _drawer: Subscription,
@@ -173,28 +190,34 @@ impl Preview {
         let files = files::files(cx);
         let subscription = cx.observe(&files, |this, files, cx| {
             this.divider = divider_after(this.divider, files.read(cx).has_images());
-            this.follow(cx);
-            cx.notify();
+            this.refresh(cx);
         });
         let drawer = drawer_state(cx);
         let drawer_changed = cx.observe(&drawer, |_, _, cx| cx.notify());
         // A change of view moves the plates, and a new zoom level asks for a larger rendition.
         let views = views::views(cx);
-        let views_changed = cx.observe(&views, |this, _, cx| {
-            this.follow(cx);
-            cx.notify();
+        // Only a change to a view it draws: the viewport it publishes itself, from `settle`, changes nothing here, so a pan
+        // or a zoom redraws the canvas once, not again when the miniature's outline follows.
+        let views_changed = cx.observe(&views, |this, views, cx| {
+            if this.drawn_views(views.read(cx), cx) != this.drawn {
+                this.refresh(cx);
+            }
         });
         // A change of comparison changes the pane's size, and so the bound its pixels are asked for at, as a resize does.
-        let settings_changed = settings::observe_with(cx, |this, cx| {
-            this.follow(cx);
-            cx.notify();
-        });
+        let settings_changed = settings::observe_with(cx, |this, cx| this.refresh(cx));
 
         // A result landing or let go changes what the enhanced pane draws; a report changes the chip.
         let run = run::run(cx);
-        let run_changed = cx.observe(&run, |this, _, cx| {
-            this.follow(cx);
-            cx.notify();
+        let held = held_key(run.read(cx));
+        // A progress report changes only the chip, so only a change of the held result follows the run again.
+        let run_changed = cx.observe(&run, |this, run, cx| {
+            let held = held_key(run.read(cx));
+            if held != this.held {
+                this.held = held;
+                this.refresh(cx);
+            } else {
+                cx.notify();
+            }
         });
 
         Self {
@@ -212,12 +235,28 @@ impl Preview {
             dragged_over: None,
             views,
             panning: None,
+            held,
+            drawn: [None, None],
             _files: subscription,
             _views: views_changed,
             _drawer: drawer_changed,
             _settings: settings_changed,
             _run: run_changed,
         }
+    }
+
+    /// The stored views of what the canvas draws a view of: the current image, and the photograph it shows while the
+    /// current one is still on its way.
+    fn drawn_views(&self, views: &Views, cx: &App) -> [Option<View>; 2] {
+        let current = self.files.read(cx).current().map(|record| views.get(&record.path));
+        let shown = self.showing.shown().map(|shown| views.get(&shown.path));
+        [current, shown]
+    }
+
+    /// [`Self::follow`] and redraw: what every input the canvas watches answers a change with.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.follow(cx);
+        cx.notify();
     }
 
     /// Asks for the current image at the size the canvas draws it at its zoom level, once the canvas has a size: one
@@ -292,7 +331,7 @@ impl Preview {
     /// it changed, so the write it causes draws nothing new.
     fn settle(&self, mode: PreviewMode, cx: &mut Context<Self>) {
         let published = self.geometry(mode).map(|geometry| {
-            let drawn = views::clamp(self.views.read(cx).get(&geometry.path), geometry.fitted, geometry.pane);
+            let drawn = geometry.view(self.views.read(cx));
             let bounds = views::viewport(drawn, geometry.fitted, geometry.pane);
             Viewport { path: geometry.path, bounds, drawn }
         });
@@ -332,7 +371,7 @@ impl Preview {
 
         let origin = self.pane_origin(side, mode);
         let anchor = point(f32::from(position.x - origin.x), f32::from(position.y - origin.y));
-        let view = views::clamp(self.views.read(cx).get(&geometry.path), geometry.fitted, geometry.pane);
+        let view = geometry.view(self.views.read(cx));
         let scale = view.scale + delta.signum() * ZOOM_WHEEL_STEP;
         let next = views::zoom_about(view, scale, anchor, geometry.fitted, geometry.pane);
         views::update(cx, |views| views.set(&geometry.path, next));
@@ -342,7 +381,7 @@ impl Preview {
     /// here, before the drag starts, so the drag carries it.
     fn press_pane(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(geometry) = self.geometry(settings::get(cx).preview_mode) else { return };
-        let from = views::clamp(self.views.read(cx).get(&geometry.path), geometry.fitted, geometry.pane);
+        let from = geometry.view(self.views.read(cx));
         self.panning = Some(Pan { path: geometry.path, press: position, from, pending: None });
         cx.notify();
     }
@@ -554,6 +593,7 @@ impl Render for Preview {
         let drawer_open = self.drawer.read(cx).is_open();
         let mode = settings::get(cx).preview_mode;
         self.settle(mode, cx);
+        self.drawn = self.drawn_views(self.views.read(cx), cx);
         // How much of the canvas the drawer's body stands on: the region that takes a drop stops at the drawer's top.
         let covered = if drawer_open { DRAWER_HEIGHT } else { px(0.0) };
         let entity = cx.entity().downgrade();
@@ -804,7 +844,7 @@ impl Preview {
     ) -> Stateful<Div> {
         let theme = cx.theme();
         let plate = shown.zip(geometry).map(|(shown, geometry)| {
-            let view = views::clamp(self.views.read(cx).get(&geometry.path), geometry.fitted, geometry.pane);
+            let view = geometry.view(self.views.read(cx));
             let at = views::offset(view, geometry.fitted, geometry.pane);
             img(ImageSource::Render(shown.image.clone()))
                 .debug_selector(move || format!("preview-plate-{}", side.name()))

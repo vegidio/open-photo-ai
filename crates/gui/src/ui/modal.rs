@@ -191,24 +191,37 @@ pub fn closable_title_bar(
     on_close: OnDismiss,
     cx: &App,
 ) -> impl IntoElement {
+    title_bar(title, cx).child(
+        close_button(format!("{name}-close"), move |window, cx| on_close(window, cx), cx)
+            .flex()
+            .items_center()
+            .justify_center(),
+    )
+}
+
+/// A dialog's or panel's close box, `id` and selected by it: a 28px ghost control holding Lucide's `x` at 16px,
+/// `muted-foreground` turning `foreground` on `accent` under the pointer, named Close. `on_close` is what pressing it
+/// does.
+pub fn close_button(
+    id: impl Into<SharedString>,
+    on_close: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> gpui_kit::base::Button {
+    let id: SharedString = id.into();
     let theme = cx.theme();
     let (muted, foreground, accent) = (theme.muted_foreground, theme.foreground, theme.accent);
-
-    title_bar(title, cx).child(
-        gpui_kit::base::Button::new(SharedString::from(format!("{name}-close")))
-            .debug_selector(move || format!("{name}-close"))
-            .accessibility_label(t!("common.close").to_string())
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(CLOSE)
-            .rounded(RADIUS_MD)
-            .text_color(muted)
-            .hover(move |style| style.bg(accent).text_color(foreground))
-            .on_click(move |_, window, cx| on_close(window, cx))
-            .child(Icon::default().path(icon::X).size(px(16.0))),
-    )
+    let selector = id.clone();
+    gpui_kit::base::Button::new(id)
+        .debug_selector(move || selector.to_string())
+        .accessibility_label(t!("common.close").to_string())
+        .flex_none()
+        .size(CLOSE)
+        .rounded(RADIUS_MD)
+        .text_color(muted)
+        .hover(move |style| style.bg(accent).text_color(foreground))
+        .on_click(move |_, window, cx| on_close(window, cx))
+        // The heavier 1.75 stroke every close box in this design is drawn at.
+        .child(Icon::default().path(icon::X).size(px(16.0)))
 }
 
 #[cfg(test)]

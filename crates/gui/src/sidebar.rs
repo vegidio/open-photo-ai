@@ -53,17 +53,12 @@ impl Availability {
 /// the miniature it draws.
 pub struct Sidebar {
     files: Entity<Files>,
-    miniature: Showing,
-    /// What the canvas last reported it shows, which the miniature outlines.
-    viewport: Option<Viewport>,
-    /// The window's scale factor when the miniature was last asked for, which its bound is in.
-    scale: f32,
+    miniature: Entity<Miniature>,
     /// How many times it was drawn, for the test that the particle field redraws nothing around it.
     #[cfg(test)]
     pub(crate) renders: usize,
     _settings: Subscription,
     _files: Subscription,
-    _views: Subscription,
     _enhancements: Subscription,
     /// Faces found or chosen change a face recovery's info line and its panel's button.
     _faces: Subscription,
@@ -71,6 +66,40 @@ pub struct Sidebar {
 
 impl Sidebar {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let files = files::files(cx);
+        let subscription = cx.observe(&files, |_, _, cx| cx.notify());
+        // Every list edit redraws the rows; only this view draws them.
+        let enhancements_changed = cx.observe(&enhancements::enhancements(cx), |_, _, cx| cx.notify());
+        let faces_changed = cx.observe(&crate::faces::faces(cx), |_, _, cx| cx.notify());
+        Self {
+            files,
+            miniature: cx.new(|cx| Miniature::new(window, cx)),
+            #[cfg(test)]
+            renders: 0,
+            _settings: settings::observe(cx),
+            _files: subscription,
+            _enhancements: enhancements_changed,
+            _faces: faces_changed,
+        }
+    }
+}
+
+/// The sidebar's miniature: the current image whole and in proportion, or the words saying there is nothing to show,
+/// and the outline of the part the canvas shows. A view of its own, so a pan or a zoom, which moves the outline every
+/// frame, redraws only this.
+pub struct Miniature {
+    files: Entity<Files>,
+    showing: Showing,
+    /// What the canvas last reported it shows, which the miniature outlines.
+    viewport: Option<Viewport>,
+    /// The window's scale factor when the miniature was last asked for, which its bound is in.
+    scale: f32,
+    _files: Subscription,
+    _views: Subscription,
+}
+
+impl Miniature {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let files = files::files(cx);
         let subscription = cx.observe_in(&files, window, |this, _, window, cx| {
             this.follow(window.scale_factor(), cx);
@@ -85,21 +114,13 @@ impl Sidebar {
                 cx.notify();
             }
         });
-        // Every list edit redraws the rows; only this view draws them.
-        let enhancements_changed = cx.observe(&enhancements::enhancements(cx), |_, _, cx| cx.notify());
-        let faces_changed = cx.observe(&crate::faces::faces(cx), |_, _, cx| cx.notify());
         Self {
             files,
-            miniature: Showing::default(),
+            showing: Showing::default(),
             viewport: views.read(cx).viewport().cloned(),
             scale: window.scale_factor(),
-            #[cfg(test)]
-            renders: 0,
-            _settings: settings::observe(cx),
             _files: subscription,
             _views: views_changed,
-            _enhancements: enhancements_changed,
-            _faces: faces_changed,
         }
     }
 
@@ -108,7 +129,78 @@ impl Sidebar {
         self.scale = scale;
         let record = self.files.read(cx).current().cloned();
         let bound = (f32::from(WIDTH.max(MINIATURE_HEIGHT)) * scale).ceil() as u32;
-        self.miniature.follow(record.as_ref(), bound, |this: &mut Self| &mut this.miniature, cx);
+        self.showing.follow(record.as_ref(), bound, |this: &mut Self| &mut this.showing, cx);
+    }
+}
+
+impl Render for Miniature {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A window moved to a display of another density asks for the miniature again, at the new one's pixels.
+        if window.scale_factor() != self.scale {
+            self.follow(window.scale_factor(), cx);
+        }
+        let has_image = self.files.read(cx).has_images();
+        let theme = cx.theme();
+        let app = cx.app_theme();
+
+        // A file whose pixels cannot be drawn shows neither, as `gui_tauri`'s broken image shows nothing.
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(MINIATURE_HEIGHT)
+            .border_b_1()
+            .border_color(theme.border)
+            .map(|this| match (has_image, self.showing.shown()) {
+                (true, Some(shown)) => {
+                    // `max-h-36 max-w-full` on the `<img>`: the area less its rules, and a photograph smaller
+                    // than that drawn at its own size rather than enlarged.
+                    let area = (f32::from(WIDTH) - 1.0, f32::from(MINIATURE_HEIGHT) - 1.0);
+                    let (width, height) = fit_inside(area, shown.dimensions, false);
+                    // The part the canvas is showing, `gui_tauri`'s `border-2 border-white` box: the whole
+                    // miniature when fitted. Only while the canvas reports the photograph drawn here, not one
+                    // it still shows while this one decodes.
+                    let outline = self
+                        .viewport
+                        .as_ref()
+                        .filter(|viewport| viewport.path == shown.path)
+                        .map(|viewport| viewport.bounds);
+                    this.child(
+                        div()
+                            .relative()
+                            .w(px(width))
+                            .h(px(height))
+                            .child(
+                                img(ImageSource::Render(shown.image.clone()))
+                                    .debug_selector(|| "sidebar-miniature".into())
+                                    .size_full(),
+                            )
+                            // Box-sized, as GPUI's borders are, and taking no presses.
+                            .children(outline.map(|bounds| {
+                                div()
+                                    .debug_selector(|| "sidebar-viewport".into())
+                                    .absolute()
+                                    .left(px(width * bounds.origin.x))
+                                    .top(px(height * bounds.origin.y))
+                                    .w(px(width * bounds.size.width))
+                                    .h(px(height * bounds.size.height))
+                                    .border_2()
+                                    .border_color(white())
+                            })),
+                    )
+                }
+                (true, None) => this,
+                (false, _) => this.child(
+                    div()
+                        .debug_selector(|| "sidebar-no-preview".into())
+                        .px_6()
+                        .text_center()
+                        .text_size(TEXT_13)
+                        .text_color(app.foreground_faint)
+                        .child(t!("sidebar.noPreview").to_string()),
+                ),
+            })
     }
 }
 
@@ -118,14 +210,10 @@ fn set_autopilot(on: bool, cx: &mut App) {
 }
 
 impl Render for Sidebar {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         {
             self.renders += 1;
-        }
-        // A window moved to a display of another density asks for the miniature again, at the new one's pixels.
-        if window.scale_factor() != self.scale {
-            self.follow(window.scale_factor(), cx);
         }
         let (has_image, picked, current) = {
             let files = self.files.read(cx);
@@ -145,67 +233,7 @@ impl Render for Sidebar {
             .border_l_1()
             .border_color(theme.border)
             .bg(app.card)
-            // The miniature: the current image whole and in proportion, or the words saying there is nothing to show. A
-            // file whose pixels cannot be drawn shows neither, as `gui_tauri`'s broken image shows nothing.
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .h(MINIATURE_HEIGHT)
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .map(|this| match (has_image, self.miniature.shown()) {
-                        (true, Some(shown)) => {
-                            // `max-h-36 max-w-full` on the `<img>`: the area less its rules, and a photograph smaller
-                            // than that drawn at its own size rather than enlarged.
-                            let area = (f32::from(WIDTH) - 1.0, f32::from(MINIATURE_HEIGHT) - 1.0);
-                            let (width, height) = fit_inside(area, shown.dimensions, false);
-                            // The part the canvas is showing, `gui_tauri`'s `border-2 border-white` box: the whole
-                            // miniature when fitted. Only while the canvas reports the photograph drawn here, not one
-                            // it still shows while this one decodes.
-                            let outline = self
-                                .viewport
-                                .as_ref()
-                                .filter(|viewport| viewport.path == shown.path)
-                                .map(|viewport| viewport.bounds);
-                            this.child(
-                                div()
-                                    .relative()
-                                    .w(px(width))
-                                    .h(px(height))
-                                    .child(
-                                        img(ImageSource::Render(shown.image.clone()))
-                                            .debug_selector(|| "sidebar-miniature".into())
-                                            .size_full(),
-                                    )
-                                    // Box-sized, as GPUI's borders are, and taking no presses.
-                                    .children(outline.map(|bounds| {
-                                        div()
-                                            .debug_selector(|| "sidebar-viewport".into())
-                                            .absolute()
-                                            .left(px(width * bounds.origin.x))
-                                            .top(px(height * bounds.origin.y))
-                                            .w(px(width * bounds.size.width))
-                                            .h(px(height * bounds.size.height))
-                                            .border_2()
-                                            .border_color(white())
-                                    })),
-                            )
-                        }
-                        (true, None) => this,
-                        (false, _) => this.child(
-                            div()
-                                .debug_selector(|| "sidebar-no-preview".into())
-                                .px_6()
-                                .text_center()
-                                .text_size(TEXT_13)
-                                .text_color(app.foreground_faint)
-                                .child(t!("sidebar.noPreview").to_string()),
-                        ),
-                    }),
-            )
+            .child(self.miniature.clone())
             .child(
                 div()
                     .flex()

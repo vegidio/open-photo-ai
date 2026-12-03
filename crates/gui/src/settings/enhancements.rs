@@ -217,18 +217,61 @@ pub struct Enhancement {
     pub icon: &'static str,
     /// The catalogue key of its name.
     pub name: &'static str,
+    /// The catalogue key of its short name, the progress chip's label: `gui_tauri`'s `shortNameKey`.
+    pub short_name: &'static str,
 }
 
 /// The seven enhancements, in apply order. Detection is not an enhancement a user adds, so it is named nowhere here.
 pub const ENHANCEMENTS: [Enhancement; FAMILIES] = [
-    Enhancement { family: Family::Denoise, icon: icon::WAVES, name: "enhancements.denoise.name" },
-    Enhancement { family: Family::FaceRecovery, icon: icon::SCAN_FACE, name: "enhancements.faceRecovery.name" },
-    Enhancement { family: Family::Colorization, icon: icon::PAINTBRUSH, name: "enhancements.colorization.name" },
-    Enhancement { family: Family::LightAdjustment, icon: icon::SUN, name: "enhancements.lightAdjustment.name" },
-    Enhancement { family: Family::ColorBalance, icon: icon::PALETTE, name: "enhancements.colorBalance.name" },
-    Enhancement { family: Family::Sharpen, icon: icon::TRIANGLE, name: "enhancements.sharpen.name" },
-    Enhancement { family: Family::Upscale, icon: icon::MAXIMIZE_2, name: "enhancements.upscale.name" },
+    Enhancement {
+        family: Family::Denoise,
+        icon: icon::WAVES,
+        name: "enhancements.denoise.name",
+        short_name: "preview.progress.denoise",
+    },
+    Enhancement {
+        family: Family::FaceRecovery,
+        icon: icon::SCAN_FACE,
+        name: "enhancements.faceRecovery.name",
+        short_name: "preview.progress.faceRecovery",
+    },
+    Enhancement {
+        family: Family::Colorization,
+        icon: icon::PAINTBRUSH,
+        name: "enhancements.colorization.name",
+        short_name: "preview.progress.colorization",
+    },
+    Enhancement {
+        family: Family::LightAdjustment,
+        icon: icon::SUN,
+        name: "enhancements.lightAdjustment.name",
+        short_name: "preview.progress.lightAdjustment",
+    },
+    Enhancement {
+        family: Family::ColorBalance,
+        icon: icon::PALETTE,
+        name: "enhancements.colorBalance.name",
+        short_name: "preview.progress.colorBalance",
+    },
+    Enhancement {
+        family: Family::Sharpen,
+        icon: icon::TRIANGLE,
+        name: "enhancements.sharpen.name",
+        short_name: "preview.progress.sharpen",
+    },
+    Enhancement {
+        family: Family::Upscale,
+        icon: icon::MAXIMIZE_2,
+        name: "enhancements.upscale.name",
+        short_name: "preview.progress.upscale",
+    },
 ];
+
+/// The presented entry of `family`, or `None` for one with no entry (Detection).
+pub fn presented(family: Family) -> Option<&'static Enhancement> {
+    let all: &'static [Enhancement] = &ENHANCEMENTS;
+    all.iter().find(|enhancement| enhancement.family == family)
+}
 
 /// How an option's quality is named: by the tier its position has a name for, or by the precision's own spelling
 /// where it has none. `gui_tauri`'s `ModelQuality`.

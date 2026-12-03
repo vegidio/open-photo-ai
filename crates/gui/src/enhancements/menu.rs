@@ -12,8 +12,8 @@
 //! Kit's base [`PopoverState`] owns the open state, focus capture and restoration, and Escape; Kit's [`Positioner`]
 //! places it and keeps it inside the window; the trigger, surface and items are drawn here.
 
-use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectUp};
-use gpui_kit::base::{Align, POPUP_PRIORITY, Placement, PopoverState, Positioner};
+use gpui_kit::base::PopoverState;
+use gpui_kit::base::actions::{Confirm, SelectDown, SelectUp};
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -25,7 +25,7 @@ use crate::images::files;
 use crate::settings;
 use crate::settings::enhancements::ENHANCEMENTS;
 use crate::theme::{RADIUS_MD, RADIUS_SM, TEXT_13};
-use crate::ui::{Button, ButtonVariant};
+use crate::ui::{Button, ButtonVariant, popup};
 
 /// The sidebar's padding: `SIDEBAR_PADDING`.
 const SIDEBAR_PADDING: Pixels = px(24.0);
@@ -63,19 +63,7 @@ fn menu_offset() -> Pixels {
 
 /// Installs the menu's keys: Escape dismisses it, the arrows move the highlight, Enter and Space choose.
 pub fn init(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("escape", Cancel, Some(CONTEXT)),
-        KeyBinding::new("up", SelectUp, Some(CONTEXT)),
-        KeyBinding::new("down", SelectDown, Some(CONTEXT)),
-        KeyBinding::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
-        KeyBinding::new("space", Confirm { secondary: false }, Some(CONTEXT)),
-    ]);
-}
-
-/// The bounds the menu is placed beside: the button's, walked [`MENU_ALIGN`] down, so the menu's top edge, aligned to
-/// their start, sits that far down the button. Kit's positioner has no cross-axis offset of its own.
-fn anchor(trigger: Bounds<Pixels>) -> Bounds<Pixels> {
-    Bounds { origin: point(trigger.origin.x, trigger.origin.y + MENU_ALIGN), size: trigger.size }
+    popup::bind_menu_keys(CONTEXT, cx);
 }
 
 /// The entry the highlight moves to from `from`, `down` or up, skipping the unavailable ones and stopping at either
@@ -125,11 +113,7 @@ impl MenuState {
 /// an open menu has already dismissed it as a press outside the menu, and must not reopen it.
 fn toggle(state: &Entity<MenuState>, was_open: bool, window: &mut Window, cx: &mut App) {
     let popover = state.read(cx).popover.clone();
-    if popover.read(cx).is_open() != was_open {
-        return;
-    }
-    if was_open {
-        popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+    if !popup::toggle(&popover, was_open, window, cx) {
         return;
     }
     if files::files(cx).read(cx).current().is_none() {
@@ -142,8 +126,7 @@ fn toggle(state: &Entity<MenuState>, was_open: bool, window: &mut Window, cx: &m
 /// Closes the menu, then adds entry `index` to the current image's list. Closed first, so the list's redraw never
 /// happens under an open popover. An entry the image already carries adds nothing.
 fn choose(state: &Entity<MenuState>, index: usize, window: &mut Window, cx: &mut App) {
-    let popover = state.read(cx).popover.clone();
-    popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+    popup::dismiss(&state.read(cx).popover.clone(), window, cx);
     add(index, cx);
 }
 
@@ -167,12 +150,12 @@ fn add(index: usize, cx: &mut App) {
 
 /// Moves the highlight of `state` to `index`, or clears it.
 fn highlight(state: &Entity<MenuState>, index: Option<usize>, cx: &mut App) {
-    state.update(cx, |state, cx| {
-        if state.highlighted != index {
-            state.highlighted = index;
-            cx.notify();
-        }
-    });
+    popup::highlight(state, highlight_slot, index, cx);
+}
+
+/// The highlight a [`MenuState`] keeps.
+fn highlight_slot(state: &mut MenuState) -> &mut Option<usize> {
+    &mut state.highlighted
 }
 
 /// The Add enhancement button and its menu, live while an image is open.
@@ -242,21 +225,7 @@ impl RenderOnce for AddEnhancement {
             })
             .child(trigger)
             // Measures the button, which the menu is placed from.
-            .child({
-                let state = state.clone();
-                canvas(
-                    move |laid_out, _, cx| {
-                        if state.read(cx).trigger != laid_out {
-                            state.update(cx, |state, _| state.trigger = laid_out);
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-            });
+            .child(popup::measure(state.clone(), |state| &mut state.trigger));
 
         if !open {
             return root;
@@ -282,18 +251,7 @@ impl RenderOnce for AddEnhancement {
                 .when(highlighted == Some(index) && live, |this| this.bg(theme.secondary))
                 .when(!live, |this| this.opacity(UNAVAILABLE_OPACITY))
                 .when(live, |this| {
-                    this.on_hover({
-                        let state = state.clone();
-                        move |hovered, _, cx| {
-                            let now = state.read(cx).highlighted;
-                            if *hovered {
-                                highlight(&state, Some(index), cx);
-                            } else if now == Some(index) {
-                                highlight(&state, None, cx);
-                            }
-                        }
-                    })
-                    .on_click({
+                    this.on_hover(popup::hover_highlight(state.clone(), highlight_slot, index)).on_click({
                         let state = state.clone();
                         move |_, window, cx| choose(&state, index, window, cx)
                     })
@@ -311,15 +269,10 @@ impl RenderOnce for AddEnhancement {
                 .child(t!(enhancement.name).to_string())
         };
 
-        let surface = div()
-            .id("add-enhancement-menu")
+        // A press anywhere else dismisses it, the button's included: the button then sees the menu has already closed and
+        // leaves it closed.
+        let surface = popup::surface("add-enhancement-menu", &popover, CONTEXT, RADIUS_MD, cx)
             .debug_selector(|| "add-enhancement-menu".into())
-            .track_focus(&popover.focus_handle(cx))
-            .key_context(CONTEXT)
-            .on_action({
-                let popover = popover.clone();
-                move |_: &Cancel, window, cx| popover.update(cx, |popover, cx| popover.dismiss(window, cx))
-            })
             .on_action({
                 let state = state.clone();
                 move |_: &SelectUp, _, cx| {
@@ -344,37 +297,11 @@ impl RenderOnce for AddEnhancement {
                     }
                 }
             })
-            // A press anywhere else dismisses it, the button's included: the button then sees the menu has already
-            // closed and leaves it closed.
-            .on_mouse_down_out({
-                let popover = popover.clone();
-                move |_, window, cx| popover.update(cx, |popover, cx| popover.dismiss(window, cx))
-            })
-            .flex()
-            .flex_col()
             .w(MENU_WIDTH)
             .p_1()
-            .rounded(RADIUS_MD)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.popover)
-            .text_color(theme.popover_foreground)
-            .shadow_md()
             .children((0..ITEMS).map(item));
 
-        root.child(
-            deferred(
-                Positioner::side(anchor(trigger_bounds))
-                    .placement(Placement::Left)
-                    .align(Align::Start)
-                    .offset(menu_offset())
-                    // Radix's collision padding is 0: the menu may reach the window's edge, and no further.
-                    .margin(px(0.0))
-                    .occlude()
-                    .child(surface),
-            )
-            .with_priority(POPUP_PRIORITY),
-        )
+        root.child(popup::beside_left(trigger_bounds, MENU_ALIGN, menu_offset(), surface))
     }
 }
 

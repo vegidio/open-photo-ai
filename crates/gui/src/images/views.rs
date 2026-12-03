@@ -225,10 +225,10 @@ impl Views {
     /// was forgotten. Every remover of [`Files`] reaches this through one rule, so a closed image's view cannot outlive
     /// it by any route.
     pub fn prune(&mut self, files: &Files) -> bool {
-        let open = |path: &Path| files.records().iter().any(|record| record.path == path);
+        let open = files.open_paths();
         let before = self.views.len();
-        self.views.retain(|path, _| open(path));
-        let stale = self.viewport.as_ref().is_some_and(|viewport| !open(&viewport.path));
+        self.views.retain(|path, _| open.contains(path.as_path()));
+        let stale = self.viewport.as_ref().is_some_and(|viewport| !open.contains(viewport.path.as_path()));
         if stale {
             self.viewport = None;
         }

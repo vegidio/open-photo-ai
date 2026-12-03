@@ -125,6 +125,16 @@ impl Files {
     pub fn is_picked(&self, path: &Path) -> bool {
         self.picked.contains(path)
     }
+
+    /// The open record at `path`, or `None` where it is not open.
+    pub fn record(&self, path: &Path) -> Option<&ImageRecord> {
+        self.records.iter().find(|record| record.path == path)
+    }
+
+    /// The paths of every open image, for a store to forget what was closed in one pass.
+    pub fn open_paths(&self) -> HashSet<&Path> {
+        self.records.iter().map(|record| record.path.as_path()).collect()
+    }
 }
 
 /// Which index is current once the record at `removed` has been closed, `remaining` being the count *after* removal:

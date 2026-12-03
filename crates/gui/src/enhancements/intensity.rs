@@ -50,7 +50,7 @@ use rust_i18n::t;
 
 use super::entry::{Amount, percent};
 use super::{Enhancement, enhancements};
-use crate::theme::{ActiveAppTheme, RADIUS_MD, TEXT_13};
+use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::Slider;
 
 /// How far one step of the slider moves, in percent: the reference's `STEP`.
@@ -169,9 +169,7 @@ pub struct IntensityField {
     /// The published range the slider was built over, in percent, or `None` where the model publishes none.
     range: Option<(f64, f64)>,
     /// The percent the field last saw the entry carry, so it follows only a change of it.
-    seen: Option<i64>,
-    /// Where the thumb is while it is dragged, and nothing once it has been released.
-    dragged: Option<f32>,
+    seen: i64,
     /// A typed percent waiting for typing to pause, and the timer that writes it. Dropping the task cancels the write.
     pending: Option<(i64, Task<()>)>,
     /// The slider's focus, a tab stop.
@@ -185,7 +183,6 @@ impl IntensityField {
     /// The field of the `family` enhancement on the image at `path`, seeded from its entry, and following it from then
     /// on.
     pub fn new(path: PathBuf, enhancement: Enhancement, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let kind = Kind::of(enhancement.amount);
         let range = range_in_percent(enhancement);
         let value = shown(enhancement).unwrap_or_default();
 
@@ -196,8 +193,7 @@ impl IntensityField {
             InputEvent::Blur => field.leave(window, cx),
             InputEvent::PressEnter { .. } | InputEvent::Focus => {}
         });
-        let bounds = range.or(kind.map(|kind| kind.bounds)).unwrap_or((0.0, 100.0));
-        let (slider, slider_subscription) = Self::slider(bounds, value, window, cx);
+        let (slider, slider_subscription) = Self::slider(slider_bounds(enhancement, range), value, window, cx);
         let list = cx.observe_in(&enhancements(cx), window, |field, _, window, cx| field.follow(window, cx));
 
         #[cfg(test)]
@@ -209,8 +205,7 @@ impl IntensityField {
             input,
             slider,
             range,
-            seen: Some(value),
-            dragged: None,
+            seen: value,
             pending: None,
             focus: cx.focus_handle().tab_stop(true),
             _input: subscription,
@@ -238,12 +233,7 @@ impl IntensityField {
 
     /// The entry on the list now, if it is still there.
     fn current(&self, cx: &App) -> Option<Enhancement> {
-        enhancements(cx)
-            .read(cx)
-            .get(&self.path)
-            .iter()
-            .find(|entry| entry.family == self.family)
-            .copied()
+        enhancements(cx).read(cx).find(&self.path, self.family)
     }
 
     fn text(&self, cx: &App) -> String {
@@ -275,15 +265,11 @@ impl IntensityField {
 
         let range = range_in_percent(entry);
         if range != self.range {
-            let bounds = range.or(Kind::of(entry.amount).map(|kind| kind.bounds)).unwrap_or((0.0, 100.0));
-            let (slider, subscription) = Self::slider(bounds, value, window, cx);
-            (self.slider, self._slider, self.range) = (slider, subscription, range);
-            cx.notify();
+            self.rebuild(range, slider_bounds(entry, range), value, window, cx);
         }
 
-        if self.seen != Some(value) {
-            self.seen = Some(value);
-            self.dragged = None;
+        if self.seen != value {
+            self.seen = value;
             self.reseed(value.to_string(), window, cx);
             self.place_thumb(value, window, cx);
             cx.notify();
@@ -344,14 +330,12 @@ impl IntensityField {
     /// written.
     fn drag(&mut self, value: f32, window: &mut Window, cx: &mut Context<Self>) {
         self.pending = None;
-        self.dragged = Some(value);
         self.reseed(format!("{}", value.round()), window, cx);
         cx.notify();
     }
 
     /// A drag ended, or a key moved the thumb: `value` is written.
     fn release(&mut self, value: f32, window: &mut Window, cx: &mut Context<Self>) {
-        self.dragged = None;
         self.write(value.round() as i64, window, cx);
         cx.notify();
     }
@@ -359,11 +343,27 @@ impl IntensityField {
     /// Forces the range the slider was built over, as catalogue drift would leave it: a test's door to the rebuild.
     #[cfg(test)]
     pub(crate) fn drift(&mut self, range: Option<(f64, f64)>, window: &mut Window, cx: &mut Context<Self>) {
-        let bounds = range.unwrap_or((-1000.0, 1000.0));
-        let (slider, subscription) = Self::slider(bounds, self.seen.unwrap_or_default(), window, cx);
+        self.rebuild(range, range.unwrap_or((-1000.0, 1000.0)), self.seen, window, cx);
+    }
+
+    /// Swaps in a slider over `bounds` at `value`, built for the published `range`.
+    fn rebuild(
+        &mut self,
+        range: Option<(f64, f64)>,
+        bounds: (f64, f64),
+        value: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (slider, subscription) = Self::slider(bounds, value, window, cx);
         (self.slider, self._slider, self.range) = (slider, subscription, range);
         cx.notify();
     }
+}
+
+/// The bounds of `entry`'s slider, in percent: its published `range`, else its kind's, else `0..=100`.
+fn slider_bounds(entry: Enhancement, range: Option<(f64, f64)>) -> (f64, f64) {
+    range.or(Kind::of(entry.amount).map(|kind| kind.bounds)).unwrap_or((0.0, 100.0))
 }
 
 /// The [`IntensityField`]s alive on this thread.
@@ -403,33 +403,19 @@ impl RenderOnce for IntensityControl {
         let theme = cx.theme();
         let faint = cx.app_theme().foreground_faint;
 
-        let unit = div()
-            .flex_none()
-            .text_size(TEXT_13)
-            .font_family(theme.font_family.clone())
-            .text_color(theme.muted_foreground)
-            .child("%");
-        // `Styled::h` by name: Kit's own `h` sets only a multi-line input's height.
-        let field = Styled::h(
+        let field = super::amount_input(
             // No focus ring and no focused border: the reference's bare `outline-hidden` input, inside its bordered
             // label, draws neither.
             KitInput::new(&input)
                 .id("enhancement-intensity-input")
                 .aria_label(label.clone())
-                .focus_bordered(false)
-                .suffix(unit),
+                .focus_bordered(false),
+            "%".to_string(),
             FIELD_HEIGHT,
+            FIELD_PADDING,
+            cx,
         )
-        .w_full()
-        .min_w_0()
-        .px(FIELD_PADDING)
-        .py_0()
-        .rounded(RADIUS_MD)
-        .border_1()
-        .border_color(theme.input)
-        .bg(theme.background)
-        .text_size(TEXT_13)
-        .font_family(theme.mono_font_family.clone());
+        .w_full();
 
         // Where the mark stands under the thumb at the mark's value: the thumb's centre travels the track less its own
         // width, so it is at `fraction × (W − 16) + 8`. The reference's `markLeft`, restated: a box inset by the thumb's

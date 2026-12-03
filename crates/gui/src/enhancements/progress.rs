@@ -7,7 +7,8 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use async_channel::{Receiver, Sender, TrySendError};
+use crate::settings::enhancements::presented;
+use async_channel::{Receiver, Sender};
 use opai::{Family, InferenceProgress, OnInference, Stage};
 use rust_i18n::t;
 
@@ -37,11 +38,9 @@ impl Mailbox {
     /// Keeps `report` as the latest, replacing whatever was not taken yet, and rings the inbox unless a ring is pending.
     pub fn post(&self, report: &InferenceProgress) {
         *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(report.clone());
-        match self.wake.try_send(()) {
-            Ok(()) | Err(TrySendError::Full(())) => {}
-            // The run's drain is gone, because the run was displaced: the report reaches nothing, as it should.
-            Err(TrySendError::Closed(())) => {}
-        }
+        // Full: a ring is already pending. Closed: the run's drain is gone, because the run was displaced, and the
+        // report reaches nothing, as it should.
+        let _ = self.wake.try_send(());
     }
 
     /// This mailbox as `opai`'s progress callback.
@@ -115,8 +114,8 @@ impl Indicator {
     pub fn text(&self) -> String {
         match self.label {
             Label::Downloading(percent) => t!("preview.progress.downloading", percent = percent).to_string(),
-            Label::Named(family) => match short_name_key(family) {
-                Some(key) => t!(key).to_string(),
+            Label::Named(family) => match presented(family) {
+                Some(enhancement) => t!(enhancement.short_name).to_string(),
                 None => t!("preview.progress.enhancing").to_string(),
             },
             Label::Enhancing => t!("preview.progress.enhancing").to_string(),
@@ -124,24 +123,9 @@ impl Indicator {
     }
 }
 
-/// A fraction as a whole percentage, `toPercent`'s rounding.
+/// A fraction as a whole percentage, `toPercent`'s rounding, through the info line's [`super::entry::percent`].
 fn percent(fraction: f64) -> u32 {
-    (fraction.clamp(0.0, 1.0) * 100.0).round() as u32
-}
-
-/// The catalogue key of `family`'s short name, the chip's label: `ENHANCEMENTS`' `shortNameKey`. Detection has none of
-/// its own; [`Indicator::of`] reads it as Face Recovery before it gets here.
-fn short_name_key(family: Family) -> Option<&'static str> {
-    match family {
-        Family::Denoise => Some("preview.progress.denoise"),
-        Family::FaceRecovery => Some("preview.progress.faceRecovery"),
-        Family::Colorization => Some("preview.progress.colorization"),
-        Family::LightAdjustment => Some("preview.progress.lightAdjustment"),
-        Family::ColorBalance => Some("preview.progress.colorBalance"),
-        Family::Sharpen => Some("preview.progress.sharpen"),
-        Family::Upscale => Some("preview.progress.upscale"),
-        Family::Detection => None,
-    }
+    super::entry::percent(fraction.clamp(0.0, 1.0)) as u32
 }
 
 #[cfg(test)]

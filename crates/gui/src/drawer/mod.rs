@@ -220,53 +220,10 @@ impl Selection {
     }
 }
 
-/// Which of the header's controls have their behaviour yet, each switched on by the change that brings it. A control
-/// that is not live stays disabled with an image open; one that is live is available as soon as an image is open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct Live {
-    /// The fold toggle: the drawer's body, in slice 2.
-    fold: bool,
-    /// Select all: the selection's checkboxes, in slice 2.
-    select_all: bool,
-    /// The comparison control: Full and Split, in `gui-images` slice 3.
-    preview_mode: bool,
-    /// The zoom buttons and slider: zoom and pan, in `gui-zoom`.
-    zoom: bool,
-}
-
 /// The drawer's place: the whole region it shares with the canvas, which it slides up into from below. The shell draws
 /// [`Drawer`] as a cached view in this place.
 pub fn place() -> StyleRefinement {
     StyleRefinement::default().absolute().inset_0()
-}
-
-/// What is live so far: the fold toggle, Select all, the comparison control and the zoom, beside Add images, which is
-/// always available.
-const LIVE: Live = Live { fold: true, select_all: true, preview_mode: true, zoom: true };
-
-/// Which of the header's controls are disabled: the one place the rule "shown, and unavailable until an image is open
-/// and until the control's behaviour exists" is written down.
-///
-/// Add images is not here: it is never disabled, since adding images is how the empty state stops being empty.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Availability {
-    fold: bool,
-    select_all: bool,
-    preview_mode: bool,
-    /// Zoom out, the zoom slider and zoom in, which are available together.
-    zoom: bool,
-}
-
-impl Availability {
-    fn new(has_image: bool, live: Live) -> Self {
-        let disabled = |live: bool| !(has_image && live);
-        Self {
-            fold: disabled(live.fold),
-            select_all: disabled(live.select_all),
-            preview_mode: disabled(live.preview_mode),
-            zoom: disabled(live.zoom),
-        }
-    }
 }
 
 /// The fold toggle's icon and the key of its accessible name: what pressing it will do, with the state as the icon.
@@ -307,7 +264,8 @@ fn zoom_label(scale: f32) -> SharedString {
     t!("drawer.zoomScale", scale = scale).to_string().into()
 }
 
-/// The 48px strip that stays visible when the drawer is folded. Every `disabled` comes from [`Availability`].
+/// The 48px strip that stays visible when the drawer is folded. Every control but Add images, which is how the empty
+/// state stops being empty, is disabled until an image is open.
 #[derive(IntoElement)]
 struct DrawerHeader {
     has_image: bool,
@@ -320,7 +278,7 @@ struct DrawerHeader {
 
 impl RenderOnce for DrawerHeader {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let disabled = Availability::new(self.has_image, LIVE);
+        let disabled = !self.has_image;
         let zoom = self.zoom;
         let theme = gpui_kit::component::ActiveTheme::theme(cx);
         let select_all_label =
@@ -350,7 +308,7 @@ impl RenderOnce for DrawerHeader {
                         .size(ButtonSize::IconSm)
                         .icon(Icon::default().path(glyph).size(px(20.0)))
                         .accessibility_label(t!(name).to_string())
-                        .disabled(disabled.fold)
+                        .disabled(disabled)
                         .on_click(move |_, _, cx| state.update(cx, |state, cx| state.toggle(cx))),
                 )
             })
@@ -380,13 +338,13 @@ impl RenderOnce for DrawerHeader {
                     .h_8()
                     .px_2()
                     .text_size(TEXT_13)
-                    .when(disabled.select_all, |this| this.opacity(DISABLED_OPACITY))
+                    .when(disabled, |this| this.opacity(DISABLED_OPACITY))
                     .child({
                         let files = self.files.clone();
                         Checkbox::new("drawer-select-all")
                             .state(self.selection.checkbox())
                             .label(select_all_label.clone())
-                            .disabled(disabled.select_all)
+                            .disabled(disabled)
                             .on_change(move |_, _, cx| {
                                 files.update(cx, |files, cx| {
                                     if Selection::of(files) == Selection::All {
@@ -415,7 +373,7 @@ impl RenderOnce for DrawerHeader {
                     ],
                 )
                 .selected(self.has_image.then_some(settings::get(cx).preview_mode))
-                .disabled(disabled.preview_mode)
+                .disabled(disabled)
                 .on_change(|mode, _, cx| {
                     // `gui_tauri` tracks `preview_mode_changed { mode }` here. Deferred to the `gui-analytics` port.
                     let mode = *mode;
@@ -439,7 +397,7 @@ impl RenderOnce for DrawerHeader {
                             .size(ButtonSize::IconSm)
                             .icon(Icon::default().path(icon::MINUS).size(px(18.0)))
                             .accessibility_label(t!("drawer.zoomOut").to_string())
-                            .disabled(disabled.zoom)
+                            .disabled(disabled)
                             .on_click(zoom.step(-ZOOM_BUTTON_STEP)),
                     )
                     .child(
@@ -448,7 +406,7 @@ impl RenderOnce for DrawerHeader {
                                 .label(t!("drawer.zoom").to_string())
                                 .focus(&zoom.focus)
                                 .value_label(zoom_label)
-                                .disabled(disabled.zoom),
+                                .disabled(disabled),
                         ),
                     )
                     .child(
@@ -457,7 +415,7 @@ impl RenderOnce for DrawerHeader {
                             .size(ButtonSize::IconSm)
                             .icon(Icon::default().path(icon::PLUS).size(px(18.0)))
                             .accessibility_label(t!("drawer.zoomIn").to_string())
-                            .disabled(disabled.zoom)
+                            .disabled(disabled)
                             .on_click(zoom.step(ZOOM_BUTTON_STEP)),
                     ),
             )
@@ -478,7 +436,7 @@ pub(crate) mod tests {
     };
 
     use super::state::drawer_state;
-    use super::{Availability, DRAWER_BLEEDING, DRAWER_HEIGHT, Drawer, LIVE, Live, Selection, fold_face};
+    use super::{DRAWER_BLEEDING, DRAWER_HEIGHT, Drawer, Selection, fold_face};
     use crate::app::test_frame;
     use crate::assets::icon;
     use crate::images::backend::scripted::Scripted;
@@ -568,45 +526,6 @@ pub(crate) mod tests {
                 .map(|r| r.path.clone())
                 .collect()
         })
-    }
-
-    // ── Availability ────────────────────────────────────────────────────────────────────────────────────────────────
-
-    /// Every control but Add images, disabled.
-    const ONLY_ADD_IMAGES: Availability = Availability { fold: true, select_all: true, preview_mode: true, zoom: true };
-
-    #[test]
-    fn with_no_image_every_control_but_add_images_is_disabled() {
-        let every = Live { fold: true, select_all: true, preview_mode: true, zoom: true };
-
-        assert_eq!(Availability::new(false, LIVE), ONLY_ADD_IMAGES);
-        assert_eq!(
-            Availability::new(false, every),
-            ONLY_ADD_IMAGES,
-            "a live control was available with nothing open"
-        );
-    }
-
-    #[test]
-    fn opening_an_image_enables_every_control() {
-        assert_eq!(
-            Availability::new(true, LIVE),
-            Availability { fold: false, select_all: false, preview_mode: false, zoom: false }
-        );
-    }
-
-    #[test]
-    fn a_live_control_is_available_once_an_image_is_open() {
-        let available = Availability::new(true, Live { fold: true, select_all: true, preview_mode: true, zoom: true });
-
-        assert!(
-            [available.fold, available.select_all, available.preview_mode, available.zoom]
-                .iter()
-                .all(|disabled| !disabled)
-        );
-        let none_live = Live { fold: false, select_all: false, preview_mode: false, zoom: false };
-        let comparison_only = Availability::new(true, Live { preview_mode: true, ..none_live });
-        assert_eq!(comparison_only, Availability { preview_mode: false, ..ONLY_ADD_IMAGES });
     }
 
     // ── The slide and the click-away ────────────────────────────────────────────────────────────────────────────────

@@ -37,7 +37,7 @@ impl fmt::Display for Refusal {
 /// refuses one that is no longer a file. A record without dimensions or identity is revealed like any other: an image
 /// that could not be read is still a file the user can go and look at.
 pub fn reveal_target(files: &Files, path: &Path) -> Result<PathBuf, Refusal> {
-    if !files.records().iter().any(|record| record.path == path) {
+    if files.record(path).is_none() {
         return Err(Refusal::NotOpen(path.to_path_buf()));
     }
     if !path.is_file() {

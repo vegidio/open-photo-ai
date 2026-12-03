@@ -94,7 +94,7 @@ impl SelectFaces {
     /// The dialog over the image at `path`: its faces as they are known now, the working copy seeded from its stored
     /// choice, and its rendition asked for, which the picture fills in with once it lands.
     pub fn new(path: &Path, cx: &mut Context<Self>) -> Self {
-        let record = files::files(cx).read(cx).records().iter().find(|record| record.path == path).cloned();
+        let record = files::files(cx).read(cx).record(path).cloned();
         let store = super::faces(cx);
         let (shown, choice) = match store.read(cx).get(path) {
             Some(image) => (image.found.clone().unwrap_or_default(), image.choice.clone()),
@@ -215,7 +215,8 @@ pub fn overlay(dialog: &Entity<SelectFaces>, focus: &FocusHandle, window: &mut W
     let state = dialog.read(cx);
     let found = state.shown.len();
     let chosen = state.chosen();
-    let fit = state.size().map(|size| (size, picture_fit(window.viewport_size(), size)));
+    let viewport = window.viewport_size();
+    let fit = state.size().map(|size| (size, picture_fit(viewport, size)));
     let image = state.image.clone();
     let faces: Vec<(usize, Face, bool)> = state
         .shown
@@ -228,7 +229,6 @@ pub fn overlay(dialog: &Entity<SelectFaces>, focus: &FocusHandle, window: &mut W
     let apply_label = t_plural_with("faces.apply", found, &[("enabled", &chosen.to_string())]);
     let floor = footer_floor(&hint, &apply_label, window, cx);
     let width = fit.map_or(floor, |(_, picture)| (picture.width + px(PICTURE_FRAME)).max(floor));
-    let viewport = window.viewport_size();
 
     let boxes: Vec<AnyElement> = match fit {
         Some(((width, height), _)) => faces
