@@ -7,6 +7,7 @@ mod app;
 #[cfg(target_os = "macos")]
 mod app_menu;
 mod assets;
+mod autopilot;
 mod drawer;
 mod enhancements;
 mod faces;

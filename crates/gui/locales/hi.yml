@@ -150,6 +150,7 @@ drawer:
   zoomScale: "%{scale}x"
 sidebar:
   autopilot: "ऑटोपायलट"
+  analysing: "छवि का विश्लेषण हो रहा है..."
   noPreview: "कोई पूर्वावलोकन उपलब्ध नहीं"
   exportImage_one: "छवि निर्यात करें"
   exportImage_other: "छवियाँ निर्यात करें"
@@ -288,6 +289,7 @@ appMenu:
   paste: "पेस्ट करें"
   selectAll: "सभी चुनें"
 errors:
+  autopilotFailed: "कुछ गलत हो गया। ऑटोपायलट चलाने में विफल।"
   showLogsFailed: "लॉग फ़ाइल नहीं खोली जा सकी। यह ऐप के कॉन्फ़िगरेशन फ़ोल्डर में मिलेगी।"
   revealFileFailed: "फ़ाइल मैनेजर नहीं खोला जा सका।"
   enhanceFailed: "कुछ गलत हो गया। छवि सुधारने में विफल।"

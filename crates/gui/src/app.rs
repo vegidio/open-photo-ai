@@ -13,6 +13,7 @@ use gpui_kit::*;
 use opai::SupportedProviders;
 use rust_i18n::t;
 
+use crate::autopilot::{self, AutopilotEvent};
 use crate::drawer::{self, Drawer};
 use crate::enhancements::run::{self, RunEvent};
 use crate::faces::OpenPicker;
@@ -104,6 +105,8 @@ pub struct Shell {
     _settings: Subscription,
     /// What an enhancement run that ended has to tell the user.
     _run: Subscription,
+    /// What an Autopilot analysis that failed has to tell the user.
+    _autopilot: Subscription,
     /// A face recovery's Select faces button.
     _open_faces: Subscription,
     /// Passes the shell's notifications on to [`Self::modal_layer`].
@@ -143,6 +146,12 @@ impl Shell {
         let run_events = cx.subscribe_in(&run::run(cx), window, |_, _, event: &RunEvent, window, cx| {
             announce(*event, window, cx);
         });
+        // Photographs are analysed once setup is ready, as runs start.
+        autopilot::follow_setup(&setup, cx);
+        let autopilot_events =
+            cx.subscribe_in(&autopilot::autopilot(cx), window, |_, _, event: &AutopilotEvent, window, cx| {
+                announce_autopilot(*event, window, cx);
+            });
         setup.update(cx, |setup, cx| setup.start(cx));
 
         let open_faces =
@@ -178,6 +187,7 @@ impl Shell {
             _setup: subscription,
             _settings: settings,
             _run: run_events,
+            _autopilot: autopilot_events,
             _open_faces: open_faces,
             _modal_layer: follow_layer,
         }
@@ -295,6 +305,16 @@ fn announce(event: RunEvent, window: &mut Window, cx: &mut App) {
         RunEvent::FacesFailed => ("face-detect-failed-notice", t!("errors.faceDetectFailed")),
     };
     settings::notify_failure(selector, message.to_string(), window, cx);
+}
+
+/// Raises the notice for an analysis that failed, as [`announce`] does for a run: one that does not interrupt, in the
+/// window's language as it is now. A stopped analysis says nothing and never gets here.
+fn announce_autopilot(event: AutopilotEvent, window: &mut Window, cx: &mut App) {
+    match event {
+        AutopilotEvent::Failed => {
+            settings::notify_failure("autopilot-failed-notice", t!("errors.autopilotFailed").to_string(), window, cx);
+        }
+    }
 }
 
 impl Shell {
@@ -1298,5 +1318,41 @@ mod tests {
         assert!(!settings_up(cx), "a refused open came up later");
         open(cx);
         assert!(settings_up(cx), "Settings did not open once nothing else was up");
+    }
+}
+
+#[cfg(test)]
+mod autopilot_tests {
+    use gpui_kit as gpui;
+    use gpui_kit::{TestAppContext, VisualTestContext};
+
+    use crate::images::backend::SuggestError;
+    use crate::images::{test_admit, test_record};
+
+    /// Lets a notice slide in, and answers whether the Autopilot one is drawn.
+    fn notice(cx: &mut VisualTestContext) -> bool {
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.debug_bounds("autopilot-failed-notice").is_some()
+    }
+
+    fn answered(answer: Result<opai::Suggestions, SuggestError>, cx: &mut TestAppContext) -> bool {
+        let (scripted, cx) = super::test_frame(cx);
+        scripted.hold_suggestions();
+        test_admit(vec![test_record("/photos/a.jpg", 4000, 3000)], cx);
+
+        scripted.answer_suggest(answer);
+        cx.run_until_parked();
+        notice(cx)
+    }
+
+    #[gpui::test]
+    fn a_failed_analysis_raises_its_notice(cx: &mut TestAppContext) {
+        assert!(answered(Err(SuggestError::Failed("unreadable".into())), cx));
+    }
+
+    #[gpui::test]
+    fn a_stopped_analysis_raises_nothing(cx: &mut TestAppContext) {
+        assert!(!answered(Err(SuggestError::Stopped), cx));
     }
 }

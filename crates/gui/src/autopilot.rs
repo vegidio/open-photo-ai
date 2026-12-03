@@ -1,0 +1,926 @@
+//! Autopilot's analysis of the photograph the user is looking at: `gui_tauri`'s `hooks/useAutopilot.ts` (`analyse` and
+//! the trigger), `stores/autopilot.ts` (the analyses in flight and the decline) and `EnhancementList.tsx`'s
+//! `AnalysingRow`, re-derived for one process.
+//!
+//! - **What starts an analysis** is decided in one place, as [`Run`](crate::enhancements::run::Run) decides a run:
+//!   [`Autopilot`] observes the window's [`Files`], its [`Enhancements`](crate::enhancements::Enhancements), the
+//!   settings and the setup, and on every notification walks [`Autopilot::evaluate`]'s steps. The current photograph
+//!   is analysed when Autopilot is on and it has never had a list.
+//! - **Many at once, one per photograph.** An analysis never displaces another one or a run. The window holds each
+//!   one's [`CancellationToken`] rather than a name, and a generation number tells an answer from a stopped analysis
+//!   from the newer one asked after it.
+//! - **Only two things stop one**: its photograph closing, by any route, and Autopilot being switched off. Nothing is
+//!   stopped as a side effect of re-evaluating, which is the bug the reference records: writing the list, or moving
+//!   off, stopped the analysis and left its row up for good.
+//! - **What an answer becomes**: the entries the add menu would build, added in one update to the photograph they
+//!   were made for, then the faces a face-recovery suggestion found, recorded for its row. A failure is announced as an
+//!   [`AutopilotEvent`] for the shell to raise as a notice; a stop says nothing.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use gpui_kit::component::{ActiveTheme, Icon};
+use gpui_kit::*;
+use opai::{CancellationToken, ExecutionProvider, Family, Suggestion, Suggestions, SupportedProviders};
+use rust_i18n::t;
+
+use crate::assets::icon;
+use crate::enhancements::{self, Enhancement, new_enhancement};
+use crate::faces;
+use crate::images::backend::{self, SuggestError, SuggestRequest};
+use crate::images::{Files, files};
+use crate::settings::{self, Settings, performance};
+use crate::setup::Setup;
+use crate::theme::ActiveAppTheme;
+
+/// One analysis in flight.
+struct InFlight {
+    generation: u64,
+    /// What the photograph's bytes were when it was asked about, and the processor it was asked on: what the follow-up
+    /// face detection is asked with.
+    identity: String,
+    provider: ExecutionProvider,
+    cancel: CancellationToken,
+    /// Awaits the answer. `None` once it is being applied.
+    landing: Option<Task<()>>,
+}
+
+impl Drop for InFlight {
+    /// An analysis the window lets go of is stopped, whatever the reason: closed, or Autopilot switched off.
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+/// What an analysis that ended has to say to the user. A stop has nothing to say, so it is not one of these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutopilotEvent {
+    /// The analysis failed, and the photograph's list is as it was.
+    Failed,
+}
+
+/// The window's Autopilot: the analyses in flight, and the one photograph not to ask about again yet.
+#[derive(Default)]
+pub struct Autopilot {
+    /// What this machine offers, once setup is ready. Until then nothing is analysed.
+    providers: Option<SupportedProviders>,
+    /// The generation of the newest analysis asked for.
+    generation: u64,
+    /// The analysis in flight for each photograph, by path, as the lists are kept: two open files with the same bytes
+    /// are two lists, and each gets its own.
+    analysing: HashMap<PathBuf, InFlight>,
+    /// The current photograph, where its analysis just failed, so it is not asked about again straight away, fails
+    /// again and loops. Lifted when another photograph becomes current or Autopilot is switched on.
+    declined: Option<PathBuf>,
+    /// The current photograph and the switch as the last pass saw them: what tells a pass that a photograph has just
+    /// become current or Autopilot has just been switched on, the two events that lift a decline.
+    seen: (Option<PathBuf>, bool),
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<AutopilotEvent> for Autopilot {}
+
+impl Autopilot {
+    /// Whether the photograph at `path` is being analysed.
+    pub fn is_analysing(&self, path: &Path) -> bool {
+        self.analysing.contains_key(path)
+    }
+
+    /// The processor an analysis is asked on now, as a run's is: the saved one against what this machine offers.
+    /// `None` until setup is ready.
+    fn provider(&self, settings: &Settings) -> Option<ExecutionProvider> {
+        let providers = self.providers.as_ref()?;
+        Some(performance::shown(settings.processor, &performance::offered(Some(providers))))
+    }
+
+    /// Stops the analyses of photographs no longer open, then walks the trigger, in order:
+    ///
+    /// 0. Another photograph is current, or Autopilot was just switched on: lift the decline.
+    /// 1. Autopilot off: stop every analysis in flight. Done.
+    /// 2. Setup not ready, no current photograph, or one whose bytes could not be read: done.
+    /// 3. The current photograph is being analysed: done. Coming back to it asks nothing new.
+    /// 4. It has had a list, emptied ones included: done. A photograph is analysed once.
+    /// 5. It is the declined one: done.
+    /// 6. Analyse it.
+    fn evaluate(&mut self, cx: &mut Context<Self>) {
+        // Nothing is asked for before setup is ready, so nothing can be in flight to stop either.
+        if self.providers.is_none() {
+            return;
+        }
+        let files: Entity<Files> = files::files(cx);
+        let settings = settings::get(cx);
+        let (current, stale) = {
+            let files = files.read(cx);
+            let open = files.open_paths();
+            let stale: Vec<PathBuf> =
+                self.analysing.keys().filter(|path| !open.contains(path.as_path())).cloned().collect();
+            (files.current().cloned(), stale)
+        };
+
+        // Closing a photograph, by any route, stops its analysis: the one rule that prunes the lists and the faces.
+        let mut changed = !stale.is_empty();
+        for path in stale {
+            tracing::debug!(path = %path.display(), "a closed photograph's analysis was stopped");
+            self.analysing.remove(&path);
+        }
+
+        let path = current.as_ref().map(|record| record.path.clone());
+        if self.seen.0 != path || (settings.autopilot && !self.seen.1) {
+            self.declined = None;
+        }
+        self.seen = (path, settings.autopilot);
+
+        if !settings.autopilot {
+            if !self.analysing.is_empty() {
+                tracing::debug!(count = self.analysing.len(), "Autopilot was switched off; its analyses were stopped");
+                self.analysing.clear();
+                changed = true;
+            }
+        } else if let Some(provider) = self.provider(&settings)
+            && let Some(record) = current
+            && let Some(identity) = record.identity.clone()
+            && !self.analysing.contains_key(&record.path)
+            && !enhancements::enhancements(cx).read(cx).has_list(&record.path)
+            && self.declined.as_ref() != Some(&record.path)
+        {
+            self.analyse(record.path, identity, provider, &settings, cx);
+            changed = true;
+        }
+
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Asks for an analysis of the photograph at `path`, among the families the user allows Autopilot as the switches
+    /// stand now, under a new generation.
+    fn analyse(
+        &mut self,
+        path: PathBuf,
+        identity: String,
+        provider: ExecutionProvider,
+        settings: &Settings,
+        cx: &mut Context<Self>,
+    ) {
+        self.generation += 1;
+        let generation = self.generation;
+        // Every family less the ones switched off. None left still asks: it answers nothing, which is what the user
+        // asked for, and the photograph then has a list.
+        let families: Vec<Family> = Family::APPLY_ORDER
+            .into_iter()
+            .filter(|family| !settings.autopilot_excluded.contains(*family))
+            .collect();
+        let cancel = CancellationToken::new();
+        let request = SuggestRequest { path: path.clone(), identity: identity.clone(), families, provider };
+        let asking = backend::backend(cx).suggest(request, cancel.clone(), cx);
+
+        let landing = {
+            let path = path.clone();
+            cx.spawn(async move |this, cx| {
+                let answer = asking.await;
+                let _ = this.update(cx, |this, cx| this.land(path, generation, answer, cx));
+            })
+        };
+        tracing::debug!(path = %path.display(), generation, "an Autopilot analysis was asked for");
+        self.analysing
+            .insert(path, InFlight { generation, identity, provider, cancel, landing: Some(landing) });
+    }
+
+    /// Applies the answer of the analysis of `generation` for `path`, if it is still the one in flight there. Anything
+    /// else was stopped, by a close or a switch-off, and is dropped like a stop whatever it answered.
+    ///
+    /// The list is written before the entry is removed, in this one update: removed first, there would be a
+    /// notification in which the photograph has neither a list nor an analysis, and a second one would be asked for.
+    fn land(
+        &mut self,
+        path: PathBuf,
+        generation: u64,
+        answer: Result<Suggestions, SuggestError>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.analysing.get(&path).is_some_and(|flight| flight.generation == generation) {
+            tracing::debug!(path = %path.display(), generation, "a stopped analysis ended; its answer is dropped");
+            return;
+        }
+
+        match answer {
+            Ok(Suggestions { suggested, incomplete }) => {
+                // Not the user's to hear: the signals that were read are still applied.
+                if let Some(error) = incomplete {
+                    tracing::warn!(path = %path.display(), %error, "the analysis could not read every signal");
+                }
+                let flight = &self.analysing[&path];
+                let (identity, provider) = (flight.identity.clone(), flight.provider);
+                let added = self.apply(&path, &suggested, cx);
+                if added.contains(&Family::FaceRecovery) {
+                    record_faces(path.clone(), identity, provider, cx);
+                }
+            }
+            Err(error) => {
+                match error {
+                    // Not stopped by the window, which would have dropped its entry: `opai` going down under it. Said
+                    // to nobody, but declined below like a failure, so it is not asked again in a loop.
+                    SuggestError::Stopped => tracing::debug!(path = %path.display(), "an analysis was stopped"),
+                    SuggestError::Failed(reason) => {
+                        tracing::error!(path = %path.display(), %reason, "the Autopilot analysis failed");
+                        cx.emit(AutopilotEvent::Failed);
+                    }
+                }
+                // Only the current photograph: one the user moved off is asked about again when they come back.
+                if files::files(cx).read(cx).current().is_some_and(|record| record.path == path) {
+                    self.declined = Some(path.clone());
+                }
+            }
+        }
+
+        if let Some(mut flight) = self.analysing.remove(&path)
+            && let Some(landing) = flight.landing.take()
+        {
+            // This task is the one applying the answer: let it finish rather than drop it from inside itself.
+            landing.detach();
+        }
+        cx.notify();
+    }
+
+    /// Adds `suggested` to the list of the photograph at `path` as the entries the add menu would build: the user's
+    /// default model, at its quality, with the family's starting amount, as the settings stand now. An upscale keeps
+    /// the scale the analysis chose. Answers the families actually added: one already on the list, added by hand
+    /// during the analysis, is kept as it is.
+    fn apply(&self, path: &Path, suggested: &[Suggestion], cx: &mut App) -> Vec<Family> {
+        let Some(record) = files::files(cx).read(cx).record(path).cloned() else { return Vec::new() };
+        let settings = settings::get(cx);
+        let entries: Vec<Enhancement> = suggested
+            .iter()
+            .filter_map(|suggestion| {
+                let Some(entry) = new_enhancement(suggestion.family(), &record, &settings) else {
+                    tracing::warn!(family = ?suggestion.family(), "a suggested enhancement has no model to run");
+                    return None;
+                };
+                Some(match suggestion {
+                    Suggestion::Upscale { scale } => entry.with_scale(scale.get()),
+                    _ => entry,
+                })
+            })
+            .collect();
+
+        let list = enhancements::enhancements(cx);
+        let before: Vec<Family> = list.read(cx).get(path).iter().map(|entry| entry.family).collect();
+        enhancements::update(cx, |list| list.add_all(path, entries));
+        let after = list.read(cx).get(path).iter().map(|entry| entry.family);
+        after.filter(|family| !before.contains(family)).collect()
+    }
+}
+
+/// Asks for the faces of the photograph at `path`, whose bytes are `identity`, after a face-recovery suggestion, and
+/// records them, so its row's face count and Select faces are ready at once. `opai`'s run store serves it from the
+/// analysis's own detection. Not part of the analysis: the row does not wait for it, and it cannot be stopped, as the
+/// picker's detection cannot. A failure records nothing and is logged; the face recovery's run detects again and says
+/// so.
+fn record_faces(path: PathBuf, identity: String, provider: ExecutionProvider, cx: &mut App) {
+    let detecting = backend::backend(cx).detect(path.clone(), identity.clone(), provider, cx);
+    cx.spawn(async move |cx| {
+        let answer = detecting.await;
+        match answer {
+            // Refused by `record` where the photograph closed or was rewritten meanwhile.
+            Ok(found) => cx.update(|cx| faces::record(&path, &identity, found.iter().copied().collect(), cx)),
+            Err(reason) => {
+                tracing::warn!(path = %path.display(), %reason, "the faces of a face-recovery suggestion were not found");
+            }
+        }
+    })
+    .detach();
+}
+
+/// The window's [`Autopilot`], as a global handle.
+struct WindowAutopilot(Entity<Autopilot>);
+
+impl Global for WindowAutopilot {}
+
+/// Creates the window's [`Autopilot`], following [`Files`], the enhancement lists and the settings. Nothing is
+/// analysed until [`follow_setup`] reports a ready setup. Needs [`files::init`] and [`enhancements::init`].
+pub fn init(cx: &mut App) {
+    let files = files::files(cx);
+    let enhancements = enhancements::enhancements(cx);
+    let autopilot = cx.new(|cx| Autopilot {
+        _subscriptions: vec![
+            cx.observe(&files, |autopilot: &mut Autopilot, _, cx| autopilot.evaluate(cx)),
+            cx.observe(&enhancements, |autopilot: &mut Autopilot, _, cx| autopilot.evaluate(cx)),
+            // The switch, its exclusions and the saved processor: the Settings dialog's draft is not in the settings
+            // until it is saved.
+            settings::observe_with(cx, Autopilot::evaluate),
+        ],
+        ..Autopilot::default()
+    });
+    cx.set_global(WindowAutopilot(autopilot));
+}
+
+/// Follows `setup`: once it is ready, photographs may be analysed, on the processors it found.
+pub fn follow_setup(setup: &Entity<Setup>, cx: &mut App) {
+    autopilot(cx).update(cx, |autopilot, cx| {
+        let follows = cx.observe(setup, |autopilot: &mut Autopilot, setup, cx| {
+            autopilot.providers = setup.read(cx).providers().copied();
+            autopilot.evaluate(cx);
+        });
+        autopilot._subscriptions.push(follows);
+        autopilot.providers = setup.read(cx).providers().copied();
+        autopilot.evaluate(cx);
+    });
+}
+
+/// The window's [`Autopilot`]. Panics if [`init`] has not run.
+pub fn autopilot(cx: &App) -> Entity<Autopilot> {
+    cx.global::<WindowAutopilot>().0.clone()
+}
+
+/// Whether the photograph at `path` is being analysed: what the sidebar draws the analysing row on.
+pub fn is_analysing(path: &Path, cx: &App) -> bool {
+    autopilot(cx).read(cx).is_analysing(path)
+}
+
+/// How long the ring takes to turn once: `animate-spin`'s 1s, linear.
+const TURN: Duration = Duration::from_secs(1);
+
+/// The ring's `size-5.5`.
+const RING: Pixels = px(22.0);
+
+/// The row drawn in place of the current photograph's list while it is being analysed, design screen 04's: a spinning
+/// ring and "Analysing image...". A status, so a screen reader announces why the list is not there.
+///
+/// Kit's `Spinner` turns one Lucide icon in one colour, and its base layer has no spinner; GPUI paints one border
+/// colour per element. The ring is therefore three of Kit's icons over each other: the whole circle in `border`, and
+/// its top and right edges in their own colours, turning together.
+pub fn row(cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let app = cx.app_theme();
+    let edge = |id: &'static str, path: &'static str, color: Hsla| {
+        Icon::default()
+            .path(path)
+            .size(RING)
+            .text_color(color)
+            .absolute()
+            .top_0()
+            .left_0()
+            .with_animation(id, Animation::new(TURN).repeat(), |icon, delta| {
+                icon.transform(Transformation::rotate(percentage(delta)))
+            })
+    };
+
+    div()
+        .id("autopilot-analysing")
+        .debug_selector(|| "autopilot-analysing".into())
+        .role(Role::Status)
+        .aria_label(t!("sidebar.analysing").to_string())
+        .flex()
+        .items_center()
+        .gap_4()
+        .mt_4()
+        .pt_3()
+        .pb_3()
+        .pr_4()
+        .pl_10()
+        .child(
+            div()
+                .relative()
+                .flex_none()
+                .size(RING)
+                .child(Icon::default().path(icon::ANALYSING_RING).size(RING).text_color(theme.border))
+                .child(edge("autopilot-ring-top", icon::ANALYSING_TOP, app.success_bright))
+                .child(edge("autopilot-ring-right", icon::ANALYSING_RIGHT, app.activity)),
+        )
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme.primary)
+                .child(t!("sidebar.analysing").to_string()),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::path::Path;
+    use std::rc::Rc;
+
+    use gpui_kit as gpui;
+    use gpui_kit::{AppContext, Entity, Subscription, TestAppContext};
+    use opai::{Family, InferenceError, Scale, Suggestion, Suggestions, SupportedProviders};
+
+    use super::{AutopilotEvent, autopilot};
+    use crate::faces::choice::tests::face;
+    use crate::images::backend::SuggestError;
+    use crate::images::backend::scripted::{Scripted, suggests};
+    use crate::images::{Files, files, test_record};
+    use crate::settings::{self, Settings};
+    use crate::setup::Setup;
+
+    const A: &str = "/photos/a.jpg";
+    const B: &str = "/photos/b.jpg";
+    const C: &str = "/photos/c.jpg";
+
+    /// Every photograph is this size: large enough that an upscale the menu adds starts at 1x, so a 4x on the list can
+    /// only be the analysis's.
+    const SIZE: (u32, u32) = (4000, 3000);
+
+    fn record(path: &str) -> crate::images::ImageRecord {
+        test_record(path, SIZE.0, SIZE.1)
+    }
+
+    /// The window's models with a scripted backend that holds its analyses, and a setup, ready when `ready` is set.
+    fn window(ready: bool, cx: &mut TestAppContext) -> (Scripted, Entity<Setup>) {
+        let scripted = cx.update(|cx| {
+            crate::ui::test_init(cx);
+            settings::init_in(cx, None);
+            crate::images::test_init(cx)
+        });
+        scripted.hold_suggestions();
+        let setup = cx.new(|_| Setup::default());
+        cx.update(|cx| super::follow_setup(&setup, cx));
+        if ready {
+            make_ready(&setup, cx);
+        }
+        (scripted, setup)
+    }
+
+    fn make_ready(setup: &Entity<Setup>, cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            setup.update(cx, |setup, cx| {
+                setup.ready(SupportedProviders::detect(false, false));
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    /// [`window`], ready, with `paths` open and the first current.
+    fn opened(paths: &[&str], cx: &mut TestAppContext) -> Scripted {
+        let (scripted, _) = window(true, cx);
+        open(paths, cx);
+        scripted
+    }
+
+    fn open(paths: &[&str], cx: &mut TestAppContext) {
+        update_files(cx, |files| {
+            files.admit(paths.iter().map(|path| record(path)).collect());
+        });
+    }
+
+    fn update_files(cx: &mut TestAppContext, write: impl FnOnce(&mut Files)) {
+        cx.update(|cx| {
+            files::files(cx).update(cx, |files, cx| {
+                write(files);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    fn select(path: &str, cx: &mut TestAppContext) {
+        update_files(cx, |files| {
+            let index = files.records().iter().position(|record| record.path == Path::new(path)).unwrap();
+            files.set_current(index);
+        });
+    }
+
+    fn close(path: &str, cx: &mut TestAppContext) {
+        update_files(cx, |files| files.close(Path::new(path)));
+    }
+
+    fn set(cx: &mut TestAppContext, write: impl FnOnce(&mut Settings)) {
+        cx.update(|cx| settings::update(cx, write));
+        cx.run_until_parked();
+    }
+
+    fn switch(on: bool, cx: &mut TestAppContext) {
+        set(cx, |settings| settings.autopilot = on);
+    }
+
+    fn answer(scripted: &Scripted, answer: Result<Suggestions, SuggestError>, cx: &mut TestAppContext) {
+        scripted.answer_suggest(answer);
+        cx.run_until_parked();
+    }
+
+    fn asked_paths(scripted: &Scripted) -> Vec<String> {
+        let asked = scripted.state().suggestions.borrow();
+        asked.iter().map(|asked| asked.request.path.display().to_string()).collect()
+    }
+
+    fn cancelled(scripted: &Scripted) -> Vec<bool> {
+        scripted.state().suggestions.borrow().iter().map(|asked| asked.cancel.is_cancelled()).collect()
+    }
+
+    fn analysing(path: &str, cx: &mut TestAppContext) -> bool {
+        cx.update(|cx| super::is_analysing(Path::new(path), cx))
+    }
+
+    fn list(path: &str, cx: &mut TestAppContext) -> Option<Vec<crate::enhancements::Enhancement>> {
+        cx.update(|cx| {
+            let list = crate::enhancements::enhancements(cx);
+            let list = list.read(cx);
+            list.has_list(Path::new(path)).then(|| list.get(Path::new(path)).to_vec())
+        })
+    }
+
+    fn families(path: &str, cx: &mut TestAppContext) -> Vec<Family> {
+        list(path, cx).unwrap_or_default().iter().map(|entry| entry.family).collect()
+    }
+
+    fn add_by_hand(path: &str, family: Family, scale: Option<f64>, cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let entry = crate::enhancements::new_enhancement(family, &record(path), &Settings::default()).unwrap();
+            let entry = scale.map_or(entry, |scale| entry.with_scale(scale));
+            crate::enhancements::update(cx, |list| list.add(Path::new(path), entry).unwrap());
+        });
+        cx.run_until_parked();
+    }
+
+    fn remove(path: &str, family: Family, cx: &mut TestAppContext) {
+        cx.update(|cx| crate::enhancements::update(cx, |list| list.remove(Path::new(path), family)));
+        cx.run_until_parked();
+    }
+
+    /// Collects every [`AutopilotEvent`] for as long as the subscription is held.
+    fn events(cx: &mut TestAppContext) -> (Rc<RefCell<Vec<AutopilotEvent>>>, Subscription) {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let subscription = cx.update(|cx| {
+            let events = events.clone();
+            cx.subscribe(&autopilot(cx), move |_, event: &AutopilotEvent, _| events.borrow_mut().push(*event))
+        });
+        (events, subscription)
+    }
+
+    fn upscale(scale: f64) -> Suggestion {
+        Suggestion::Upscale { scale: Scale::clamped(scale) }
+    }
+
+    // ── What starts an analysis ─────────────────────────────────────────────────────────────────────────────────────
+
+    #[gpui::test]
+    fn opening_a_photograph_with_autopilot_on_asks_for_one_analysis(cx: &mut TestAppContext) {
+        let scripted = opened(&[A], cx);
+
+        assert_eq!(asked_paths(&scripted), [A]);
+        scripted.last_suggest(|asked| {
+            assert_eq!(asked.request.identity, record(A).identity.unwrap());
+            assert_eq!(asked.request.provider, opai::ExecutionProvider::Auto);
+        });
+        assert!(analysing(A, cx));
+    }
+
+    #[gpui::test]
+    fn opening_several_asks_only_for_the_current_one_and_moving_asks_for_the_next(cx: &mut TestAppContext) {
+        let scripted = opened(&[A, B, C, "/photos/d.jpg", "/photos/e.jpg"], cx);
+        assert_eq!(asked_paths(&scripted), [A], "a photograph that is not current was analysed");
+
+        select(C, cx);
+
+        assert_eq!(asked_paths(&scripted), [A, C]);
+        assert_eq!(cancelled(&scripted), [false, false], "moving on stopped the analysis left behind");
+        assert!(analysing(A, cx) && analysing(C, cx));
+    }
+
+    #[gpui::test]
+    fn autopilot_off_asks_nothing_and_switching_it_on_over_the_photograph_asks(cx: &mut TestAppContext) {
+        let (scripted, _setup) = window(true, cx);
+        switch(false, cx);
+        open(&[A], cx);
+        assert_eq!(scripted.suggest_count(), 0, "a photograph was analysed with Autopilot off");
+
+        switch(true, cx);
+
+        assert_eq!(asked_paths(&scripted), [A]);
+    }
+
+    #[gpui::test]
+    fn nothing_is_asked_before_setup_is_ready(cx: &mut TestAppContext) {
+        let (scripted, setup) = window(false, cx);
+        open(&[A], cx);
+        assert_eq!(scripted.suggest_count(), 0, "a photograph was analysed before setup was ready");
+
+        make_ready(&setup, cx);
+
+        assert_eq!(asked_paths(&scripted), [A], "readiness did not ask for the analysis already wanted");
+    }
+
+    #[gpui::test]
+    fn moving_off_and_back_during_an_analysis_asks_nothing_new(cx: &mut TestAppContext) {
+        let scripted = opened(&[A, B], cx);
+        select(B, cx);
+        select(A, cx);
+
+        assert_eq!(asked_paths(&scripted), [A, B]);
+        assert_eq!(cancelled(&scripted), [false, false]);
+    }
+
+    #[gpui::test]
+    fn closing_a_photograph_stops_only_its_own_analysis(cx: &mut TestAppContext) {
+        let scripted = opened(&[A, B], cx);
+        select(B, cx);
+
+        close(A, cx);
+
+        assert_eq!(cancelled(&scripted), [true, false]);
+        assert!(!analysing(A, cx) && analysing(B, cx));
+    }
+
+    #[gpui::test]
+    fn closing_all_stops_every_analysis(cx: &mut TestAppContext) {
+        let scripted = opened(&[A, B], cx);
+        select(B, cx);
+
+        update_files(cx, Files::close_all);
+
+        assert_eq!(cancelled(&scripted), [true, true]);
+    }
+
+    #[gpui::test]
+    fn switching_autopilot_off_stops_every_analysis(cx: &mut TestAppContext) {
+        let scripted = opened(&[A, B], cx);
+        select(B, cx);
+
+        switch(false, cx);
+
+        assert_eq!(cancelled(&scripted), [true, true]);
+        assert!(!analysing(A, cx) && !analysing(B, cx));
+    }
+
+    #[gpui::test]
+    fn stopping_an_analysis_never_stops_a_run(cx: &mut TestAppContext) {
+        let (scripted, setup) = window(true, cx);
+        cx.update(|cx| crate::enhancements::run::follow_setup(&setup, cx));
+        open(&[A], cx);
+        add_by_hand(A, Family::Denoise, None, cx);
+        assert_eq!(scripted.run_count(), 1, "an entry added by hand during the analysis was not run");
+
+        switch(false, cx);
+
+        assert_eq!(cancelled(&scripted), [true]);
+        assert!(
+            !scripted.state().runs.borrow()[0].cancel.is_cancelled(),
+            "switching Autopilot off stopped a run"
+        );
+    }
+
+    // ── What is asked, and what an answer becomes ───────────────────────────────────────────────────────────────────
+
+    #[gpui::test]
+    fn an_excluded_family_is_not_asked_about(cx: &mut TestAppContext) {
+        let (scripted, _setup) = window(true, cx);
+        set(cx, |settings| settings.autopilot_excluded.set(Family::Colorization, true));
+        open(&[A], cx);
+
+        let asked = scripted.last_suggest(|asked| asked.request.families.clone());
+        let expected: Vec<Family> =
+            Family::APPLY_ORDER.into_iter().filter(|family| *family != Family::Colorization).collect();
+        assert_eq!(asked, expected);
+    }
+
+    #[gpui::test]
+    fn excluding_everything_asks_about_nothing_and_leaves_an_empty_list(cx: &mut TestAppContext) {
+        let (scripted, _setup) = window(true, cx);
+        set(cx, |settings| {
+            for family in Family::APPLY_ORDER {
+                settings.autopilot_excluded.set(family, true);
+            }
+        });
+        open(&[A], cx);
+        assert!(scripted.last_suggest(|asked| asked.request.families.is_empty()));
+
+        answer(&scripted, suggests([]), cx);
+
+        assert_eq!(list(A, cx), Some(Vec::new()), "a photograph that needs nothing has no list");
+        assert!(!analysing(A, cx));
+    }
+
+    #[gpui::test]
+    fn suggestions_become_the_menus_entries_and_an_upscale_keeps_its_scale(cx: &mut TestAppContext) {
+        let scripted = opened(&[A], cx);
+
+        answer(&scripted, suggests([Suggestion::Colorization, upscale(4.0)]), cx);
+
+        let menu = |family| crate::enhancements::new_enhancement(family, &record(A), &Settings::default()).unwrap();
+        assert_eq!(list(A, cx), Some(vec![menu(Family::Colorization), menu(Family::Upscale).with_scale(4.0)]));
+        assert_eq!(crate::enhancements::upscale_factor(&list(A, cx).unwrap()), 4.0);
+        assert!(!analysing(A, cx));
+    }
+
+    #[gpui::test]
+    fn a_hand_added_family_is_kept_and_its_suggestion_dropped(cx: &mut TestAppContext) {
+        let scripted = opened(&[A], cx);
+        add_by_hand(A, Family::Upscale, Some(2.0), cx);
+
+        answer(&scripted, suggests([Suggestion::Denoise, upscale(4.0)]), cx);
+
+        assert_eq!(families(A, cx), [Family::Denoise, Family::Upscale]);
+        assert_eq!(
+            crate::enhancements::upscale_factor(&list(A, cx).unwrap()),
+            2.0,
+            "the hand-added upscale changed"
+        );
+    }
+
+    #[gpui::test]
+    fn an_answer_for_a_photograph_moved_off_lands_on_it_and_not_on_the_current_one(cx: &mut TestAppContext) {
+        let scripted = opened(&[A, B], cx);
+        select(B, cx);
+
+        scripted.state().suggestions.borrow()[0].answer(suggests([Suggestion::Sharpen]));
+        cx.run_until_parked();
+
+        assert_eq!(families(A, cx), [Family::Sharpen]);
+        assert_eq!(list(B, cx), None, "the answer landed on the current photograph");
+        assert!(analysing(B, cx));
+    }
+
+    #[gpui::test]
+    fn a_photograph_that_needs_nothing_is_not_asked_about_again(cx: &mut TestAppContext) {
+        let scripted = opened(&[A, B], cx);
+        answer(&scripted, suggests([]), cx);
+
+        select(B, cx);
+        select(A, cx);
+
+        assert_eq!(asked_paths(&scripted), [A, B], "a photograph that needs nothing was analysed again");
+    }
+
+    #[gpui::test]
+    fn emptying_the_list_asks_nothing_again(cx: &mut TestAppContext) {
+        let scripted = opened(&[A], cx);
+        answer(&scripted, suggests([Suggestion::Denoise]), cx);
+
+        remove(A, Family::Denoise, cx);
+
+        assert_eq!(scripted.suggest_count(), 1, "an emptied list was analysed again");
+        assert_eq!(list(A, cx), Some(Vec::new()));
+    }
+
+    #[gpui::test]
+    fn closing_and_reopening_a_photograph_asks_again(cx: &mut TestAppContext) {
+        let scripted = opened(&[A, B], cx);
+        answer(&scripted, suggests([Suggestion::Denoise]), cx);
+        close(A, cx);
+        answer(&scripted, suggests([]), cx);
+
+        open(&[A], cx);
+        select(A, cx);
+
+        assert_eq!(asked_paths(&scripted), [A, B, A]);
+    }
+
+    #[gpui::test]
+    fn an_answer_after_switching_off_and_on_is_dropped_and_only_the_new_one_applies(cx: &mut TestAppContext) {
+        let scripted = opened(&[A], cx);
+        switch(false, cx);
+        switch(true, cx);
+        assert_eq!(scripted.suggest_count(), 2);
+
+        scripted.state().suggestions.borrow()[0].answer(suggests([Suggestion::Sharpen]));
+        cx.run_until_parked();
+        assert_eq!(list(A, cx), None, "a stopped analysis's answer was applied");
+        assert!(analysing(A, cx), "a stopped analysis's answer ended the newer one");
+
+        answer(&scripted, suggests([Suggestion::Denoise]), cx);
+        assert_eq!(families(A, cx), [Family::Denoise]);
+    }
+
+    #[gpui::test]
+    fn an_incomplete_answer_applies_what_it_read_and_says_nothing(cx: &mut TestAppContext) {
+        let scripted = opened(&[A], cx);
+        let (events, _subscription) = events(cx);
+
+        let incomplete =
+            Suggestions { suggested: vec![Suggestion::Denoise], incomplete: Some(InferenceError::Shutdown) };
+        answer(&scripted, Ok(incomplete), cx);
+
+        assert_eq!(families(A, cx), [Family::Denoise]);
+        assert!(events.borrow().is_empty(), "an incomplete analysis was announced");
+    }
+
+    // ── Faces ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    fn found(path: &str, cx: &mut TestAppContext) -> Option<Vec<opai::Face>> {
+        cx.update(|cx| crate::faces::faces(cx).read(cx).get(Path::new(path)).and_then(|image| image.found.clone()))
+    }
+
+    #[gpui::test]
+    fn a_face_recovery_suggestion_records_the_faces_found(cx: &mut TestAppContext) {
+        let scripted = opened(&[A], cx);
+        answer(&scripted, suggests([Suggestion::FaceRecovery]), cx);
+
+        assert_eq!(scripted.detection_count(), 1);
+        {
+            let asked = &scripted.state().detections.borrow()[0];
+            assert_eq!(asked.path, Path::new(A));
+            assert_eq!(asked.identity, record(A).identity.unwrap());
+        }
+        assert!(!analysing(A, cx), "the analysing row waited for the detection");
+        let faces = vec![face(10.0, 10.0, 50.0), face(100.0, 10.0, 50.0)];
+        scripted.answer_detection(Ok(faces.clone()));
+        cx.run_until_parked();
+
+        assert_eq!(found(A, cx), Some(faces));
+        assert_eq!(cx.update(|cx| crate::faces::faces(cx).read(cx).counts(Path::new(A))), Some((2, 2)));
+    }
+
+    #[gpui::test]
+    fn a_failed_detection_records_nothing_and_says_nothing(cx: &mut TestAppContext) {
+        let scripted = opened(&[A], cx);
+        let (events, _subscription) = events(cx);
+        answer(&scripted, suggests([Suggestion::FaceRecovery]), cx);
+
+        scripted.answer_detection(Err("boom".into()));
+        cx.run_until_parked();
+
+        assert_eq!(found(A, cx), None);
+        assert!(events.borrow().is_empty());
+        assert_eq!(families(A, cx), [Family::FaceRecovery], "a failed detection took the suggestion away");
+    }
+
+    #[gpui::test]
+    fn an_answer_without_face_recovery_asks_for_no_detection(cx: &mut TestAppContext) {
+        let scripted = opened(&[A], cx);
+
+        answer(&scripted, suggests([Suggestion::Denoise, upscale(2.0)]), cx);
+
+        assert_eq!(scripted.detection_count(), 0);
+    }
+
+    #[gpui::test]
+    fn a_detection_answering_after_its_photograph_closed_records_nothing(cx: &mut TestAppContext) {
+        let scripted = opened(&[A, B], cx);
+        answer(&scripted, suggests([Suggestion::FaceRecovery]), cx);
+
+        close(A, cx);
+        scripted.answer_detection(Ok(vec![face(10.0, 10.0, 50.0)]));
+        cx.run_until_parked();
+
+        assert_eq!(found(A, cx), None);
+    }
+
+    // ── Failures ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    #[gpui::test]
+    fn a_failure_is_announced_once_leaves_no_list_and_is_not_retried_while_current(cx: &mut TestAppContext) {
+        let scripted = opened(&[A], cx);
+        let (events, _subscription) = events(cx);
+
+        answer(&scripted, Err(SuggestError::Failed("unreadable".into())), cx);
+
+        assert_eq!(*events.borrow(), [AutopilotEvent::Failed]);
+        assert_eq!(list(A, cx), None, "a failed analysis wrote a list");
+        assert!(!analysing(A, cx));
+        assert_eq!(scripted.suggest_count(), 1, "a failed analysis was retried straight away");
+    }
+
+    #[gpui::test]
+    fn a_failed_photograph_is_asked_about_again_when_it_becomes_current_again(cx: &mut TestAppContext) {
+        let scripted = opened(&[A, B], cx);
+        answer(&scripted, Err(SuggestError::Failed("unreadable".into())), cx);
+
+        select(B, cx);
+        answer(&scripted, suggests([]), cx);
+        select(A, cx);
+
+        assert_eq!(asked_paths(&scripted), [A, B, A]);
+    }
+
+    #[gpui::test]
+    fn a_failed_photograph_is_asked_about_again_when_autopilot_is_switched_on_again(cx: &mut TestAppContext) {
+        let scripted = opened(&[A], cx);
+        answer(&scripted, Err(SuggestError::Failed("unreadable".into())), cx);
+
+        switch(false, cx);
+        switch(true, cx);
+
+        assert_eq!(asked_paths(&scripted), [A, A]);
+    }
+
+    #[gpui::test]
+    fn a_photograph_failed_after_it_was_left_is_asked_about_when_it_is_current_again(cx: &mut TestAppContext) {
+        let scripted = opened(&[A, B], cx);
+        select(B, cx);
+        let (events, _subscription) = events(cx);
+
+        scripted.state().suggestions.borrow()[0].answer(Err(SuggestError::Failed("unreadable".into())));
+        cx.run_until_parked();
+        assert_eq!(*events.borrow(), [AutopilotEvent::Failed]);
+        answer(&scripted, suggests([]), cx);
+        select(A, cx);
+
+        assert_eq!(asked_paths(&scripted), [A, B, A], "a photograph that failed while left was declined");
+    }
+
+    #[gpui::test]
+    fn a_stopped_analysis_says_nothing_and_writes_nothing(cx: &mut TestAppContext) {
+        let scripted = opened(&[A], cx);
+        let (events, _subscription) = events(cx);
+
+        answer(&scripted, Err(SuggestError::Stopped), cx);
+
+        assert!(events.borrow().is_empty(), "a stop was announced");
+        assert_eq!(list(A, cx), None);
+        assert!(!analysing(A, cx));
+        assert_eq!(scripted.suggest_count(), 1, "a stop the window did not ask for was retried in a loop");
+    }
+}

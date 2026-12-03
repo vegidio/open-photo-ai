@@ -10,8 +10,8 @@ use std::sync::{Arc, Condvar, Mutex, Weak};
 
 use gpui_kit::{App, Global, RenderImage, SharedString, Task};
 use opai::{
-    CancellationToken, ChainFaces, Detection, ExecuteOptions, ExecutionProvider, FaceSelection, Faces, InferenceError,
-    Operation, OutputDepth, Picture, ProcessOptions,
+    CancellationToken, ChainFaces, Detection, ExecuteOptions, ExecutionProvider, FaceSelection, Faces, Family,
+    InferenceError, Operation, OutputDepth, Picture, ProcessOptions, Suggestions,
 };
 
 use super::ImageRecord;
@@ -58,6 +58,16 @@ pub trait Backend: 'static {
         cx: &mut App,
     ) -> Task<Result<Faces, String>>;
 
+    /// What an Autopilot analysis of `request`'s photograph suggests, among its families, until it answers or `cancel`
+    /// stops it. Holds no session of its own; its face detection, if face recovery is asked about, leases one for its
+    /// length.
+    fn suggest(
+        &self,
+        request: SuggestRequest,
+        cancel: CancellationToken,
+        cx: &mut App,
+    ) -> Task<Result<Suggestions, SuggestError>>;
+
     /// An enhanced result held in memory, reduced to `rendition`'s bound through the same rendition cache a file's
     /// renditions are kept in, keyed by the picture's own identity. `None` where the reduction could not be kept.
     fn render_picture(&self, picture: Picture, rendition: Rendition, cx: &mut App) -> Task<Option<Arc<RenderImage>>>;
@@ -94,6 +104,41 @@ pub enum RunOutcome {
     Stopped,
     /// It failed, for the reason given: the error's `Display`, for the log.
     Failed(String),
+}
+
+/// One Autopilot analysis, as the window asks for it. Built from a record in [`Files`](super::Files), as
+/// [`RunRequest`] is: no other route reaches [`Backend::suggest`].
+#[derive(Debug, Clone)]
+pub struct SuggestRequest {
+    /// The photograph's file.
+    pub path: PathBuf,
+    /// The identity the window was told about when it opened the file. A file rewritten since is refused.
+    pub identity: String,
+    /// The families the analysis may suggest: those the user allows Autopilot. Empty asks about nothing.
+    pub families: Vec<Family>,
+    /// The processor its face detection runs on: the saved one, resolved against what this machine offers.
+    pub provider: ExecutionProvider,
+}
+
+/// Why an analysis gave no suggestions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SuggestError {
+    /// It was stopped, or the runtime went down under it. Nothing to say.
+    Stopped,
+    /// It failed, for the reason given: the photograph could not be read, or `opai` refused. For the log.
+    Failed(String),
+}
+
+/// What `opai`'s answer to an analysis comes to, `cancelled` being whether its token was cancelled by the time it
+/// answered: [`outcome`]'s rule for a run. `Cancelled` and `Shutdown`, or suggestions that landed after the stop, are
+/// [`SuggestError::Stopped`]; any other error is a failure, even one that raced a stop.
+pub fn suggestion(result: Result<Suggestions, InferenceError>, cancelled: bool) -> Result<Suggestions, SuggestError> {
+    match result {
+        Err(InferenceError::Cancelled | InferenceError::Shutdown) => Err(SuggestError::Stopped),
+        Err(error) => Err(SuggestError::Failed(error.to_string())),
+        Ok(_) if cancelled => Err(SuggestError::Stopped),
+        Ok(suggestions) => Ok(suggestions),
+    }
 }
 
 /// What `opai`'s answer to a run comes to, `cancelled` being whether the run's token was cancelled by the time it
@@ -255,6 +300,22 @@ impl Backend for Native {
             .spawn(async move { detecting.await.unwrap_or_else(|error| Err(error.to_string())) })
     }
 
+    fn suggest(
+        &self,
+        request: SuggestRequest,
+        cancel: CancellationToken,
+        cx: &mut App,
+    ) -> Task<Result<Suggestions, SuggestError>> {
+        let (opai, handle) = match opai_and_runtime(cx) {
+            Ok(ready) => ready,
+            Err(reason) => return Task::ready(Err(SuggestError::Failed(reason))),
+        };
+        let analysing = handle.spawn(analyse(opai, self.pipeline.clone(), request, cancel));
+
+        cx.foreground_executor()
+            .spawn(async move { analysing.await.unwrap_or_else(|error| Err(SuggestError::Failed(error.to_string()))) })
+    }
+
     fn render_picture(&self, picture: Picture, rendition: Rendition, cx: &mut App) -> Task<Option<Arc<RenderImage>>> {
         let handle = match runtime::handle(cx) {
             Ok(handle) => handle,
@@ -325,6 +386,23 @@ async fn detect_faces(
 
     let executed = opai.execute(&source, &Detection::for_face_recovery(), Some(options)).await;
     executed.map(|executed| executed.value).map_err(|error| error.to_string())
+}
+
+/// One analysis, on the tokio runtime: the source read through the shared decoded cache, as [`run_chain`] reads it, so
+/// the decode the canvas made is reused, then `opai`'s analysis among the request's families.
+async fn analyse(
+    opai: opai::Opai,
+    pipeline: Arc<Pipeline>,
+    request: SuggestRequest,
+    cancel: CancellationToken,
+) -> Result<Suggestions, SuggestError> {
+    let SuggestRequest { path, identity, families, provider } = request;
+
+    // Suggestions for other pixels than the window was told about would be applied under the wrong name.
+    let source = load_verified(pipeline, path, identity).await.map_err(SuggestError::Failed)?;
+    let options = ExecuteOptions { provider, cancel: cancel.clone(), ..Default::default() };
+    let result = opai.suggest(&source, Some(&families), Some(options)).await;
+    suggestion(result, cancel.is_cancelled())
 }
 
 /// A rendition, if one was made, and what the cache evicted to keep it.
@@ -567,9 +645,11 @@ pub(crate) mod scripted {
 
     use gpui_kit::{App, RenderImage, SharedString, Task};
     use image::{DynamicImage, Rgb, RgbImage, RgbaImage};
-    use opai::{CancellationToken, ExecutionProvider, Faces, InferenceProgress, Picture};
+    use std::cell::Cell;
 
-    use super::{Backend, Keep, Rendition, RunOutcome, RunRequest};
+    use opai::{CancellationToken, ExecutionProvider, Faces, InferenceProgress, Picture, Suggestion, Suggestions};
+
+    use super::{Backend, Keep, Rendition, RunOutcome, RunRequest, SuggestError, SuggestRequest};
     use crate::enhancements::progress::Mailbox;
     use crate::images::ImageRecord;
     use crate::images::pixels::render_image;
@@ -613,6 +693,25 @@ pub(crate) mod scripted {
         }
     }
 
+    /// One analysis asked for: what was asked, its token, and where its answer goes.
+    pub struct AskedSuggest {
+        pub request: SuggestRequest,
+        pub cancel: CancellationToken,
+        answer: async_channel::Sender<Result<Suggestions, SuggestError>>,
+    }
+
+    impl AskedSuggest {
+        /// Answers this analysis with `answer`. Nothing happens if its task was already dropped.
+        pub fn answer(&self, answer: Result<Suggestions, SuggestError>) {
+            let _ = self.answer.try_send(answer);
+        }
+    }
+
+    /// A complete answer suggesting `suggested`.
+    pub fn suggests(suggested: impl IntoIterator<Item = Suggestion>) -> Result<Suggestions, SuggestError> {
+        Ok(Suggestions { suggested: suggested.into_iter().collect(), incomplete: None })
+    }
+
     /// [`enhanced`], from a chain whose detection found `found`.
     pub fn enhanced_with_faces(identity: &str, size: (u32, u32), found: Vec<opai::Face>) -> RunOutcome {
         let RunOutcome::Enhanced { picture, .. } = enhanced(identity, size) else { unreachable!() };
@@ -643,6 +742,11 @@ pub(crate) mod scripted {
         pub forgotten: RefCell<Vec<String>>,
         /// Every picker detection asked for, in order, answered or not.
         pub detections: RefCell<Vec<AskedDetection>>,
+        /// Every analysis asked for, in order, answered or not.
+        pub suggestions: RefCell<Vec<AskedSuggest>>,
+        /// Whether analyses wait for the test to answer them. Until [`Scripted::hold_suggestions`], each is answered at
+        /// once with nothing suggested, so a test about something else sees a photograph that needs nothing.
+        pub holding: Cell<bool>,
     }
 
     impl Scripted {
@@ -713,6 +817,26 @@ pub(crate) mod scripted {
             self.0.detections.borrow().last().expect("a detection was asked for").answer(answer);
         }
 
+        /// Makes every analysis asked for from now on wait for [`Self::answer_suggest`].
+        pub fn hold_suggestions(&self) {
+            self.0.holding.set(true);
+        }
+
+        /// How many analyses were asked for.
+        pub fn suggest_count(&self) -> usize {
+            self.0.suggestions.borrow().len()
+        }
+
+        /// Runs `inspect` on the analysis asked for last. Panics if none was.
+        pub fn last_suggest<T>(&self, inspect: impl FnOnce(&AskedSuggest) -> T) -> T {
+            inspect(self.0.suggestions.borrow().last().expect("an analysis was asked for"))
+        }
+
+        /// Answers the analysis asked for last with `answer`.
+        pub fn answer_suggest(&self, answer: Result<Suggestions, SuggestError>) {
+            self.last_suggest(|asked| asked.answer(answer));
+        }
+
         /// Reports `report` from the run asked for last.
         pub fn report_last(&self, report: &InferenceProgress) {
             self.last_run(|run| run.reports.post(report));
@@ -779,6 +903,23 @@ pub(crate) mod scripted {
                 .spawn(async move { answered.recv().await.unwrap_or_else(|_| Err("the detection was dropped".into())) })
         }
 
+        fn suggest(
+            &self,
+            request: SuggestRequest,
+            cancel: CancellationToken,
+            cx: &mut App,
+        ) -> Task<Result<Suggestions, SuggestError>> {
+            let (answer, answered) = async_channel::bounded(1);
+            let asked = AskedSuggest { request, cancel, answer };
+            if !self.0.holding.get() {
+                asked.answer(suggests([]));
+            }
+            self.0.suggestions.borrow_mut().push(asked);
+            // Dropped unanswered, it is a stop, as a runtime going down is.
+            cx.foreground_executor()
+                .spawn(async move { answered.recv().await.unwrap_or(Err(SuggestError::Stopped)) })
+        }
+
         fn render_picture(&self, _: Picture, rendition: Rendition, cx: &mut App) -> Task<Option<Arc<RenderImage>>> {
             self.render(PathBuf::new(), rendition, Keep::Decoded, cx)
         }
@@ -820,6 +961,21 @@ mod tests {
             outcome(Err(InferenceError::Untileable { width: 0, height: 0 }), true),
             RunOutcome::Failed(_)
         ));
+    }
+
+    #[test]
+    fn an_analysis_stopped_or_shut_down_is_stopped_and_every_other_error_failed() {
+        use super::{SuggestError, suggestion};
+
+        assert_eq!(suggestion(Err(InferenceError::Cancelled), true).unwrap_err(), SuggestError::Stopped);
+        assert_eq!(suggestion(Err(InferenceError::Shutdown), false).unwrap_err(), SuggestError::Stopped);
+        let failed = suggestion(Err(InferenceError::Untileable { width: 0, height: 0 }), true).unwrap_err();
+        assert!(matches!(&failed, SuggestError::Failed(reason) if reason.contains("0x0")), "{failed:?}");
+
+        let answered = || Ok(opai::Suggestions { suggested: vec![opai::Suggestion::Denoise], incomplete: None });
+        assert_eq!(suggestion(answered(), true).unwrap_err(), SuggestError::Stopped, "a late answer was applied");
+        let applied = suggestion(answered(), false).expect("an answer in time is applied");
+        assert_eq!(applied.suggested, [opai::Suggestion::Denoise]);
     }
 
     #[test]

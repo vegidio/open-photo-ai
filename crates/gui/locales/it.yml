@@ -152,6 +152,7 @@ drawer:
   zoomScale: "%{scale}x"
 sidebar:
   autopilot: "Autopilota"
+  analysing: "Analisi dell'immagine..."
   noPreview: "Nessuna anteprima disponibile"
   exportImage_one: "Esporta immagine"
   exportImage_many: "Esporta immagini"
@@ -297,6 +298,7 @@ appMenu:
   paste: "Incolla"
   selectAll: "Seleziona tutto"
 errors:
+  autopilotFailed: "Si è verificato un problema. Impossibile eseguire l'Autopilota."
   showLogsFailed: "Impossibile aprire il file di log. Puoi trovarlo nella cartella di configurazione dell'app."
   revealFileFailed: "Impossibile aprire il file manager."
   enhanceFailed: "Si è verificato un problema. Impossibile migliorare l'immagine."

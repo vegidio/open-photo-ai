@@ -155,6 +155,7 @@ drawer:
   zoomScale: "%{scale}x"
 sidebar:
   autopilot: "Piloto automático"
+  analysing: "Analisando imagem..."
   noPreview: "Nenhuma prévia disponível"
   exportImage_one: "Exportar imagem"
   exportImage_many: "Exportar imagens"
@@ -300,6 +301,7 @@ appMenu:
   paste: "Colar"
   selectAll: "Selecionar tudo"
 errors:
+  autopilotFailed: "Algo deu errado. Falha ao executar o piloto automático."
   showLogsFailed: "Não foi possível abrir o ficheiro de registo. Encontra-o na pasta de configuração da aplicação."
   revealFileFailed: "Não foi possível abrir o gerenciador de arquivos."
   enhanceFailed: "Algo deu errado. Falha ao melhorar a imagem."

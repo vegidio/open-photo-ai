@@ -129,6 +129,14 @@ icons! {
     /// Lucide's `trash-2`, at stroke 1.5: a model row's delete control and the delete confirmation's icon. Kit does not
     /// ship it, so it is Lucide's own file at the application's stroke.
     TRASH_2 = "trash-2.svg";
+    /// The analysing row's ring, `gui_tauri`'s `size-5.5 rounded-full border-2`: a 22px circle stroked 2px inside its
+    /// box. GPUI paints one border colour per element and an SVG in one colour, so the ring is three files drawn over
+    /// each other: this whole circle in `border`, and the two edges below, each in its own colour.
+    ANALYSING_RING = "analysing-ring.svg";
+    /// The ring's top edge, `border-t-success-bright`: the quarter between the diagonals a CSS border's corners join on.
+    ANALYSING_TOP = "analysing-top.svg";
+    /// The ring's right edge, `border-r-activity`: the next quarter clockwise.
+    ANALYSING_RIGHT = "analysing-right.svg";
 }
 
 /// The application's own files, each prefix with what it serves.

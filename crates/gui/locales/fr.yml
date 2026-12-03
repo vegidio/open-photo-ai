@@ -152,6 +152,7 @@ drawer:
   zoomScale: "%{scale}x"
 sidebar:
   autopilot: "Autopilote"
+  analysing: "Analyse de l'image..."
   noPreview: "Aucun aperçu disponible"
   exportImage_one: "Exporter l'image"
   exportImage_many: "Exporter les images"
@@ -297,6 +298,7 @@ appMenu:
   paste: "Coller"
   selectAll: "Tout sélectionner"
 errors:
+  autopilotFailed: "Une erreur s'est produite. Impossible d'exécuter l'autopilote."
   showLogsFailed: "Impossible d'ouvrir le fichier journal. Vous le trouverez dans le dossier de configuration de l'application."
   revealFileFailed: "Impossible d'ouvrir le gestionnaire de fichiers."
   enhanceFailed: "Une erreur s'est produite. Impossible d'améliorer l'image."

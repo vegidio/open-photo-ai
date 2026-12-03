@@ -150,6 +150,7 @@ drawer:
   zoomScale: "%{scale}x"
 sidebar:
   autopilot: "Autopilot"
+  analysing: "Analysing image..."
   noPreview: "No preview available"
   exportImage_one: "Export image"
   exportImage_other: "Export images"
@@ -288,6 +289,7 @@ appMenu:
   paste: "Paste"
   selectAll: "Select All"
 errors:
+  autopilotFailed: "Something went wrong. Failed to run autopilot."
   showLogsFailed: "Couldn't open the log file. You can find it in the app's configuration folder."
   revealFileFailed: "Couldn't open the file manager."
   enhanceFailed: "Something went wrong. Failed to enhance image."

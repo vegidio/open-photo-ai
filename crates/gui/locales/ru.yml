@@ -154,6 +154,7 @@ drawer:
   zoomScale: "%{scale}x"
 sidebar:
   autopilot: "Автопилот"
+  analysing: "Анализ изображения..."
   noPreview: "Предпросмотр недоступен"
   exportImage_one: "Экспортировать изображение"
   exportImage_few: "Экспортировать изображения"
@@ -306,6 +307,7 @@ appMenu:
   paste: "Вставить"
   selectAll: "Выбрать все"
 errors:
+  autopilotFailed: "Что-то пошло не так. Не удалось запустить автопилот."
   showLogsFailed: "Не удалось открыть файл журнала. Он находится в папке конфигурации приложения."
   revealFileFailed: "Не удалось открыть файловый менеджер."
   enhanceFailed: "Что-то пошло не так. Не удалось улучшить изображение."
