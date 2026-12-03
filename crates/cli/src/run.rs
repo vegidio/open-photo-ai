@@ -639,8 +639,8 @@ mod tests {
                 "🧨 [ 42%] Failed to enhance             photos/b.jpg: disk full",
                 "🖼️ [100%] Enhancements applied to       photos/c.jpg",
                 "✨ 2 images enhanced successfully; files saved under out",
-                "⚠️ photos/a.jpg: Denoise Stockholm (FP32) left 100% of the photograph unchanged (too noisy or too \
-                 dark for it); try another denoise model",
+                "⚠️ photos/a.jpg: Denoise Stockholm (FP32) left 100% of the photograph unchanged (the model \
+                 couldn't process that part); try another denoise model",
                 "🧨 1 of 3 images failed",
             ]
         );

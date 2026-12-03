@@ -234,8 +234,9 @@ pub fn success(line: impl Display, color: bool) -> String {
 /// What a guarded model's guard did to the image at `path`, as the warning line says it, uncoloured — or `None` where
 /// it kept no tile, since a tile rescued was still processed.
 ///
-/// `<path>: Denoise Stockholm (FP32) left 100% of the photograph unchanged (too noisy or too dark for it); try another
-/// denoise model`. Said for **any** tile kept, however few: a kept tile is a square of the photograph left as it was
+/// `<path>: Denoise Stockholm (FP32) left 100% of the photograph unchanged (the model couldn't process that part); try
+/// another denoise model`. The reason is the same for every guarded model, a denoiser or a sharpener: what the guard
+/// knows is that the model's output diverged, not why. Said for **any** tile kept, however few: a kept tile is a square of the photograph left as it was
 /// among squares the model changed, which is visible at a glance, and the percentage already says how small it is. No
 /// model is named as the one to try instead, since which models there are changes.
 pub fn guard_note(path: &Path, report: &GuardReport) -> Option<String> {
@@ -253,8 +254,8 @@ pub fn guard_note(path: &Path, report: &GuardReport) -> Option<String> {
     let family = family_label(report.operation.family());
 
     Some(format!(
-        "{}: {family} {} left {share} of the photograph unchanged (too noisy or too dark for it); try another {} \
-         model",
+        "{}: {family} {} left {share} of the photograph unchanged (the model couldn't process that part); \
+         try another {} model",
         path.display(),
         report.operation.display_name(),
         family.to_lowercase()
@@ -391,8 +392,8 @@ mod tests {
         assert_eq!(
             guard_note(Path::new("photos/a.arw"), &stockholm_keeping(425, 425)).as_deref(),
             Some(
-                "photos/a.arw: Denoise Stockholm (FP32) left 100% of the photograph unchanged (too noisy or too dark \
-                 for it); try another denoise model"
+                "photos/a.arw: Denoise Stockholm (FP32) left 100% of the photograph unchanged (the model couldn't \
+                 process that part); try another denoise model"
             )
         );
     }

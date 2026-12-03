@@ -400,10 +400,14 @@ pub(crate) async fn run<B: Backend>(
             // alone would be the one way a second run could say less than the first — the photograph came back
             // unchanged, and nothing said so — and running the step again is always a correct answer, so no version
             // tag is needed to retire the entries that have none.
+            //
+            // The tally first: it is a few bytes where the picture can be hundreds of megabytes, and every guarded
+            // entry written before tallies were kept has none, so reading the picture first would read each of them
+            // in full on the first run after an upgrade only to throw it away - and log it as a hit.
             let stored = spawn_blocking::<_, InferenceError, _>(move || {
-                let bytes = reading.get_bytes(&wanted)?;
                 let tally =
                     if guarded { Some(reading.get_value::<GuardTally>(&identity_of_guard(&wanted))?) } else { None };
+                let bytes = reading.get_bytes(&wanted)?;
 
                 Some((bytes, tally))
             })

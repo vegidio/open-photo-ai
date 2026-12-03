@@ -272,12 +272,18 @@ export const useEnhancementRun = (file: ImageRecord | undefined, crop?: CropInfo
                  * not show is that, in that much of it, the result is the photograph it started from -
                  * which on a photograph the model could not handle at all is the whole of it, and looks
                  * exactly like an enhancement that did nothing.
+                 *
+                 * One toast per photograph and family, replaced rather than stacked: a step served from the
+                 * store answers its tally again, so every re-run of the chain - another slider, another crop,
+                 * another face - would otherwise add the same warning once more.
                  */
                 for (const guarded of outcome.guarded ?? []) {
                     const entry = ENHANCEMENTS.find(({ family }) => family === guarded.family);
                     const enhancement = entry ? notice.current(entry.nameKey) : guarded.operation;
 
-                    toast.warning(notice.current("toasts.guardKept", { enhancement, share: keptShare(guarded) }));
+                    toast.warning(notice.current("toasts.guardKept", { enhancement, share: keptShare(guarded) }), {
+                        id: `guard-${source}-${guarded.family}`,
+                    });
                 }
             },
             (error: unknown) => {
@@ -319,12 +325,14 @@ export const useEnhancementRun = (file: ImageRecord | undefined, crop?: CropInfo
 
 /**
  * How much of the photograph `guarded` left unprocessed, as the notice says it: a whole percentage,
- * floored, never `0%` for a tile kept and never `100%` short of every tile - the CLI's rule.
+ * floored, never `0%` for a tile kept and never `100%` short of every tile - the CLI's rule. In whole
+ * numbers, as the CLI's is, so that 29 tiles of 100 is 29% here too rather than the 28% that
+ * `29 / 100 * 100` floors to.
  */
 export const keptShare = ({ kept, tiles }: GuardNotice): string => {
     if (kept >= tiles) return "100%";
 
-    const percent = Math.min(99, Math.floor((kept / tiles) * 100));
+    const percent = Math.min(99, Math.floor((kept * 100) / tiles));
 
     return percent === 0 ? "<1%" : `${percent}%`;
 };
