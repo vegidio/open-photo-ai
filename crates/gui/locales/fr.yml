@@ -118,6 +118,16 @@ preview:
     original: "Original"
     enhanced: "Améliorée"
   divider: "Séparateur"
+  progress:
+    downloading: "Téléchargement %{percent} %"
+    denoise: "Débruitage"
+    faceRecovery: "Visages"
+    colorization: "Colorisation"
+    lightAdjustment: "Lumière"
+    colorBalance: "Couleurs"
+    upscale: "Agrandissement"
+    sharpen: "Netteté"
+    enhancing: "Amélioration"
 common:
   or: "OU"
   "yes": "Oui"
@@ -237,6 +247,8 @@ appMenu:
 errors:
   showLogsFailed: "Impossible d'ouvrir le fichier journal. Vous le trouverez dans le dossier de configuration de l'application."
   revealFileFailed: "Impossible d'ouvrir le gestionnaire de fichiers."
+  enhanceFailed: "Une erreur s'est produite. Impossible d'améliorer l'image."
+  faceDetectFailed: "Une erreur s'est produite. Impossible de détecter les visages."
 models:
   label: "%{model} %{quality}"
   quality:

@@ -116,6 +116,16 @@ preview:
     original: "मूल"
     enhanced: "सुधारी गई"
   divider: "विभाजक"
+  progress:
+    downloading: "डाउनलोड हो रहा है %{percent}%"
+    denoise: "नॉइज़"
+    faceRecovery: "चेहरे"
+    colorization: "रंगीकरण"
+    lightAdjustment: "प्रकाश"
+    colorBalance: "रंग"
+    upscale: "अपस्केल"
+    sharpen: "शार्पन"
+    enhancing: "सुधार जारी"
 common:
   or: "या"
   "yes": "हाँ"
@@ -231,6 +241,8 @@ appMenu:
 errors:
   showLogsFailed: "लॉग फ़ाइल नहीं खोली जा सकी। यह ऐप के कॉन्फ़िगरेशन फ़ोल्डर में मिलेगी।"
   revealFileFailed: "फ़ाइल मैनेजर नहीं खोला जा सका।"
+  enhanceFailed: "कुछ गलत हो गया। छवि सुधारने में विफल।"
+  faceDetectFailed: "कुछ गलत हो गया। चेहरों का पता लगाने में विफल।"
 models:
   label: "%{model} %{quality}"
   quality:

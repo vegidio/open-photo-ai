@@ -11,6 +11,13 @@ use std::sync::Arc;
 use gpui_kit::{Context, RenderImage, Task};
 
 use super::{ImageRecord, Rendition, backend};
+use crate::enhancements::run::Held;
+
+/// What a view follows: a file the window has open, or an enhanced result held in memory.
+pub enum Source<'a> {
+    File(&'a ImageRecord),
+    Result(&'a Held),
+}
 
 /// What a view is drawing: the rendition, its pixels, and the photograph's own dimensions, which all change together.
 #[derive(Clone)]
@@ -55,9 +62,40 @@ impl Showing {
         slot: fn(&mut V) -> &mut Self,
         cx: &mut Context<V>,
     ) {
-        let target =
-            record.and_then(|record| Some((record.path.clone(), record.identity.clone()?, record.dimensions?)));
-        let Some((path, identity, dimensions)) = target else {
+        self.follow_source(record.map(Source::File), bound, slot, cx);
+    }
+
+    /// [`Self::follow`] for an enhanced result held in memory, or for nothing: the same rules, its pixels reduced
+    /// through [`Backend::render_picture`](backend::Backend::render_picture). Its plate takes the result's own
+    /// dimensions, and its view is the photograph's it was made from.
+    pub fn follow_result<V: 'static>(
+        &mut self,
+        held: Option<&Held>,
+        bound: u32,
+        slot: fn(&mut V) -> &mut Self,
+        cx: &mut Context<V>,
+    ) {
+        self.follow_source(held.map(Source::Result), bound, slot, cx);
+    }
+
+    /// Follows `source` at `bound`, by the rules [`Self::follow`] gives.
+    fn follow_source<V: 'static>(
+        &mut self,
+        source: Option<Source<'_>>,
+        bound: u32,
+        slot: fn(&mut V) -> &mut Self,
+        cx: &mut Context<V>,
+    ) {
+        let target = source.and_then(|source| match source {
+            Source::File(record) => Some((record.path.clone(), record.identity.clone()?, record.dimensions?, None)),
+            Source::Result(held) => Some((
+                held.path.clone(),
+                held.picture.identity().to_string(),
+                held.picture.dimensions(),
+                Some(held.picture.clone()),
+            )),
+        });
+        let Some((path, identity, dimensions, picture)) = target else {
             if self.shown.is_some() || self.wanted.is_some() {
                 *self = Self::default();
                 cx.notify();
@@ -81,8 +119,12 @@ impl Showing {
         }
 
         self.wanted = Some(rendition.clone());
-        // The canvas and the miniature follow the same photograph, and share one decode of it.
-        let rendering = backend::backend(cx).render(path.clone(), rendition.clone(), backend::Keep::Decoded, cx);
+        let backend = backend::backend(cx);
+        let rendering = match picture {
+            Some(picture) => backend.render_picture(picture, rendition.clone(), cx),
+            // The canvas and the miniature follow the same photograph, and share one decode of it.
+            None => backend.render(path.clone(), rendition.clone(), backend::Keep::Decoded, cx),
+        };
         self.rendering = Some(cx.spawn(async move |view, cx| {
             let image = rendering.await;
             let _ = view.update(cx, |view, cx| {

@@ -120,6 +120,16 @@ preview:
     original: "Оригинал"
     enhanced: "Улучшенное"
   divider: "Разделитель"
+  progress:
+    downloading: "Загрузка %{percent} %"
+    denoise: "Шумоподавление"
+    faceRecovery: "Лица"
+    colorization: "Колоризация"
+    lightAdjustment: "Свет"
+    colorBalance: "Цвет"
+    upscale: "Увеличение"
+    sharpen: "Резкость"
+    enhancing: "Улучшение"
 common:
   or: "ИЛИ"
   "yes": "Да"
@@ -243,6 +253,8 @@ appMenu:
 errors:
   showLogsFailed: "Не удалось открыть файл журнала. Он находится в папке конфигурации приложения."
   revealFileFailed: "Не удалось открыть файловый менеджер."
+  enhanceFailed: "Что-то пошло не так. Не удалось улучшить изображение."
+  faceDetectFailed: "Что-то пошло не так. Не удалось обнаружить лица."
 models:
   label: "%{model} %{quality}"
   quality:

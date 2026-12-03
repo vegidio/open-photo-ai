@@ -74,6 +74,12 @@ impl Renditions {
         self.cache.claim(rendition)
     }
 
+    /// Removes every rendition of the photograph `identity` names, at every bound, leaving every other photograph's.
+    /// Answers what was removed, for the caller to release from GPUI's sprite atlas.
+    pub fn forget(&self, identity: &str) -> Vec<Arc<RenderImage>> {
+        self.cache.forget(|rendition| rendition.identity == identity)
+    }
+
     /// What is kept, for the tests.
     #[cfg(test)]
     fn kept(&self) -> std::collections::HashSet<Rendition> {
@@ -175,6 +181,25 @@ mod tests {
         make(&renditions, &rendition("huge", 1), 20, &made);
 
         assert_eq!(renditions.kept(), HashSet::from([rendition("small", 1)]));
+    }
+
+    #[test]
+    fn forgetting_a_photograph_removes_every_bound_of_it_and_nothing_else() {
+        let renditions = Renditions::default();
+        let made = AtomicUsize::new(0);
+        for key in [rendition("a", 100), rendition("a", 200), rendition("b", 100)] {
+            make(&renditions, &key, 10, &made);
+        }
+
+        let removed = renditions.forget("a");
+
+        assert_eq!(removed.len(), 2, "not every bound of the photograph was answered");
+        assert_eq!(renditions.kept(), HashSet::from([rendition("b", 100)]));
+        assert!(renditions.forget("a").is_empty(), "a second forget found something");
+        assert!(
+            matches!(renditions.claim(&rendition("a", 100)), Claim::Produce(_)),
+            "a forgotten bound is still served"
+        );
     }
 
     #[test]

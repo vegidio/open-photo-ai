@@ -114,6 +114,16 @@ preview:
     original: "Asli"
     enhanced: "Ditingkatkan"
   divider: "Pembatas"
+  progress:
+    downloading: "Mengunduh %{percent}%"
+    denoise: "Reduksi Noise"
+    faceRecovery: "Wajah"
+    colorization: "Pewarnaan"
+    lightAdjustment: "Cahaya"
+    colorBalance: "Warna"
+    upscale: "Perbesaran"
+    sharpen: "Penajaman"
+    enhancing: "Meningkatkan"
 common:
   or: "ATAU"
   "yes": "Ya"
@@ -225,6 +235,8 @@ appMenu:
 errors:
   showLogsFailed: "Tidak dapat membuka file log. Anda bisa menemukannya di folder konfigurasi aplikasi."
   revealFileFailed: "Tidak dapat membuka pengelola berkas."
+  enhanceFailed: "Terjadi kesalahan. Gagal meningkatkan gambar."
+  faceDetectFailed: "Terjadi kesalahan. Gagal mendeteksi wajah."
 models:
   label: "%{model} %{quality}"
   quality:

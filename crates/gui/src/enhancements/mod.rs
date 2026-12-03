@@ -8,7 +8,9 @@
 
 pub mod entry;
 pub mod menu;
+pub mod progress;
 pub mod row;
+pub mod run;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,6 +30,21 @@ fn apply_rank(family: Family) -> usize {
         .find(|entry| entry.family == family)
         .and_then(|entry| entry.order)
         .unwrap_or(usize::MAX)
+}
+
+/// How much `list` enlarges its photograph: its upscale's factor, or 1 for a list with none. `gui_tauri`'s
+/// `upscaleFactor`.
+///
+/// The first upscale's, since a list holds one entry per family. A factor that is not a positive finite number reads as
+/// 1, the reference's guard, so a fault draws the photograph's own size rather than "0 x 0".
+pub fn upscale_factor(list: &[Enhancement]) -> f64 {
+    list.iter()
+        .find_map(|enhancement| match enhancement.amount {
+            entry::Amount::Scale(scale) => Some(scale.get()),
+            _ => None,
+        })
+        .filter(|scale| scale.is_finite() && *scale > 0.0)
+        .unwrap_or(1.0)
 }
 
 /// The enhancement list of every open image, keyed by path.
@@ -152,6 +169,18 @@ mod tests {
 
     fn add(enhancements: &mut Enhancements, path: &str, family: Family) -> bool {
         enhancements.add(Path::new(path), added(family)).unwrap()
+    }
+
+    #[test]
+    fn the_upscale_factor_is_the_lists_upscale_or_one() {
+        let mut list = Enhancements::default();
+        add(&mut list, "/a.jpg", Family::Denoise);
+        assert_eq!(super::upscale_factor(list.get(Path::new("/a.jpg"))), 1.0, "a list with no upscale enlarged");
+
+        add(&mut list, "/a.jpg", Family::Upscale);
+        // 1600 x 1200 starts its upscale at 2x.
+        assert_eq!(super::upscale_factor(list.get(Path::new("/a.jpg"))), 2.0);
+        assert_eq!(super::upscale_factor(&[]), 1.0);
     }
 
     #[test]

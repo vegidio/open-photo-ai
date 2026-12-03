@@ -166,6 +166,22 @@ impl<K: Eq + Hash + Clone, V: Clone> Budgeted<K, V> {
         self.lock().keep(key, value, &self.limits)
     }
 
+    /// Removes every held value whose key `chosen` picks, whatever its recency. Answers what was removed. A key being
+    /// produced right now is not affected: what its producer keeps afterwards is kept.
+    pub fn forget(&self, chosen: impl Fn(&K) -> bool) -> Vec<V> {
+        let mut state = self.lock();
+        let doomed: Vec<K> = state.entries.keys().filter(|key| chosen(key)).cloned().collect();
+        let mut removed = Vec::with_capacity(doomed.len());
+        for key in doomed {
+            if let Some((value, used)) = state.entries.remove(&key) {
+                state.order.remove(&used);
+                state.bytes -= (self.limits.weight)(&value);
+                removed.push(value);
+            }
+        }
+        removed
+    }
+
     /// Releases the claim on `claimed`, keeping a value if there is one, wakes every waiter, and answers what was
     /// evicted.
     fn settle(&self, claimed: &K, kept: Option<(K, &V)>) -> Vec<V> {

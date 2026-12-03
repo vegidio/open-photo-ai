@@ -11,8 +11,10 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 
 use opai::SupportedProviders;
+use rust_i18n::t;
 
 use crate::drawer::{self, Drawer};
+use crate::enhancements::run::{self, RunEvent};
 use crate::navbar::{self, Navbar, OpenSettings};
 use crate::preview::{CanvasBackground, Preview};
 use crate::settings;
@@ -85,6 +87,8 @@ pub struct Shell {
     _setup: Subscription,
     /// Answering the TensorRT question is a settings change, which takes its dialog down.
     _settings: Subscription,
+    /// What an enhancement run that ended has to tell the user.
+    _run: Subscription,
 }
 
 impl Shell {
@@ -93,6 +97,11 @@ impl Shell {
         let setup = cx.new(|_| Setup::default());
         let subscription = cx.observe_in(&setup, window, |this, _, window, cx| this.follow_modal(window, cx));
         let settings = settings::observe_in(window, cx, |this, window, cx| this.follow_modal(window, cx));
+        // Runs start once setup is ready, on the processors it found.
+        run::follow_setup(&setup, cx);
+        let run_events = cx.subscribe_in(&run::run(cx), window, |_, _, event: &RunEvent, window, cx| {
+            announce(*event, window, cx);
+        });
         setup.update(cx, |setup, cx| setup.start(cx));
 
         let navbar = cx.new(Navbar::new);
@@ -112,6 +121,7 @@ impl Shell {
             _open_settings: open_settings,
             _setup: subscription,
             _settings: settings,
+            _run: run_events,
         }
     }
 
@@ -190,6 +200,17 @@ impl Shell {
             }),
         }
     }
+}
+
+/// Raises the notice for a run that ended with something to say, in the window's language as it is now: an error notice
+/// for a run that failed, and another for a face detection that failed inside a run that still landed. A stopped run says
+/// nothing and never gets here.
+fn announce(event: RunEvent, window: &mut Window, cx: &mut App) {
+    let (selector, message) = match event {
+        RunEvent::Failed => ("enhance-failed-notice", t!("errors.enhanceFailed")),
+        RunEvent::FacesFailed => ("face-detect-failed-notice", t!("errors.faceDetectFailed")),
+    };
+    settings::notify_failure(selector, message.to_string(), window, cx);
 }
 
 impl Render for Shell {

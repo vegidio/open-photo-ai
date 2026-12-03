@@ -1,0 +1,639 @@
+//! Running the current image's enhancements: when a run starts, which run the window is drawing, and the one result it
+//! holds. `gui_tauri`'s `hooks/useEnhancementRun.ts` and its Rust run slot, re-derived for one process.
+//!
+//! - **What starts a run** is decided in one place: [`Run`] observes the window's [`Files`], its
+//!   [`Enhancements`](super::Enhancements), the settings and the setup, and on every notification works out the run it
+//!   wants. A different one stops the run in flight and starts it; none stops the run in flight and starts nothing; the
+//!   same one does nothing, so picking a file or folding the drawer re-runs nothing.
+//! - **One run at a time.** The window holds the run's [`CancellationToken`] rather than a run id, and each run has a
+//!   generation number: an outcome is applied only while its generation is the current one, so a displaced run that
+//!   answers anyway, because stopping is cooperative, is dropped like a stop.
+//! - **One result held.** The latest result that landed, as an `opai::Picture` (shared pixels), until a newer one lands
+//!   or its photograph stops being the current one with enhancements, which includes closing it. Releasing it also lets
+//!   go of its renditions and their sprites.
+//! - **What a run says.** Progress reaches the chip through a [`progress`](super::progress) mailbox, drawn at most once
+//!   a frame. A failure is announced as a [`RunEvent`] for the shell to raise as a notice; a stop says nothing.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, Global, Subscription, Task};
+use opai::{CancellationToken, ExecutionProvider, Picture, SupportedProviders};
+
+use super::Enhancement;
+use super::progress::{self, Indicator};
+use crate::images::backend::{self, RunOutcome, RunRequest};
+use crate::images::{Files, files};
+use crate::settings;
+use crate::settings::performance;
+use crate::setup::Setup;
+
+/// How long the progress drain waits after drawing a report before it takes the next: one frame, so a tiled run's
+/// thousands of reports cost at most one redraw a frame.
+const FRAME: Duration = Duration::from_millis(16);
+
+/// The run the window wants: the current image's chain on the saved processor. Two equal values are the same run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wanted {
+    pub path: PathBuf,
+    /// The identity of the photograph's bytes when it was opened.
+    pub identity: String,
+    /// The image's list, in apply order.
+    pub operations: Vec<Enhancement>,
+    pub provider: ExecutionProvider,
+}
+
+/// The result on hold: what the enhanced pane draws while it belongs to the current image.
+#[derive(Debug, Clone)]
+pub struct Held {
+    /// The photograph it was made from, and that photograph's identity.
+    pub path: PathBuf,
+    pub source_identity: String,
+    /// The enhanced pixels, shared rather than copied.
+    pub picture: Picture,
+}
+
+/// What a run that ended has to say to the user. A stop has nothing to say, so it is not one of these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunEvent {
+    /// The run failed, and the pane keeps what it showed.
+    Failed,
+    /// The run landed, but its face detection failed, so no face was restored.
+    FacesFailed,
+}
+
+/// The run in flight.
+struct Flight {
+    wanted: Wanted,
+    generation: u64,
+    cancel: CancellationToken,
+    /// What the chip draws: waiting until the first report, then the latest one.
+    indicator: Indicator,
+    /// Awaits the outcome. `None` once it is being applied.
+    landing: Option<Task<()>>,
+    /// Draws the reports. Dropped with the flight, so a displaced run's reports reach nothing.
+    _drain: Task<()>,
+}
+
+impl Drop for Flight {
+    /// A flight the window lets go of is stopped, whatever the reason: displaced, emptied or closed.
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+/// The window's run of the current image's enhancements.
+#[derive(Default)]
+pub struct Run {
+    /// What this machine offers, once setup is ready. Until then nothing runs.
+    providers: Option<SupportedProviders>,
+    /// The generation of the newest run started.
+    generation: u64,
+    flight: Option<Flight>,
+    /// The run that last ended, landed or not: wanting it again starts nothing.
+    settled: Option<Wanted>,
+    held: Option<Held>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<RunEvent> for Run {}
+
+impl Run {
+    /// What the chip draws, while a run is in flight.
+    pub fn indicator(&self) -> Option<Indicator> {
+        self.flight.as_ref().map(|flight| flight.indicator)
+    }
+
+    /// The result on hold, if any.
+    pub fn held(&self) -> Option<&Held> {
+        self.held.as_ref()
+    }
+
+    /// The run the window wants now, or `None`: no current image, one whose bytes could not be read, an empty list, or
+    /// setup not ready.
+    fn wanted(&self, cx: &App) -> Option<Wanted> {
+        let providers = self.providers.as_ref()?;
+        let files = files::files(cx);
+        let record = files.read(cx).current()?;
+        let identity = record.identity.clone()?;
+        let operations = super::enhancements(cx).read(cx).get(&record.path).to_vec();
+        if operations.is_empty() {
+            return None;
+        }
+        // The processor the Settings page shows: a stored choice this machine no longer offers runs as Auto.
+        let provider = performance::shown(settings::get(cx).processor, &performance::offered(Some(providers)));
+        Some(Wanted { path: record.path.clone(), identity, operations, provider })
+    }
+
+    /// Works out the run wanted now, and starts, replaces or stops runs to match. Releases the held result once it no
+    /// longer belongs to the current image's run.
+    fn evaluate(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.wanted(cx);
+        let mut changed = false;
+
+        // A result belongs to the photograph it was made from, and is drawn only while that photograph is current with
+        // enhancements on it: moving away, emptying its list and closing it all let it go.
+        let belongs = |held: &Held| {
+            wanted
+                .as_ref()
+                .is_some_and(|wanted| wanted.path == held.path && wanted.identity == held.source_identity)
+        };
+        if self.held.as_ref().is_some_and(|held| !belongs(held)) {
+            self.release(cx);
+            changed = true;
+        }
+
+        let current = self.flight.as_ref().map(|flight| &flight.wanted).or(self.settled.as_ref());
+        if wanted.as_ref() != current {
+            self.flight = None;
+            self.settled = None;
+            if let Some(wanted) = wanted {
+                self.start(wanted, cx);
+            }
+            changed = true;
+        }
+
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Starts `wanted` as the run in flight, under a new generation.
+    fn start(&mut self, wanted: Wanted, cx: &mut Context<Self>) {
+        self.generation += 1;
+        let generation = self.generation;
+        let cancel = CancellationToken::new();
+        let (mailbox, inbox) = progress::mailbox();
+
+        // The list only holds entries whose operation builds, so a refusal here is a catalogue that changed under it.
+        let operations: Result<Vec<_>, _> = wanted.operations.iter().map(Enhancement::operation).collect();
+        let running = match operations {
+            Ok(operations) => {
+                let request = RunRequest {
+                    path: wanted.path.clone(),
+                    identity: wanted.identity.clone(),
+                    operations,
+                    provider: wanted.provider,
+                };
+                backend::backend(cx).enhance(request, mailbox, cancel.clone(), cx)
+            }
+            Err(error) => Task::ready(RunOutcome::Failed(error.to_string())),
+        };
+
+        let landing = cx.spawn(async move |this, cx| {
+            let outcome = running.await;
+            let _ = this.update(cx, |this, cx| this.land(generation, outcome, cx));
+        });
+        let drain = cx.spawn(async move |this, cx| {
+            while inbox.wait().await {
+                let Some(report) = inbox.take() else { continue };
+                let indicator = Indicator::of(&report);
+                if this.update(cx, |this, cx| this.report(generation, indicator, cx)).is_err() {
+                    return;
+                }
+                cx.background_executor().timer(FRAME).await;
+            }
+        });
+
+        tracing::debug!(path = %wanted.path.display(), generation, "an enhancement run was started");
+        self.flight = Some(Flight {
+            wanted,
+            generation,
+            cancel,
+            indicator: Indicator::WAITING,
+            landing: Some(landing),
+            _drain: drain,
+        });
+    }
+
+    /// Draws `indicator` if it is about the run in flight.
+    fn report(&mut self, generation: u64, indicator: Indicator, cx: &mut Context<Self>) {
+        if let Some(flight) = self.flight.as_mut().filter(|flight| flight.generation == generation)
+            && flight.indicator != indicator
+        {
+            flight.indicator = indicator;
+            cx.notify();
+        }
+    }
+
+    /// Applies the outcome of the run of `generation`, if it is still the run in flight. Anything else was displaced,
+    /// and is dropped like a stop whatever it answered.
+    fn land(&mut self, generation: u64, outcome: RunOutcome, cx: &mut Context<Self>) {
+        let Some(mut flight) = self.flight.take_if(|flight| flight.generation == generation) else {
+            tracing::debug!(generation, "a displaced run ended; its outcome is dropped");
+            return;
+        };
+        // This task is the one applying the outcome: let it finish rather than drop it from inside itself.
+        if let Some(landing) = flight.landing.take() {
+            landing.detach();
+        }
+        self.settled = Some(flight.wanted.clone());
+        let path = flight.wanted.path.clone();
+
+        match outcome {
+            RunOutcome::Enhanced { picture, faces_failed } => {
+                tracing::debug!(path = %path.display(), result = picture.identity(), "an enhancement run landed");
+                // The previous result's pixels go with it; its renditions age out of the cache as any others do.
+                self.held = Some(Held { path: path.clone(), source_identity: flight.wanted.identity.clone(), picture });
+                if faces_failed {
+                    tracing::warn!(path = %path.display(), "the faces could not be detected; none was restored");
+                    cx.emit(RunEvent::FacesFailed);
+                }
+            }
+            RunOutcome::Failed(reason) => {
+                tracing::error!(path = %path.display(), %reason, "the enhancements could not be run");
+                cx.emit(RunEvent::Failed);
+            }
+            RunOutcome::Stopped => tracing::debug!(path = %path.display(), "an enhancement run was stopped"),
+        }
+        drop(flight);
+        cx.notify();
+    }
+
+    /// Lets go of the held result: its pixels, its renditions and their sprites.
+    fn release(&mut self, cx: &mut Context<Self>) {
+        if let Some(held) = self.held.take() {
+            let identity = held.picture.identity().to_string();
+            drop(held);
+            backend::backend(cx).forget(&identity, cx);
+        }
+    }
+}
+
+/// The window's [`Run`], as a global handle.
+struct WindowRun(Entity<Run>);
+
+impl Global for WindowRun {}
+
+/// Creates the window's [`Run`], following [`Files`], the enhancement lists and the settings. Nothing runs until
+/// [`follow_setup`] reports a ready setup. Needs [`files::init`] and [`super::init`].
+pub fn init(cx: &mut App) {
+    let files: Entity<Files> = files::files(cx);
+    let enhancements = super::enhancements(cx);
+    let run = cx.new(|cx| Run {
+        _subscriptions: vec![
+            cx.observe(&files, |run: &mut Run, _, cx| run.evaluate(cx)),
+            cx.observe(&enhancements, |run: &mut Run, _, cx| run.evaluate(cx)),
+            // Only the saved processor: the Settings dialog's draft is not in the settings until it is saved.
+            settings::observe_with(cx, Run::evaluate),
+        ],
+        ..Run::default()
+    });
+    cx.set_global(WindowRun(run));
+}
+
+/// Follows `setup`: once it is ready, runs may start, on the processors it found.
+pub fn follow_setup(setup: &Entity<Setup>, cx: &mut App) {
+    let run = run(cx);
+    run.update(cx, |run, cx| {
+        let follows = cx.observe(setup, |run: &mut Run, setup, cx| {
+            run.providers = setup.read(cx).providers().copied();
+            run.evaluate(cx);
+        });
+        run._subscriptions.push(follows);
+        run.providers = setup.read(cx).providers().copied();
+        run.evaluate(cx);
+    });
+}
+
+/// The window's [`Run`]. Panics if [`init`] has not run.
+pub fn run(cx: &App) -> Entity<Run> {
+    cx.global::<WindowRun>().0.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use gpui_kit as gpui;
+    use gpui_kit::{AppContext, Entity, TestAppContext};
+    use opai::{ExecutionProvider, Family, SupportedProviders};
+
+    use super::{RunEvent, run};
+    use crate::enhancements::new_enhancement;
+    use crate::images::backend::RunOutcome;
+    use crate::images::backend::scripted::{Scripted, enhanced};
+    use crate::images::{Files, files, test_record};
+    use crate::settings::{self, Settings};
+    use crate::setup::Setup;
+
+    const A: &str = "/photos/a.jpg";
+    const B: &str = "/photos/b.jpg";
+
+    /// The window's models with a scripted backend and a ready setup, `paths` open and the first current.
+    fn ready(paths: &[&str], cx: &mut TestAppContext) -> (Scripted, Entity<Setup>) {
+        let scripted = cx.update(|cx| {
+            crate::ui::test_init(cx);
+            settings::init_in(cx, None);
+            crate::images::test_init(cx)
+        });
+        let setup = cx.new(|_| Setup::default());
+        cx.update(|cx| {
+            super::follow_setup(&setup, cx);
+            setup.update(cx, |setup, cx| {
+                setup.ready(SupportedProviders::detect(false, false));
+                cx.notify();
+            });
+        });
+        update_files(cx, |files| {
+            files.admit(paths.iter().map(|path| test_record(path, 40, 30)).collect());
+        });
+        (scripted, setup)
+    }
+
+    fn update_files(cx: &mut TestAppContext, write: impl FnOnce(&mut Files)) {
+        cx.update(|cx| {
+            files::files(cx).update(cx, |files, cx| {
+                write(files);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    fn add(path: &str, family: Family, cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let enhancement = new_enhancement(family, &test_record(path, 40, 30), &Settings::default()).unwrap();
+            crate::enhancements::update(cx, |list| list.add(Path::new(path), enhancement).unwrap());
+        });
+        cx.run_until_parked();
+    }
+
+    fn remove(path: &str, family: Family, cx: &mut TestAppContext) {
+        cx.update(|cx| crate::enhancements::update(cx, |list| list.remove(Path::new(path), family)));
+        cx.run_until_parked();
+    }
+
+    fn select(path: &str, cx: &mut TestAppContext) {
+        update_files(cx, |files| {
+            let index = files.records().iter().position(|record| record.path == Path::new(path)).unwrap();
+            files.set_current(index);
+        });
+    }
+
+    fn token_cancelled(scripted: &Scripted, index: usize) -> bool {
+        scripted.state().runs.borrow()[index].cancel.is_cancelled()
+    }
+
+    fn held_identity(cx: &mut TestAppContext) -> Option<String> {
+        cx.update(|cx| run(cx).read(cx).held().map(|held| held.picture.identity().to_string()))
+    }
+
+    fn land(scripted: &Scripted, outcome: RunOutcome, cx: &mut TestAppContext) {
+        scripted.answer_last(outcome);
+        cx.run_until_parked();
+    }
+
+    // ── What starts a run ───────────────────────────────────────────────────────────────────────────────────────────
+
+    #[gpui::test]
+    fn adding_an_enhancement_asks_for_one_run_of_the_current_image(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A], cx);
+        assert_eq!(scripted.run_count(), 0, "an image with no enhancements was run");
+
+        add(A, Family::Upscale, cx);
+
+        assert_eq!(scripted.run_count(), 1);
+        scripted.last_run(|run| {
+            assert_eq!(run.request.path, Path::new(A));
+            assert_eq!(run.request.operations.len(), 1);
+            assert_eq!(run.request.provider, ExecutionProvider::Auto);
+        });
+    }
+
+    #[gpui::test]
+    fn nothing_runs_until_setup_is_ready(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::test_init(cx);
+            settings::init_in(cx, None);
+        });
+        let scripted = cx.update(crate::images::test_init);
+        let setup = cx.new(|_| Setup::default());
+        cx.update(|cx| super::follow_setup(&setup, cx));
+        update_files(cx, |files| {
+            files.admit(vec![test_record(A, 40, 30)]);
+        });
+        add(A, Family::Upscale, cx);
+        assert_eq!(scripted.run_count(), 0, "a run started before setup was ready");
+
+        cx.update(|cx| {
+            setup.update(cx, |setup, cx| {
+                setup.ready(SupportedProviders::detect(false, false));
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+
+        assert_eq!(scripted.run_count(), 1, "readiness did not start the run already wanted");
+    }
+
+    #[gpui::test]
+    fn a_second_edit_while_one_runs_cancels_it_and_asks_again(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::Upscale, cx);
+
+        add(A, Family::Denoise, cx);
+
+        assert_eq!(scripted.run_count(), 2);
+        assert!(token_cancelled(&scripted, 0), "the displaced run's token was not cancelled");
+        assert!(!token_cancelled(&scripted, 1));
+        scripted.last_run(|run| assert_eq!(run.request.operations.len(), 2));
+    }
+
+    #[gpui::test]
+    fn removing_the_last_enhancement_cancels_and_asks_nothing(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::Upscale, cx);
+
+        remove(A, Family::Upscale, cx);
+
+        assert_eq!(scripted.run_count(), 1);
+        assert!(token_cancelled(&scripted, 0));
+        assert!(cx.update(|cx| run(cx).read(cx).indicator().is_none()), "the chip outlived its run");
+    }
+
+    #[gpui::test]
+    fn moving_between_images_cancels_and_asks_for_the_new_images_run_if_it_has_one(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A, B], cx);
+        add(B, Family::Denoise, cx);
+        select(A, cx);
+        add(A, Family::Upscale, cx);
+        assert_eq!(scripted.run_count(), 1, "an image that is not current was run");
+
+        select(B, cx);
+        assert_eq!(scripted.run_count(), 2);
+        assert!(token_cancelled(&scripted, 0));
+        scripted.last_run(|run| assert_eq!(run.request.path, Path::new(B)));
+
+        remove(B, Family::Denoise, cx);
+        select(A, cx);
+        select(B, cx);
+        assert!(token_cancelled(&scripted, 2), "moving to an image with none did not stop the run");
+        assert_eq!(scripted.run_count(), 3, "an image with no enhancements was run");
+    }
+
+    #[gpui::test]
+    fn changing_the_saved_processor_asks_again_on_the_new_one(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::Upscale, cx);
+
+        cx.update(|cx| settings::update(cx, |settings| settings.processor = ExecutionProvider::Cpu));
+        cx.run_until_parked();
+
+        assert_eq!(scripted.run_count(), 2);
+        assert!(token_cancelled(&scripted, 0));
+        scripted.last_run(|run| assert_eq!(run.request.provider, ExecutionProvider::Cpu));
+    }
+
+    #[gpui::test]
+    fn a_notify_that_changes_nothing_asks_nothing(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A, B], cx);
+        select(A, cx);
+        add(A, Family::Upscale, cx);
+
+        update_files(cx, |files| files.toggle_picked(Path::new(B)));
+        cx.update(|cx| settings::update(cx, |settings| settings.preview_mode = crate::preview::PreviewMode::Split));
+        cx.run_until_parked();
+        assert_eq!(scripted.run_count(), 1, "a pick or another setting re-ran");
+
+        land(&scripted, enhanced("r1", (80, 60)), cx);
+        update_files(cx, |files| files.toggle_picked(Path::new(B)));
+        assert_eq!(scripted.run_count(), 1, "a settled run was asked for again");
+    }
+
+    // ── The held result ─────────────────────────────────────────────────────────────────────────────────────────────
+
+    #[gpui::test]
+    fn a_displaced_run_that_answers_anyway_is_not_held(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::Upscale, cx);
+        add(A, Family::Denoise, cx);
+
+        scripted.state().runs.borrow()[0].answer(enhanced("stale", (80, 60)));
+        cx.run_until_parked();
+
+        assert_eq!(held_identity(cx), None, "a displaced result was held");
+        assert!(
+            cx.update(|cx| run(cx).read(cx).indicator().is_some()),
+            "the newer run's chip went with the old run"
+        );
+    }
+
+    #[gpui::test]
+    fn a_newer_result_replaces_the_older_one(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::Upscale, cx);
+        land(&scripted, enhanced("r1", (80, 60)), cx);
+        assert_eq!(held_identity(cx).as_deref(), Some("r1"));
+
+        add(A, Family::Denoise, cx);
+        assert_eq!(held_identity(cx).as_deref(), Some("r1"), "the result went while the next run was in flight");
+        land(&scripted, enhanced("r2", (80, 60)), cx);
+
+        assert_eq!(held_identity(cx).as_deref(), Some("r2"));
+        assert!(cx.update(|cx| run(cx).read(cx).indicator().is_none()));
+    }
+
+    #[gpui::test]
+    fn a_stopped_or_failed_run_leaves_the_held_result_and_only_a_failure_is_announced(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A], cx);
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let _subscription = cx.update(|cx| {
+            let events = events.clone();
+            cx.subscribe(&run(cx), move |_, event: &RunEvent, _| events.borrow_mut().push(*event))
+        });
+        add(A, Family::Upscale, cx);
+        land(&scripted, enhanced("r1", (80, 60)), cx);
+
+        add(A, Family::Denoise, cx);
+        land(&scripted, RunOutcome::Stopped, cx);
+        assert_eq!(held_identity(cx).as_deref(), Some("r1"));
+        assert!(events.borrow().is_empty(), "a stop was announced");
+
+        add(A, Family::Sharpen, cx);
+        land(&scripted, RunOutcome::Failed("boom".into()), cx);
+        assert_eq!(held_identity(cx).as_deref(), Some("r1"));
+        assert_eq!(*events.borrow(), [RunEvent::Failed]);
+        assert_eq!(scripted.run_count(), 3, "a failed run was retried");
+    }
+
+    /// Lands a result for A, then closes with `close`: nothing is held afterwards and A's result is forgotten.
+    fn closing_releases(close: fn(&mut Files), cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A, B], cx);
+        select(A, cx);
+        add(A, Family::Upscale, cx);
+        land(&scripted, enhanced("r1", (80, 60)), cx);
+
+        update_files(cx, close);
+
+        assert_eq!(held_identity(cx), None);
+        assert_eq!(*scripted.state().forgotten.borrow(), ["r1"]);
+    }
+
+    #[gpui::test]
+    fn closing_the_enhanced_image_leaves_nothing_held_and_forgets_its_renditions(cx: &mut TestAppContext) {
+        closing_releases(|files| files.close(Path::new(A)), cx);
+    }
+
+    #[gpui::test]
+    fn closing_all_leaves_nothing_held_and_forgets_its_renditions(cx: &mut TestAppContext) {
+        closing_releases(Files::close_all, cx);
+    }
+
+    #[gpui::test]
+    fn closing_another_image_keeps_the_held_result(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A, B], cx);
+        select(A, cx);
+        add(A, Family::Upscale, cx);
+        land(&scripted, enhanced("r1", (80, 60)), cx);
+
+        update_files(cx, |files| files.close(Path::new(B)));
+
+        assert_eq!(held_identity(cx).as_deref(), Some("r1"));
+        assert!(scripted.state().forgotten.borrow().is_empty());
+    }
+
+    #[gpui::test]
+    fn a_run_landing_after_its_image_was_closed_is_not_held(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A, B], cx);
+        select(A, cx);
+        add(A, Family::Upscale, cx);
+
+        update_files(cx, |files| files.close(Path::new(A)));
+        assert!(token_cancelled(&scripted, 0), "closing the image did not stop its run");
+        land(&scripted, enhanced("late", (80, 60)), cx);
+
+        assert_eq!(held_identity(cx), None);
+    }
+
+    #[gpui::test]
+    fn reports_are_drawn_once_a_frame_and_only_for_the_run_in_flight(cx: &mut TestAppContext) {
+        use crate::enhancements::progress::tests::report;
+        use crate::enhancements::progress::{Indicator, Label};
+
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::Upscale, cx);
+        let indicator = |cx: &mut TestAppContext| cx.update(|cx| run(cx).read(cx).indicator());
+        assert_eq!(indicator(cx), Some(Indicator::WAITING));
+
+        scripted.report_last(&report(Family::Upscale, opai::Stage::Running, 0.25));
+        cx.run_until_parked();
+        assert_eq!(indicator(cx), Some(Indicator { label: Label::Named(Family::Upscale), fraction: 0.25 }));
+
+        // Within the same frame: held back, and the latest one drawn once the frame is over.
+        scripted.report_last(&report(Family::Upscale, opai::Stage::Running, 0.5));
+        scripted.report_last(&report(Family::Upscale, opai::Stage::Running, 0.75));
+        cx.run_until_parked();
+        assert_eq!(indicator(cx).map(|indicator| indicator.fraction), Some(0.25), "a report was drawn mid-frame");
+        cx.executor().advance_clock(super::FRAME);
+        cx.run_until_parked();
+        assert_eq!(indicator(cx).map(|indicator| indicator.fraction), Some(0.75));
+
+        let displaced = scripted.state().runs.borrow()[0].reports.clone();
+        add(A, Family::Denoise, cx);
+        displaced.post(&report(Family::Upscale, opai::Stage::Running, 0.9));
+        cx.executor().advance_clock(super::FRAME);
+        cx.run_until_parked();
+        assert_eq!(indicator(cx), Some(Indicator::WAITING), "a displaced run's report reached the chip");
+    }
+}

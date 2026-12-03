@@ -121,6 +121,16 @@ preview:
     original: "Original"
     enhanced: "Melhorada"
   divider: "Divisor"
+  progress:
+    downloading: "Baixando %{percent}%"
+    denoise: "Redução de ruído"
+    faceRecovery: "Recup. de rostos"
+    colorization: "Colorização"
+    lightAdjustment: "Ajuste de luz"
+    colorBalance: "Equi. de cores"
+    upscale: "Ampliação"
+    sharpen: "Nitidez"
+    enhancing: "Melhorando"
 common:
   or: "OU"
   "yes": "Sim"
@@ -240,6 +250,8 @@ appMenu:
 errors:
   showLogsFailed: "Não foi possível abrir o ficheiro de registo. Encontra-o na pasta de configuração da aplicação."
   revealFileFailed: "Não foi possível abrir o gerenciador de arquivos."
+  enhanceFailed: "Algo deu errado. Falha ao melhorar a imagem."
+  faceDetectFailed: "Algo deu errado. Falha ao detectar rostos."
 models:
   label: "%{model} %{quality}"
   quality:

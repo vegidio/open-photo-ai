@@ -118,6 +118,16 @@ preview:
     original: "Originale"
     enhanced: "Migliorata"
   divider: "Divisore"
+  progress:
+    downloading: "Download %{percent}%"
+    denoise: "Riduzione rumore"
+    faceRecovery: "Recupero volti"
+    colorization: "Colorazione"
+    lightAdjustment: "Regola luce"
+    colorBalance: "Bilanc. colore"
+    upscale: "Ingrandimento"
+    sharpen: "Nitidezza"
+    enhancing: "Miglioramento"
 common:
   or: "OPPURE"
   "yes": "Sì"
@@ -237,6 +247,8 @@ appMenu:
 errors:
   showLogsFailed: "Impossibile aprire il file di log. Puoi trovarlo nella cartella di configurazione dell'app."
   revealFileFailed: "Impossibile aprire il file manager."
+  enhanceFailed: "Si è verificato un problema. Impossibile migliorare l'immagine."
+  faceDetectFailed: "Si è verificato un problema. Impossibile rilevare i volti."
 models:
   label: "%{model} %{quality}"
   quality:
