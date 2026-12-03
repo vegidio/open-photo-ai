@@ -1367,3 +1367,80 @@ mod run {
         assert_eq!(drawn(cx).1.as_deref(), Some("r1"));
     }
 }
+
+// ── Framing ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// The framings the renders asked for `identity` carried, split into those that keep their decode (the canvas and the
+/// miniature) and the passing ones (the drawer's strip).
+fn framings_asked(
+    identity: &str,
+    scripted: &crate::images::backend::scripted::Scripted,
+) -> (Vec<Option<crate::images::crop::Crop>>, Vec<Option<crate::images::crop::Crop>>) {
+    use crate::images::backend::Keep;
+
+    let asked = scripted.state().asked.borrow();
+    let of = |keep: Keep| {
+        asked
+            .iter()
+            .filter(|(rendition, kept)| rendition.identity == identity && *kept == keep)
+            .map(|(rendition, _)| rendition.crop)
+            .collect()
+    };
+    (of(Keep::Decoded), of(Keep::Passing))
+}
+
+fn miniature(cx: &mut VisualTestContext) -> (f32, f32) {
+    let bounds = cx.debug_bounds("sidebar-miniature").expect("the miniature is drawn");
+    (f32::from(bounds.size.width), f32::from(bounds.size.height))
+}
+
+#[gpui::test]
+fn a_framing_is_drawn_at_its_shape_by_the_canvas_and_the_miniature_and_not_by_the_strip(cx: &mut TestAppContext) {
+    use crate::images::crop::tests::crop;
+    use crate::images::framings;
+
+    let (scripted, cx) = test_frame(cx);
+    let wide = test_record("/photos/wide.jpg", 3000, 1000);
+    let identity = wide.identity.clone().unwrap();
+    test_admit(vec![wide.clone()], cx);
+    scripted.land(&identity, Some((1024, 341)));
+    cx.run_until_parked();
+    let (unframed, _) = framings_asked(&identity, &scripted);
+    assert!(unframed.iter().all(Option::is_none), "an unframed image was asked for with a framing");
+    let (miniature_width, _) = miniature(cx);
+
+    // A square out of the middle of the wide photograph.
+    let square = crop(1000, 0, 1000, 1000, 0, false, false);
+    cx.update(|_, cx| framings::set(&wide.path, Some(square), cx));
+    cx.run_until_parked();
+
+    let (kept, passing) = framings_asked(&identity, &scripted);
+    let framed = kept.iter().filter(|crop| **crop == Some(square)).count();
+    assert!(framed >= 2, "the canvas and the miniature did not both ask for the framing: {kept:?}");
+    assert!(!passing.is_empty(), "the strip asked for no thumbnail");
+    assert!(passing.iter().all(Option::is_none), "the strip asked for a framed thumbnail: {passing:?}");
+
+    scripted.land(&identity, Some((1000, 1000)));
+    cx.run_until_parked();
+    for side in ["original", "enhanced"] {
+        assert_plate(plate(side, cx), (509.0, 509.0), side);
+    }
+    let (width, height) = miniature(cx);
+    assert!((width - height).abs() <= 0.5, "the miniature is {width} x {height}, not the framing's square");
+    assert!(width < miniature_width, "the square miniature is as wide as the wide photograph's");
+
+    // Cleared, the photograph is asked for and drawn whole again.
+    let before = framings_asked(&identity, &scripted).0.len();
+    cx.update(|_, cx| framings::set(&wide.path, None, cx));
+    cx.run_until_parked();
+    let (kept, _) = framings_asked(&identity, &scripted);
+    assert!(
+        kept[before..].iter().any(Option::is_none),
+        "clearing the framing did not ask for the photograph again"
+    );
+    scripted.land(&identity, Some((1024, 341)));
+    cx.run_until_parked();
+    for side in ["original", "enhanced"] {
+        assert_plate(plate(side, cx), (509.0, 169.67), side);
+    }
+}

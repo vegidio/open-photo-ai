@@ -3,11 +3,14 @@
 //! Reduction lives in the front end, as `gui_tauri`'s `serve.rs` keeps it: fitting a picture to what draws it is a
 //! question about an interface, and `opai` deliberately exports no resize.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use gpui_kit::RenderImage;
 use image::imageops::FilterType;
 use image::{DynamicImage, Frame, RgbaImage};
+
+use super::crop::{Crop, frame};
 
 /// How much larger than the bound a large reduction is prefiltered to first, with the fast integer-averaging
 /// `thumbnail`, before Lanczos3 runs over it. `gui_tauri`'s measurement: about a third of the cost, a decibel short of a
@@ -24,26 +27,52 @@ const SMALLEST_CANVAS_BOUND: u32 = 256;
 /// and every picture is swizzled to the BGRA order GPUI's sprite atlas expects. The buffer is still typed `RgbaImage`,
 /// because that is the type `image::Frame` carries; its bytes are BGRA.
 pub fn reduce(pixels: &DynamicImage, bound: u32) -> RgbaImage {
-    let longest = pixels.width().max(pixels.height());
-
-    let mut reduced = if bound == 0 || bound >= longest {
-        pixels.to_rgba8()
-    } else {
-        // Reduced in the picture's own colour type and narrowed after, so the conversion runs over the small picture.
-        // `thumbnail` and `resize` both fit inside a square box, so the box bounds whichever edge is longer.
-        let prefilter = bound.saturating_mul(PREFILTER_FACTOR);
-        let resized = if prefilter < longest {
-            pixels.thumbnail(prefilter, prefilter).resize(bound, bound, FilterType::Lanczos3)
-        } else {
-            pixels.resize(bound, bound, FilterType::Lanczos3)
-        };
-        resized.to_rgba8()
-    };
+    // Reduced in the picture's own colour type and narrowed after, so the conversion runs over the small picture.
+    let mut reduced = shrink(pixels, bound).to_rgba8();
 
     for pixel in reduced.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     reduced
+}
+
+/// `pixels` reduced so its longest edge is at most `bound`, in its own colour type: borrowed where `bound` is `0` or at
+/// least the longest edge, since nothing is enlarged.
+fn shrink(pixels: &DynamicImage, bound: u32) -> Cow<'_, DynamicImage> {
+    let longest = pixels.width().max(pixels.height());
+    if bound == 0 || bound >= longest {
+        return Cow::Borrowed(pixels);
+    }
+    // `thumbnail` and `resize` both fit inside a square box, so the box bounds whichever edge is longer.
+    let prefilter = bound.saturating_mul(PREFILTER_FACTOR);
+    Cow::Owned(if prefilter < longest {
+        pixels.thumbnail(prefilter, prefilter).resize(bound, bound, FilterType::Lanczos3)
+    } else {
+        pixels.resize(bound, bound, FilterType::Lanczos3)
+    })
+}
+
+/// `pixels` framed as `crop` describes and reduced so the *framing's* longest edge is at most `bound`, as [`reduce`]
+/// answers it.
+///
+/// The whole photograph is reduced first, by the factor that brings the framing's longest edge to the bound (never
+/// enlarged), and the small copy is framed with the rectangle scaled to match: a 60-megapixel photograph is never turned
+/// at full size to fill a 144px miniature. Rounding can leave the result a pixel over the bound, so it is bounded once
+/// more. `gui_tauri`'s order.
+pub fn reduce_framed(pixels: &DynamicImage, crop: Crop, bound: u32) -> RgbaImage {
+    let longest = crop.width().max(crop.height());
+    let factor = if bound == 0 || bound >= longest { 1.0 } else { f64::from(bound) / f64::from(longest) };
+
+    let whole = if factor < 1.0 {
+        // The photograph's longest edge at the same factor, which `shrink` fits inside its box at the photograph's ratio.
+        let photo = pixels.width().max(pixels.height());
+        let reduced = (f64::from(photo) * factor).round().max(1.0) as u32;
+        shrink(pixels, reduced)
+    } else {
+        Cow::Borrowed(pixels)
+    };
+    let framed = frame(&whole, crop.scaled(factor));
+    reduce(&framed, bound)
 }
 
 /// `bgra` as the one-frame image GPUI draws with `img`.

@@ -6,6 +6,7 @@ navbar:
   dimensions:
     title: "Abmessungen"
     original: "Original"
+    cropped: "Zugeschnitten"
     output: "Ausgabe"
 settings:
   title: "Einstellungen"

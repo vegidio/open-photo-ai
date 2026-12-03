@@ -10,16 +10,23 @@ use std::sync::Arc;
 use gpui_kit::RenderImage;
 
 use super::budgeted::{self, BUDGET, Budgeted, Limits};
+use super::crop::Crop;
 use super::pixels::weight;
 
-/// What a rendition is: the photograph `identity` names, reduced so its longest edge is at most `bound` pixels.
+/// What a rendition is: the photograph `identity` names, framed as `crop` describes, reduced so its longest edge is at
+/// most `bound` pixels.
 ///
-/// The identity covers every byte of the file and the bound is carried in the request, so a key can never come to mean
-/// different pixels and there is no invalidation to reason about.
+/// The identity covers every byte of the file, and the framing and the bound are carried in the request, so a key can
+/// never come to mean different pixels and there is no invalidation to reason about. `identity` is always the *file's*
+/// (or an in-memory result's own): a framed rendition is the same identity under a crop, which is what lets
+/// [`Renditions::forget`] let go of every framing of a photograph at once.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Rendition {
     pub identity: String,
     pub bound: u32,
+    /// The framing drawn, or `None` for the photograph as it is: the drawer's strip and an enhanced result, which is
+    /// already the framed photograph's.
+    pub crop: Option<Crop>,
 }
 
 /// What fraction of the budget one rendition may take. Without a cap, one rendition of a huge scan could evict every
@@ -100,7 +107,7 @@ mod tests {
     use crate::images::pixels::render_image;
 
     fn rendition(identity: &str, bound: u32) -> Rendition {
-        Rendition { identity: identity.into(), bound }
+        Rendition { identity: identity.into(), bound, crop: None }
     }
 
     /// Makes `rendition` through the cache as a `side` x `side` image, counting how many times it was made.

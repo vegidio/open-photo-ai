@@ -6,6 +6,7 @@ navbar:
   dimensions:
     title: "Διαστάσεις"
     original: "Αρχική"
+    cropped: "Περικομμένη"
     output: "Έξοδος"
 settings:
   title: "Ρυθμίσεις"

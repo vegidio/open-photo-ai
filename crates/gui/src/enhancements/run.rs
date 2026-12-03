@@ -2,7 +2,8 @@
 //! holds. `gui_tauri`'s `hooks/useEnhancementRun.ts` and its Rust run slot, re-derived for one process.
 //!
 //! - **What starts a run** is decided in one place: [`Run`] observes the window's [`Files`], its
-//!   [`Enhancements`](super::Enhancements), its [`Faces`](crate::faces::Faces), the settings and the setup, and on
+//!   [`Enhancements`](super::Enhancements), its [`Faces`](crate::faces::Faces), its
+//!   [`Framings`](crate::images::framings::Framings), the settings and the setup, and on
 //!   every notification works out the run it wants. A different one stops the run in flight and starts it; none stops
 //!   the run in flight and starts nothing; the same one does nothing, so picking a file or folding the drawer re-runs
 //!   nothing.
@@ -25,7 +26,8 @@ use super::Enhancement;
 use super::progress::{self, Indicator};
 use crate::faces::{self, FaceChoice};
 use crate::images::backend::{self, RunOutcome, RunRequest};
-use crate::images::{Files, files};
+use crate::images::crop::Crop;
+use crate::images::{Files, files, framings};
 use crate::settings;
 use crate::settings::performance;
 use crate::setup::Setup;
@@ -40,6 +42,8 @@ pub struct Wanted {
     pub path: PathBuf,
     /// The identity of the photograph's bytes when it was opened.
     pub identity: String,
+    /// The image's framing, which the chain runs over: a new framing is a new run.
+    pub crop: Option<Crop>,
     /// The image's list, in apply order.
     pub operations: Vec<Enhancement>,
     pub provider: ExecutionProvider,
@@ -51,9 +55,11 @@ pub struct Wanted {
 /// The result on hold: what the enhanced pane draws while it belongs to the current image.
 #[derive(Debug, Clone)]
 pub struct Held {
-    /// The photograph it was made from, and that photograph's identity.
+    /// The photograph it was made from, that photograph's identity, and the framing it was made at: a result from
+    /// another framing is let go as one from other bytes is.
     pub path: PathBuf,
     pub source_identity: String,
+    pub crop: Option<Crop>,
     /// The enhanced pixels, shared rather than copied.
     pub picture: Picture,
 }
@@ -135,7 +141,8 @@ impl Run {
         }
         let restores_faces = operations.iter().any(|enhancement| enhancement.family == Family::FaceRecovery);
         let choice = restores_faces.then(|| faces::faces(cx).read(cx).choice(&record.path));
-        Some(Wanted { path: record.path.clone(), identity, operations, provider, choice })
+        let crop = framings::get(&record.path, cx);
+        Some(Wanted { path: record.path.clone(), identity, crop, operations, provider, choice })
     }
 
     /// Works out the run wanted now, and starts, replaces or stops runs to match. Releases the held result once it no
@@ -147,9 +154,9 @@ impl Run {
         // A result belongs to the photograph it was made from, and is drawn only while that photograph is current with
         // enhancements on it: moving away, emptying its list and closing it all let it go.
         let belongs = |held: &Held| {
-            wanted
-                .as_ref()
-                .is_some_and(|wanted| wanted.path == held.path && wanted.identity == held.source_identity)
+            wanted.as_ref().is_some_and(|wanted| {
+                wanted.path == held.path && wanted.identity == held.source_identity && wanted.crop == held.crop
+            })
         };
         if self.held.as_ref().is_some_and(|held| !belongs(held)) {
             self.release(cx);
@@ -185,6 +192,7 @@ impl Run {
                 let request = RunRequest {
                     path: wanted.path.clone(),
                     identity: wanted.identity.clone(),
+                    crop: wanted.crop,
                     operations,
                     provider: wanted.provider,
                     choice: wanted.choice.clone().unwrap_or_default(),
@@ -249,8 +257,11 @@ impl Run {
                 tracing::debug!(path = %path.display(), result = picture.identity(), "an enhancement run landed");
                 // Before the picture: the faces it found are what its row counts. Recording them leaves the choice as
                 // it is, so the run wanted afterwards is this one and nothing starts.
+                // Under the framed identity: the faces are in the framed photograph, and `record` refuses them once
+                // the framing has moved on.
                 if let Some(found) = found {
-                    faces::record(&path, &flight.wanted.identity, found.iter().copied().collect(), cx);
+                    let framed = framings::identity_under(&flight.wanted.identity, flight.wanted.crop);
+                    faces::record(&path, &framed, found.iter().copied().collect(), cx);
                 }
                 // The previous result goes with its renditions and their sprites: nothing can draw them again, and left
                 // to age out they would be the most recently used entries, so live thumbnails would be evicted first.
@@ -258,7 +269,12 @@ impl Run {
                 if self.held.as_ref().is_some_and(|held| held.picture.identity() != picture.identity()) {
                     self.release(cx);
                 }
-                self.held = Some(Held { path: path.clone(), source_identity: flight.wanted.identity.clone(), picture });
+                self.held = Some(Held {
+                    path: path.clone(),
+                    source_identity: flight.wanted.identity.clone(),
+                    crop: flight.wanted.crop,
+                    picture,
+                });
                 if faces_failed {
                     tracing::warn!(path = %path.display(), "the faces could not be detected; none was restored");
                     cx.emit(RunEvent::FacesFailed);
@@ -289,14 +305,18 @@ struct WindowRun(Entity<Run>);
 
 impl Global for WindowRun {}
 
-/// Creates the window's [`Run`], following [`Files`], the enhancement lists, the faces and the settings. Nothing runs
-/// until [`follow_setup`] reports a ready setup. Needs [`files::init`], [`super::init`] and [`faces::init`].
+/// Creates the window's [`Run`], following [`Files`], the framings, the enhancement lists, the faces and the settings.
+/// Nothing runs until [`follow_setup`] reports a ready setup. Needs [`files::init`], [`framings::init`],
+/// [`super::init`] and [`faces::init`].
 pub fn init(cx: &mut App) {
     let files: Entity<Files> = files::files(cx);
     let enhancements = super::enhancements(cx);
     let faces = faces::faces(cx);
+    let framings = framings::framings(cx);
     let run = cx.new(|cx| Run {
         _subscriptions: vec![
+            // A new framing is a new run of the same list, and lets go of the result made at the previous one.
+            cx.observe(&framings, |run: &mut Run, _, cx| run.evaluate(cx)),
             cx.observe(&files, |run: &mut Run, _, cx| run.evaluate(cx)),
             cx.observe(&enhancements, |run: &mut Run, _, cx| run.evaluate(cx)),
             // An applied choice; recorded faces leave the choice as it was, so they want the same run.
@@ -794,5 +814,107 @@ mod tests {
         cx.executor().advance_clock(super::FRAME);
         cx.run_until_parked();
         assert_eq!(indicator(cx), Some(Indicator::WAITING), "a displaced run's report reached the chip");
+    }
+
+    // ── Framing ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    fn frame(path: &str, framing: Option<crate::images::crop::Crop>, cx: &mut TestAppContext) {
+        cx.update(|cx| crate::images::framings::set(Path::new(path), framing, cx));
+        cx.run_until_parked();
+    }
+
+    fn families(path: &str, cx: &mut TestAppContext) -> Vec<Family> {
+        cx.update(|cx| {
+            crate::enhancements::enhancements(cx)
+                .read(cx)
+                .get(Path::new(path))
+                .iter()
+                .map(|entry| entry.family)
+                .collect()
+        })
+    }
+
+    #[gpui::test]
+    fn a_new_framing_starts_one_run_of_the_same_list_over_it_and_lets_the_old_result_go(cx: &mut TestAppContext) {
+        use crate::images::crop::tests::crop;
+
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::Denoise, cx);
+        land(&scripted, enhanced("r1", (40, 30)), cx);
+        assert_eq!(scripted.last_run(|run| run.request.crop), None, "an unframed image was run with a framing");
+        let framing = crop(5, 5, 20, 10, 4_000, false, true);
+
+        frame(A, Some(framing), cx);
+
+        assert_eq!(scripted.run_count(), 2, "a new framing did not start exactly one run");
+        assert_eq!(
+            scripted.last_run(|run| run.request.crop),
+            Some(framing),
+            "the run was not asked over the framing"
+        );
+        assert_eq!(families(A, cx), [Family::Denoise], "the list changed with the framing");
+        assert_eq!(held_identity(cx), None, "the result made at the previous framing is still held");
+        assert_eq!(*scripted.state().forgotten.borrow(), ["r1"], "the previous result was not let go");
+
+        // The same framing again wants the same run.
+        frame(A, Some(framing), cx);
+        assert_eq!(scripted.run_count(), 2, "setting the same framing again started a run");
+
+        land(&scripted, enhanced("r2", (20, 10)), cx);
+        assert_eq!(held_identity(cx).as_deref(), Some("r2"));
+        assert_eq!(cx.update(|cx| run(cx).read(cx).held().map(|held| held.crop)), Some(Some(framing)));
+    }
+
+    #[gpui::test]
+    fn an_answer_for_the_previous_framing_is_not_held(cx: &mut TestAppContext) {
+        use crate::images::crop::tests::crop;
+
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::Denoise, cx);
+        frame(A, Some(crop(5, 5, 20, 10, 0, true, false)), cx);
+        assert!(token_cancelled(&scripted, 0), "the run at the previous framing was not stopped");
+
+        scripted.state().runs.borrow()[0].answer(enhanced("stale", (40, 30)));
+        cx.run_until_parked();
+
+        assert_eq!(held_identity(cx), None, "a result for the previous framing was held");
+    }
+
+    #[gpui::test]
+    fn a_framing_set_on_an_image_that_is_not_current_starts_no_run(cx: &mut TestAppContext) {
+        use crate::images::crop::tests::crop;
+
+        let (scripted, _setup) = ready(&[A, B], cx);
+        add(A, Family::Denoise, cx);
+        add(B, Family::Denoise, cx);
+        select(A, cx);
+        let before = scripted.run_count();
+
+        frame(B, Some(crop(5, 5, 20, 10, 0, true, false)), cx);
+
+        assert_eq!(scripted.run_count(), before, "framing an image that is not current ran something");
+        select(B, cx);
+        assert_eq!(scripted.last_run(|run| run.request.crop), Some(crop(5, 5, 20, 10, 0, true, false)));
+    }
+
+    #[gpui::test]
+    fn a_face_recovery_rerun_at_a_new_framing_records_its_faces_there(cx: &mut TestAppContext) {
+        use crate::faces::choice::tests::face;
+        use crate::images::backend::scripted::enhanced_with_faces;
+        use crate::images::crop::tests::crop;
+
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::FaceRecovery, cx);
+        land(&scripted, enhanced_with_faces("r1", (40, 30), vec![face(1.0, 1.0, 50.0)]), cx);
+        assert_eq!(found(cx, A), Some(vec![face(1.0, 1.0, 50.0)]));
+
+        frame(A, Some(crop(5, 5, 20, 10, 0, true, false)), cx);
+        assert_eq!(found(cx, A), None, "the faces of the previous framing were kept");
+        assert_eq!(scripted.run_count(), 2);
+
+        land(&scripted, enhanced_with_faces("r2", (20, 10), vec![face(2.0, 2.0, 60.0)]), cx);
+
+        assert_eq!(found(cx, A), Some(vec![face(2.0, 2.0, 60.0)]), "the re-run's faces were not recorded");
+        assert_eq!(scripted.run_count(), 2, "recording the faces started another run");
     }
 }

@@ -280,7 +280,7 @@ impl Drawer {
             if self.strip.thumbnails.contains_key(&identity) {
                 continue;
             }
-            let rendition = Rendition { identity: identity.clone(), bound: THUMBNAIL_BOUND };
+            let rendition = Rendition { identity: identity.clone(), bound: THUMBNAIL_BOUND, crop: None };
             let rendering = backend::backend(cx).render(path, rendition, Keep::Passing, cx);
             let landing = identity.clone();
             let pending = cx.spawn(async move |this, cx| {

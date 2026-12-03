@@ -25,12 +25,14 @@ use opai::Face;
 pub use choice::FaceChoice;
 
 use crate::enhancements::run;
+use crate::images::framings::{self, Framings, Reframed, framed_identity};
 use crate::images::{Files, backend, files};
 
 /// What is known about one open image's faces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageFaces {
-    /// The identity of the bytes the faces were found in.
+    /// The identity of the pixels the faces were found in: the framed photograph's
+    /// ([`framed_identity`](crate::images::framings::framed_identity)), which is the file's own where it has no framing.
     pub identity: String,
     /// The faces found, in detector order: `None` while not known yet, and empty for a photograph with nobody in it
     /// or whose detection failed.
@@ -47,9 +49,11 @@ pub struct ImageFaces {
 #[derive(Default)]
 pub struct Faces {
     images: HashMap<PathBuf, ImageFaces>,
-    /// The picker's detections in flight, so the same bytes are never asked about twice at once.
+    /// The picker's detections in flight, by path and framed identity, so the same pixels are never asked about twice
+    /// at once.
     detecting: HashSet<(PathBuf, String)>,
     _files: Option<Subscription>,
+    _framings: Option<Subscription>,
 }
 
 /// Asks the shell to open the Select faces dialog over the image at `path`.
@@ -77,15 +81,23 @@ impl Faces {
         self.get(path).map(|image| image.choice.clone()).unwrap_or_default()
     }
 
-    /// Records `found` as the faces of the image at `path` whose bytes are `identity`. Answers whether anything
-    /// changed.
+    /// Records `found` as the faces of the image at `path` whose framed pixels are `identity`. Answers whether
+    /// anything changed.
     ///
-    /// Refused where the path is not open in `files`, or where the open record's identity is not `identity`: the file
-    /// was rewritten since, and these faces are not in it. The same faces already recorded change nothing. A record
-    /// for other bytes than the stored ones replaces the whole entry, choice included. Otherwise the choice is never
-    /// touched: a detection does not write one.
-    pub fn record(&mut self, files: &Files, path: &Path, identity: &str, found: Vec<Face>) -> bool {
-        if files.record(path).and_then(|record| record.identity.as_deref()) != Some(identity) {
+    /// Refused where the path is not open in `files`, or where the open record framed as `framings` says is not
+    /// `identity`: the file was rewritten since, or the framing has moved on, and these faces are not in what is
+    /// framed now. The same faces already recorded change nothing. A record for other pixels than the stored ones
+    /// replaces the whole entry, choice included. Otherwise the choice is never touched: a detection does not write one.
+    pub fn record(
+        &mut self,
+        files: &Files,
+        framings: &Framings,
+        path: &Path,
+        identity: &str,
+        found: Vec<Face>,
+    ) -> bool {
+        let framed = files.record(path).and_then(|record| framed_identity(record, framings));
+        if framed.as_deref() != Some(identity) {
             return false;
         }
         match self.images.get_mut(path) {
@@ -125,6 +137,22 @@ impl Faces {
         self.detecting.remove(&(path.to_path_buf(), identity.to_string()));
     }
 
+    /// Follows the framing of the image at `path` to the pixels `identity` names: the faces found at the previous
+    /// framing are dropped, and the choice is kept. Answers whether anything changed.
+    ///
+    /// The choice keeps its exceptions keyed by a box in the framed photograph, so a face at another framing lands at
+    /// other coordinates and takes the default, and coming back to a framing finds its exceptions again: the
+    /// `gui-faces` rule that a choice holds for a face "already recorded at any framing".
+    pub fn reframe(&mut self, path: &Path, identity: &str) -> bool {
+        let Some(image) = self.images.get_mut(path) else { return false };
+        if image.identity == identity {
+            return false;
+        }
+        image.identity = identity.to_string();
+        image.found = None;
+        true
+    }
+
     /// Forgets the faces and the choice of every image that is no longer open. Answers whether anything was
     /// forgotten. Every remover of [`Files`] reaches this through one rule, so a closed image's faces cannot outlive it.
     pub fn prune(&mut self, files: &Files) -> bool {
@@ -141,13 +169,26 @@ struct OpenFaces(Entity<Faces>);
 
 impl Global for OpenFaces {}
 
-/// Creates the window's [`Faces`], empty, forgetting an image's faces as soon as [`Files`] closes it. Needs
-/// [`files::init`].
+/// Creates the window's [`Faces`], empty, forgetting an image's faces as soon as [`Files`] closes it, and the faces
+/// found at a framing as soon as it changes. Needs [`files::init`] and [`framings::init`].
 pub fn init(cx: &mut App) {
     let files = files::files(cx);
+    let framings = framings::framings(cx);
     let faces = cx.new(|cx| Faces {
         _files: Some(cx.observe(&files, |faces: &mut Faces, files, cx| {
             if faces.prune(files.read(cx)) {
+                cx.notify();
+            }
+        })),
+        // The faces of the previous framing are not in the new one. The run's own detection, or the picker's while its
+        // panel is open, finds them again where an enhancement needs them.
+        _framings: Some(cx.subscribe(&framings, |faces: &mut Faces, _, Reframed(path), cx| {
+            let Some(identity) =
+                files::files(cx).read(cx).record(path).and_then(|record| framings::identity(record, cx))
+            else {
+                return;
+            };
+            if faces.reframe(path, &identity) {
                 cx.notify();
             }
         })),
@@ -170,11 +211,13 @@ pub fn update(cx: &mut App, write: impl FnOnce(&mut Faces) -> bool) {
     });
 }
 
-/// Records `found` as the faces of the image at `path` whose bytes are `identity`, as [`Faces::record`] decides.
+/// Records `found` as the faces of the image at `path` whose framed pixels are `identity`, as [`Faces::record`]
+/// decides.
 pub fn record(path: &Path, identity: &str, found: Vec<Face>, cx: &mut App) {
     let files = files::files(cx);
+    let framings = framings::framings(cx);
     faces(cx).update(cx, |faces, cx| {
-        if faces.record(files.read(cx), path, identity, found) {
+        if faces.record(files.read(cx), framings.read(cx), path, identity, found) {
             cx.notify();
         }
     });
@@ -193,9 +236,12 @@ pub fn open(path: &Path, cx: &mut App) {
 /// It cannot be stopped and draws nothing on the progress chip, as in the reference.
 pub fn detect_unknown(path: &Path, cx: &mut App) {
     let files = files::files(cx);
-    let Some(identity) = files.read(cx).record(path).and_then(|record| record.identity.clone()) else {
+    let Some(open) = files.read(cx).record(path).cloned() else { return };
+    // The file's bytes, which the backend checks, and the framed pixels', which the faces are recorded under.
+    let (Some(source), Some(identity)) = (open.identity.clone(), framings::identity(&open, cx)) else {
         return;
     };
+    let crop = framings::get(path, cx);
     let faces = faces(cx);
     if faces
         .read(cx)
@@ -210,7 +256,7 @@ pub fn detect_unknown(path: &Path, cx: &mut App) {
     }
 
     tracing::debug!(path = %path.display(), "the faces are detected for the picker");
-    let detecting = backend::backend(cx).detect(path.to_path_buf(), identity.clone(), provider, cx);
+    let detecting = backend::backend(cx).detect(path.to_path_buf(), source, crop, provider, cx);
     let path = path.to_path_buf();
     cx.spawn(async move |cx| {
         let answer = detecting.await;
@@ -252,6 +298,7 @@ mod tests {
     fn setup(cx: &mut TestAppContext) {
         cx.update(|cx| {
             files::init(cx);
+            crate::images::framings::init(cx);
             super::init(cx);
         });
         update_files(cx, |files| {
@@ -372,6 +419,53 @@ mod tests {
 
         assert!(!known(A, cx), "a reopened image kept its closed faces");
         assert_eq!(cx.update(|cx| faces(cx).read(cx).choice(Path::new(A))), FaceChoice::default());
+    }
+
+    fn frame(path: &str, framing: Option<crate::images::crop::Crop>, cx: &mut TestAppContext) {
+        cx.update(|cx| crate::images::framings::set(Path::new(path), framing, cx));
+        cx.run_until_parked();
+    }
+
+    fn found(path: &str, cx: &mut TestAppContext) -> Option<Vec<opai::Face>> {
+        cx.update(|cx| faces(cx).read(cx).get(Path::new(path)).and_then(|image| image.found.clone()))
+    }
+
+    #[gpui::test]
+    fn a_new_framing_discards_the_faces_found_and_keeps_the_choice(cx: &mut TestAppContext) {
+        use crate::images::crop::tests::crop;
+
+        setup(cx);
+        let small = face(0.0, 0.0, 1.0);
+        record(A, vec![small], cx);
+        cx.update(|cx| super::update(cx, |faces| faces.set_choice(Path::new(A), skipping(small))));
+        record(B, vec![small], cx);
+
+        frame(A, Some(crop(1, 1, 2, 2, 0, true, false)), cx);
+
+        assert_eq!(found(A, cx), None, "the faces found at the previous framing survived it");
+        assert_eq!(cx.update(|cx| faces(cx).read(cx).choice(Path::new(A))), skipping(small), "the choice went");
+        assert_eq!(found(B, cx), Some(vec![small]), "another image's faces went with the framing");
+    }
+
+    #[gpui::test]
+    fn a_late_record_for_the_previous_framing_is_refused_and_one_for_the_new_is_kept(cx: &mut TestAppContext) {
+        use crate::images::crop::tests::crop;
+        use crate::images::framings::identity_under;
+
+        setup(cx);
+        let (before, after) = (Some(crop(1, 1, 2, 2, 0, true, false)), Some(crop(0, 0, 3, 2, 0, false, true)));
+        frame(A, before, cx);
+        frame(A, after, cx);
+
+        let late = identity_under(&identity(A), before);
+        cx.update(|cx| super::record(Path::new(A), &late, vec![face(0.0, 0.0, 1.0)], cx));
+        assert_eq!(found(A, cx), None, "faces found at the previous framing were recorded");
+        cx.update(|cx| super::record(Path::new(A), &identity(A), vec![face(0.0, 0.0, 1.0)], cx));
+        assert_eq!(found(A, cx), None, "faces found in the whole photograph were recorded for a framing");
+
+        let current = identity_under(&identity(A), after);
+        cx.update(|cx| super::record(Path::new(A), &current, vec![face(0.0, 0.0, 1.0)], cx));
+        assert_eq!(found(A, cx), Some(vec![face(0.0, 0.0, 1.0)]), "faces found at the framing were refused");
     }
 
     #[test]

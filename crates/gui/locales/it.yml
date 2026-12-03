@@ -6,6 +6,7 @@ navbar:
   dimensions:
     title: "Dimensioni"
     original: "Originale"
+    cropped: "Ritagliata"
     output: "Risultato"
 settings:
   title: "Impostazioni"

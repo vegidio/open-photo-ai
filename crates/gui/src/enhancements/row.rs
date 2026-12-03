@@ -76,6 +76,8 @@ struct RowState {
     intensity: Option<Entity<IntensityField>>,
     _popover: Subscription,
     _intensity: Option<Subscription>,
+    /// A face recovery's: a new framing while its panel is open asks for the faces of the new one.
+    _framings: Option<Subscription>,
 }
 
 /// Opens the panel `popover` holds, or closes it. `was_open` is whether it was open when the row was drawn: a press on
@@ -225,11 +227,23 @@ impl RowState {
         // recovery's panel opening over an image whose faces are not known asks for them, so its Select faces button
         // does not wait for the chain.
         let detect = (family == Family::FaceRecovery).then(|| path.to_path_buf());
-        let subscription = cx.observe(&popover, move |_, popover, cx| {
-            if let Some(path) = detect.as_ref().filter(|_| popover.read(cx).is_open()) {
-                crate::faces::detect_unknown(path, cx);
-            }
-            cx.notify();
+        let subscription = {
+            let detect = detect.clone();
+            cx.observe(&popover, move |_, popover, cx| {
+                if let Some(path) = detect.as_ref().filter(|_| popover.read(cx).is_open()) {
+                    crate::faces::detect_unknown(path, cx);
+                }
+                cx.notify();
+            })
+        };
+        // The faces found at the previous framing were dropped with it, so an open panel asks again, at the new one.
+        let framings = detect.map(|path| {
+            let popover = popover.clone();
+            cx.observe(&crate::images::framings::framings(cx), move |_, _, cx| {
+                if popover.read(cx).is_open() {
+                    crate::faces::detect_unknown(&path, cx);
+                }
+            })
         });
         let intensity = Kind::of(enhancement.amount)
             .map(|_| cx.new(|cx| IntensityField::new(path.to_path_buf(), enhancement, window, cx)));
@@ -245,6 +259,7 @@ impl RowState {
             intensity,
             _popover: subscription,
             _intensity: intensity_subscription,
+            _framings: framings,
         }
     }
 }

@@ -577,6 +577,33 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_new_framing_with_the_panel_open_asks_for_the_faces_of_the_framing_once(cx: &mut TestAppContext) {
+        use crate::faces::choice::tests::face;
+        use crate::images::crop::tests::crop;
+
+        let (scripted, cx) = shell(cx);
+        add(Family::FaceRecovery, cx);
+        open(Family::FaceRecovery, cx);
+        scripted.answer_detection(Ok(vec![face(10.0, 10.0, 50.0)]));
+        cx.run_until_parked();
+        assert_eq!(scripted.detection_count(), 1);
+        let framing = crop(100, 100, 800, 600, 9_000, false, false);
+
+        let path = std::path::Path::new(super::testing::A);
+        cx.update(|_, cx| crate::images::framings::set(path, Some(framing), cx));
+        cx.run_until_parked();
+
+        assert_eq!(scripted.detection_count(), 2, "a new framing under an open panel did not ask exactly once");
+        let asked = scripted.state().detections.borrow().last().map(|asked| (asked.crop, asked.identity.clone()));
+        let file = crate::images::test_record(super::testing::A, 1600, 1200).identity;
+        assert_eq!(asked, Some((Some(framing), file.unwrap())), "the detection was not asked over the framing");
+        assert!(
+            select_faces("disabled", "Select faces (0)", cx),
+            "the previous framing's faces were still offered"
+        );
+    }
+
+    #[gpui::test]
     fn a_failed_picker_detection_leaves_the_button_off_and_raises_no_notice(cx: &mut TestAppContext) {
         let (scripted, cx) = shell(cx);
         add(Family::FaceRecovery, cx);

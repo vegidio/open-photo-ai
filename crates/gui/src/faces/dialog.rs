@@ -35,7 +35,7 @@ use rust_i18n::t;
 
 use crate::i18n::t_plural_with;
 use crate::images::backend::{self, Keep};
-use crate::images::{Rendition, files};
+use crate::images::{Rendition, files, framings};
 use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::{Button, focus_handle, focus_ring, keyboard_focused, modal};
 
@@ -81,7 +81,7 @@ pub struct SelectFaces {
     shown: Vec<Face>,
     /// The working copy: the boxes of the faces left unchosen.
     off: HashSet<Rect>,
-    /// The photograph's dimensions, from its record.
+    /// The framed photograph's dimensions: its framing's, or its record's where it has none.
     dimensions: Option<(u32, u32)>,
     /// The photograph, once its rendition lands.
     image: Option<Arc<RenderImage>>,
@@ -102,9 +102,12 @@ impl SelectFaces {
         };
         let off = shown.iter().filter(|face| !choice.keeps(face)).map(Face::bounding_box).collect();
 
+        // The faces' boxes are in the framed photograph, so the picture they are drawn over is the framed one, at the
+        // framing's shape.
+        let crop = framings::get(path, cx);
         let rendering = match record.as_ref().and_then(|record| record.identity.clone()) {
             Some(identity) => {
-                let rendition = Rendition { identity, bound: FACES_DIALOG_BOUND };
+                let rendition = Rendition { identity, bound: FACES_DIALOG_BOUND, crop };
                 // The canvas's decode, shared rather than made again.
                 let rendering = backend::backend(cx).render(path.to_path_buf(), rendition, Keep::Decoded, cx);
                 cx.spawn(async move |this, cx| {
@@ -122,7 +125,7 @@ impl SelectFaces {
             path: path.to_path_buf(),
             shown,
             off,
-            dimensions: record.and_then(|record| record.dimensions),
+            dimensions: record.and_then(|record| framings::dimensions(&record, cx)),
             image: None,
             _rendering: rendering,
         }

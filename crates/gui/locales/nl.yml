@@ -6,6 +6,7 @@ navbar:
   dimensions:
     title: "Afmetingen"
     original: "Origineel"
+    cropped: "Bijgesneden"
     output: "Uitvoer"
 settings:
   title: "Instellingen"

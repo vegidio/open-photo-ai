@@ -6,6 +6,7 @@ navbar:
   dimensions:
     title: "Mått"
     original: "Original"
+    cropped: "Beskuren"
     output: "Utdata"
 settings:
   title: "Inställningar"

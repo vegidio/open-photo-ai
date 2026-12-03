@@ -6,6 +6,7 @@ navbar:
   dimensions:
     title: "尺寸"
     original: "原图"
+    cropped: "裁剪后"
     output: "输出"
 settings:
   title: "设置"
