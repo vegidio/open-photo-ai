@@ -31,8 +31,8 @@ use super::model_tray::{self, ModelTray};
 use super::scale::{self, ScaleControl, ScaleField};
 use crate::assets::icon;
 use crate::settings::enhancements::ENHANCEMENTS;
-use crate::theme::RADIUS_MD;
-use crate::ui::{focus_handle, focus_ring, keyboard_focused};
+use crate::theme::{RADIUS_MD, TEXT_13};
+use crate::ui::{Button, ButtonVariant, focus_handle, focus_ring, keyboard_focused};
 
 /// The panel's key context, where Escape closes it.
 const CONTEXT: &str = "EnhancementOptions";
@@ -113,7 +113,7 @@ pub(super) fn panel(
     let title = t!(presented.name).to_string();
 
     // The family's controls: the reference's switch in `EnhancementRow.tsx`, and the only place this crate chooses
-    // options by family. Slice 5 adds face recovery's Select faces.
+    // options by family.
     let tray = ModelTray::new("enhancement-options-tray", path, enhancement).into_any_element();
     // shadcn's `h-px`: Kit draws the line absolutely inside a box with no height of its own.
     let separator = || Separator::horizontal().color(cx.theme().border).w_full().h(px(1.0)).into_any_element();
@@ -125,6 +125,7 @@ pub(super) fn panel(
         (Family::LightAdjustment | Family::ColorBalance | Family::Denoise | Family::Sharpen, _, Some(intensity)) => {
             vec![tray, separator(), IntensityControl::new(intensity, enhancement).into_any_element()]
         }
+        (Family::FaceRecovery, _, _) => vec![tray, separator(), faces_block(path, popover, cx)],
         _ => vec![tray],
     };
 
@@ -207,6 +208,70 @@ pub(super) fn panel(
     )
     .with_priority(POPUP_PRIORITY)
     .into_any_element()
+}
+
+/// The line height of the Faces block's 13px text: the reference's inherited `leading-normal`, 1.5.
+const FACES_LINE: Pixels = px(19.5);
+
+/// Face recovery's Faces block (`FaceRecoveryOptions.tsx`, screen 14): the heading, the centred two-line help, and a
+/// full-width button carrying how many faces the run restores, which closes the panel and opens the Select faces
+/// dialog. The button is unavailable while no faces are known, before detection and for a photograph with nobody in
+/// it alike: there is nothing to choose among. It writes nothing itself, so opening the panel never stops a run.
+fn faces_block(path: &Path, popover: &Entity<PopoverState>, cx: &App) -> AnyElement {
+    let counts = crate::faces::faces(cx).read(cx).counts(path);
+    let chosen = counts.map_or(0, |(_, chosen)| chosen);
+    let enabled = counts.is_some_and(|(found, _)| found > 0);
+    let label = t!("enhancements.faceSelector.button", count = chosen).to_string();
+    let theme = cx.theme();
+
+    let button = Button::new("select-faces")
+        .variant(ButtonVariant::Secondary)
+        .label(label.clone())
+        .disabled(!enabled)
+        .w_full()
+        .h_9()
+        .border_1()
+        .border_color(theme.input)
+        .font_weight(FontWeight::NORMAL)
+        .label_size(TEXT_13)
+        .on_click({
+            let (path, popover) = (path.to_path_buf(), popover.clone());
+            // The panel goes first, so only one surface is on screen.
+            move |_, window, cx| {
+                dismiss(&popover, window, cx);
+                crate::faces::open(&path, cx);
+            }
+        });
+
+    div()
+        .debug_selector(|| "faces-block".into())
+        .flex()
+        .flex_col()
+        .gap_2p5()
+        .child(
+            div()
+                .text_size(TEXT_13)
+                .line_height(FACES_LINE)
+                .child(t!("enhancements.faceSelector.title").to_string()),
+        )
+        .child(
+            div()
+                .text_center()
+                .text_size(TEXT_13)
+                .line_height(FACES_LINE)
+                .text_color(theme.muted_foreground)
+                .child(t!("enhancements.faceSelector.help").to_string()),
+        )
+        // Its state and label in its selector, so a test reads what is drawn.
+        .child(
+            div()
+                .w_full()
+                .debug_selector(move || {
+                    format!("select-faces:{}:{label}", if enabled { "enabled" } else { "disabled" })
+                })
+                .child(button),
+        )
+        .into_any_element()
 }
 
 /// What the tests of the panel and its controls share: a shell with one image open, and the way to open a row's panel.
@@ -457,6 +522,160 @@ mod tests {
         assert_eq!(scripted.run_count(), runs, "opening or closing the panel started a run");
     }
 
+    // ── Face recovery ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// Whether the Select faces button is drawn `state` ("enabled" or "disabled") reading `label`.
+    fn select_faces(state: &str, label: &str, cx: &mut gpui_kit::VisualTestContext) -> bool {
+        cx.debug_bounds(Box::leak(format!("select-faces:{state}:{label}").into_boxed_str())).is_some()
+    }
+
+    fn record_faces(found: Vec<opai::Face>, cx: &mut gpui_kit::VisualTestContext) {
+        let identity = crate::images::test_record(super::testing::A, 1600, 1200).identity.unwrap();
+        cx.update(|_, cx| crate::faces::record(std::path::Path::new(super::testing::A), &identity, found, cx));
+        cx.run_until_parked();
+    }
+
+    fn close_panel(cx: &mut gpui_kit::VisualTestContext) {
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_faces_block_sits_under_a_separator_and_its_button_reads_the_chosen_count(cx: &mut TestAppContext) {
+        use crate::faces::FaceChoice;
+        use crate::faces::choice::tests::face;
+
+        let (_, cx) = shell(cx);
+        cx.simulate_resize(gpui_kit::size(px(1280.0), px(1200.0)));
+        add(Family::FaceRecovery, cx);
+        open(Family::FaceRecovery, cx);
+        // The body's 16px gap either side of the 1px separator, as under the upscale's tray.
+        let between = bounds("faces-block", cx).top() - bounds("model-tray", cx).bottom();
+        assert!((between - px(33.0)).abs() <= px(0.5), "the tray and the Faces block are {between:?} apart");
+        assert!(select_faces("disabled", "Select faces (0)", cx), "the button was available before detection");
+
+        let (first, second, large) = (face(10.0, 10.0, 50.0), face(100.0, 10.0, 50.0), face(300.0, 10.0, 700.0));
+        record_faces(vec![first, second, large], cx);
+        assert!(
+            select_faces("enabled", "Select faces (2)", cx),
+            "a large face was counted, or the button stayed off"
+        );
+
+        let skipped =
+            FaceChoice::default().after(&[first, second, large], &[first, large].map(|f| f.bounding_box()).into());
+        cx.update(|_, cx| {
+            crate::faces::update(cx, |faces| {
+                faces.set_choice(std::path::Path::new(super::testing::A), skipped.unwrap())
+            })
+        });
+        cx.run_until_parked();
+        assert!(select_faces("enabled", "Select faces (1)", cx));
+    }
+
+    #[gpui::test]
+    fn the_button_is_unavailable_for_a_photograph_with_nobody_in_it(cx: &mut TestAppContext) {
+        let (_, cx) = shell(cx);
+        add(Family::FaceRecovery, cx);
+        open(Family::FaceRecovery, cx);
+
+        record_faces(Vec::new(), cx);
+
+        assert!(select_faces("disabled", "Select faces (0)", cx));
+    }
+
+    #[gpui::test]
+    fn opening_and_closing_a_face_recovery_writes_nothing_and_starts_no_run(cx: &mut TestAppContext) {
+        use crate::faces::choice::tests::face;
+
+        let (scripted, cx) = shell(cx);
+        add(Family::FaceRecovery, cx);
+        record_faces(vec![face(10.0, 10.0, 50.0)], cx);
+        let runs = scripted.run_count();
+        let written = Rc::new(Cell::new(0));
+        cx.update(|_, cx| {
+            let (list_written, faces_written) = (written.clone(), written.clone());
+            cx.observe(&enhancements(cx), move |_, _| list_written.set(list_written.get() + 1)).detach();
+            cx.observe(&crate::faces::faces(cx), move |_, _| faces_written.set(faces_written.get() + 1))
+                .detach();
+        });
+
+        open(Family::FaceRecovery, cx);
+        close_panel(cx);
+        open(Family::FaceRecovery, cx);
+        click("enhancement-options-close", cx);
+
+        assert_eq!(written.get(), 0, "opening or closing the panel wrote the list or the faces");
+        assert_eq!(scripted.run_count(), runs, "opening or closing the panel started a run");
+    }
+
+    #[gpui::test]
+    fn opening_the_panel_asks_for_the_faces_once_and_an_answer_enables_the_button(cx: &mut TestAppContext) {
+        use crate::faces::choice::tests::face;
+
+        let (scripted, cx) = shell(cx);
+        add(Family::FaceRecovery, cx);
+
+        open(Family::FaceRecovery, cx);
+        assert_eq!(scripted.detection_count(), 1, "opening the panel did not ask for the faces once");
+        scripted.state().detections.borrow()[0]
+            .path
+            .ends_with("a.jpg")
+            .then_some(())
+            .expect("asked for the image");
+        close_panel(cx);
+        open(Family::FaceRecovery, cx);
+        assert_eq!(scripted.detection_count(), 1, "a second opening asked while the first was in flight");
+
+        scripted.answer_detection(Ok(vec![face(10.0, 10.0, 50.0), face(100.0, 10.0, 50.0)]));
+        cx.run_until_parked();
+
+        assert!(panel(cx).is_some(), "the answer closed the panel");
+        assert!(select_faces("enabled", "Select faces (2)", cx), "the answer did not enable the button");
+        close_panel(cx);
+        open(Family::FaceRecovery, cx);
+        assert_eq!(scripted.detection_count(), 1, "faces already known were asked for again");
+    }
+
+    #[gpui::test]
+    fn a_failed_picker_detection_leaves_the_button_off_and_raises_no_notice(cx: &mut TestAppContext) {
+        let (scripted, cx) = shell(cx);
+        add(Family::FaceRecovery, cx);
+        open(Family::FaceRecovery, cx);
+
+        scripted.answer_detection(Err("boom".into()));
+        cx.run_until_parked();
+
+        assert!(select_faces("disabled", "Select faces (0)", cx));
+        assert!(cx.debug_bounds("face-detect-failed-notice").is_none(), "the picker's failure raised a notice");
+        // Unknown still, so the next opening asks again.
+        close_panel(cx);
+        open(Family::FaceRecovery, cx);
+        assert_eq!(scripted.detection_count(), 2);
+    }
+
+    #[gpui::test]
+    fn an_answer_after_the_image_was_closed_records_nothing(cx: &mut TestAppContext) {
+        use crate::faces::choice::tests::face;
+
+        let (scripted, cx) = shell(cx);
+        add(Family::FaceRecovery, cx);
+        open(Family::FaceRecovery, cx);
+        cx.update(|_, cx| {
+            crate::images::files::files(cx).update(cx, |files, cx| {
+                files.close(std::path::Path::new(super::testing::A));
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+
+        scripted.answer_detection(Ok(vec![face(10.0, 10.0, 50.0)]));
+        cx.run_until_parked();
+
+        let known =
+            cx.update(|_, cx| crate::faces::faces(cx).read(cx).get(std::path::Path::new(super::testing::A)).is_some());
+        assert!(!known, "an answer for a closed image was recorded");
+    }
+
     #[gpui::test]
     fn a_committed_amount_updates_the_line_with_the_panel_still_open_beside_its_row(cx: &mut TestAppContext) {
         let (scripted, cx) = shell(cx);
@@ -475,7 +694,7 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
 
-        assert_eq!(entry(Family::LightAdjustment, cx).info_in("en"), "Paris, 45%, HD");
+        assert_eq!(entry(Family::LightAdjustment, cx).info_in("en", None), "Paris, 45%, HD");
         assert_eq!(scripted.run_count(), runs + 1);
         let row = row(Family::LightAdjustment, cx);
         let panel = panel(cx).expect("committing an amount closed the panel");

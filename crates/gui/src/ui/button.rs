@@ -64,6 +64,7 @@ pub struct Button {
     size: ButtonSize,
     icon: Option<Icon>,
     label: Option<SharedString>,
+    label_size: Option<Pixels>,
     accessibility_label: Option<SharedString>,
     disabled: bool,
     disabled_opacity: f32,
@@ -81,6 +82,7 @@ impl Button {
             size: ButtonSize::default(),
             icon: None,
             label: None,
+            label_size: None,
             accessibility_label: None,
             disabled: false,
             disabled_opacity: DISABLED_OPACITY,
@@ -109,6 +111,13 @@ impl Button {
 
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// The label's size, where a `className` sets one other than the size's `text-sm`: face recovery's
+    /// `text-[13px]`. Set here rather than through [`Styled`], since Kit's button sizes the text inside it itself.
+    pub fn label_size(mut self, size: Pixels) -> Self {
+        self.label_size = Some(size);
         self
     }
 
@@ -247,6 +256,7 @@ impl RenderOnce for Button {
                     .items_center()
                     .justify_center()
                     .gap(gap)
+                    .when_some(self.label_size, |this, size| this.text_size(size))
                     .when_some(self.icon, |this, icon| this.child(icon))
                     .children(self.label),
             );

@@ -159,6 +159,15 @@ enhancements:
   info: "%{name}, %{intensity} %, %{quality}"
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
+  infoFaces: "%{name}, %{faces}, %{quality}"
+  faces_one: "%{count} ansikte"
+  faces_other: "%{count} ansikten"
+  faces_partial_one: "%{enabled}/%{count} ansikte"
+  faces_partial_other: "%{enabled}/%{count} ansikten"
+  faceSelector:
+    title: "Ansikten"
+    help: "Du kan välja enskilda\nansikten som du vill förbättra."
+    button: "Välj ansikten (%{count})"
   modelSelector: "AI-modell"
   bias: "Förskjutning"
   strength: "Styrka"
@@ -207,6 +216,12 @@ enhancements:
       kyoto: "Använd den här modellen för verkliga foton (människor, landskap, produkter). Den är utmärkt på att återskapa detaljer samtidigt som den hanterar brus, oskärpa och komprimeringsartefakter. Idealisk för praktisk användning där bilderna är ofullkomliga och du snabbt vill ha tilltalande, robusta resultat."
       saitama: "Använd den här modellen för tecknat, teckningar, streckkonst och digitala illustrationer. Den bevarar rena linjer, platta färger och stiliserad skuggning utan att introducera fotoliknande texturer. Bäst när skarpa kanter och stilistisk konsekvens betyder mer än realism."
       osaka: "Använd den här modellen när du vill ha bästa möjliga uppskalningskvalitet. Den bygger upp detaljer på nytt i stället för att bara skärpa dem, och går längst på mjuka eller hårt komprimerade foton. Den är dock långsam och kräver ett kraftfullt grafikkort för att fungera bra."
+faces:
+  selectFaces: "Välj ansikten"
+  toggleFace: "Växla ansikte %{number}"
+  hint: "Klicka på en ruta för att inkludera eller hoppa över ett ansikte."
+  apply_one: "Tillämpa på %{enabled} av %{count} ansikte"
+  apply_other: "Tillämpa på %{enabled} av %{count} ansikten"
 setup:
   title: "Ställer in %{app}"
   components: "Laddar ner komponenterna som kör AI-modellerna."

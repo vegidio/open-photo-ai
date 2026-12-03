@@ -156,6 +156,13 @@ enhancements:
   info: "%{name}, %{intensity}%, %{quality}"
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
+  infoFaces: "%{name}, %{faces}, %{quality}"
+  faces_other: "%{count} Wajah"
+  faces_partial_other: "%{enabled}/%{count} Wajah"
+  faceSelector:
+    title: "Wajah"
+    help: "Anda dapat memilih wajah tertentu\nyang ingin ditingkatkan."
+    button: "Pilih wajah (%{count})"
   modelSelector: "Model AI"
   bias: "Bias"
   strength: "Kekuatan"
@@ -204,6 +211,11 @@ enhancements:
       kyoto: "Gunakan model ini untuk foto dunia nyata (orang, lanskap, produk). Model ini unggul dalam memulihkan detail sekaligus menangani noise, blur, dan artefak kompresi. Ideal untuk penggunaan praktis dengan gambar yang tidak sempurna, ketika Anda menginginkan hasil yang enak dipandang dan andal secara cepat."
       saitama: "Gunakan model ini untuk kartun, gambar tangan, line art, dan ilustrasi digital. Model ini mempertahankan garis yang bersih, warna datar, dan bayangan bergaya tanpa menambahkan tekstur seperti foto. Terbaik ketika tepi yang tajam dan konsistensi gaya lebih penting daripada realisme."
       osaka: "Gunakan model ini saat Anda menginginkan kualitas perbesaran terbaik yang tersedia. Model ini membangun ulang detail alih-alih sekadar menajamkannya, dan hasilnya paling jauh pada foto yang lembut atau sangat terkompresi. Namun, model ini lambat dan membutuhkan GPU yang bertenaga agar berjalan dengan baik."
+faces:
+  selectFaces: "Pilih wajah"
+  toggleFace: "Alihkan wajah %{number}"
+  hint: "Klik kotak untuk menyertakan atau melewati wajah."
+  apply_other: "Terapkan ke %{enabled} dari %{count} wajah"
 setup:
   title: "Menyiapkan %{app}"
   components: "Mengunduh komponen yang menjalankan model AI."

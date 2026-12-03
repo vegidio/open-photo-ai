@@ -159,6 +159,15 @@ enhancements:
   info: "%{name}, %{intensity}%, %{quality}"
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
+  infoFaces: "%{name}, %{faces}, %{quality}"
+  faces_one: "%{count} gezicht"
+  faces_other: "%{count} gezichten"
+  faces_partial_one: "%{enabled}/%{count} gezicht"
+  faces_partial_other: "%{enabled}/%{count} gezichten"
+  faceSelector:
+    title: "Gezichten"
+    help: "Je kunt afzonderlijke gezichten\nselecteren die je wilt verbeteren."
+    button: "Gezichten selecteren (%{count})"
   modelSelector: "AI-model"
   bias: "Bias"
   strength: "Sterkte"
@@ -207,6 +216,12 @@ enhancements:
       kyoto: "Gebruik dit model voor echte foto's (mensen, landschappen, producten). Het herstelt details uitstekend en gaat tegelijk om met ruis, onscherpte en compressieartefacten. Ideaal voor praktijksituaties waarin afbeeldingen niet perfect zijn en je snel aantrekkelijke, robuuste resultaten wilt."
       saitama: "Gebruik dit model voor cartoons, tekeningen, lijntekeningen en digitale illustraties. Het behoudt schone lijnen, vlakke kleuren en gestileerde schaduwen zonder fotoachtige texturen toe te voegen. Het beste wanneer scherpe randen en stilistische consistentie belangrijker zijn dan realisme."
       osaka: "Gebruik dit model wanneer je de best mogelijke opschaalkwaliteit wilt. Het bouwt detail opnieuw op in plaats van het alleen te verscherpen en gaat het verst bij zachte of sterk gecomprimeerde foto's. Het is wel traag en heeft een krachtige GPU nodig om goed te draaien."
+faces:
+  selectFaces: "Gezichten selecteren"
+  toggleFace: "Gezicht %{number} aan/uit"
+  hint: "Klik op een kader om een gezicht op te nemen of over te slaan."
+  apply_one: "Toepassen op %{enabled} van %{count} gezicht"
+  apply_other: "Toepassen op %{enabled} van %{count} gezichten"
 setup:
   title: "%{app} wordt ingesteld"
   components: "De componenten die de AI-modellen uitvoeren worden gedownload."

@@ -428,6 +428,62 @@ mod tests {
     }
 
     #[test]
+    fn the_face_strings_are_in_every_locale_with_every_plural_form() {
+        const KEYS: [&str; 7] = [
+            "enhancements.infoFaces",
+            "enhancements.faceSelector.title",
+            "enhancements.faceSelector.help",
+            "enhancements.faceSelector.button",
+            "faces.selectFaces",
+            "faces.toggleFace",
+            "faces.hint",
+        ];
+        const PLURALS: [&str; 3] = ["enhancements.faces", "enhancements.faces_partial", "faces.apply"];
+        let mut problems = Vec::new();
+
+        for language in LANGUAGES {
+            // Read from the file, so a key reached only through the fallback to `en` is seen as missing.
+            let catalogue = catalogue(language);
+            let forms = PLURALS.iter().flat_map(|base| {
+                categories(language)
+                    .into_iter()
+                    .chain(["other"])
+                    .map(move |category| format!("{base}_{category}"))
+            });
+            for key in KEYS.iter().map(ToString::to_string).chain(forms) {
+                let Some(text) = catalogue.get(&key) else {
+                    problems.push(format!("{language}: missing {key}"));
+                    continue;
+                };
+                if text.contains("{{") || text.contains("}}") || text.contains("<br") {
+                    problems.push(format!("{language}: {key} keeps i18next markup: {text}"));
+                }
+            }
+        }
+
+        assert!(problems.is_empty(), "the face strings are wrong:\n{}", problems.join("\n"));
+        assert_eq!(
+            t!("enhancements.faceSelector.help", locale = "en"),
+            "You can select individual\nfaces that you want to enhance."
+        );
+        assert_eq!(t!("faces.toggleFace", locale = "en", number = 2), "Toggle face 2");
+    }
+
+    #[test]
+    fn the_partial_face_count_is_a_plural_of_the_total() {
+        let partial = |language, enabled: &str, count| {
+            t_plural_with_in(language, "enhancements.faces_partial", count, &[("enabled", enabled)])
+        };
+        assert_eq!(partial("en", "1", 2), "1/2 Faces");
+        assert_eq!(partial("en", "0", 1), "0/1 Face");
+        // Russian picks the form by the total's category: 1 and 21 are `one`, 3 is `few`, 5 is `many`.
+        assert_eq!(partial("ru", "0", 21), "0/21 лицо");
+        assert_eq!(partial("ru", "1", 3), "1/3 лица");
+        assert_eq!(partial("ru", "2", 5), "2/5 лиц");
+        assert_eq!(t_plural_with_in("en", "faces.apply", 3, &[("enabled", "2")]), "Apply to 2 of 3 faces");
+    }
+
+    #[test]
     fn the_options_strings_and_every_model_description_are_in_every_locale() {
         use crate::enhancements::model_tray::description_key;
         use crate::settings::enhancements::ENHANCEMENTS;

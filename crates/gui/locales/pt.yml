@@ -1,8 +1,8 @@
 # Copied from crates/gui_tauri/frontend/i18n/locales/pt.json, never retranslated: `{{x}}` became `%{x}` and
 # `<br/>` became `\n`. Plural suffixes are i18next's CLDR categories, resolved by `i18n::t_plural`.
-# `sidebar.exportImage_many`, `setup.installed_many` and `toasts.unsupportedFiles_many` are not in pt.json: CLDR
-# gives pt a `many` category (exact millions) the i18next catalogue lacks, so each carries this file's own `_other`
-# text, as fr and it already do.
+# `sidebar.exportImage_many`, `setup.installed_many`, `toasts.unsupportedFiles_many`, `enhancements.faces_many`,
+# `enhancements.faces_partial_many` and `faces.apply_many` are not in pt.json: CLDR gives pt a `many` category (exact
+# millions) the i18next catalogue lacks, so each carries this file's own `_other` text, as fr and it already do.
 navbar:
   about: "Sobre"
   version: "v%{version}"
@@ -165,6 +165,17 @@ enhancements:
   info: "%{name}, %{intensity}%, %{quality}"
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
+  infoFaces: "%{name}, %{faces}, %{quality}"
+  faces_one: "%{count} rosto"
+  faces_many: "%{count} rostos"
+  faces_other: "%{count} rostos"
+  faces_partial_one: "%{enabled}/%{count} rosto"
+  faces_partial_many: "%{enabled}/%{count} rostos"
+  faces_partial_other: "%{enabled}/%{count} rostos"
+  faceSelector:
+    title: "Rostos"
+    help: "Você pode selecionar rostos\nindividuais para melhorar."
+    button: "Selecionar rostos (%{count})"
   modelSelector: "Modelo de IA"
   bias: "Viés"
   strength: "Força"
@@ -213,6 +224,13 @@ enhancements:
       kyoto: "Use este modelo em fotos do mundo real (pessoas, paisagens, produtos). Ele é excelente em restaurar detalhes enquanto lida com ruído, desfoque e artefatos de compressão. Ideal para uso prático, quando as imagens são imperfeitas e você quer resultados agradáveis e robustos rapidamente."
       saitama: "Use este modelo para desenhos, arte de linha, quadrinhos e ilustrações digitais. Ele preserva linhas limpas, cores chapadas e sombreamento estilizado sem introduzir texturas fotográficas. Melhor quando bordas nítidas e consistência de estilo importam mais do que realismo."
       osaka: "Use este modelo quando você quer a melhor qualidade de ampliação possível. Ele reconstrói o detalhe em vez de apenas realçá-lo, e é o que vai mais longe em fotos suaves ou muito comprimidas. No entanto, é lento e precisa de uma GPU potente para rodar bem."
+faces:
+  selectFaces: "Selecionar rostos"
+  toggleFace: "Alternar rosto %{number}"
+  hint: "Clique em uma caixa para incluir ou ignorar um rosto."
+  apply_one: "Aplicar a %{enabled} de %{count} rosto"
+  apply_many: "Aplicar a %{enabled} de %{count} rostos"
+  apply_other: "Aplicar a %{enabled} de %{count} rostos"
 setup:
   title: "Configurando o %{app}"
   components: "Baixando os componentes que executam os modelos de IA."

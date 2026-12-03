@@ -156,6 +156,13 @@ enhancements:
   info: "%{name}，%{intensity}%，%{quality}"
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}，%{scale}x，%{quality}"
+  infoFaces: "%{name}，%{faces}，%{quality}"
+  faces_other: "%{count} 张人脸"
+  faces_partial_other: "%{enabled}/%{count} 张人脸"
+  faceSelector:
+    title: "人脸"
+    help: "你可以选择想要\n增强的单个人脸。"
+    button: "选择人脸（%{count}）"
   modelSelector: "AI 模型"
   bias: "偏移"
   strength: "力度"
@@ -204,6 +211,11 @@ enhancements:
       kyoto: "使用此模型处理真实世界的照片（人物、风景、产品）。它擅长在应对噪点、模糊和压缩失真的同时还原细节。适合图片并不完美的实际场景，让你快速得到观感讨喜且稳定的结果。"
       saitama: "使用此模型处理卡通、手绘、线稿和数字插画。它能保留干净的线条、平涂的色块和风格化的明暗，而不会引入照片般的纹理。当锐利的边缘和风格一致性比真实感更重要时，这是最佳选择。"
       osaka: "当你想要可获得的最佳放大画质时使用此模型。它会重建细节，而不只是锐化细节，在发虚或压缩严重的照片上效果最为出色。不过它速度较慢，需要性能强劲的显卡才能跑得顺畅。"
+faces:
+  selectFaces: "选择人脸"
+  toggleFace: "切换人脸 %{number}"
+  hint: "点击方框以包含或跳过某张人脸。"
+  apply_other: "应用于 %{count} 张人脸中的 %{enabled} 张"
 setup:
   title: "正在设置 %{app}"
   components: "正在下载运行 AI 模型所需的组件。"

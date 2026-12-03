@@ -114,8 +114,16 @@ impl RenderOnce for EnhancementRow {
         let key = SharedString::from(format!("enhancement-row-{}-{index}", self.path.display()));
         let state = window.use_keyed_state(ElementId::Name(key.clone()), cx, |window, cx| {
             let popover = cx.new(|cx| PopoverState::new(false, cx));
-            // The panel opening or closing redraws the view the row is in, which the keyed state notifies.
-            let subscription = cx.observe(&popover, |_, _, cx| cx.notify());
+            // The panel opening or closing redraws the view the row is in, which the keyed state notifies. A face
+            // recovery's panel opening over an image whose faces are not known asks for them, so its Select faces
+            // button does not wait for the chain.
+            let detect = (family == Family::FaceRecovery).then(|| self.path.clone());
+            let subscription = cx.observe(&popover, move |_, popover, cx| {
+                if let Some(path) = detect.as_ref().filter(|_| popover.read(cx).is_open()) {
+                    crate::faces::detect_unknown(path, cx);
+                }
+                cx.notify();
+            });
             let path = self.path.clone();
             let enhancement = self.enhancement;
             let intensity = Kind::of(enhancement.amount)
@@ -147,6 +155,10 @@ impl RenderOnce for EnhancementRow {
             )
         };
         let open = popover.read(cx).is_open();
+        // A face recovery counts its image's faces once they are known.
+        let faces = (family == Family::FaceRecovery)
+            .then(|| crate::faces::faces(cx).read(cx).counts(&self.path))
+            .flatten();
         let revealed = hovered || keyboard_focused(&remove_focus, window) || keyboard_focused(&trigger_focus, window);
 
         let theme = cx.theme();
@@ -243,7 +255,12 @@ impl RenderOnce for EnhancementRow {
                                     .line_height(px(16.0))
                                     .italic()
                                     .text_color(app.foreground_dim)
-                                    .child(self.enhancement.info()),
+                                    .child({
+                                        // Its text in its selector, so a test reads what was drawn.
+                                        let line = self.enhancement.info(faces);
+                                        let drawn = line.clone();
+                                        div().debug_selector(move || format!("enhancement-info:{drawn}")).child(line)
+                                    }),
                             ),
                     ),
             )
@@ -521,6 +538,33 @@ mod tests {
             (panel.right() - (upscale.left() - gap)).abs() <= gpui_kit::px(0.5),
             "{panel:?} beside {upscale:?}"
         );
+    }
+
+    /// Whether `line` is drawn as an info line.
+    fn drawn(line: &str, cx: &mut VisualTestContext) -> bool {
+        cx.debug_bounds(Box::leak(format!("enhancement-info:{line}").into_boxed_str())).is_some()
+    }
+
+    #[gpui::test]
+    fn a_face_recoverys_line_counts_its_faces_once_known_and_follows_an_applied_choice(cx: &mut TestAppContext) {
+        use crate::faces::FaceChoice;
+        use crate::faces::choice::tests::face;
+
+        let cx = shell(cx);
+        add("/photos/a.jpg", Family::FaceRecovery, cx);
+        assert!(drawn("Athens, HD", cx));
+
+        let (first, second) = (face(10.0, 10.0, 50.0), face(100.0, 10.0, 50.0));
+        let identity = test_record("/photos/a.jpg", 1600, 1200).identity.unwrap();
+        cx.update(|_, cx| crate::faces::record(Path::new("/photos/a.jpg"), &identity, vec![first, second], cx));
+        cx.run_until_parked();
+        assert!(drawn("Athens, 2 Faces, HD", cx));
+
+        let skipped = FaceChoice::default().after(&[first, second], &[first.bounding_box()].into()).unwrap();
+        cx.update(|_, cx| crate::faces::update(cx, |faces| faces.set_choice(Path::new("/photos/a.jpg"), skipped)));
+        cx.run_until_parked();
+        assert!(drawn("Athens, 1/2 Faces, HD", cx));
+        assert!(!drawn("Athens, 2 Faces, HD", cx), "the line did not follow the applied choice");
     }
 
     #[gpui::test]

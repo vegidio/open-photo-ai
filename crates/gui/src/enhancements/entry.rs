@@ -11,6 +11,7 @@ use opai::{
 };
 use rust_i18n::t;
 
+use crate::i18n::t_plural_with_in;
 use crate::images::ImageRecord;
 use crate::settings::Settings;
 use crate::settings::enhancements::{ModelChoice, Quality, model_options, resolved};
@@ -166,16 +167,20 @@ impl Enhancement {
         Self { amount, ..self }
     }
 
-    /// The info line a row draws under the name, in the window's language: `Kyoto, 2x, HD`.
-    pub fn info(&self) -> String {
-        self.info_in(&rust_i18n::locale())
+    /// The info line a row draws under the name, in the window's language: `Kyoto, 2x, HD`. `faces` is a face
+    /// recovery's `(found, chosen)` once its image's faces are known, which the line counts: `Athens, 1/2 Faces, HD`.
+    pub fn info(&self, faces: Option<(usize, usize)>) -> String {
+        self.info_in(&rust_i18n::locale(), faces)
     }
 
     /// [`Self::info`] in `locale`.
     ///
     /// The model's name is the catalogue's label, never composed from the codename ("São Paulo", not "Saopaulo"). The
     /// quality is its tier, as the Settings page names it, or the precision's own spelling where no tier names it.
-    pub(crate) fn info_in(&self, locale: &str) -> String {
+    ///
+    /// The faces read `2 Faces` while every face found is chosen and `1/2 Faces` otherwise, both plurals chosen by the
+    /// total as `gui_tauri`'s `infoFaces` does. Until the faces are known the line names the model alone.
+    pub(crate) fn info_in(&self, locale: &str, faces: Option<(usize, usize)>) -> String {
         let option = model_options(self.family).into_iter().find(|option| option.choice == self.model);
         let name = option.as_ref().map_or(self.model.codename, |option| option.model);
         let quality = match option.and_then(|option| option.quality) {
@@ -188,7 +193,22 @@ impl Enhancement {
             t!("enhancements.info", locale = locale, name = name, intensity = percent(value), quality = quality)
         };
         match self.amount {
-            Amount::None => t!("enhancements.infoModel", locale = locale, name = name, quality = quality),
+            Amount::None => match faces {
+                Some((found, chosen)) => {
+                    let faces = if chosen == found {
+                        t_plural_with_in(locale, "enhancements.faces", found, &[])
+                    } else {
+                        t_plural_with_in(
+                            locale,
+                            "enhancements.faces_partial",
+                            found,
+                            &[("enabled", &chosen.to_string())],
+                        )
+                    };
+                    t!("enhancements.infoFaces", locale = locale, name = name, faces = faces, quality = quality)
+                }
+                None => t!("enhancements.infoModel", locale = locale, name = name, quality = quality),
+            },
             Amount::Scale(scale) => {
                 t!(
                     "enhancements.infoScale",
@@ -334,7 +354,7 @@ mod tests {
     // ── The info line ───────────────────────────────────────────────────────────────────────────────────────────────
 
     fn info(family: Family, codename: &str, precision: Precision, amount: Amount) -> String {
-        Enhancement { family, model: model(family, codename, precision), amount }.info_in("en")
+        Enhancement { family, model: model(family, codename, precision), amount }.info_in("en", None)
     }
 
     #[test]
@@ -358,6 +378,19 @@ mod tests {
         assert_eq!(info(Family::ColorBalance, "rio", hd, Amount::Bias(Bias::clamped(-0.25))), "Rio, -25%, HD");
         assert_eq!(info(Family::Colorization, "delhi", hd, Amount::None), "Delhi, HD");
         assert_eq!(info(Family::FaceRecovery, "athens", hd, Amount::None), "Athens, HD");
+    }
+
+    #[test]
+    fn a_face_recovery_counts_its_faces_once_they_are_known() {
+        let athens = |faces| added(Family::FaceRecovery).info_in("en", faces);
+        assert_eq!(athens(None), "Athens, HD");
+        assert_eq!(athens(Some((2, 2))), "Athens, 2 Faces, HD");
+        assert_eq!(athens(Some((2, 1))), "Athens, 1/2 Faces, HD");
+        assert_eq!(athens(Some((2, 0))), "Athens, 0/2 Faces, HD");
+        assert_eq!(athens(Some((1, 1))), "Athens, 1 Face, HD");
+        assert_eq!(athens(Some((0, 0))), "Athens, 0 Faces, HD", "a photograph with nobody in it");
+        // The plural is the total's: Russian's `one` at 21, whatever is chosen.
+        assert_eq!(added(Family::FaceRecovery).info_in("ru", Some((21, 3))), "Athens, 3/21 лицо, HD");
     }
 
     #[test]
@@ -393,7 +426,7 @@ mod tests {
         let switched = kyoto(4.0).with_model(tokyo_sd);
         assert_eq!(switched.model, tokyo_sd);
         assert_eq!(scale_of(switched), 4.0);
-        assert_eq!(switched.info_in("en"), "Tokyo, 4x, SD");
+        assert_eq!(switched.info_in("en", None), "Tokyo, 4x, SD");
         switched.operation().expect("the switched upscale builds");
 
         let denoise = Enhancement {
@@ -404,7 +437,7 @@ mod tests {
         let gothenburg = model(Family::Denoise, "gothenburg", Precision::Fp16);
         let switched = denoise.with_model(gothenburg);
         assert_eq!(switched.amount, Amount::Strength(Strength::clamped(2.5)));
-        assert_eq!(switched.info_in("en"), "Gothenburg, 250%, SD");
+        assert_eq!(switched.info_in("en", None), "Gothenburg, 250%, SD");
     }
 
     #[test]
@@ -414,8 +447,8 @@ mod tests {
         assert_eq!(scale_of(kyoto(2.0).with_scale(1.5)), 1.5);
         assert_eq!(scale_of(kyoto(2.0).with_scale(0.2)), 1.0);
         assert_eq!(scale_of(kyoto(2.0).with_scale(f64::NAN)), Scale::MIN);
-        assert_eq!(kyoto(2.0).with_scale(1.5).info_in("en"), "Kyoto, 1.5x, HD");
-        assert_eq!(kyoto(2.0).with_scale(12.0).info_in("en"), "Kyoto, 8x, HD");
+        assert_eq!(kyoto(2.0).with_scale(1.5).info_in("en", None), "Kyoto, 1.5x, HD");
+        assert_eq!(kyoto(2.0).with_scale(12.0).info_in("en", None), "Kyoto, 8x, HD");
     }
 
     #[test]
@@ -442,7 +475,7 @@ mod tests {
 
         let light = added(Family::LightAdjustment).with_amount(0.25);
         assert_eq!(amount_of(light), 0.25);
-        assert_eq!(light.info_in("en"), "Paris, 25%, HD");
+        assert_eq!(light.info_in("en", None), "Paris, 25%, HD");
         assert_eq!(amount_of(light.with_amount(-2.0)), -1.0);
         assert_eq!(amount_of(added(Family::Sharpen).with_amount(4.0)), 3.0);
         assert_eq!(amount_of(added(Family::Denoise).with_amount(-0.2)), 0.0);
@@ -471,8 +504,9 @@ mod tests {
 
     #[test]
     fn the_default_entries_read_as_the_reference_draws_them() {
-        let lines: Vec<String> = Family::APPLY_ORDER.into_iter().map(|family| added(family).info_in("en")).collect();
+        let lines: Vec<String> =
+            Family::APPLY_ORDER.into_iter().map(|family| added(family).info_in("en", None)).collect();
         assert!(lines.iter().all(|line| line.ends_with(", HD")), "{lines:?}");
-        assert_eq!(added(Family::Colorization).info_in("en"), "Delhi, HD");
+        assert_eq!(added(Family::Colorization).info_in("en", None), "Delhi, HD");
     }
 }

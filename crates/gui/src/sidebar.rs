@@ -65,6 +65,8 @@ pub struct Sidebar {
     _files: Subscription,
     _views: Subscription,
     _enhancements: Subscription,
+    /// Faces found or chosen change a face recovery's info line and its panel's button.
+    _faces: Subscription,
 }
 
 impl Sidebar {
@@ -85,6 +87,7 @@ impl Sidebar {
         });
         // Every list edit redraws the rows; only this view draws them.
         let enhancements_changed = cx.observe(&enhancements::enhancements(cx), |_, _, cx| cx.notify());
+        let faces_changed = cx.observe(&crate::faces::faces(cx), |_, _, cx| cx.notify());
         Self {
             files,
             miniature: Showing::default(),
@@ -96,6 +99,7 @@ impl Sidebar {
             _files: subscription,
             _views: views_changed,
             _enhancements: enhancements_changed,
+            _faces: faces_changed,
         }
     }
 

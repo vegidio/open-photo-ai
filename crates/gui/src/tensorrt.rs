@@ -39,7 +39,7 @@ const LEADING: f32 = 1.6;
 pub fn overlay(focus: &FocusHandle, cx: &mut App) -> AnyElement {
     let title = SharedString::from(t!("dialogs.tensorRT.title").to_string());
     let card = card(title.clone(), cx);
-    modal::overlay("tensorrt", focus, Some(title), card, None, cx)
+    modal::overlay("tensorrt", focus, Some(title), card, modal::Dismiss::None, cx)
 }
 
 /// The card: the title bar over the logo, the three paragraphs, the two answers and the footnote.

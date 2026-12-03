@@ -159,6 +159,15 @@ enhancements:
   info: "%{name}, %{intensity}%, %{quality}"
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
+  infoFaces: "%{name}, %{faces}, %{quality}"
+  faces_one: "%{count} Gesicht"
+  faces_other: "%{count} Gesichter"
+  faces_partial_one: "%{enabled}/%{count} Gesicht"
+  faces_partial_other: "%{enabled}/%{count} Gesichter"
+  faceSelector:
+    title: "Gesichter"
+    help: "Sie können einzelne Gesichter\nauswählen, die verbessert werden sollen."
+    button: "Gesichter auswählen (%{count})"
   modelSelector: "KI-Modell"
   bias: "Tendenz"
   strength: "Stärke"
@@ -207,6 +216,12 @@ enhancements:
       kyoto: "Verwenden Sie dieses Modell für reale Fotos (Menschen, Landschaften, Produkte). Es stellt Details hervorragend wieder her und bewältigt dabei Rauschen, Unschärfe und Kompressionsartefakte. Ideal für den Praxiseinsatz mit unperfekten Bildern, wenn Sie schnell ansprechende, robuste Ergebnisse wollen."
       saitama: "Verwenden Sie dieses Modell für Cartoons, Zeichnungen, Strichgrafiken und digitale Illustrationen. Es bewahrt saubere Linien, flache Farben und stilisierte Schattierungen, ohne fotoähnliche Texturen einzuführen. Am besten geeignet, wenn scharfe Kanten und stilistische Konsistenz wichtiger sind als Realismus."
       osaka: "Verwenden Sie dieses Modell, wenn Sie die bestmögliche Hochskalierungsqualität wollen. Es baut Details neu auf, statt sie nur nachzuschärfen, und geht bei weichen oder stark komprimierten Fotos am weitesten. Es ist allerdings langsam und braucht eine leistungsstarke GPU, um gut zu laufen."
+faces:
+  selectFaces: "Gesichter auswählen"
+  toggleFace: "Gesicht %{number} umschalten"
+  hint: "Klicken Sie auf einen Rahmen, um ein Gesicht ein- oder auszuschließen."
+  apply_one: "Auf %{enabled} von %{count} Gesicht anwenden"
+  apply_other: "Auf %{enabled} von %{count} Gesichtern anwenden"
 setup:
   title: "%{app} wird eingerichtet"
   components: "Die Komponenten, die die KI-Modelle ausführen, werden heruntergeladen."

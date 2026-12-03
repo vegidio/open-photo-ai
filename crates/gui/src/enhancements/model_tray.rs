@@ -300,7 +300,7 @@ mod tests {
         let after = entry(Family::Upscale, cx);
         assert_eq!(after.model, choice("tokyo", Precision::Fp16));
         assert_eq!(after.amount, before.amount, "switching the model changed the scale");
-        assert_eq!(after.info_in("en"), "Tokyo, 2x, SD");
+        assert_eq!(after.info_in("en", None), "Tokyo, 2x, SD");
         assert_eq!(scripted.run_count(), runs + 1, "the switch did not start exactly one run");
         let (_, chosen) = drawn(8, cx);
         assert_eq!(chosen, [tokyo_sd]);

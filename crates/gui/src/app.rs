@@ -15,6 +15,8 @@ use rust_i18n::t;
 
 use crate::drawer::{self, Drawer};
 use crate::enhancements::run::{self, RunEvent};
+use crate::faces::OpenPicker;
+use crate::faces::dialog::SelectFaces;
 use crate::navbar::{self, Navbar, OpenSettings};
 use crate::preview::{CanvasBackground, Preview};
 use crate::settings;
@@ -36,6 +38,8 @@ enum Modal {
     TensorRt,
     /// Screen 17: the Settings dialog, while the user has it open.
     Settings,
+    /// Screen 14b: the Select faces dialog, while the user has it open.
+    Faces,
 }
 
 impl Modal {
@@ -44,12 +48,14 @@ impl Modal {
     ///
     /// The setup dialog while installing or failed. The TensorRT question only once ready, on a machine that offers
     /// TensorRT, until it is answered. So a failed setup never asks, a retry that succeeds asks as a first attempt would,
-    /// and the two are never up together. The Settings dialog last, while it is open and neither of the others is up.
+    /// and the two are never up together. The Settings dialog next, while it is open and neither of the others is up,
+    /// and the Select faces dialog last.
     fn of(
         status: Status,
         providers: Option<&SupportedProviders>,
         tensorrt_asked: bool,
         settings_open: bool,
+        faces_open: bool,
     ) -> Option<Self> {
         if status.shows_dialog() {
             return Some(Self::Setup);
@@ -58,7 +64,10 @@ impl Modal {
         if status == Status::Ready && offers_tensorrt && !tensorrt_asked {
             return Some(Self::TensorRt);
         }
-        settings_open.then_some(Self::Settings)
+        if settings_open {
+            return Some(Self::Settings);
+        }
+        faces_open.then_some(Self::Faces)
     }
 }
 
@@ -82,6 +91,8 @@ pub struct Shell {
     copied: Option<Task<()>>,
     /// The Settings dialog while it is open, which holds its draft; dropped when it closes.
     settings: Option<(Entity<SettingsDialog>, Subscription)>,
+    /// The Select faces dialog while it is open, which holds its working copy; dropped when it closes.
+    faces: Option<(Entity<SelectFaces>, [Subscription; 2])>,
     /// The navbar's Settings button.
     _open_settings: Subscription,
     _setup: Subscription,
@@ -89,6 +100,8 @@ pub struct Shell {
     _settings: Subscription,
     /// What an enhancement run that ended has to tell the user.
     _run: Subscription,
+    /// A face recovery's Select faces button.
+    _open_faces: Subscription,
 }
 
 impl Shell {
@@ -104,6 +117,11 @@ impl Shell {
         });
         setup.update(cx, |setup, cx| setup.start(cx));
 
+        let open_faces =
+            cx.subscribe_in(&crate::faces::faces(cx), window, |this, _, event: &OpenPicker, window, cx| {
+                this.open_faces(&event.0, window, cx);
+            });
+
         let navbar = cx.new(Navbar::new);
         let open_settings =
             cx.subscribe_in(&navbar, window, |this, _, _: &OpenSettings, window, cx| this.open_settings(window, cx));
@@ -118,17 +136,45 @@ impl Shell {
             dialog_focus: cx.focus_handle(),
             copied: None,
             settings: None,
+            faces: None,
             _open_settings: open_settings,
             _setup: subscription,
             _settings: settings,
             _run: run_events,
+            _open_faces: open_faces,
         }
     }
 
     /// The dialog that is up, if any.
     fn modal(&self, cx: &App) -> Option<Modal> {
         let setup = self.setup.read(cx);
-        Modal::of(setup.status(), setup.providers(), settings::tensorrt_asked(cx), self.settings.is_some())
+        Modal::of(
+            setup.status(),
+            setup.providers(),
+            settings::tensorrt_asked(cx),
+            self.settings.is_some(),
+            self.faces.is_some(),
+        )
+    }
+
+    /// Opens the Select faces dialog over the image at `path`, its working copy seeded from the stored choice. Not over
+    /// another dialog, and not for an image with no faces to choose among.
+    fn open_faces(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
+        let found = crate::faces::faces(cx).read(cx).counts(path).map_or(0, |(found, _)| found);
+        if self.modal(cx).is_some() || found == 0 {
+            return;
+        }
+        let dialog = cx.new(|cx| SelectFaces::new(path, cx));
+        let subscriptions = [
+            cx.subscribe_in(&dialog, window, |this, _, _: &crate::faces::dialog::Closed, window, cx| {
+                this.faces = None;
+                this.follow_modal(window, cx);
+            }),
+            // A toggle, or the photograph landing, redraws the dialog, which is drawn here.
+            cx.observe(&dialog, |_, _, cx| cx.notify()),
+        ];
+        self.faces = Some((dialog, subscriptions));
+        self.follow_modal(window, cx);
     }
 
     /// Opens the Settings dialog with a fresh draft, on its first page. Not over another dialog: those have to be
@@ -214,7 +260,7 @@ fn announce(event: RunEvent, window: &mut Window, cx: &mut App) {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Last, so it is drawn over everything, the navbar included.
         let modal = self.modal(cx).map(|modal| match modal {
             Modal::Setup => {
@@ -225,6 +271,10 @@ impl Render for Shell {
             Modal::TensorRt => tensorrt::overlay(&self.dialog_focus, cx),
             Modal::Settings => match &self.settings {
                 Some((dialog, _)) => settings::dialog::overlay(dialog, &self.dialog_focus, cx),
+                None => div().into_any_element(),
+            },
+            Modal::Faces => match &self.faces {
+                Some((dialog, _)) => crate::faces::dialog::overlay(dialog, &self.dialog_focus, window, cx),
                 None => div().into_any_element(),
             },
         });
@@ -775,23 +825,29 @@ mod tests {
             for asked in [false, true] {
                 // Installing or failed: the setup dialog, whatever else is true.
                 for settings_open in [false, true] {
-                    assert_eq!(Modal::of(Status::Running, providers, asked, settings_open), Some(Modal::Setup));
-                    assert_eq!(Modal::of(Status::Failed, providers, asked, settings_open), Some(Modal::Setup));
+                    assert_eq!(Modal::of(Status::Running, providers, asked, settings_open, false), Some(Modal::Setup));
+                    assert_eq!(Modal::of(Status::Failed, providers, asked, settings_open, false), Some(Modal::Setup));
                 }
                 // Before anything has reported work: nothing but Settings, if it is open.
-                assert_eq!(Modal::of(Status::Idle, providers, asked, false), None);
-                assert_eq!(Modal::of(Status::Idle, providers, asked, true), Some(Modal::Settings));
+                assert_eq!(Modal::of(Status::Idle, providers, asked, false, false), None);
+                assert_eq!(Modal::of(Status::Idle, providers, asked, true, false), Some(Modal::Settings));
             }
         }
 
         // Ready: the question only where TensorRT is offered and it has not been answered, over Settings.
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false), Some(Modal::TensorRt));
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, true), Some(Modal::TensorRt));
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, false), None);
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, true), Some(Modal::Settings));
-        assert_eq!(Modal::of(Status::Ready, Some(&cuda_only), false, false), None);
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false), None);
-        assert_eq!(Modal::of(Status::Ready, None, false, false), None);
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false, false), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, true, false), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, false, false), None);
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, true, false), Some(Modal::Settings));
+        assert_eq!(Modal::of(Status::Ready, Some(&cuda_only), false, false, false), None);
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false), None);
+        assert_eq!(Modal::of(Status::Ready, None, false, false, false), None);
+
+        // The Select faces dialog last: setup, the TensorRT question and Settings all take precedence.
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, true), Some(Modal::Faces));
+        assert_eq!(Modal::of(Status::Running, Some(&none), false, false, true), Some(Modal::Setup));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false, true), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, true, true), Some(Modal::Settings));
     }
 
     #[gpui::test]
