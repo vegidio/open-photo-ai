@@ -84,6 +84,10 @@ pub struct Shell {
     sidebar: Entity<Sidebar>,
     /// The application's start-up, which this view starts and draws the setup dialog for.
     setup: Entity<Setup>,
+    /// Whichever dialog is up, drawn as a cached view: the shell redraws every frame while the particle field animates,
+    /// and a dialog rebuilt each time (the Select faces dialog shapes its footer's text to size itself) would cost that
+    /// work at the display's refresh rate. Notified whenever the shell is, which is whenever a dialog's state changes.
+    modal_layer: Entity<ModalLayer>,
     /// Held by whichever dialog is up, so no key reaches anything behind it.
     dialog_focus: FocusHandle,
     /// The timer that takes the failure dialog's "Copied!" down, while it is up. View state, not setup state: dropping
@@ -102,6 +106,30 @@ pub struct Shell {
     _run: Subscription,
     /// A face recovery's Select faces button.
     _open_faces: Subscription,
+    /// Passes the shell's notifications on to [`Self::modal_layer`].
+    _modal_layer: Subscription,
+}
+
+/// The view the shell draws its dialog in. It holds nothing: what it draws is the shell's, and it is redrawn when the
+/// shell is notified, or when a view inside it is.
+struct ModalLayer {
+    shell: WeakEntity<Shell>,
+    #[cfg(test)]
+    renders: usize,
+}
+
+impl Render for ModalLayer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
+        let modal = self
+            .shell
+            .upgrade()
+            .and_then(|shell| shell.update(cx, |shell, cx| shell.modal_overlay(window, cx)));
+        div().size_full().children(modal)
+    }
 }
 
 impl Shell {
@@ -122,6 +150,14 @@ impl Shell {
                 this.open_faces(&event.0, window, cx);
             });
 
+        let shell = cx.weak_entity();
+        let modal_layer = cx.new(|_| ModalLayer {
+            shell,
+            #[cfg(test)]
+            renders: 0,
+        });
+        let follow_layer = cx.observe_self(|this, cx| this.modal_layer.update(cx, |_, cx| cx.notify()));
+
         let navbar = cx.new(Navbar::new);
         let open_settings =
             cx.subscribe_in(&navbar, window, |this, _, _: &OpenSettings, window, cx| this.open_settings(window, cx));
@@ -133,6 +169,7 @@ impl Shell {
             drawer: cx.new(Drawer::new),
             sidebar: cx.new(|cx| Sidebar::new(window, cx)),
             setup,
+            modal_layer,
             dialog_focus: cx.focus_handle(),
             copied: None,
             settings: None,
@@ -142,6 +179,7 @@ impl Shell {
             _settings: settings,
             _run: run_events,
             _open_faces: open_faces,
+            _modal_layer: follow_layer,
         }
     }
 
@@ -259,10 +297,10 @@ fn announce(event: RunEvent, window: &mut Window, cx: &mut App) {
     settings::notify_failure(selector, message.to_string(), window, cx);
 }
 
-impl Render for Shell {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Last, so it is drawn over everything, the navbar included.
-        let modal = self.modal(cx).map(|modal| match modal {
+impl Shell {
+    /// The dialog that is up, over its backdrop, for [`ModalLayer`] to draw.
+    fn modal_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.modal(cx).map(|modal| match modal {
             Modal::Setup => {
                 let actions = self.failure_actions(cx);
                 let setup = self.setup.clone();
@@ -277,7 +315,16 @@ impl Render for Shell {
                 Some((dialog, _)) => crate::faces::dialog::overlay(dialog, &self.dialog_focus, window, cx),
                 None => div().into_any_element(),
             },
-        });
+        })
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Last, so it is drawn over everything, the navbar included.
+        let modal = self
+            .modal(cx)
+            .map(|_| self.modal_layer.clone().cached(StyleRefinement::default().absolute().inset_0()));
         let theme = cx.theme();
 
         div()
@@ -311,20 +358,12 @@ impl Render for Shell {
     }
 }
 
-/// The whole window as it is once set up, for a GPUI test of what it draws with images open: the shell inside Kit's
-/// `Root` (which notices are drawn by) at the window's default size, setup ready on a machine with no TensorRT so no
-/// dialog is up, and a scripted backend the test controls.
+/// A window drawing the shell inside Kit's `Root` (which notices are drawn by), at the window's default size, and the
+/// shell. The globals the shell reads must be installed first.
 #[cfg(test)]
-pub(crate) fn test_frame(
-    cx: &mut TestAppContext,
-) -> (crate::images::backend::scripted::Scripted, &mut VisualTestContext) {
+fn test_root_shell(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     use std::cell::RefCell;
 
-    cx.update(|cx| {
-        crate::ui::test_init(cx);
-        settings::init_in(cx, None);
-    });
-    let scripted = cx.update(crate::images::test_init);
     let shell = Rc::new(RefCell::new(None));
     let (_, cx) = cx.add_window_view({
         let shell = shell.clone();
@@ -335,7 +374,23 @@ pub(crate) fn test_frame(
         }
     });
     cx.simulate_resize(size(px(1280.0), px(720.0)));
-    let shell: Entity<Shell> = shell.take().expect("the shell is built");
+    let shell = shell.take().expect("the shell is built");
+    (shell, cx)
+}
+
+/// The whole window as it is once set up, for a GPUI test of what it draws with images open: the shell inside Kit's
+/// `Root` (which notices are drawn by) at the window's default size, setup ready on a machine with no TensorRT so no
+/// dialog is up, and a scripted backend the test controls.
+#[cfg(test)]
+pub(crate) fn test_frame(
+    cx: &mut TestAppContext,
+) -> (crate::images::backend::scripted::Scripted, &mut VisualTestContext) {
+    cx.update(|cx| {
+        crate::ui::test_init(cx);
+        settings::init_in(cx, None);
+    });
+    let scripted = cx.update(crate::images::test_init);
+    let (shell, cx) = test_root_shell(cx);
     let setup = cx.update(|_, cx| shell.read(cx).setup.clone());
     cx.update(|_, cx| {
         setup.update(cx, |setup, cx| {
@@ -364,7 +419,7 @@ mod tests {
     use std::time::Duration;
 
     use gpui_kit as gpui;
-    use gpui_kit::{AppContext, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
+    use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
 
     use opai::SupportedProviders;
 
@@ -398,18 +453,8 @@ mod tests {
             settings::init_in(cx, None);
             crate::images::test_init(cx);
         });
-        let shell = Rc::new(RefCell::new(None));
-        let (_, cx) = cx.add_window_view({
-            let shell = shell.clone();
-            move |window, cx| {
-                let view = cx.new(|cx| Shell::new(window, cx));
-                *shell.borrow_mut() = Some(view.clone());
-                gpui_kit::base::Root::new(view, window, cx)
-            }
-        });
-        cx.simulate_resize(size(px(1280.0), px(720.0)));
+        let (shell, cx) = super::test_root_shell(cx);
         cx.run_until_parked();
-        let shell = shell.take().expect("the shell is built");
         (shell, cx)
     }
 
@@ -969,17 +1014,7 @@ mod tests {
             settings::init_in(cx, dir);
             crate::images::test_init(cx);
         });
-        let shell = Rc::new(RefCell::new(None));
-        let (_, cx) = cx.add_window_view({
-            let shell = shell.clone();
-            move |window, cx| {
-                let view = cx.new(|cx| Shell::new(window, cx));
-                *shell.borrow_mut() = Some(view.clone());
-                gpui_kit::base::Root::new(view, window, cx)
-            }
-        });
-        cx.simulate_resize(size(px(1280.0), px(720.0)));
-        let shell = shell.take().expect("the shell is built");
+        let (shell, cx) = super::test_root_shell(cx);
         ready(&shell, SupportedProviders::detect(false, false), cx);
         (shell, cx)
     }
@@ -1159,6 +1194,35 @@ mod tests {
         let after = renders(cx);
         assert_eq!(after[0], before[0] + 3, "the background did not redraw on every frame");
         assert_eq!(after[1..], before[1..], "a frame of the particle field redrew the navbar, drawer or sidebar");
+    }
+
+    #[gpui::test]
+    fn the_animating_particle_field_does_not_redraw_the_dialog_over_it(cx: &mut TestAppContext) {
+        let (shell, cx) = settings_shell(None, cx);
+        ready(&shell, rtx(), cx);
+        assert!(tensorrt_up(cx));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        // Past the dialog's own fade-in, which asks for frames of its own while it runs.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        for _ in 0..2 {
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        let renders = |cx: &mut VisualTestContext| cx.update(|_, cx| shell.read(cx).modal_layer.read(cx).renders);
+        let before = renders(cx);
+
+        for _ in 0..3 {
+            cx.update(|window, cx| {
+                assert!(window.simulate_next_frame(cx) > 0, "the particle field asked for no frame");
+                window.draw(cx).clear(cx);
+            });
+        }
+
+        assert_eq!(renders(cx), before, "a frame of the particle field rebuilt the dialog");
+        assert!(tensorrt_up(cx), "the cached dialog is no longer drawn");
     }
 
     #[gpui::test]

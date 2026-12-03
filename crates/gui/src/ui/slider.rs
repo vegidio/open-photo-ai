@@ -143,7 +143,8 @@ impl RenderOnce for Slider {
             .filter(|_| !disabled && (now.hovered || now.dragging || (now.adjusting && focused)))
             .map(|label| label(value));
         // The thumb of a named slider also answers to `slider-thumb:<name>`, so a test can tell it from another slider's.
-        let thumb_selector = self.label.as_ref().map(|label| format!("slider-thumb:{label}"));
+        // Formatted lazily, as GPUI's own `debug_selector` is, so a release frame formats nothing.
+        let thumb_label = self.label.clone();
         let theme = cx.theme();
         let track = self.track.unwrap_or(theme.muted);
         let ring_color = theme.ring.opacity(0.5);
@@ -233,8 +234,13 @@ impl RenderOnce for Slider {
                                 .shadow_sm()
                                 .when(ring, |this| ring_shadow(this, RING, ring_color))
                                 .when(!disabled, |this| this.on_hover(hover))
-                                .when_some(thumb_selector, |this, selector| {
-                                    this.child(div().absolute().inset_0().debug_selector(move || selector.clone()))
+                                .when_some(thumb_label, |this, label| {
+                                    this.child(
+                                        div()
+                                            .absolute()
+                                            .inset_0()
+                                            .debug_selector(move || format!("slider-thumb:{label}")),
+                                    )
                                 })
                                 .when_some(bubble, |this, text| this.child(value_bubble(text, cx))),
                         ),
@@ -256,7 +262,6 @@ impl RenderOnce for Slider {
 /// The value bubble over a thumb: the tooltip's bubble reading `text` over its arrow, centred on the thumb with the
 /// arrow box's foot [`BUBBLE_OFFSET`] above it. Deferred, so it is drawn over whatever is laid out after the slider.
 fn value_bubble(text: SharedString, cx: &App) -> impl IntoElement {
-    let selector = format!("slider-bubble:{text}");
     deferred(
         // A zero-width column on the thumb's centre line: a wider child overflows both sides equally. Placed from inside
         // the thumb's border, as an absolute child is.
@@ -269,9 +274,14 @@ fn value_bubble(text: SharedString, cx: &App) -> impl IntoElement {
             .flex_col()
             .items_center()
             .child(
-                tooltip::bubble(div(), cx)
-                    .debug_selector(|| "slider-bubble".into())
-                    .child(div().debug_selector(move || selector.clone()).child(text)),
+                tooltip::bubble(div(), cx).debug_selector(|| "slider-bubble".into()).child(
+                    div()
+                        .debug_selector({
+                            let text = text.clone();
+                            move || format!("slider-bubble:{text}")
+                        })
+                        .child(text),
+                ),
             )
             .child(tooltip::arrow(Placement::Top, cx)),
     )

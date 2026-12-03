@@ -82,6 +82,10 @@ pub const ACTIVITY: u32 = 0x22d3ee;
 pub const DESTRUCTIVE_BRIGHT: u32 = 0xfca5a5;
 /// `--warning`.
 pub const WARNING: u32 = 0xfacc15;
+/// The destructive action's fill, `#dc2626` (Tailwind's `red-600`): the design's, for 17f's Delete model. Kit's
+/// `danger` is `#f87171`, the lighter red drawn as text and tints, so it does not match. Not on Kit's theme:
+/// [`AppTheme::destructive_fill`].
+pub const DESTRUCTIVE_FILL: u32 = 0xdc2626;
 /// The design's amber text, `#fbbf24` (Tailwind's `amber-400`): a model the next sweep would take, and the delete
 /// confirmation's default-model warning. A step warmer than [`WARNING`], with no token in `gui_tauri`.
 pub const WARNING_TEXT: u32 = 0xfbbf24;
@@ -114,7 +118,7 @@ pub const RADIUS_XL: Pixels = px(12.0);
 pub const TEXT_13: Pixels = px(13.0);
 
 /// The tokens Kit's [`Theme`] has no field for, read by this crate's views as `cx.app_theme()`.
-#[allow(dead_code, reason = "the table is carried whole; the empty frame does not read all of it")]
+#[expect(dead_code, reason = "the table is carried whole; the empty frame does not read all of it")]
 #[derive(Debug, Clone, Copy)]
 pub struct AppTheme {
     /// `--card`.
@@ -137,6 +141,8 @@ pub struct AppTheme {
     pub destructive_bright: Hsla,
     /// [`WARNING_TEXT`]: the design's `#fbbf24`.
     pub warning_text: Hsla,
+    /// [`DESTRUCTIVE_FILL`]: the design's `#dc2626`.
+    pub destructive_fill: Hsla,
 }
 
 impl Default for AppTheme {
@@ -152,6 +158,7 @@ impl Default for AppTheme {
             activity: color(ACTIVITY),
             destructive_bright: color(DESTRUCTIVE_BRIGHT),
             warning_text: color(WARNING_TEXT),
+            destructive_fill: color(DESTRUCTIVE_FILL),
         }
     }
 }

@@ -14,12 +14,12 @@
 //! other.
 //!
 //! Reading is tolerant: a missing file is the defaults, an unreadable or malformed one is logged and is the defaults
-//! (and is left alone until the user next changes a setting), and unknown fields are ignored so a file written by a
-//! newer build still loads. So is an unknown processor, comparison, language, background, analytics value, model choice,
-//! Autopilot exclusion, export quality, auto-delete choice or number of days: each reads as its default rather than
-//! costing the file's other settings.
+//! (a malformed one is also copied to `gui-settings.json.bad` first, since the user's next change overwrites it), and
+//! unknown fields are ignored so a file written by a newer build still loads. So is an unknown or mistyped value in any
+//! field: each reads as its default rather than costing the file's other settings.
 //! Writing is atomic: a temp file in the same directory is renamed over the target, so a crash mid-write cannot leave a
-//! truncated file.
+//! truncated file. Writes run in the background, one at a time and always of the newest value, and whatever is still
+//! queued when the application quits is written before it exits.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -52,7 +52,9 @@ pub const FILE: &str = "gui-settings.json";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Whether Autopilot suggests enhancements for each image. On unless the user turned it off.
+    /// Whether Autopilot suggests enhancements for each image. On unless the user turned it off. Read leniently: see
+    /// [`lenient_autopilot`].
+    #[serde(deserialize_with = "lenient_autopilot")]
     pub autopilot: bool,
     /// The processor the AI models are asked to run on. The automatic choice unless the user picked one, or answered
     /// No to the TensorRT question. Stored in `rust-sak`'s stable spelling (`"Auto"`, `"CUDA"`, ...), and read
@@ -183,6 +185,17 @@ fn lenient_background<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Back
     lenient_or(deserializer, Background::default(), "background")
 }
 
+/// Reads the stored Autopilot choice, answering anything but a boolean with on and a warning.
+fn lenient_autopilot<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    lenient_or(deserializer, true, "Autopilot choice")
+}
+
+/// Reads the stored record of the TensorRT question, answering anything but a boolean with "not asked" and a warning:
+/// the question is asked again, which costs less than the rest of the file.
+fn lenient_asked<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    lenient_or(deserializer, false, "TensorRT record")
+}
+
 /// Reads the stored analytics choice, answering anything but a boolean with on and a warning, as `gui_tauri` does.
 fn lenient_analytics<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
     lenient_or(deserializer, true, "analytics choice")
@@ -214,6 +227,7 @@ struct Stored {
     settings: Settings,
     /// Whether the TensorRT question has been answered, on this launch or an earlier one. Not a preference: resetting
     /// the preferences leaves it as it is.
+    #[serde(deserialize_with = "lenient_asked")]
     tensorrt_asked: bool,
 }
 
@@ -231,10 +245,20 @@ fn read(dir: &Path) -> io::Result<Stored> {
     }
 }
 
-/// [`read`], with a failure logged and answered with the defaults. The file is not touched.
+/// The name a malformed settings file is copied to before the defaults replace it.
+const BACKUP: &str = "gui-settings.json.bad";
+
+/// [`read`], with a failure logged and answered with the defaults. A file that is there but is not settings JSON is
+/// copied to [`BACKUP`] first: the user's next change writes the defaults over it, and what they had set would be lost.
 fn load(dir: &Path) -> Stored {
     read(dir).unwrap_or_else(|error| {
-        tracing::warn!(path = %dir.join(FILE).display(), %error, "could not read the GUI settings; using the defaults");
+        let path = dir.join(FILE);
+        tracing::warn!(path = %path.display(), %error, "could not read the GUI settings; using the defaults");
+        if error.kind() == io::ErrorKind::InvalidData
+            && let Err(error) = std::fs::copy(&path, dir.join(BACKUP))
+        {
+            tracing::warn!(path = %path.display(), %error, "could not back up the unreadable GUI settings");
+        }
         Stored::default()
     })
 }
@@ -284,6 +308,13 @@ pub fn init_in(cx: &mut App, dir: Option<PathBuf>) {
     let stored = dir.as_deref().map(load).unwrap_or_default();
 
     cx.set_global(Store { stored, dir });
+
+    // A Save followed at once by Quit would otherwise race the background write against the process's exit.
+    cx.on_app_quit(|_| {
+        flush_writes();
+        async {}
+    })
+    .detach();
 }
 
 /// The current settings.
@@ -315,20 +346,24 @@ pub fn answer_tensorrt(cx: &mut App, enable: bool) {
 }
 
 /// Changes what is stored with `edit` and writes it in the background, unless nothing changed.
+///
+/// Edited on a copy and compared before the global is touched: `global_mut` notifies every observer of the settings
+/// whether or not anything changed, so a Save that changed nothing would refresh the canvas and re-evaluate the run.
 fn update_stored(cx: &mut App, edit: impl FnOnce(&mut Stored)) {
-    let store = cx.global_mut::<Store>();
-    let before = store.stored;
-    edit(&mut store.stored);
-
-    let (stored, Some(dir)) = (store.stored, store.dir.clone()) else {
-        return;
-    };
-    if stored == before {
+    let mut stored = cx.global::<Store>().stored;
+    edit(&mut stored);
+    if stored == cx.global::<Store>().stored {
         return;
     }
 
-    let generation = next_generation();
-    cx.background_spawn(async move { write_in_order(&dir, &stored, generation) }).detach();
+    let store = cx.global_mut::<Store>();
+    store.stored = stored;
+    let Some(dir) = store.dir.clone() else {
+        return;
+    };
+
+    queue_write(dir, stored);
+    cx.background_spawn(async { flush_writes() }).detach();
 }
 
 /// Re-renders the view `cx` belongs to whenever the settings change, by whichever writer.
@@ -350,39 +385,50 @@ pub fn observe_in<V: 'static>(
     cx.observe_global_in::<Store>(window, f)
 }
 
-/// The generation of the newest settings written so far, which also serialises the writes.
-static WRITTEN: Mutex<u64> = Mutex::new(0);
+/// The newest settings not yet written, one per directory (the application has one; tests have one each). An update
+/// replaces what its directory had queued, so an older value can never be written after a newer one, and a write that
+/// fails is followed by the next update's, which carries everything.
+static PENDING: Mutex<Vec<(PathBuf, Stored)>> = Mutex::new(Vec::new());
 
-/// A number for an update, greater than every earlier one's.
-fn next_generation() -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
+/// Held while writing, so the writes of [`flush_writes`] never run side by side.
+static WRITING: Mutex<()> = Mutex::new(());
+
+/// Locks `mutex`, carrying on through a panic in another holder: what it guards is always whole.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Writes `stored` unless a newer update has already been written, so two quick changes whose background writes run
-/// out of order cannot leave the older value on disk.
-fn write_in_order(dir: &Path, stored: &Stored, generation: u64) {
-    let mut written = WRITTEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if generation < *written {
-        return;
+/// Queues `stored` as the next value to write to `dir`, replacing whatever was queued for it.
+fn queue_write(dir: PathBuf, stored: Stored) {
+    let mut pending = lock(&PENDING);
+    match pending.iter_mut().find(|(queued, _)| *queued == dir) {
+        Some(slot) => slot.1 = stored,
+        None => pending.push((dir, stored)),
     }
+}
 
-    match write(dir, stored) {
-        Ok(()) => *written = generation,
-        Err(error) => {
+/// Writes everything queued, newest values only, until nothing is left. Blocking: called on the background executor
+/// after each update, and on the main thread when the application quits.
+fn flush_writes() {
+    let _writing = lock(&WRITING);
+    loop {
+        // Taken one at a time, so an update queued while a write runs is picked up by this same loop.
+        let Some((dir, stored)) = lock(&PENDING).pop() else {
+            return;
+        };
+        if let Err(error) = write(&dir, &stored) {
             tracing::warn!(path = %dir.join(FILE).display(), %error, "could not save the GUI settings");
         }
     }
 }
 
-/// Held by every test, in any module, that writes the settings file through [`update`]: the write generation is
-/// process-wide, as the application has one settings file, so a newer write in another test's directory would make an
-/// older one look stale and skip it.
+/// Held by every test, in any module, that writes the settings file through [`update`] and reads it back: a flush
+/// started by another test can be the one that writes this test's value, so without it a test could read its file
+/// before the other test's flush reached it.
 #[cfg(test)]
 pub fn test_ordered_writes() -> std::sync::MutexGuard<'static, ()> {
     static ORDERED_WRITES: Mutex<()> = Mutex::new(());
-    ORDERED_WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    lock(&ORDERED_WRITES)
 }
 
 #[cfg(test)]
@@ -930,16 +976,56 @@ mod tests {
     }
 
     #[test]
-    fn an_older_update_never_overwrites_a_newer_one() {
+    fn only_the_newest_queued_value_is_written() {
         let _serial = ordered_writes();
         let dir = temp_dir();
-        let newer = next_generation();
-        let older = newer - 1;
 
-        write_in_order(dir.path(), &autopilot(false), newer);
-        write_in_order(dir.path(), &autopilot(true), older);
+        queue_write(dir.path().to_path_buf(), autopilot(true));
+        queue_write(dir.path().to_path_buf(), autopilot(false));
+        flush_writes();
 
         assert_eq!(read(dir.path()).unwrap(), autopilot(false));
+    }
+
+    #[test]
+    fn a_failed_write_is_superseded_by_the_next_one() {
+        let _serial = ordered_writes();
+        let dir = temp_dir();
+        let missing = dir.path().join("not-yet");
+
+        queue_write(missing.clone(), autopilot(false));
+        flush_writes();
+        assert!(!missing.join(FILE).exists());
+
+        std::fs::create_dir(&missing).unwrap();
+        queue_write(missing.clone(), autopilot(false));
+        flush_writes();
+        assert_eq!(read(&missing).unwrap(), autopilot(false));
+    }
+
+    #[test]
+    fn a_mistyped_boolean_costs_only_itself() {
+        // Reaches `lenient_or`'s warning, which the counting tests share.
+        let _serial = LOAD_WARNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let dir = temp_dir();
+        let json = r#"{ "autopilot": "yes", "analytics": false, "tensorrt_asked": 1, "background": "dotted" }"#;
+        std::fs::write(dir.path().join(FILE), json).unwrap();
+
+        let stored = read(dir.path()).unwrap();
+        assert!(stored.settings.autopilot);
+        assert!(!stored.settings.analytics, "the rest of the file was lost");
+        assert_eq!(stored.settings.background, Background::Dotted);
+        assert!(!stored.tensorrt_asked);
+    }
+
+    #[test]
+    fn a_malformed_file_is_backed_up_before_the_defaults_replace_it() {
+        let _serial = LOAD_WARNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let dir = temp_dir();
+        std::fs::write(dir.path().join(FILE), "{ not json").unwrap();
+
+        assert_eq!(load(dir.path()), Stored::default());
+        assert_eq!(std::fs::read_to_string(dir.path().join(BACKUP)).unwrap(), "{ not json");
     }
 
     /// The settings loaded from a fresh directory, with what was written there readable after each step.

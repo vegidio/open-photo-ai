@@ -75,7 +75,7 @@ fn level(scale: f32) -> u32 {
         return 1;
     }
     // Rounded to the same four decimals the zoom is held to, so 2.0 reached by twenty wheel steps is level 2, not 3.
-    let scale = (scale * 10_000.0).round() / 10_000.0;
+    let scale = super::views::round_scale(scale);
     (scale.ceil().max(1.0) as u32).min(LEVELS)
 }
 

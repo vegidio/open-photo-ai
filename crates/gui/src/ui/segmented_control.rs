@@ -19,7 +19,7 @@ use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::{DISABLED_OPACITY, focus_handle, focus_ring, keyboard_focused, tooltip};
+use super::{DISABLED_OPACITY, focus_ring, item_focus_handles, keyboard_focused, tooltip};
 use crate::theme::{RADIUS_LG, RADIUS_MD};
 
 /// The tray's `p-0.5`, and the `spacing={0.5}` between items.
@@ -78,11 +78,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let disabled = self.disabled;
         // Each item's focus handle, kept under the control's id and the item's index.
-        let focus: Vec<FocusHandle> = (0..self.segments.len())
-            .map(|index| {
-                focus_handle(&ElementId::NamedChild(self.id.clone().into(), index.to_string().into()), window, cx)
-            })
-            .collect();
+        let focus = item_focus_handles(&self.id, self.segments.len(), window, cx);
         // The bubble the items' tooltips share, kept under the control's id.
         let overlay = tooltip::overlay(ElementId::NamedChild(self.id.clone().into(), "tooltip".into()), window, cx);
         let theme = cx.theme();

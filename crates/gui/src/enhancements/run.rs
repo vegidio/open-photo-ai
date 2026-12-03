@@ -252,7 +252,12 @@ impl Run {
                 if let Some(found) = found {
                     faces::record(&path, &flight.wanted.identity, found.iter().copied().collect(), cx);
                 }
-                // The previous result's pixels go with it; its renditions age out of the cache as any others do.
+                // The previous result goes with its renditions and their sprites: nothing can draw them again, and left
+                // to age out they would be the most recently used entries, so live thumbnails would be evicted first.
+                // Kept where the new result is the same picture, which would only be rendered again.
+                if self.held.as_ref().is_some_and(|held| held.picture.identity() != picture.identity()) {
+                    self.release(cx);
+                }
                 self.held = Some(Held { path: path.clone(), source_identity: flight.wanted.identity.clone(), picture });
                 if faces_failed {
                     tracing::warn!(path = %path.display(), "the faces could not be detected; none was restored");

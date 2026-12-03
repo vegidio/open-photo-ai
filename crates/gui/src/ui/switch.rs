@@ -54,7 +54,7 @@ impl Switch {
         self
     }
 
-    #[allow(dead_code, reason = "the only switch so far, Autopilot, is never disabled")]
+    #[cfg_attr(not(test), expect(dead_code, reason = "no switch is disabled yet; only its tests use it"))]
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self

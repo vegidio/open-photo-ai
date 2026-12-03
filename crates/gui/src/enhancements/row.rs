@@ -106,34 +106,7 @@ impl RenderOnce for EnhancementRow {
         // before it come and go.
         let key = SharedString::from(format!("enhancement-row-{}-{index}", self.path.display()));
         let state = window.use_keyed_state(ElementId::Name(key.clone()), cx, |window, cx| {
-            let popover = cx.new(|cx| PopoverState::new(false, cx));
-            // The panel opening or closing redraws the view the row is in, which the keyed state notifies. A face
-            // recovery's panel opening over an image whose faces are not known asks for them, so its Select faces
-            // button does not wait for the chain.
-            let detect = (family == Family::FaceRecovery).then(|| self.path.clone());
-            let subscription = cx.observe(&popover, move |_, popover, cx| {
-                if let Some(path) = detect.as_ref().filter(|_| popover.read(cx).is_open()) {
-                    crate::faces::detect_unknown(path, cx);
-                }
-                cx.notify();
-            });
-            let path = self.path.clone();
-            let enhancement = self.enhancement;
-            let intensity = Kind::of(enhancement.amount)
-                .map(|_| cx.new(|cx| IntensityField::new(path.clone(), enhancement, window, cx)));
-            // A drag shown in the field, or a slider rebuilt for a new range, redraws the view as the popover does.
-            let intensity_subscription = intensity.as_ref().map(|field| cx.observe(field, |_, _, cx| cx.notify()));
-            RowState {
-                hovered: false,
-                trigger: cx.focus_handle(),
-                remove: cx.focus_handle(),
-                popover,
-                bounds: Bounds::default(),
-                scale: (family == Family::Upscale).then(|| cx.new(|cx| ScaleField::new(path, window, cx))),
-                intensity,
-                _popover: subscription,
-                _intensity: intensity_subscription,
-            }
+            RowState::new(&self.path, self.enhancement, window, cx)
         });
         let (hovered, trigger_focus, remove_focus, popover, bounds, scale, intensity) = {
             let state = state.read(cx);
@@ -158,48 +131,8 @@ impl RenderOnce for EnhancementRow {
         let app = cx.app_theme();
         let (border, secondary, input, foreground) = (theme.border, theme.secondary, theme.input, theme.foreground);
 
-        let remove = Button::new(ElementId::Name(format!("{key}-remove").into()))
-            .variant(ButtonVariant::Secondary)
-            .size(ButtonSize::IconSm)
-            .w(REMOVE_SIZE)
-            .h(REMOVE_SIZE)
-            .bg(input)
-            .text_color(foreground)
-            .icon(Icon::default().path(icon::X).size(REMOVE_GLYPH).text_color(foreground))
-            .accessibility_label(t!("enhancements.remove").to_string())
-            .track_focus(&remove_focus)
-            .on_click({
-                let path = self.path.clone();
-                move |_, _, cx| super::update(cx, |list| list.remove(&path, family))
-            });
-
-        let trigger = BaseButton::new(ElementId::Name(format!("{key}-trigger").into()))
-            .debug_selector(move || format!("enhancement-trigger-{index}"))
-            .track_focus(&trigger_focus)
-            .accessibility_label(t!(presented.name).to_string())
-            // The pointer opens and closes the panel on the press, below; Enter and Space reach it as a click.
-            .on_click({
-                let popover = popover.clone();
-                move |event, window, cx| {
-                    if event.is_keyboard() {
-                        let was_open = popover.read(cx).is_open();
-                        toggle(&popover, was_open, window, cx);
-                    }
-                }
-            })
-            .on_mouse_down(MouseButton::Left, {
-                let (popover, trigger_focus) = (popover.clone(), trigger_focus.clone());
-                move |_, window, cx| {
-                    cx.stop_propagation();
-                    // The press opens the panel before the row would take focus from it, and the popover gives focus
-                    // back on close to whatever held it on open: so the row takes it first, and Escape, the close
-                    // control or a press outside returns it to the row, as they do after Enter.
-                    if !open {
-                        trigger_focus.focus(window, cx);
-                    }
-                    toggle(&popover, open, window, cx);
-                }
-            });
+        let remove = remove_button(&key, &remove_focus, &self.path, family, (input, foreground));
+        let trigger = trigger_button(&key, index, presented.name, &popover, &trigger_focus, open);
 
         let row = div()
             .id(ElementId::Name(key.clone()))
@@ -280,6 +213,98 @@ impl RenderOnce for EnhancementRow {
         row.child(options::panel(&self.path, self.enhancement, &popover, bounds, fields, window, cx))
             .into_any_element()
     }
+}
+
+impl RowState {
+    /// A row's state, made the first time the row is drawn: its popover, its focus handles, and the fields its panel
+    /// edits, which outlive the panel so a typed value survives it closing.
+    fn new(path: &Path, enhancement: Enhancement, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let family = enhancement.family;
+        let popover = cx.new(|cx| PopoverState::new(false, cx));
+        // The panel opening or closing redraws the view the row is in, which the keyed state notifies. A face
+        // recovery's panel opening over an image whose faces are not known asks for them, so its Select faces button
+        // does not wait for the chain.
+        let detect = (family == Family::FaceRecovery).then(|| path.to_path_buf());
+        let subscription = cx.observe(&popover, move |_, popover, cx| {
+            if let Some(path) = detect.as_ref().filter(|_| popover.read(cx).is_open()) {
+                crate::faces::detect_unknown(path, cx);
+            }
+            cx.notify();
+        });
+        let intensity = Kind::of(enhancement.amount)
+            .map(|_| cx.new(|cx| IntensityField::new(path.to_path_buf(), enhancement, window, cx)));
+        // A drag shown in the field, or a slider rebuilt for a new range, redraws the view as the popover does.
+        let intensity_subscription = intensity.as_ref().map(|field| cx.observe(field, |_, _, cx| cx.notify()));
+        Self {
+            hovered: false,
+            trigger: cx.focus_handle(),
+            remove: cx.focus_handle(),
+            popover,
+            bounds: Bounds::default(),
+            scale: (family == Family::Upscale).then(|| cx.new(|cx| ScaleField::new(path.to_path_buf(), window, cx))),
+            intensity,
+            _popover: subscription,
+            _intensity: intensity_subscription,
+        }
+    }
+}
+
+/// The row's remove control, in the `(background, foreground)` given: takes the `family` enhancement off the image at
+/// `path`.
+fn remove_button(key: &str, focus: &FocusHandle, path: &Path, family: Family, (bg, fg): (Hsla, Hsla)) -> Button {
+    Button::new(ElementId::Name(format!("{key}-remove").into()))
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::IconSm)
+        .w(REMOVE_SIZE)
+        .h(REMOVE_SIZE)
+        .bg(bg)
+        .text_color(fg)
+        .icon(Icon::default().path(icon::X).size(REMOVE_GLYPH).text_color(fg))
+        .accessibility_label(t!("enhancements.remove").to_string())
+        .track_focus(focus)
+        .on_click({
+            let path = path.to_path_buf();
+            move |_, _, cx| super::update(cx, |list| list.remove(&path, family))
+        })
+}
+
+/// The row itself as a button named `name`'s catalogue entry, which opens and closes its panel: on the press for the pointer, on the click for Enter
+/// and Space. `open` is whether the panel is open as the row is drawn.
+fn trigger_button(
+    key: &str,
+    index: usize,
+    name: &'static str,
+    popover: &Entity<PopoverState>,
+    focus: &FocusHandle,
+    open: bool,
+) -> BaseButton {
+    BaseButton::new(ElementId::Name(format!("{key}-trigger").into()))
+        .debug_selector(move || format!("enhancement-trigger-{index}"))
+        .track_focus(focus)
+        .accessibility_label(t!(name).to_string())
+        // The pointer opens and closes the panel on the press, below; Enter and Space reach it as a click.
+        .on_click({
+            let popover = popover.clone();
+            move |event, window, cx| {
+                if event.is_keyboard() {
+                    let was_open = popover.read(cx).is_open();
+                    toggle(&popover, was_open, window, cx);
+                }
+            }
+        })
+        .on_mouse_down(MouseButton::Left, {
+            let (popover, focus) = (popover.clone(), focus.clone());
+            move |_, window, cx| {
+                cx.stop_propagation();
+                // The press opens the panel before the row would take focus from it, and the popover gives focus back
+                // on close to whatever held it on open: so the row takes it first, and Escape, the close control or a
+                // press outside returns it to the row, as they do after Enter.
+                if !open {
+                    focus.focus(window, cx);
+                }
+                toggle(&popover, open, window, cx);
+            }
+        })
 }
 
 #[cfg(test)]

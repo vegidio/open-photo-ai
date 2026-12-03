@@ -50,11 +50,27 @@ impl ImageRecord {
 
     /// The file's own name, without its folders: what the navbar shows. Lossy where the name is not UTF-8.
     pub fn name(&self) -> String {
-        self.path
-            .file_name()
-            .map_or_else(|| self.path.to_string_lossy(), |name| name.to_string_lossy())
-            .into_owned()
+        file_name_lossy(&self.path)
     }
+
+    /// The record of a file whose describe panicked: nothing known about it but its name, so it is listed and drawn as
+    /// a file that could not be read, as one whose bytes could not be is.
+    fn unreadable(path: &Path) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            identity: None,
+            dimensions: None,
+            extension: extension_of(path),
+            size: None,
+        }
+    }
+}
+
+/// `path`'s last component, or the whole path where it has none, lossily as text.
+pub fn file_name_lossy(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy())
+        .into_owned()
 }
 
 /// `path`'s extension, lowercase and without its dot, or empty.
@@ -81,7 +97,13 @@ pub fn describe_all(paths: Vec<PathBuf>) -> Vec<ImageRecord> {
                         // Its own statement, so the guard drops before the describe rather than living through it.
                         let next = queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).next();
                         let Some(path) = next else { break done };
-                        done.push(ImageRecord::describe(&path));
+                        // Caught per file: a decoder panicking on one malformed header would otherwise take every
+                        // record this worker had already finished down with it.
+                        let record = std::panic::catch_unwind(|| ImageRecord::describe(&path)).unwrap_or_else(|_| {
+                            tracing::error!(path = %path.display(), "describing the file panicked");
+                            ImageRecord::unreadable(&path)
+                        });
+                        done.push(record);
                     }
                 })
             })

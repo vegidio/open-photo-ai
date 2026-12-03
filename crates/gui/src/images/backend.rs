@@ -360,14 +360,19 @@ async fn load_verified(pipeline: Arc<Pipeline>, path: PathBuf, identity: String)
 /// The rendition `rendering` makes, on the foreground: a failure is logged as `failed`, and what the cache let go of
 /// leaves GPUI's sprite atlas too. `wanted` stays alive as long as the returned task, which is what tells the blocking
 /// render it is still wanted.
+///
+/// The atlas clean-up runs in a detached task of its own, and only the answer is cancellable. A blocking render cannot be
+/// stopped once it started, so it may still evict from the cache after its caller dropped the returned task (a thumbnail
+/// scrolled away, a newer zoom level replaced it); were the clean-up part of that task, what it evicted would never leave
+/// the atlas and would stay there until the window closed.
 fn land_rendition(
     rendering: tokio::task::JoinHandle<Rendered>,
     wanted: Arc<()>,
     failed: &'static str,
     cx: &mut App,
 ) -> Task<Option<Arc<RenderImage>>> {
+    let (sender, receiver) = async_channel::bounded(1);
     cx.spawn(async move |cx| {
-        let _wanted = wanted;
         let (image, evicted) = rendering.await.unwrap_or_else(|error| {
             tracing::error!(%error, "{failed}");
             (None, Vec::new())
@@ -375,7 +380,14 @@ fn land_rendition(
         if !evicted.is_empty() {
             cx.update(|cx| drop_from_atlas(evicted, cx));
         }
-        image
+        // Nobody listening is the cancelled case, and the image is simply dropped.
+        let _ = sender.try_send(image);
+    })
+    .detach();
+
+    cx.spawn(async move |_| {
+        let _wanted = wanted;
+        receiver.recv().await.ok().flatten()
     })
 }
 

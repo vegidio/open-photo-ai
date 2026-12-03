@@ -16,6 +16,11 @@
 //! - anything else is written, brought inside the range, and the field is rewritten only where bringing it inside
 //!   changed it: `12` becomes `8` as it is typed, since nothing longer is back in range.
 //!
+//! **A typed value is written once typing pauses**, [`TYPING_PAUSE`] after the last keystroke, as the Intensity field's
+//! is: every write re-runs the chain, so writing at each keystroke would start a 2x run on the way to `2.5` and throw it
+//! away. The field still shows a clamped value at once; only the write waits. A keystroke that is held (an emptied
+//! field, a trailing `.`) drops a waiting write, and leaving the field settles what it holds at once.
+//!
 //! Leaving the field (moving focus away, or Enter) settles a held value inside the range, or back to the entry's value
 //! where the text is not a number. A value that did not change writes nothing, so tabbing through costs no run.
 //!
@@ -29,6 +34,7 @@
 //! (wrapping at either end), and Space or Enter chooses the focused one, as in the reference's Radix `ToggleGroup`.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui_kit::base::actions::{SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_kit::base::{Toggle, ToggleGroup};
@@ -40,6 +46,7 @@ use opai::{Family, Scale};
 use rust_i18n::t;
 
 use super::entry::{Amount, scale_text};
+use super::intensity::TYPING_PAUSE;
 use super::{Enhancement, enhancements};
 use crate::theme::{RADIUS_LG, RADIUS_MD, TEXT_13};
 use crate::ui::roving::rover;
@@ -71,6 +78,8 @@ const MAX_BASIS: Pixels = px(32.0);
 pub struct ScaleField {
     path: PathBuf,
     input: Entity<InputState>,
+    /// The timer writing a typed scale once typing pauses. Dropping it cancels the write.
+    pending: Option<Task<()>>,
     _input: Subscription,
     _list: Subscription,
 }
@@ -85,7 +94,7 @@ impl ScaleField {
             InputEvent::Focus => {}
         });
         let list = cx.observe_in(&enhancements(cx), window, |field, _, window, cx| field.follow(window, cx));
-        let field = Self { path, input, _input: subscription, _list: list };
+        let field = Self { path, input, pending: None, _input: subscription, _list: list };
         field.follow(window, cx);
         field
     }
@@ -114,8 +123,10 @@ impl ScaleField {
         self.input.update(cx, |input, cx| input.set_value(text, window, cx));
     }
 
-    /// A keystroke: `ScaleControl.onType`.
+    /// A keystroke: `ScaleControl.onType`, its write held until typing pauses.
     fn typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Whatever was waiting is no longer what the field holds.
+        self.pending = None;
         let Some(entry) = self.current(cx) else { return };
         let text = self.text(cx);
         if text.is_empty() || text.ends_with('.') {
@@ -127,17 +138,31 @@ impl ScaleField {
             return;
         }
 
-        let edited = entry.with_scale(typed);
-        super::replace(&self.path, edited, cx);
         if typed > max
-            && let Some(scale) = scale_of(edited)
+            && let Some(scale) = scale_of(entry.with_scale(typed))
         {
             self.reseed(scale_text(scale), window, cx);
+        }
+        self.pending = Some(cx.spawn(async move |field, cx| {
+            cx.background_executor().timer(TYPING_PAUSE).await;
+            let _ = field.update(cx, |field, cx| field.write(typed, cx));
+        }));
+    }
+
+    /// Writes `typed`, brought inside the range of the entry as it is now, unless that changes nothing.
+    fn write(&mut self, typed: f64, cx: &mut Context<Self>) {
+        self.pending = None;
+        let Some(entry) = self.current(cx) else { return };
+        let edited = entry.with_scale(typed);
+        if edited != entry {
+            super::replace(&self.path, edited, cx);
         }
     }
 
     /// Focus left the field, or Enter was pressed: a held value settles inside the range.
     fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Settled below from the field's text, which is what was waiting.
+        self.pending = None;
         let Some(entry) = self.current(cx) else { return };
         let Some(current) = scale_of(entry) else { return };
         let settled = match number(&self.text(cx)) {
@@ -186,9 +211,9 @@ impl RenderOnce for ScaleControl {
             (field.input.clone(), field.path.clone())
         };
 
-        let write = {
+        let write: Write = {
             let (path, enhancement) = (path.clone(), self.enhancement);
-            move |scale: f64, cx: &mut App| super::replace(&path, enhancement.with_scale(scale), cx)
+            Rc::new(move |scale: f64, cx: &mut App| super::replace(&path, enhancement.with_scale(scale), cx))
         };
         let text = input.read(cx).value().to_string();
         let max = self.enhancement.scale_range().map(|(_, max)| max);
@@ -197,7 +222,6 @@ impl RenderOnce for ScaleControl {
             .map(|index| ElementId::Name(format!("enhancement-scale-shortcut-{index}").into()))
             .collect();
         let shortcut_focus: Vec<FocusHandle> = shortcut_ids.iter().map(|id| focus_handle(id, window, cx)).collect();
-        let theme = cx.theme();
 
         let field = super::amount_input(
             KitInput::new(&input)
@@ -210,22 +234,7 @@ impl RenderOnce for ScaleControl {
         )
         .flex_1();
 
-        let max_button = Button::new("enhancement-scale-max")
-            .variant(ButtonVariant::Secondary)
-            .label(t!("enhancements.scale.max").to_string())
-            .disabled(max.is_none())
-            .w_full()
-            .h(FIELD_HEIGHT)
-            .text_size(TEXT_13)
-            .font_weight(FontWeight::NORMAL)
-            .on_click({
-                let write = write.clone();
-                move |_, _, cx| {
-                    if let Some(max) = max {
-                        write(max, cx);
-                    }
-                }
-            });
+        let max_button = max_button(max, write.clone());
 
         // Custom names no value of its own: it reports that the value matches no shortcut. Pressing it, or the
         // shortcut already chosen, changes nothing.
@@ -238,43 +247,11 @@ impl RenderOnce for ScaleControl {
                 Some(_) => chosen == Some(index),
                 None => chosen.is_none(),
             };
-            let focus = &shortcut_focus[index];
-            let ring = keyboard_focused(focus, window);
-            let item = Toggle::new(shortcut_ids[index].clone())
-                // The chosen shortcut says so in its selector, so a test can read which one is drawn as chosen.
-                .debug_selector(move || {
-                    if pressed {
-                        format!("scale-shortcut-{index}-chosen")
-                    } else {
-                        format!("scale-shortcut-{index}")
-                    }
-                })
-                .pressed(pressed)
-                .track_focus(focus)
-                // One tab stop for the group: the shortcut drawn as chosen, which Custom is when none matches.
-                .tab_stop(pressed)
-                .accessibility_label(label.clone())
-                .when_some(shortcut.filter(|_| !pressed), |this, shortcut| {
-                    let write = write.clone();
-                    this.on_change(move |_, _, _, cx| write(shortcut, cx))
-                })
-                // 1:1:1:2, `flex-1` and Custom's `flex-2`.
-                .flex_1()
-                .when(shortcut.is_none(), |mut this| {
-                    this.style().flex_grow = Some(2.0);
-                    this
-                })
-                .min_w_0()
-                .h(SHORTCUT_HEIGHT)
-                .rounded(RADIUS_MD)
-                .text_size(TEXT_13)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.muted_foreground)
-                .styles(|styles| styles.pressed(|style| style.bg(theme.input).text_color(theme.foreground)))
-                .when(!pressed, |this| this.hover(|style| style.text_color(theme.foreground)))
-                .child(label);
-            focus_ring(item, ring, theme.transparent, window, cx)
+            let item = Shortcut { index, id: shortcut_ids[index].clone(), shortcut, label, pressed };
+            shortcut_toggle(item, &shortcut_focus[index], &write, window, cx)
         });
+        let shortcuts: Vec<AnyElement> = shortcuts.collect();
+        let theme = cx.theme();
 
         div()
             .debug_selector(|| "scale-control".into())
@@ -332,6 +309,82 @@ impl RenderOnce for ScaleControl {
             )
             .into_any_element()
     }
+}
+
+/// What scales an upscale's Scale control writes with.
+type Write = Rc<dyn Fn(f64, &mut App)>;
+
+/// Max: writes the selected model's published maximum, and is disabled where it publishes none.
+fn max_button(max: Option<f64>, write: Write) -> Button {
+    Button::new("enhancement-scale-max")
+        .variant(ButtonVariant::Secondary)
+        .label(t!("enhancements.scale.max").to_string())
+        .disabled(max.is_none())
+        .w_full()
+        .h(FIELD_HEIGHT)
+        .text_size(TEXT_13)
+        .font_weight(FontWeight::NORMAL)
+        .on_click(move |_, _, cx| {
+            if let Some(max) = max {
+                write(max, cx);
+            }
+        })
+}
+
+/// One item of the shortcuts' group: the `index`th, which writes `shortcut`, or is Custom where it is `None`.
+struct Shortcut {
+    index: usize,
+    id: ElementId,
+    shortcut: Option<f64>,
+    label: String,
+    pressed: bool,
+}
+
+/// A shortcut's toggle, holding `focus`, with its focus ring.
+fn shortcut_toggle(
+    item: Shortcut,
+    focus: &FocusHandle,
+    write: &Write,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let Shortcut { index, id, shortcut, label, pressed } = item;
+    let ring = keyboard_focused(focus, window);
+    let theme = cx.theme();
+    let item = Toggle::new(id)
+        // The chosen shortcut says so in its selector, so a test can read which one is drawn as chosen.
+        .debug_selector(move || {
+            if pressed {
+                format!("scale-shortcut-{index}-chosen")
+            } else {
+                format!("scale-shortcut-{index}")
+            }
+        })
+        .pressed(pressed)
+        .track_focus(focus)
+        // One tab stop for the group: the shortcut drawn as chosen, which Custom is when none matches.
+        .tab_stop(pressed)
+        .accessibility_label(label.clone())
+        .when_some(shortcut.filter(|_| !pressed), |this, shortcut| {
+            let write = write.clone();
+            this.on_change(move |_, _, _, cx| write(shortcut, cx))
+        })
+        // 1:1:1:2, `flex-1` and Custom's `flex-2`.
+        .flex_1()
+        .when(shortcut.is_none(), |mut this| {
+            this.style().flex_grow = Some(2.0);
+            this
+        })
+        .min_w_0()
+        .h(SHORTCUT_HEIGHT)
+        .rounded(RADIUS_MD)
+        .text_size(TEXT_13)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.muted_foreground)
+        .styles(|styles| styles.pressed(|style| style.bg(theme.input).text_color(theme.foreground)))
+        .when(!pressed, |this| this.hover(|style| style.text_color(theme.foreground)))
+        .child(label);
+    focus_ring(item, ring, theme.transparent, window, cx).into_any_element()
 }
 
 #[cfg(test)]
@@ -407,7 +460,15 @@ mod tests {
         cx.run_until_parked();
     }
 
+    /// Types `input` and lets typing pause, so what it reads as is written.
     fn type_text(input: &str, cx: &mut VisualTestContext) {
+        keys(input, cx);
+        cx.executor().advance_clock(super::TYPING_PAUSE);
+        cx.run_until_parked();
+    }
+
+    /// Types `input` without pausing after it.
+    fn keys(input: &str, cx: &mut VisualTestContext) {
         cx.simulate_input(input);
         cx.run_until_parked();
     }
@@ -452,10 +513,11 @@ mod tests {
         let (_, cx) = opened(cx);
         empty_field(cx);
 
-        // The `1` is a scale of its own and is written; the `.` after it is held, and the field keeps it.
+        // The `1` is a scale of its own, but the `.` after it is held, and drops the waiting write: nothing is run on
+        // the way to `1.5`.
         type_text("1.", cx);
         assert_eq!(text(cx), "1.", "the trailing separator was not held");
-        assert_eq!(scale(cx), 1.0);
+        assert_eq!(scale(cx), 2.0, "the prefix of the value being typed was written");
         type_text("5", cx);
 
         assert_eq!(scale(cx), 1.5);
@@ -489,6 +551,24 @@ mod tests {
 
         assert_eq!(text(cx), "1", "the trailing separator was not settled");
         assert_eq!(scale(cx), 1.0);
+    }
+
+    #[gpui::test]
+    fn a_typed_value_is_written_once_typing_pauses(cx: &mut TestAppContext) {
+        let (scripted, cx) = opened(cx);
+        let runs = scripted.run_count();
+        empty_field(cx);
+
+        keys("3", cx);
+        cx.executor().advance_clock(super::TYPING_PAUSE / 2);
+        cx.run_until_parked();
+        assert_eq!(scale(cx), 2.0, "the keystroke was written before typing paused");
+
+        keys(".5", cx);
+        cx.executor().advance_clock(super::TYPING_PAUSE);
+        cx.run_until_parked();
+        assert_eq!(scale(cx), 3.5);
+        assert_eq!(scripted.run_count(), runs + 1, "a run started for a keystroke on the way");
     }
 
     #[gpui::test]

@@ -49,7 +49,13 @@ pub fn clamp_scale(scale: f32) -> f32 {
     if !scale.is_finite() {
         return ZOOM_MIN;
     }
-    ((scale * 10_000.0).round() / 10_000.0).clamp(ZOOM_MIN, ZOOM_MAX)
+    round_scale(scale).clamp(ZOOM_MIN, ZOOM_MAX)
+}
+
+/// `scale` to the four decimals the zoom is held to. The rendition level is taken from the same rounding, so a
+/// magnification and the level drawn for it never disagree about where 2.0 is.
+pub fn round_scale(scale: f32) -> f32 {
+    (scale * 10_000.0).round() / 10_000.0
 }
 
 /// One axis of [`clamp`]: centred when the photograph is no larger than the pane along it, and otherwise kept so that

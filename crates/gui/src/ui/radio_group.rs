@@ -21,7 +21,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::{focus_handle, focus_ring, keyboard_focused};
+use super::{focus_ring, item_focus_handles, keyboard_focused};
 use crate::theme::{ActiveAppTheme, RADIUS_LG, TEXT_13};
 
 /// The radio's `size-4`.
@@ -107,11 +107,7 @@ impl<T: Copy + PartialEq + 'static> RadioGroup<T> {
 impl<T: Copy + PartialEq + 'static> RenderOnce for RadioGroup<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let count = self.options.len();
-        let focus: Vec<FocusHandle> = (0..count)
-            .map(|index| {
-                focus_handle(&ElementId::NamedChild(self.id.clone().into(), index.to_string().into()), window, cx)
-            })
-            .collect();
+        let focus = item_focus_handles(&self.id, count, window, cx);
         let values: Vec<T> = self.options.iter().map(|option| option.value).collect();
         let chosen = values.iter().position(|value| Some(*value) == self.selected);
         let theme = cx.theme();

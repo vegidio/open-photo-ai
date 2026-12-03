@@ -249,9 +249,16 @@ const ROW_HEIGHT: Pixels = px(56.0);
 /// spelling in capitals where none does, as the reference's `defaultValue: format.toUpperCase()` does, so a format a
 /// later `opai` publishes a quality for gets a readable row before a catalogue names it.
 fn format_name(format: ExportFormat) -> String {
-    let key = format!("settings.export.{}.title", format.name());
-    let name = t!(&key).to_string();
-    if name == key { format.name().to_uppercase() } else { name }
+    format_name_in(&rust_i18n::locale(), format.name())
+}
+
+/// [`format_name`] for the format spelled `name`, in `language`.
+///
+/// Asked through `_rust_i18n_try_translate`, as [`crate::i18n::t_plural_with_in`] does: `t!` answers a missing key with
+/// `"{locale}.{key}"`, never the bare key, so comparing its answer to the key could never see one missing.
+fn format_name_in(language: &str, name: &str) -> String {
+    crate::_rust_i18n_try_translate(language, format!("settings.export.{name}.title"))
+        .map_or_else(|| name.to_uppercase(), std::borrow::Cow::into_owned)
 }
 
 /// The page: one card, one row per format that takes a quality.
@@ -420,5 +427,11 @@ mod tests {
         ] {
             assert_eq!(parse_quality(text, jpeg), expected, "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_format_without_a_catalogue_name_is_its_spelling_in_capitals() {
+        assert_eq!(super::format_name_in("en", "bmp"), "BMP");
+        assert!(!super::format_name_in("en", "jpeg").contains("settings.export"));
     }
 }

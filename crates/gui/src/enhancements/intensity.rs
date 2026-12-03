@@ -420,11 +420,12 @@ impl RenderOnce for IntensityControl {
         // Where the mark stands under the thumb at the mark's value: the thumb's centre travels the track less its own
         // width, so it is at `fraction × (W − 16) + 8`. The reference's `markLeft`, restated: a box inset by the thumb's
         // half at either end, and a zero-width anchor at `fraction` of it, with the text centred in a box on it.
-        let fraction = (kind.mark as f32 - min) / (max - min);
+        // A range the catalogue published as a single value has no position along it: the mark sits in the middle.
+        let fraction = mark_fraction(kind.mark as f32, min, max);
         let mark = bounded.then(|| {
             let selector = format!("intensity-mark:{}", kind.mark);
             div().absolute().top(SLIDER_BOX + MARK_GAP).left(THUMB_HALF).right(THUMB_HALF).child(
-                div().absolute().top_0().left(relative(fraction.clamp(0.0, 1.0))).w(px(0.0)).child(
+                div().absolute().top_0().left(relative(fraction)).w(px(0.0)).child(
                     div()
                         .debug_selector(move || selector.clone())
                         .absolute()
@@ -495,6 +496,13 @@ impl RenderOnce for IntensityControl {
             )
             .into_any_element()
     }
+}
+
+/// Where `mark` stands along `min..=max`, from 0 to 1. The middle for an empty or inverted range, which would
+/// otherwise be NaN and lay the mark out nowhere.
+fn mark_fraction(mark: f32, min: f32, max: f32) -> f32 {
+    let span = max - min;
+    if span > 0.0 { ((mark - min) / span).clamp(0.0, 1.0) } else { 0.5 }
 }
 
 #[cfg(test)]
@@ -1025,5 +1033,12 @@ mod tests {
             "the slider kept the range it was built over"
         );
         assert_eq!(text(cx), "50");
+    }
+
+    #[test]
+    fn the_mark_of_a_single_value_range_sits_in_the_middle() {
+        assert_eq!(super::mark_fraction(50.0, 50.0, 50.0), 0.5);
+        assert_eq!(super::mark_fraction(50.0, 0.0, 100.0), 0.5);
+        assert_eq!(super::mark_fraction(150.0, 0.0, 100.0), 1.0);
     }
 }

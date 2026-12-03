@@ -3,7 +3,7 @@
 //! `gui_tauri`'s `useOpenImages` and `useDroppedImages`, re-derived. The records are identical by both routes because
 //! both go through [`Backend::describe`](super::backend::Backend::describe) and [`Files::admit`](super::Files::admit).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use gpui_kit::component::notification::NotificationType;
 use gpui_kit::component::{ActiveTheme, Theme, WindowExt};
@@ -95,14 +95,8 @@ pub fn unsupported_message(refused: &[PathBuf]) -> String {
 
 /// [`unsupported_message`] in `language`.
 fn unsupported_message_in(language: &str, refused: &[PathBuf]) -> String {
-    let names: Vec<String> = refused.iter().map(|path| name_of(path)).collect();
+    let names: Vec<String> = refused.iter().map(|path| super::record::file_name_lossy(path)).collect();
     t_plural_with_in(language, "toasts.unsupportedFiles", refused.len(), &[("names", &names.join(", "))])
-}
-
-fn name_of(path: &Path) -> String {
-    path.file_name()
-        .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy())
-        .into_owned()
 }
 
 /// Raises the warning for `refused`, at the bottom centre of the window and clear of the drawer.

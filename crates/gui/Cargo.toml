@@ -36,7 +36,7 @@ opai = { path = "../opai" }
 # `tokio::task::spawn_blocking`, which panics outside a tokio context, and GPUI's executor is not tokio. Each front end
 # owns its runtime, as `cli` does. `time` is for the debug-only scripted setup's delays. Already in the graph through
 # `opai` at this version.
-tokio = { version = "1.53.1", features = ["rt-multi-thread", "time"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "time"] }
 
 # The channel the setup reports cross from tokio's threads to GPUI's main thread on. Already in the graph through GPUI,
 # so naming it adds nothing to the build; its `Sender` is `Clone + Send + Sync`, which `opai`'s `Arc<dyn Fn + Send +
@@ -63,7 +63,7 @@ icu_locale_core = "2.4.0"
 
 # The GUI settings file (`gui-settings.json`). Both already in the workspace through `opai`.
 serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.150"
+serde_json = "1.0.154"
 
 # `fs` only: the temp-file handle the settings file is written through and renamed over the target, so a crash
 # mid-write cannot leave a truncated file. Pinned to the same tag `opai` uses so the two resolve to one copy.

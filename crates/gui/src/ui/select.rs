@@ -22,7 +22,7 @@ use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::{DISABLED_OPACITY, focus_ring, keyboard_focused};
+use super::{DISABLED_OPACITY, focus_ring, keyboard_focused, popup};
 use crate::assets::icon;
 use crate::theme::{RADIUS_MD, RADIUS_SM, TEXT_13};
 
@@ -155,7 +155,10 @@ impl<T: Copy + PartialEq + 'static> Select<T> {
         self
     }
 
-    #[allow(dead_code, reason = "the language select is never disabled; the Enhancements page's are")]
+    #[expect(
+        dead_code,
+        reason = "no select is disabled yet: the language select never is, and the Enhancements page leaves its selects enabled"
+    )]
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -282,33 +285,15 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
             })
             .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().children(current.clone()))
             .child(Icon::default().path(icon::CHEVRON_DOWN).size(px(16.0)).text_color(foreground.opacity(0.5)))
-            // Measures the trigger, which the menu is placed under.
-            .child({
-                let state = state.clone();
-                canvas(
-                    move |bounds, _, cx| {
-                        if state.read(cx).trigger != bounds {
-                            state.update(cx, |state, _| state.trigger = bounds);
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                // Over the whole trigger, border included: an absolute child's insets are measured inside the border.
-                .absolute()
-                .top(-px(1.0))
-                .left(-px(1.0))
-                .right(-px(1.0))
-                .bottom(-px(1.0))
-            });
+            // Measures the trigger, which the menu is placed under: the whole of it, its 1px border included.
+            .child(popup::measure_outset(state.clone(), |state| &mut state.trigger, px(1.0)));
 
         let menu = open.then(|| {
             let items = self.items.into_iter().enumerate().flat_map(|(index, item)| {
                 let is_highlighted = index == highlighted;
                 let is_chosen = Some(item.value) == self.selected;
                 // The reference's `SelectSeparator`: `-mx-1 my-1 h-px bg-border`, out to the menu's padding.
-                let separator = item
-                    .separator_before
-                    .then(|| div().flex_none().h(px(1.0)).my_1().mx(-px(4.0)).bg(border).into_any_element());
+                let separator = item.separator_before.then(|| popup::separator(cx).into_any_element());
                 let item = div()
                     .id((self.id.clone(), format!("item-{index}")))
                     .debug_selector({
@@ -383,8 +368,11 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
                     let (state, children) = (state.clone(), children.clone());
                     move |_: &SelectUp, _, cx| {
                         state.update(cx, |state, cx| {
-                            state.highlighted = state.highlighted.saturating_sub(1);
-                            state.menu_scroll.scroll_to_item(children[state.highlighted]);
+                            // Clamped first: the items may have shrunk since `highlighted` was set.
+                            state.highlighted = state.highlighted.min(count.saturating_sub(1)).saturating_sub(1);
+                            if let Some(&child) = children.get(state.highlighted) {
+                                state.menu_scroll.scroll_to_item(child);
+                            }
                             cx.notify();
                         });
                     }
@@ -394,7 +382,9 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
                     move |_: &SelectDown, _, cx| {
                         state.update(cx, |state, cx| {
                             state.highlighted = (state.highlighted + 1).min(count.saturating_sub(1));
-                            state.menu_scroll.scroll_to_item(children[state.highlighted]);
+                            if let Some(&child) = children.get(state.highlighted) {
+                                state.menu_scroll.scroll_to_item(child);
+                            }
                             cx.notify();
                         });
                     }
@@ -523,6 +513,24 @@ mod tests {
         cx.simulate_keystrokes("down enter");
         cx.run_until_parked();
         assert_eq!(reported.take(), [2]);
+    }
+
+    #[gpui::test]
+    fn the_arrows_on_an_empty_menu_do_nothing(cx: &mut TestAppContext) {
+        let (reported, cx) = crate::ui::test_harness(cx, move |reported: Reported<u8>| {
+            div().pl(px(40.0)).pt(px(100.0)).child(
+                Select::new("select", Vec::new())
+                    .label("Nothing")
+                    .on_change(move |value, _, _| reported.borrow_mut().push(*value)),
+            )
+        });
+        open(cx);
+        assert!(cx.debug_bounds("select-menu").is_some(), "the empty menu did not open");
+
+        // Each indexed the menu's children before the highlight was checked against them, which panicked here.
+        cx.simulate_keystrokes("down up down");
+        cx.run_until_parked();
+        assert!(reported.take().is_empty());
     }
 
     #[gpui::test]
