@@ -126,6 +126,8 @@ preview:
     sharpen: "シャープ"
     enhancing: "補正中"
 common:
+  apply: "適用"
+  reset: "リセット"
   or: "または"
   "yes": "はい"
   "no": "いいえ"
@@ -291,3 +293,17 @@ models:
   quality:
     hd: "HD"
     md: "SD"
+crop:
+  title: "切り抜き/回転"
+  aspectRatio: "縦横比"
+  zoomHint: "マウスホイールまたはトラックパッドのピンチ操作で、左側の画像を拡大・縮小できます。"
+  ratio:
+    free: "自由"
+    square: "正方形"
+  width: "幅"
+  height: "高"
+  open: "切り抜き/回転"
+  rotate: "90度回転"
+  flipHorizontal: "左右反転"
+  flipVertical: "上下反転"
+  swap: "幅と高さを入れ替える"

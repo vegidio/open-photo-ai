@@ -56,6 +56,7 @@ pub fn init(cx: &mut gpui_kit::App) {
     crate::enhancements::run::init(cx);
     crate::autopilot::init(cx);
     crate::drawer::state::init(cx);
+    crate::crop::init(cx);
     backend::install(std::rc::Rc::new(backend::Native::default()), cx);
     opening::place_notices(false, cx);
 }
@@ -72,6 +73,7 @@ pub fn test_init(cx: &mut gpui_kit::App) -> backend::scripted::Scripted {
     crate::enhancements::run::init(cx);
     crate::autopilot::init(cx);
     crate::drawer::state::init(cx);
+    crate::crop::init(cx);
     opening::place_notices(false, cx);
     backend::scripted::Scripted::install(cx)
 }

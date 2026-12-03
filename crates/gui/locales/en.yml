@@ -128,6 +128,8 @@ preview:
     sharpen: "Sharpen"
     enhancing: "Enhancing"
 common:
+  apply: "Apply"
+  reset: "Reset"
   or: "OR"
   "yes": "Yes"
   "no": "No"
@@ -300,3 +302,17 @@ models:
   quality:
     hd: "HD"
     md: "SD"
+crop:
+  title: "Crop/Rotate"
+  aspectRatio: "Aspect Ratio"
+  zoomHint: "You can use the mouse wheel or the trackpad pinch to zoom in and out the image on the left."
+  ratio:
+    free: "Free"
+    square: "Square"
+  width: "w"
+  height: "h"
+  open: "Crop/Rotate"
+  rotate: "Rotate 90 degrees"
+  flipHorizontal: "Flip horizontally"
+  flipVertical: "Flip vertically"
+  swap: "Swap width and height"

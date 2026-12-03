@@ -130,6 +130,8 @@ preview:
     sharpen: "Netteté"
     enhancing: "Amélioration"
 common:
+  apply: "Appliquer"
+  reset: "Réinitialiser"
   or: "OU"
   "yes": "Oui"
   "no": "Non"
@@ -309,3 +311,17 @@ models:
   quality:
     hd: "HD"
     md: "SD"
+crop:
+  title: "Recadrer/pivoter"
+  aspectRatio: "Format"
+  zoomHint: "Vous pouvez utiliser la molette de la souris ou le pincement du trackpad pour zoomer et dézoomer sur l'image de gauche."
+  ratio:
+    free: "Libre"
+    square: "Carré"
+  width: "l"
+  height: "h"
+  open: "Rogner/Pivoter"
+  rotate: "Pivoter de 90 degrés"
+  flipHorizontal: "Retourner horizontalement"
+  flipVertical: "Retourner verticalement"
+  swap: "Permuter largeur et hauteur"

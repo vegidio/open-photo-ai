@@ -181,6 +181,7 @@ impl Model {
 
     /// Where the point `photo` of the unturned, unmirrored photograph lands in the turned space the rectangle is in:
     /// mirrored, then turned about the centre into the extent, which is `frame`'s order.
+    #[cfg(test)]
     pub fn to_turned(&self, photo: (f64, f64)) -> (f64, f64) {
         let (w, h) = (f64::from(self.photo.0), f64::from(self.photo.1));
         let (mut dx, mut dy) = (photo.0 - w / 2.0, photo.1 - h / 2.0);
@@ -281,6 +282,116 @@ impl Model {
             self.rect = self.inside(Rect::centred(self.rect.centre(), width, height));
         }
         self.snapshot() != before
+    }
+
+    /// Opens the model on a recorded framing: its mirrors, its turn and its rectangle, with the ratio free, as the
+    /// reference resets it on open. Answers whether anything changed.
+    ///
+    /// The turn is split back into quarter turns and a fine rotation the reference's `splitAngle` way, truncating toward
+    /// zero: -45° stays a fine -45° rather than becoming three quarter turns and +45°, and 135° is one quarter turn and
+    /// +45°. [`Model::millidegrees`] then answers the recorded turn exactly, and the rectangle is the recorded integers,
+    /// so [`Model::crop`] of a seeded model nobody touched is the framing it was seeded with.
+    pub fn seed(&mut self, crop: Crop) -> bool {
+        let before = self.clone();
+        let (flip_horizontal, flip_vertical) = crop.flips();
+        self.flip_horizontal = flip_horizontal;
+        self.flip_vertical = flip_vertical;
+
+        let signed = {
+            let wrapped = crop.millidegrees().rem_euclid(FULL_TURN);
+            if wrapped > FULL_TURN / 2 { wrapped - FULL_TURN } else { wrapped }
+        };
+        // Integer division truncates toward zero, which is `splitAngle`'s `Math.trunc`.
+        let base = signed / QUARTER * QUARTER;
+        self.quarters = (base.rem_euclid(FULL_TURN) / QUARTER) as u8;
+        self.fine_millidegrees = signed - base;
+        self.ratio = None;
+
+        let (width, height) = self.extent();
+        let rect = Rect::new(
+            f64::from(crop.left()),
+            f64::from(crop.top()),
+            f64::from(crop.width()).min(width),
+            f64::from(crop.height()).min(height),
+        );
+        self.rect = self.inside(rect);
+        *self != before
+    }
+
+    /// Swaps the rectangle's width and height, keeping its top-left, and locks `ratio` in place of the one in force:
+    /// the inverse the dialog looked up, or `None`. Answers whether anything changed.
+    ///
+    /// A transposed rectangle that no longer fits the extent shrinks, keeping its new proportions and its top-left, and
+    /// is then moved inside. It is never reshaped to the largest rectangle of the new ratio: that is choosing a ratio,
+    /// which a swap is not.
+    pub fn swap(&mut self, ratio: Option<f64>) -> bool {
+        let before = self.clone();
+        self.ratio = ratio.filter(|ratio| ratio.is_finite() && *ratio > 0.0);
+        let (width, height) = self.fitted(self.rect.height, self.rect.width);
+        self.rect = self.inside(Rect::new(self.rect.x, self.rect.y, width, height));
+        *self != before
+    }
+
+    /// Sets the rectangle's width to `pixels` of the photograph, held between the minimum and the extent. Under a locked
+    /// ratio the height follows, and where it would pass the extent both edges shrink together so the ratio holds; free,
+    /// the height is unchanged. The top-left is kept, then the rectangle is moved inside. Answers whether it changed.
+    pub fn set_width(&mut self, pixels: u32) -> bool {
+        let (extent, _) = self.extent();
+        let width = self.typed(pixels, extent);
+        let height = self.ratio.map_or(self.rect.height, |ratio| width / ratio);
+        self.resize_to(width, height)
+    }
+
+    /// [`Model::set_width`] for the height: under a lock, the width follows.
+    pub fn set_height(&mut self, pixels: u32) -> bool {
+        let (_, extent) = self.extent();
+        let height = self.typed(pixels, extent);
+        let width = self.ratio.map_or(self.rect.width, |ratio| height * ratio);
+        self.resize_to(width, height)
+    }
+
+    /// Every control back at its default: no turn, no mirror, a free ratio and the whole photograph. Answers `false` when
+    /// the model already stands there.
+    pub fn reset(&mut self) -> bool {
+        let before = self.clone();
+        self.quarters = 0;
+        self.fine_millidegrees = 0;
+        self.flip_horizontal = false;
+        self.flip_vertical = false;
+        self.ratio = None;
+        self.rect = self.whole();
+        *self != before
+    }
+
+    /// A typed edge of `pixels`, held between the minimum and `extent`.
+    fn typed(&self, pixels: u32, extent: f64) -> f64 {
+        f64::from(pixels).min(extent).max(self.min_edge.min(extent))
+    }
+
+    /// The rectangle resized to `width` x `height` (fitted to the extent), keeping its top-left, then moved inside.
+    fn resize_to(&mut self, width: f64, height: f64) -> bool {
+        let before = self.rect;
+        let (width, height) = self.fitted(width, height);
+        self.rect = self.inside(Rect::new(self.rect.x, self.rect.y, width, height));
+        self.rect != before
+    }
+
+    /// `width` x `height` made to fit the extent and to stay above the minimum: under a locked ratio both edges scale
+    /// together, so the ratio holds; free, each edge is held on its own.
+    fn fitted(&self, width: f64, height: f64) -> (f64, f64) {
+        let (extent_w, extent_h) = self.extent();
+        let min = self.min_edge;
+        match self.ratio {
+            Some(ratio) => {
+                // The width, as the edge the ratio derives the height from: no larger than either axis allows, and no
+                // smaller than what keeps the short edge at the minimum.
+                let largest = extent_w.min(extent_h * ratio);
+                let smallest = min.max(min * ratio).min(largest);
+                let width = (height * ratio).min(width).max(smallest).min(largest);
+                (width, width / ratio)
+            }
+            None => (width.max(min).min(extent_w), height.max(min).min(extent_h)),
+        }
     }
 
     /// [`Model::drag_within`] the whole extent.
@@ -915,5 +1026,206 @@ mod tests {
         model.drag(Grip::SOUTH_EAST, from, (-1e5, -1e5));
         let rect = model.rect();
         assert_eq!((rect.width, rect.height), (64.0, 16.0), "the short edge went under the minimum");
+    }
+
+    // gui-crop-3, 1.1: seeding from a recorded framing
+
+    use crate::images::crop::tests::crop;
+
+    #[test]
+    fn a_seeded_minus_forty_five_is_a_fine_rotation_and_no_quarter_turn() {
+        let mut model = model(800, 400);
+        model.set_fine_rotation(-45.0);
+        let recorded = model.crop().unwrap();
+
+        let mut seeded = super::tests::model(800, 400);
+        assert!(seeded.seed(recorded));
+        assert_eq!((seeded.quarters, seeded.fine_rotation()), (0, -45.0));
+        assert_eq!(seeded.millidegrees(), -45_000);
+    }
+
+    #[test]
+    fn a_seeded_one_thirty_five_is_one_quarter_turn_and_plus_forty_five() {
+        let mut model = model(800, 400);
+        model.seed(crop(0, 0, 100, 100, 135_000, false, false));
+        assert_eq!((model.quarters, model.fine_rotation()), (1, 45.0));
+        assert_eq!(model.millidegrees(), 135_000);
+    }
+
+    #[test]
+    fn three_quarter_turns_and_minus_ten_round_trip() {
+        let mut model = model(800, 400);
+        for _ in 0..3 {
+            model.quarter_turn();
+        }
+        model.set_fine_rotation(-10.0);
+        let recorded = model.crop().unwrap();
+        assert_eq!(recorded.millidegrees(), -100_000);
+
+        let mut seeded = super::tests::model(800, 400);
+        seeded.seed(recorded);
+        assert_eq!(seeded.millidegrees(), -100_000);
+        assert_eq!(seeded.crop(), Some(recorded));
+    }
+
+    #[test]
+    fn a_seeded_model_gives_back_the_framing_it_was_seeded_with() {
+        for (horizontal, vertical) in [(false, false), (true, false), (false, true), (true, true)] {
+            for degrees in [0.0, 12.0, -45.0, 89.0] {
+                for quarters in 0..4 {
+                    let mut model = model(1201, 803);
+                    for _ in 0..quarters {
+                        model.quarter_turn();
+                    }
+                    model.set_fine_rotation(degrees);
+                    if horizontal {
+                        model.flip_horizontal();
+                    }
+                    if vertical {
+                        model.flip_vertical();
+                    }
+                    // A rectangle in the middle, and one dragged out to the extent's far edges.
+                    let middle = Rect::new(37.25, 41.75, 300.5, 200.25);
+                    for dragged in [false, true] {
+                        model.rect = middle;
+                        if dragged {
+                            model.drag(Grip::SOUTH_EAST, model.rect(), (1e6, 1e6));
+                        }
+                        let recorded = model.crop().unwrap();
+
+                        let mut seeded = super::tests::model(1201, 803);
+                        seeded.seed(recorded);
+                        assert_eq!(
+                            seeded.crop(),
+                            Some(recorded),
+                            "{quarters} quarters, {degrees}°, flips {horizontal}/{vertical}, dragged {dragged}"
+                        );
+                        assert_eq!(seeded.ratio(), None, "seeding locked a ratio");
+                    }
+                }
+            }
+        }
+    }
+
+    // gui-crop-3, 1.2: swap and reset
+
+    #[test]
+    fn a_swap_under_sixteen_nine_yields_nine_sixteen_with_the_lock_still_on() {
+        let mut model = model(3000, 2000);
+        model.set_ratio(Some(16.0 / 9.0));
+        assert!(model.swap(Some(9.0 / 16.0)));
+        let rect = model.rect();
+        near(rect.width / rect.height, 9.0 / 16.0, 1e-9, "the swapped ratio");
+        assert_eq!(model.ratio(), Some(9.0 / 16.0), "the lock came off");
+        assert_inside(&model);
+    }
+
+    #[test]
+    fn a_free_swap_exchanges_width_and_height_exactly() {
+        let mut model = model(3000, 2000);
+        model.rect = Rect::new(100.0, 200.0, 640.0, 480.0);
+        assert!(model.swap(None));
+        assert_eq!(model.rect(), Rect::new(100.0, 200.0, 480.0, 640.0));
+        assert_eq!(model.ratio(), None);
+    }
+
+    #[test]
+    fn a_swap_that_would_pass_the_extent_shrinks_and_keeps_its_new_proportions() {
+        let mut model = model(3000, 2000);
+        model.rect = Rect::new(0.0, 0.0, 3000.0, 1500.0);
+        model.ratio = Some(2.0);
+        model.swap(Some(0.5));
+        let rect = model.rect();
+        assert_eq!((rect.width, rect.height), (1000.0, 2000.0), "not shrunk to the extent's height");
+        assert_eq!((rect.x, rect.y), (0.0, 0.0), "the top-left moved");
+        assert_inside(&model);
+
+        // Free, the same: each edge held to the extent.
+        let mut model = super::tests::model(3000, 2000);
+        model.rect = Rect::new(500.0, 0.0, 2500.0, 1000.0);
+        model.swap(None);
+        assert_eq!(model.rect(), Rect::new(500.0, 0.0, 1000.0, 2000.0));
+    }
+
+    #[test]
+    fn reset_after_everything_records_as_no_framing() {
+        let mut model = model(1200, 800);
+        model.quarter_turn();
+        model.set_fine_rotation(12.0);
+        model.flip_horizontal();
+        model.flip_vertical();
+        model.set_ratio(Some(4.0 / 3.0));
+        model.drag(Grip::BODY, model.rect(), (10.0, 10.0));
+        model.drag(Grip::SOUTH_EAST, model.rect(), (-100.0, -50.0));
+
+        assert!(model.reset());
+        assert_eq!((model.millidegrees(), model.flips(), model.ratio()), (0, (false, false), None));
+
+        let mut files = Files::default();
+        files.admit(vec![record("/photos/a.jpg", 1200, 800)]);
+        let mut framings = Framings::default();
+        assert!(
+            !framings.set(&files, Path::new("/photos/a.jpg"), model.crop()),
+            "a reset model recorded a framing"
+        );
+        assert!(!model.reset(), "a reset model reset again");
+    }
+
+    // gui-crop-3, 1.3: typed dimensions
+
+    #[test]
+    fn a_typed_width_is_exact() {
+        let mut model = model(6000, 4000);
+        assert!(model.set_width(2560));
+        assert_eq!(model.crop().map(|crop| crop.width()), Some(2560));
+        // Offset by a fraction, the rounding still lands on the typed width.
+        model.rect.x = 10.4;
+        model.set_width(2559);
+        model.set_width(2560);
+        assert_eq!(model.crop().map(|crop| crop.width()), Some(2560));
+    }
+
+    #[test]
+    fn a_width_larger_than_the_photograph_is_clamped_to_it() {
+        let mut model = model(6000, 4000);
+        model.rect = Rect::new(100.0, 0.0, 1000.0, 1000.0);
+        model.set_width(9000);
+        assert_eq!((model.rect().x, model.rect().width), (0.0, 6000.0));
+        model.set_height(1);
+        assert_eq!(model.rect().height, model.min_edge(), "a height under the minimum was kept");
+    }
+
+    #[test]
+    fn sixteen_nine_typed_at_1920_gives_1080() {
+        let mut model = model(6000, 4000);
+        model.set_ratio(Some(16.0 / 9.0));
+        model.set_width(1920);
+        assert_eq!(model.crop().map(|crop| (crop.width(), crop.height())), Some((1920, 1080)));
+        model.set_height(720);
+        assert_eq!(model.crop().map(|crop| (crop.width(), crop.height())), Some((1280, 720)));
+    }
+
+    #[test]
+    fn a_locked_width_whose_height_passes_the_extent_shrinks_both() {
+        let mut model = model(3000, 1000);
+        model.set_ratio(Some(16.0 / 9.0));
+        model.set_width(3000);
+        let rect = model.rect();
+        assert!(rect.height <= 1000.0 + 1e-9, "{rect:?} passes the extent");
+        let crop = model.crop().unwrap();
+        assert!(
+            (f64::from(crop.width()) - f64::from(crop.height()) * 16.0 / 9.0).abs() <= 1.0,
+            "{crop:?} is not 16:9 within a pixel"
+        );
+        assert_inside(&model);
+    }
+
+    #[test]
+    fn a_free_width_leaves_the_height_unchanged() {
+        let mut model = model(6000, 4000);
+        model.rect = Rect::new(0.0, 0.0, 3000.0, 1234.0);
+        assert!(model.set_width(2000));
+        assert_eq!(model.rect().height, 1234.0);
+        assert!(!model.set_width(2000), "the same width again changed something");
     }
 }

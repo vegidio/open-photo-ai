@@ -133,6 +133,8 @@ preview:
     sharpen: "Nitidez"
     enhancing: "Melhorando"
 common:
+  apply: "Aplicar"
+  reset: "Redefinir"
   or: "OU"
   "yes": "Sim"
   "no": "Não"
@@ -312,3 +314,17 @@ models:
   quality:
     hd: "HD"
     md: "SD"
+crop:
+  title: "Recortar/Girar"
+  aspectRatio: "Proporção"
+  zoomHint: "Você pode usar a roda do mouse ou o gesto de pinça no trackpad para aproximar e afastar a imagem à esquerda."
+  ratio:
+    free: "Livre"
+    square: "Quadr."
+  width: "l"
+  height: "a"
+  open: "Recortar/Girar"
+  rotate: "Girar 90 graus"
+  flipHorizontal: "Inverter horizontalmente"
+  flipVertical: "Inverter verticalmente"
+  swap: "Trocar largura e altura"

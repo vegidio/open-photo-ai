@@ -126,6 +126,8 @@ preview:
     sharpen: "Penajaman"
     enhancing: "Meningkatkan"
 common:
+  apply: "Terapkan"
+  reset: "Atur ulang"
   or: "ATAU"
   "yes": "Ya"
   "no": "Tidak"
@@ -291,3 +293,17 @@ models:
   quality:
     hd: "HD"
     md: "SD"
+crop:
+  title: "Potong/Putar"
+  aspectRatio: "Rasio Aspek"
+  zoomHint: "Anda dapat menggunakan roda mouse atau cubitan trackpad untuk memperbesar dan memperkecil gambar di sebelah kiri."
+  ratio:
+    free: "Bebas"
+    square: "Persegi"
+  width: "l"
+  height: "t"
+  open: "Pangkas/Putar"
+  rotate: "Putar 90 derajat"
+  flipHorizontal: "Balik horizontal"
+  flipVertical: "Balik vertikal"
+  swap: "Tukar lebar dan tinggi"

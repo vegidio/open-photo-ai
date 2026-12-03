@@ -65,8 +65,10 @@ fn hover_line_colour() -> Hsla {
 }
 
 /// `.advanced-cropper-stencil-grid`: `rgba(255, 255, 255, 0.4)`, the colour of its cells' `currentColor` borders.
+/// Each line is two cells' borders laid over each other, so on screen it composites to `1 - 0.6²` = 0.64 (measured
+/// side by side with `gui_tauri`, gui-crop-3 task 5.1).
 fn grid_colour() -> Hsla {
-    white().opacity(0.4)
+    white().opacity(1.0 - 0.6 * 0.6)
 }
 
 /// `.advanced-cropper-simple-handler`: `background: currentColor`, white.
@@ -368,6 +370,46 @@ impl Cropper {
         self.changed(changed, false, cx);
     }
 
+    /// Opens the cropper on a recorded framing: its mirrors, its turn and its rectangle, the ratio free.
+    pub fn seed(&mut self, crop: Crop, cx: &mut Context<Self>) {
+        let before = self.transform();
+        let changed = self.model.seed(crop);
+        let turned = self.transform() != before;
+        self.changed(changed, turned, cx);
+    }
+
+    /// Swaps the rectangle's width and height, locking `ratio` (the inverse of the one in force) or none.
+    pub fn swap(&mut self, ratio: Option<f64>, cx: &mut Context<Self>) {
+        let changed = self.model.swap(ratio);
+        self.changed(changed, false, cx);
+    }
+
+    /// Sets the rectangle's width to `pixels` of the photograph; under a lock the height follows.
+    pub fn set_width(&mut self, pixels: u32, cx: &mut Context<Self>) {
+        let changed = self.model.set_width(pixels);
+        self.changed(changed, false, cx);
+    }
+
+    /// Sets the rectangle's height to `pixels` of the photograph; under a lock the width follows.
+    pub fn set_height(&mut self, pixels: u32, cx: &mut Context<Self>) {
+        let changed = self.model.set_height(pixels);
+        self.changed(changed, false, cx);
+    }
+
+    /// Every control back at its default, and the view back to fitted. A rectangle covering the whole photograph
+    /// already pins the zoom's ceiling at 1; this only says so.
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
+        let before = self.transform();
+        let changed = self.model.reset();
+        let turned = self.transform() != before;
+        let extent = self.model.extent();
+        let fitted = Zoom { scale: 1.0, centre: (extent.0 / 2.0, extent.1 / 2.0) };
+        if std::mem::replace(&mut self.zoom, fitted) != fitted {
+            cx.notify();
+        }
+        self.changed(changed, turned, cx);
+    }
+
     /// After an operation: asks for a new turned picture where the turn or a mirror may have moved, keeps the zoom
     /// valid for the new extent and rectangle, and tells the owner.
     fn changed(&mut self, changed: bool, transform: bool, cx: &mut Context<Self>) {
@@ -398,6 +440,21 @@ impl Cropper {
     /// The fine rotation, in degrees.
     pub fn fine_rotation(&self) -> f64 {
         self.model.fine_rotation()
+    }
+
+    /// The locked ratio, width over height, or `None` while free.
+    pub fn ratio(&self) -> Option<f64> {
+        self.model.ratio()
+    }
+
+    /// Whether the photograph is mirrored left to right and top to bottom.
+    pub fn flips(&self) -> (bool, bool) {
+        self.model.flips()
+    }
+
+    /// The shortest either edge of the rectangle may be, in the photograph's pixels: what an emptied field commits.
+    pub fn min_edge(&self) -> f64 {
+        self.model.min_edge()
     }
 
     /// The framing the cropper describes.
@@ -451,6 +508,7 @@ impl Cropper {
     }
 
     /// The cursor the pointer at `at` shows.
+    #[cfg(test)]
     pub fn cursor_at(&self, at: Point<Pixels>) -> CursorStyle {
         match self.drag {
             Some(drag) => cursor_for(Some(drag.target), true),
@@ -630,10 +688,12 @@ fn paint_stencil(layout: &Layout, rect: Rect, lit: Option<Grip>, window: &mut Wi
     let vertical = |x: Pixels| Bounds::new(point(x, top), size(one, height));
     let horizontal = |y: Pixels| Bounds::new(point(left, y), size(width, one));
 
-    // The thirds grid first, so the outline sits over its ends.
+    // The thirds grid first, so the outline sits over its ends. Each line is centred on its third, as the widget's
+    // cell borders are, rather than starting at it.
+    let half = px(0.5);
     for third in [1.0 / 3.0, 2.0 / 3.0] {
-        window.paint_quad(fill(vertical(left + width * third), grid_colour()));
-        window.paint_quad(fill(horizontal(top + height * third), grid_colour()));
+        window.paint_quad(fill(vertical(left + width * third - half), grid_colour()));
+        window.paint_quad(fill(horizontal(top + height * third - half), grid_colour()));
     }
 
     let colour = |on: bool| if on { hover_line_colour() } else { line_colour() };
@@ -1085,6 +1145,95 @@ mod tests {
             "the pan pushed the rectangle out of view"
         );
         assert_eq!(changes.get(), 0, "a pan emitted CropperChanged");
+    }
+
+    // gui-crop-3, 1.4
+
+    #[gpui::test]
+    fn the_dialogs_operations_emit_once_and_a_no_op_emits_nothing(cx: &mut TestAppContext) {
+        let (cropper, _, cx) = open(cx);
+        let changes = count_changes(&cropper, cx);
+        let expect = |cx: &mut VisualTestContext,
+                      operate: &dyn Fn(&mut Cropper, &mut gpui_kit::Context<Cropper>),
+                      emitted: usize,
+                      what: &str| {
+            let before = changes.get();
+            cropper.update(cx, |cropper, cx| operate(cropper, cx));
+            cx.run_until_parked();
+            assert_eq!(changes.get() - before, emitted, "{what}");
+        };
+        let framing = crop(100, 50, 600, 400, 7_000, true, false);
+
+        expect(cx, &|c, cx| c.seed(framing, cx), 1, "a seed");
+        expect(cx, &|c, cx| c.seed(framing, cx), 0, "the same seed again");
+        assert_eq!(cropper.read_with(cx, |c, _| (c.crop(), c.flips())), (Some(framing), (true, false)));
+        expect(cx, &|c, cx| c.swap(None, cx), 1, "a swap");
+        expect(cx, &|c, cx| c.set_width(500, cx), 1, "a width");
+        expect(cx, &|c, cx| c.set_width(500, cx), 0, "the same width again");
+        expect(cx, &|c, cx| c.set_height(300, cx), 1, "a height");
+        expect(cx, &|c, cx| c.set_height(300, cx), 0, "the same height again");
+        assert_eq!(cropper.read_with(cx, |c, _| c.rectangle()), (500, 300));
+        expect(cx, &|c, cx| c.set_ratio(Some(1.5), cx), 1, "a ratio");
+        assert_eq!(cropper.read_with(cx, |c, _| c.ratio()), Some(1.5));
+        expect(cx, &|c, cx| c.reset(cx), 1, "a reset");
+        expect(cx, &|c, cx| c.reset(cx), 0, "a reset at the defaults");
+        assert_eq!(
+            cropper.read_with(cx, |c, _| (c.ratio(), c.flips(), c.fine_rotation())),
+            (None, (false, false), 0.0)
+        );
+    }
+
+    #[gpui::test]
+    fn a_seed_with_a_turn_asks_for_one_turned_picture(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            files::init(cx);
+            framings::init(cx);
+        });
+        let scripted = cx.update(Scripted::install);
+        let opened = record(PATH, 1200, 800);
+        let (cropper, cx) = cx.add_window_view(move |_, cx| Cropper::new(&opened, cx));
+        cx.simulate_resize(size(px(800.0), px(600.0)));
+        cx.run_until_parked();
+
+        // Seeded as the shell seeds it, before the source has landed.
+        let framing = crop(10, 10, 500, 300, 33_000, false, true);
+        cropper.update(cx, |cropper, cx| cropper.seed(framing, cx));
+        scripted.land(&record(PATH, 1200, 800).identity.unwrap(), Some((1200, 800)));
+        cx.run_until_parked();
+
+        assert_eq!(scripted.state().asked.borrow().len(), 1, "the seed asked for a second rendition");
+        let drawn = cropper.read_with(cx, |cropper, cx| cropper.turned.read(cx).drawn().map(|(_, turn)| turn));
+        let wanted = super::Transform { flip_horizontal: false, flip_vertical: true, millidegrees: 33_000 };
+        assert_eq!(drawn, Some(wanted), "the picture is not turned as seeded");
+
+        // A seed that moves only the rectangle turns nothing again.
+        let before = drawn_image(&cropper, cx);
+        cropper.update(cx, |cropper, cx| cropper.seed(crop(20, 20, 400, 300, 33_000, false, true), cx));
+        cx.run_until_parked();
+        assert!(
+            Arc::ptr_eq(&drawn_image(&cropper, cx), &before),
+            "a seed of the same turn turned the picture again"
+        );
+    }
+
+    fn drawn_image(cropper: &Entity<Cropper>, cx: &mut VisualTestContext) -> Arc<gpui_kit::RenderImage> {
+        drawn(cropper, cx).expect("a picture is drawn")
+    }
+
+    #[gpui::test]
+    fn a_reset_from_a_magnified_view_returns_to_fitted(cx: &mut TestAppContext) {
+        let (cropper, _, cx) = open(cx);
+        shrink_to_middle(&cropper, cx);
+        let at = layout(&cropper, cx).boundary.center();
+        for _ in 0..10 {
+            wheel(at, true, cx);
+        }
+        assert!(zoom(&cropper, cx).scale > 1.0, "the fixture is not magnified");
+
+        cropper.update(cx, |cropper, cx| cropper.reset(cx));
+        cx.run_until_parked();
+        assert_eq!(zoom(&cropper, cx).scale, 1.0);
+        assert_eq!(rect(&cropper, cx), Rect::new(0.0, 0.0, 1200.0, 800.0));
     }
 
     #[gpui::test]

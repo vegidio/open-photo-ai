@@ -137,6 +137,18 @@ icons! {
     ANALYSING_TOP = "analysing-top.svg";
     /// The ring's right edge, `border-r-activity`: the next quarter clockwise.
     ANALYSING_RIGHT = "analysing-right.svg";
+    /// Lucide's `crop`, at stroke 1.5: the miniature's Crop/Rotate button.
+    CROP = "crop.svg";
+    /// Lucide's `rotate-cw`, at stroke 1.5: the Crop/Rotate dialog's quarter turn.
+    ROTATE_CW = "rotate-cw.svg";
+    /// Lucide's `flip-horizontal`, at stroke 1.5: the dialog's left-to-right mirror. `lucide-react`'s `FlipHorizontal`
+    /// is an alias of `square-centerline-dashed-horizontal`, the name Kit ships it under.
+    FLIP_HORIZONTAL = "square-centerline-dashed-horizontal.svg";
+    /// Lucide's `flip-vertical`, at stroke 1.5: the dialog's top-to-bottom mirror. An alias of
+    /// `square-centerline-dashed-vertical`, as `FLIP_HORIZONTAL` is.
+    FLIP_VERTICAL = "square-centerline-dashed-vertical.svg";
+    /// Lucide's `arrow-left-right`, at stroke 1.5: the dialog's swap between the width and the height.
+    ARROW_LEFT_RIGHT = "arrow-left-right.svg";
 }
 
 /// The application's own files, each prefix with what it serves.
@@ -280,6 +292,11 @@ mod tests {
             ("palette.svg", "1.5"),
             ("triangle.svg", "1.5"),
             ("hard-drive.svg", "1.5"),
+            ("crop.svg", "1.5"),
+            ("rotate-cw.svg", "1.5"),
+            ("square-centerline-dashed-horizontal.svg", "1.5"),
+            ("square-centerline-dashed-vertical.svg", "1.5"),
+            ("arrow-left-right.svg", "1.5"),
         ] {
             let ours =
                 String::from_utf8(AppAssets.load(&format!("{PREFIX}{file}")).unwrap().unwrap().into_owned()).unwrap();

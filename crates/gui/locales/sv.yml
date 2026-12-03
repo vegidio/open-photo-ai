@@ -128,6 +128,8 @@ preview:
     sharpen: "Skärpa"
     enhancing: "Förbättrar"
 common:
+  apply: "Tillämpa"
+  reset: "Återställ"
   or: "ELLER"
   "yes": "Ja"
   "no": "Nej"
@@ -300,3 +302,17 @@ models:
   quality:
     hd: "HD"
     md: "SD"
+crop:
+  title: "Beskär/Rotera"
+  aspectRatio: "Bildförhållande"
+  zoomHint: "Du kan använda mushjulet eller nypgesten på styrplattan för att zooma in och ut på bilden till vänster."
+  ratio:
+    free: "Fri"
+    square: "Kvadrat"
+  width: "b"
+  height: "h"
+  open: "Beskär/Rotera"
+  rotate: "Rotera 90 grader"
+  flipHorizontal: "Vänd vågrätt"
+  flipVertical: "Vänd lodrätt"
+  swap: "Byt bredd och höjd"

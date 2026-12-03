@@ -128,6 +128,8 @@ preview:
     sharpen: "Verscherpen"
     enhancing: "Verbeteren"
 common:
+  apply: "Toepassen"
+  reset: "Herstellen"
   or: "OF"
   "yes": "Ja"
   "no": "Nee"
@@ -300,3 +302,17 @@ models:
   quality:
     hd: "HD"
     md: "SD"
+crop:
+  title: "Bijsnijden/draaien"
+  aspectRatio: "Beeldverhouding"
+  zoomHint: "Je kunt met het muiswiel of de knijpbeweging op het trackpad in- en uitzoomen op de afbeelding links."
+  ratio:
+    free: "Vrij"
+    square: "Vierkant"
+  width: "b"
+  height: "h"
+  open: "Bijsnijden/Draaien"
+  rotate: "90 graden draaien"
+  flipHorizontal: "Horizontaal spiegelen"
+  flipVertical: "Verticaal spiegelen"
+  swap: "Breedte en hoogte wisselen"

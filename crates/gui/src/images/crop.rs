@@ -54,13 +54,6 @@ impl Crop {
     ///
     /// Everything else is legal: a rectangle running past an edge is brought inside the picture when it is cut rather
     /// than refused here, because what "past the edge" means depends on a photograph this type has never seen.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "nothing sets a framing until the Crop/Rotate dialog (gui-crop-3); only tests do"
-        )
-    )]
     pub fn new(
         left: u32,
         top: u32,
@@ -76,6 +69,26 @@ impl Crop {
             return None;
         }
         Some(Self { flip_horizontal, flip_vertical, millidegrees, left, top, width, height })
+    }
+
+    /// The rectangle's left edge, in the turned photograph.
+    pub fn left(self) -> u32 {
+        self.left
+    }
+
+    /// The rectangle's top edge, in the turned photograph.
+    pub fn top(self) -> u32 {
+        self.top
+    }
+
+    /// The turn, in thousandths of a degree, positive clockwise.
+    pub fn millidegrees(self) -> i32 {
+        self.millidegrees
+    }
+
+    /// Whether the photograph is mirrored left to right and top to bottom.
+    pub fn flips(self) -> (bool, bool) {
+        (self.flip_horizontal, self.flip_vertical)
     }
 
     /// The rectangle's width, which is the width of the framed photograph.

@@ -130,6 +130,8 @@ preview:
     sharpen: "Nitidezza"
     enhancing: "Miglioramento"
 common:
+  apply: "Applica"
+  reset: "Ripristina"
   or: "OPPURE"
   "yes": "Sì"
   "no": "No"
@@ -309,3 +311,17 @@ models:
   quality:
     hd: "HD"
     md: "SD"
+crop:
+  title: "Ritaglia/Ruota"
+  aspectRatio: "Proporzioni"
+  zoomHint: "Puoi usare la rotellina del mouse o il pizzico sul trackpad per ingrandire e ridurre l'immagine a sinistra."
+  ratio:
+    free: "Libero"
+    square: "Quadrato"
+  width: "l"
+  height: "a"
+  open: "Ritaglia/Ruota"
+  rotate: "Ruota di 90 gradi"
+  flipHorizontal: "Rifletti orizzontalmente"
+  flipVertical: "Rifletti verticalmente"
+  swap: "Scambia larghezza e altezza"

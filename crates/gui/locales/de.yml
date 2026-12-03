@@ -128,6 +128,8 @@ preview:
     sharpen: "Schärfen"
     enhancing: "Wird verbessert"
 common:
+  apply: "Anwenden"
+  reset: "Zurücksetzen"
   or: "ODER"
   "yes": "Ja"
   "no": "Nein"
@@ -300,3 +302,17 @@ models:
   quality:
     hd: "HD"
     md: "SD"
+crop:
+  title: "Zuschneiden/Drehen"
+  aspectRatio: "Seitenverhältnis"
+  zoomHint: "Sie können mit dem Mausrad oder der Trackpad-Geste das Bild links vergrößern und verkleinern."
+  ratio:
+    free: "Frei"
+    square: "Quadrat"
+  width: "B"
+  height: "H"
+  open: "Zuschneiden/Drehen"
+  rotate: "Um 90 Grad drehen"
+  flipHorizontal: "Horizontal spiegeln"
+  flipVertical: "Vertikal spiegeln"
+  swap: "Breite und Höhe tauschen"
