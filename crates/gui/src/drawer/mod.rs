@@ -120,8 +120,13 @@ impl Drawer {
         (path, scale)
     }
 
+    /// The current image's magnification, borrowed rather than through [`Self::current_view`]: the views observer asks
+    /// for it on every pan step.
     fn current_scale(&self, cx: &App) -> f32 {
-        self.current_view(cx).1
+        self.files
+            .read(cx)
+            .current()
+            .map_or(ZOOM_MIN, |record| views::views(cx).read(cx).get(&record.path).scale)
     }
 
     /// Magnifies the current image to `scale` about the middle of the pane, as the slider does.
@@ -276,18 +281,134 @@ struct DrawerHeader {
     zoom: Zoom,
 }
 
-impl RenderOnce for DrawerHeader {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let disabled = !self.has_image;
-        let zoom = self.zoom;
-        let theme = gpui_kit::component::ActiveTheme::theme(cx);
-        let select_all_label =
+impl DrawerHeader {
+    /// Folds or unfolds the drawer. The name is what the control will do; the icon is the state.
+    fn fold_button(&self, disabled: bool) -> impl IntoElement {
+        let state = self.state.clone();
+        let (glyph, name) = fold_face(self.open);
+        div().debug_selector(|| "drawer-fold".into()).child(
+            Button::new("drawer-fold")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::IconSm)
+                .icon(Icon::default().path(glyph).size(px(20.0)))
+                .accessibility_label(t!(name).to_string())
+                .disabled(disabled)
+                .on_click(move |_, _, cx| state.update(cx, |state, cx| state.toggle(cx))),
+        )
+    }
+
+    /// Select all, beside its label.
+    ///
+    /// The label fades with its checkbox (`has-[:disabled]:opacity-50`), on top of the checkbox's own fade. It reads
+    /// Unselect all once every file is picked, which is what using it will then do: from none and from some it picks
+    /// every file. The rule reads the selection, not the value the checkbox reports, since Radix and Kit both report
+    /// "check" from either of the first two states.
+    fn select_all(&self, disabled: bool) -> impl IntoElement {
+        let label =
             t!(if self.selection == Selection::All { "drawer.unselectAll" } else { "drawer.selectAll" }).to_string();
+        let files = self.files.clone();
+        div()
+            .debug_selector(|| "drawer-select-all".into())
+            .flex()
+            .items_center()
+            .gap_2()
+            .h_8()
+            .px_2()
+            .text_size(TEXT_13)
+            .when(disabled, |this| this.opacity(DISABLED_OPACITY))
+            .child(
+                Checkbox::new("drawer-select-all")
+                    .state(self.selection.checkbox())
+                    .label(label.clone())
+                    .disabled(disabled)
+                    .on_change(move |_, _, cx| {
+                        files.update(cx, |files, cx| {
+                            if Selection::of(files) == Selection::All {
+                                files.unpick_all();
+                            } else {
+                                files.pick_all();
+                            }
+                            cx.notify();
+                        });
+                    }),
+            )
+            .child(label)
+    }
+
+    /// The comparison tray.
+    ///
+    /// Nothing chosen while nothing is open, so the tray claims no comparison for an image that does not exist. With
+    /// one open it shows the stored comparison, which is the one the canvas draws. A press stores the item's own value:
+    /// Kit reports pressing the chosen item as an unpress, and storing its value again keeps it chosen, as the
+    /// reference ignores Radix's empty value.
+    fn preview_modes(&self, disabled: bool, cx: &App) -> impl IntoElement {
         // The tooltip is the item's own name, as the reference's `TooltipContent` is its accessible name.
         let segment = |value, icon, key: &str| {
             let label: SharedString = t!(key).to_string().into();
             Segment { value, icon, label: label.clone(), tooltip: Some(label) }
         };
+        SegmentedControl::new(
+            "drawer-preview-mode",
+            vec![
+                segment(PreviewMode::Full, icon::PREVIEW_FULL, "drawer.preview.full"),
+                segment(PreviewMode::Side, icon::PREVIEW_SIDE, "drawer.preview.sideBySide"),
+                segment(PreviewMode::Split, icon::PREVIEW_SPLIT, "drawer.preview.split"),
+            ],
+        )
+        .selected(self.has_image.then_some(settings::get(cx).preview_mode))
+        .disabled(disabled)
+        .on_change(|mode, _, cx| {
+            // `gui_tauri` tracks `preview_mode_changed { mode }` here. Deferred to the `gui-analytics` port.
+            let mode = *mode;
+            settings::update(cx, |settings| settings.preview_mode = mode);
+        })
+    }
+
+    /// Zoom out, the zoom slider and zoom in: `min-w-26 flex-[0_1_11.5rem] gap-2.5`.
+    fn zoom_controls(&self, disabled: bool) -> impl IntoElement {
+        let zoom = &self.zoom;
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .min_w(px(104.0))
+            .flex_grow(0.0)
+            .flex_shrink(1.0)
+            .flex_basis(px(184.0))
+            .child(
+                Button::new("drawer-zoom-out")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::IconSm)
+                    .icon(Icon::default().path(icon::MINUS).size(px(18.0)))
+                    .accessibility_label(t!("drawer.zoomOut").to_string())
+                    .disabled(disabled)
+                    .on_click(zoom.step(-ZOOM_BUTTON_STEP)),
+            )
+            .child(
+                div().debug_selector(|| "drawer-zoom".into()).flex_1().min_w_0().child(
+                    Slider::new(&zoom.state)
+                        .label(t!("drawer.zoom").to_string())
+                        .focus(&zoom.focus)
+                        .value_label(zoom_label)
+                        .disabled(disabled),
+                ),
+            )
+            .child(
+                Button::new("drawer-zoom-in")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::IconSm)
+                    .icon(Icon::default().path(icon::PLUS).size(px(18.0)))
+                    .accessibility_label(t!("drawer.zoomIn").to_string())
+                    .disabled(disabled)
+                    .on_click(zoom.step(ZOOM_BUTTON_STEP)),
+            )
+    }
+}
+
+impl RenderOnce for DrawerHeader {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = !self.has_image;
+        let theme = gpui_kit::component::ActiveTheme::theme(cx);
 
         div()
             .flex()
@@ -298,20 +419,7 @@ impl RenderOnce for DrawerHeader {
             .border_color(theme.border)
             .pr_3()
             .pl(px(6.0))
-            // The name is what the control will do; the icon is the state.
-            .child({
-                let state = self.state.clone();
-                let (glyph, name) = fold_face(self.open);
-                div().debug_selector(|| "drawer-fold".into()).child(
-                    Button::new("drawer-fold")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::IconSm)
-                        .icon(Icon::default().path(glyph).size(px(20.0)))
-                        .accessibility_label(t!(name).to_string())
-                        .disabled(disabled)
-                        .on_click(move |_, _, cx| state.update(cx, |state, cx| state.toggle(cx))),
-                )
-            })
+            .child(self.fold_button(disabled))
             .child(vertical_separator(px(20.0), cx))
             .child(
                 div().debug_selector(|| "drawer-add-images".into()).child(
@@ -325,100 +433,11 @@ impl RenderOnce for DrawerHeader {
                 ),
             )
             .child(vertical_separator(px(20.0), cx))
-            // The label fades with its checkbox (`has-[:disabled]:opacity-50`), on top of the checkbox's own fade. It reads
-            // Unselect all once every file is picked, which is what using it will then do: from none and from some it
-            // picks every file. The rule reads the selection, not the value the checkbox reports, since Radix and Kit
-            // both report "check" from either of the first two states.
-            .child(
-                div()
-                    .debug_selector(|| "drawer-select-all".into())
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .h_8()
-                    .px_2()
-                    .text_size(TEXT_13)
-                    .when(disabled, |this| this.opacity(DISABLED_OPACITY))
-                    .child({
-                        let files = self.files.clone();
-                        Checkbox::new("drawer-select-all")
-                            .state(self.selection.checkbox())
-                            .label(select_all_label.clone())
-                            .disabled(disabled)
-                            .on_change(move |_, _, cx| {
-                                files.update(cx, |files, cx| {
-                                    if Selection::of(files) == Selection::All {
-                                        files.unpick_all();
-                                    } else {
-                                        files.pick_all();
-                                    }
-                                    cx.notify();
-                                });
-                            })
-                    })
-                    .child(select_all_label),
-            )
+            .child(self.select_all(disabled))
             .child(div().flex_1())
-            // Nothing chosen while nothing is open, so the tray claims no comparison for an image that does not exist. With
-            // one open it shows the stored comparison, which is the one the canvas draws. A press stores the item's own
-            // value: Kit reports pressing the chosen item as an unpress, and storing its value again keeps it chosen, as
-            // the reference ignores Radix's empty value.
-            .child(
-                SegmentedControl::new(
-                    "drawer-preview-mode",
-                    vec![
-                        segment(PreviewMode::Full, icon::PREVIEW_FULL, "drawer.preview.full"),
-                        segment(PreviewMode::Side, icon::PREVIEW_SIDE, "drawer.preview.sideBySide"),
-                        segment(PreviewMode::Split, icon::PREVIEW_SPLIT, "drawer.preview.split"),
-                    ],
-                )
-                .selected(self.has_image.then_some(settings::get(cx).preview_mode))
-                .disabled(disabled)
-                .on_change(|mode, _, cx| {
-                    // `gui_tauri` tracks `preview_mode_changed { mode }` here. Deferred to the `gui-analytics` port.
-                    let mode = *mode;
-                    settings::update(cx, |settings| settings.preview_mode = mode);
-                }),
-            )
+            .child(self.preview_modes(disabled, cx))
             .child(vertical_separator(px(20.0), cx).mx(px(6.0)))
-            // `min-w-26 flex-[0_1_11.5rem] gap-2.5`.
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .min_w(px(104.0))
-                    .flex_grow(0.0)
-                    .flex_shrink(1.0)
-                    .flex_basis(px(184.0))
-                    .child(
-                        Button::new("drawer-zoom-out")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::IconSm)
-                            .icon(Icon::default().path(icon::MINUS).size(px(18.0)))
-                            .accessibility_label(t!("drawer.zoomOut").to_string())
-                            .disabled(disabled)
-                            .on_click(zoom.step(-ZOOM_BUTTON_STEP)),
-                    )
-                    .child(
-                        div().debug_selector(|| "drawer-zoom".into()).flex_1().min_w_0().child(
-                            Slider::new(&zoom.state)
-                                .label(t!("drawer.zoom").to_string())
-                                .focus(&zoom.focus)
-                                .value_label(zoom_label)
-                                .disabled(disabled),
-                        ),
-                    )
-                    .child(
-                        Button::new("drawer-zoom-in")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::IconSm)
-                            .icon(Icon::default().path(icon::PLUS).size(px(18.0)))
-                            .accessibility_label(t!("drawer.zoomIn").to_string())
-                            .disabled(disabled)
-                            .on_click(zoom.step(ZOOM_BUTTON_STEP)),
-                    ),
-            )
+            .child(self.zoom_controls(disabled))
     }
 }
 

@@ -38,6 +38,10 @@ pub struct Showing {
     /// The rendition asked for and not yet landed. A result for anything else is dropped.
     wanted: Option<Rendition>,
     rendering: Option<Task<()>>,
+    /// The identity whose last render failed. It is not asked for again while it is still the one followed: a file
+    /// that cannot be decoded would otherwise be read and decoded again on every refresh (a pick, a settings change,
+    /// a resize). A rewritten file has another identity and is tried afresh.
+    failed: Option<String>,
 }
 
 impl Showing {
@@ -52,7 +56,8 @@ impl Showing {
     ///   once: the view is empty, with no stale photograph and no spinner, as `gui_tauri` draws it.
     /// - A record already shown at this bound or larger asks for nothing, and drops anything else in flight, so choosing
     ///   one image and back while the other decodes draws the one chosen last.
-    /// - A result that is not the one last asked for is dropped. A failed render clears.
+    /// - A result that is not the one last asked for is dropped. A failed render clears, and is not retried while the
+    ///   same photograph is followed.
     ///
     /// `slot` finds this hold inside the view `V`, for the result to land in.
     pub fn follow<V: 'static>(
@@ -86,14 +91,13 @@ impl Showing {
         slot: fn(&mut V) -> &mut Self,
         cx: &mut Context<V>,
     ) {
+        // Borrowed until a render is actually asked for: this runs on every pan step and every refresh, and nearly
+        // always returns early.
         let target = source.and_then(|source| match source {
-            Source::File(record) => Some((record.path.clone(), record.identity.clone()?, record.dimensions?, None)),
-            Source::Result(held) => Some((
-                held.path.clone(),
-                held.picture.identity().to_string(),
-                held.picture.dimensions(),
-                Some(held.picture.clone()),
-            )),
+            Source::File(record) => Some((&record.path, record.identity.as_deref()?, record.dimensions?, None)),
+            Source::Result(held) => {
+                Some((&held.path, held.picture.identity(), held.picture.dimensions(), Some(&held.picture)))
+            }
         });
         let Some((path, identity, dimensions, picture)) = target else {
             if self.shown.is_some() || self.wanted.is_some() {
@@ -112,16 +116,20 @@ impl Showing {
             self.rendering = None;
             return;
         }
-
-        let rendition = Rendition { identity, bound };
-        if self.wanted.as_ref() == Some(&rendition) {
+        if self.failed.as_deref() == Some(identity) {
             return;
         }
+        if self.wanted.as_ref().is_some_and(|wanted| wanted.identity == identity && wanted.bound == bound) {
+            return;
+        }
+
+        let rendition = Rendition { identity: identity.to_string(), bound };
+        let path = path.clone();
 
         self.wanted = Some(rendition.clone());
         let backend = backend::backend(cx);
         let rendering = match picture {
-            Some(picture) => backend.render_picture(picture, rendition.clone(), cx),
+            Some(picture) => backend.render_picture(picture.clone(), rendition.clone(), cx),
             // The canvas and the miniature follow the same photograph, and share one decode of it.
             None => backend.render(path.clone(), rendition.clone(), backend::Keep::Decoded, cx),
         };
@@ -133,7 +141,16 @@ impl Showing {
                     return;
                 }
                 this.wanted = None;
-                this.shown = image.map(|image| Shown { rendition, image, dimensions, path });
+                match image {
+                    Some(image) => {
+                        this.failed = None;
+                        this.shown = Some(Shown { rendition, image, dimensions, path });
+                    }
+                    None => {
+                        this.failed = Some(rendition.identity);
+                        this.shown = None;
+                    }
+                }
                 cx.notify();
             });
         }));

@@ -11,13 +11,15 @@
 //! box 3 units across) is `1.5√2` long, so a point's place along the gradient is its distance from the centre over
 //! that. [`color_at`] is that arithmetic; [`position`] is the keyframes.
 
+use std::cell::RefCell;
 use std::f32::consts::{FRAC_PI_2, PI, SQRT_2};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::*;
 
 /// How many pixels of a straight edge one segment covers. The colour changes little over this, and it keeps a full
-/// canvas's ring to a few hundred quads a frame.
+/// canvas's ring to about a thousand quads a frame.
 const STEP: f32 = 3.0;
 
 /// How many pieces each rounded corner is painted in.
@@ -67,18 +69,11 @@ impl RenderOnce for ShineBorder {
                 // `motion-safe:` in the reference: with less motion asked for, the ring holds its first frame.
                 let still = cx.reduce_motion();
                 let at = if still { 0.0 } else { position(self.started.elapsed(), self.duration) };
-                for (segment, (u, v)) in segments(bounds.size, self.radius, self.width) {
-                    let Some(color) = color_at(u, v, at, self.colors) else { continue };
-                    match segment {
-                        Segment::Quad(quad) => window.paint_quad(fill(quad + bounds.origin, color)),
-                        Segment::Arc { from, to, radius } => {
-                            let mut path = PathBuilder::stroke(self.width);
-                            path.move_to(from + bounds.origin);
-                            path.arc_to(point(radius, radius), px(0.0), false, true, to + bounds.origin);
-                            if let Ok(path) = path.build() {
-                                window.paint_path(path, color);
-                            }
-                        }
+                for (piece, (u, v)) in ring(bounds, self.radius, self.width).iter() {
+                    let Some(color) = color_at(*u, *v, at, self.colors) else { continue };
+                    match piece {
+                        Piece::Quad(quad) => window.paint_quad(fill(*quad, color)),
+                        Piece::Path(path) => window.paint_path(path.clone(), color),
                     }
                 }
                 if !still {
@@ -89,6 +84,51 @@ impl RenderOnce for ShineBorder {
         .absolute()
         .size_full()
     }
+}
+
+/// A piece of the ring ready to paint, in window coordinates: a straight edge's quad, or a corner's stroked path.
+enum Piece {
+    Quad(Bounds<Pixels>),
+    Path(Path),
+}
+
+/// What the ring is made of, keyed by where it is drawn and its shape.
+type Ring = ((Bounds<Pixels>, Pixels, Pixels), Rc<[(Piece, (f32, f32))]>);
+
+thread_local! {
+    /// The ring drawn last. Only its colours change from one frame to the next, so the pieces (about a thousand quads on
+    /// a canvas-sized box, and 24 tessellated corner paths) are made again only when the box moves or changes size.
+    /// One entry: a window draws one shine at a time.
+    static RING: RefCell<Option<Ring>> = const { RefCell::new(None) };
+}
+
+/// The pieces of the ring around `bounds`, made once per place and shape and reused while those hold.
+fn ring(bounds: Bounds<Pixels>, radius: Pixels, width: Pixels) -> Rc<[(Piece, (f32, f32))]> {
+    let key = (bounds, radius, width);
+    RING.with_borrow_mut(|ring| {
+        if let Some((cached, pieces)) = ring.as_ref()
+            && *cached == key
+        {
+            return pieces.clone();
+        }
+        let pieces: Rc<[_]> = segments(bounds.size, radius, width)
+            .into_iter()
+            .filter_map(|(segment, centre)| {
+                let piece = match segment {
+                    Segment::Quad(quad) => Piece::Quad(quad + bounds.origin),
+                    Segment::Arc { from, to, radius } => {
+                        let mut path = PathBuilder::stroke(width);
+                        path.move_to(from + bounds.origin);
+                        path.arc_to(point(radius, radius), px(0.0), false, true, to + bounds.origin);
+                        Piece::Path(path.build().ok()?)
+                    }
+                };
+                Some((piece, centre))
+            })
+            .collect();
+        *ring = Some((key, pieces.clone()));
+        pieces
+    })
 }
 
 /// Where the gradient is in its cycle after `elapsed`: `background-position` as a fraction, 0 to 1 and back.

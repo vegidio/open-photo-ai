@@ -68,6 +68,14 @@ pub(crate) fn focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) ->
     window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone()
 }
 
+/// One focus handle per item of a control with `count` items, each kept under the control's `id` and the item's
+/// index.
+pub(crate) fn item_focus_handles(id: &ElementId, count: usize, window: &mut Window, cx: &mut App) -> Vec<FocusHandle> {
+    (0..count)
+        .map(|index| focus_handle(&ElementId::NamedChild(id.clone().into(), index.to_string().into()), window, cx))
+        .collect()
+}
+
 /// Whether `handle` has focus that came from the keyboard: CSS's `:focus-visible`, so a click never shows the ring.
 pub(crate) fn keyboard_focused(handle: &FocusHandle, window: &Window) -> bool {
     handle.is_focused(window) && window.last_input_was_keyboard()

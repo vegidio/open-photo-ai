@@ -40,6 +40,16 @@ pub fn toggle(popover: &Entity<PopoverState>, was_open: bool, window: &mut Windo
 /// An invisible canvas over the whole of its parent, writing where the parent was laid out into the `bounds` of
 /// `state`: what a popover is placed from.
 pub fn measure<S: 'static>(state: Entity<S>, bounds: fn(&mut S) -> &mut Bounds<Pixels>) -> impl IntoElement {
+    measure_outset(state, bounds, px(0.0))
+}
+
+/// [`measure`], reaching `outset` past each edge of the parent: its border, for a parent with one, since an absolute
+/// child's insets are measured inside the border.
+pub fn measure_outset<S: 'static>(
+    state: Entity<S>,
+    bounds: fn(&mut S) -> &mut Bounds<Pixels>,
+    outset: Pixels,
+) -> impl IntoElement {
     canvas(
         move |laid_out, _, cx| {
             state.update(cx, |state, _| {
@@ -52,9 +62,15 @@ pub fn measure<S: 'static>(state: Entity<S>, bounds: fn(&mut S) -> &mut Bounds<P
         |_, _, _, _| {},
     )
     .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    .top(-outset)
+    .left(-outset)
+    .right(-outset)
+    .bottom(-outset)
+}
+
+/// A menu's rule between groups, shadcn's `-mx-1 my-1 h-px bg-border`: out to the menu's `p-1` padding.
+pub fn separator(cx: &App) -> Div {
+    div().flex_none().h(px(1.0)).my_1().mx(-px(4.0)).bg(cx.theme().border)
 }
 
 /// Moves the highlight `highlighted` picks out of `state` to `index`, or clears it, redrawing only on a change.

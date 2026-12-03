@@ -45,8 +45,19 @@ const MENU_MIN_WIDTH: Pixels = px(128.0);
 /// The menu's key context, where the bindings [`init`] installs apply.
 const CONTEXT: &str = "FileMenu";
 
+/// What an item of the menu does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Close,
+    CloseAll,
+    Reveal,
+}
+
+/// The menu's items, in the order they are drawn: an item's index is its place here.
+const ACTIONS: [Action; 3] = [Action::Close, Action::CloseAll, Action::Reveal];
+
 /// How many items the menu has.
-const ITEMS: usize = 3;
+const ITEMS: usize = ACTIONS.len();
 
 /// Installs the menu's keys: Escape dismisses it, the arrows move the highlight, Enter and Space choose.
 pub fn init(cx: &mut App) {
@@ -87,7 +98,11 @@ fn thumbnail_corner(trigger: Bounds<Pixels>) -> Point<Pixels> {
 
 /// The catalogue key of each item, in order.
 fn item_keys() -> [&'static str; ITEMS] {
-    ["menu.file.close", "menu.file.closeAll", reveal::show_in_key()]
+    ACTIONS.map(|action| match action {
+        Action::Close => "menu.file.close",
+        Action::CloseAll => "menu.file.closeAll",
+        Action::Reveal => reveal::show_in_key(),
+    })
 }
 
 /// The file menu that is open, if any: at most one per window, since opening one dismisses any other.
@@ -221,17 +236,23 @@ fn act(state: &Entity<MenuState>, index: usize, window: &mut Window, cx: &mut Ap
     popup::dismiss(&popover, window, cx);
     let Some(path) = path else { return };
 
-    match index {
-        0 => files::files(cx).update(cx, |files, cx| {
+    let Some(action) = ACTIONS.get(index) else { return };
+    match action {
+        Action::Close => files::files(cx).update(cx, |files, cx| {
             files.close(&path);
             cx.notify();
         }),
-        1 => files::files(cx).update(cx, |files, cx| {
+        Action::CloseAll => files::files(cx).update(cx, |files, cx| {
             files.close_all();
             cx.notify();
         }),
-        _ => reveal::reveal(&path, window, cx),
+        Action::Reveal => reveal::reveal(&path, window, cx),
     }
+}
+
+/// The index of `action`'s item.
+fn index_of(action: Action) -> usize {
+    ACTIONS.iter().position(|candidate| *candidate == action).unwrap_or_default()
 }
 
 /// Moves the highlight of `state` to `index`, or clears it.
@@ -295,7 +316,7 @@ impl RenderOnce for FileMenu {
         }
 
         let theme = cx.theme();
-        let (accent, accent_foreground, border) = (theme.accent, theme.accent_foreground, theme.border);
+        let (accent, accent_foreground) = (theme.accent, theme.accent_foreground);
         let item = |index: usize, selector: &'static str, label: String| {
             div()
                 .id(("file-menu-item", index))
@@ -349,19 +370,10 @@ impl RenderOnce for FileMenu {
             })
             .min_w(MENU_MIN_WIDTH)
             .p_1()
-            .child(item(0, "file-menu-close", close))
-            .child(item(1, "file-menu-close-all", close_all))
-            // `-mx-1 my-1 h-px bg-border`, out to the menu's padding.
-            .child(
-                div()
-                    .debug_selector(|| "file-menu-separator".into())
-                    .flex_none()
-                    .h(px(1.0))
-                    .my_1()
-                    .mx(-px(4.0))
-                    .bg(border),
-            )
-            .child(item(2, "file-menu-reveal", show_in));
+            .child(item(index_of(Action::Close), "file-menu-close", close))
+            .child(item(index_of(Action::CloseAll), "file-menu-close-all", close_all))
+            .child(popup::separator(cx).debug_selector(|| "file-menu-separator".into()))
+            .child(item(index_of(Action::Reveal), "file-menu-reveal", show_in));
 
         root.child(
             deferred(

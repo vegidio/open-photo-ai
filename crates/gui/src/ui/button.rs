@@ -14,7 +14,7 @@ use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::theme::RADIUS_MD;
+use crate::theme::{ActiveAppTheme, RADIUS_MD};
 
 /// The reference's opacity for a disabled control: `disabled:opacity-50`.
 pub const DISABLED_OPACITY: f32 = 0.5;
@@ -31,14 +31,10 @@ pub enum ButtonVariant {
     Outline,
     /// `bg-secondary hover:bg-secondary/80`.
     Secondary,
-    /// The delete confirmation's action: [`DESTRUCTIVE_FILL`] with white text, `/90` under the pointer as the default
+    /// The delete confirmation's action: [`crate::theme::DESTRUCTIVE_FILL`] with white text, `/90` under the pointer as the default
     /// variant's.
     Destructive,
 }
-
-/// The destructive action's fill, `#dc2626` (Tailwind's `red-600`): the design's, for 17f's Delete model. The theme's
-/// `danger` is `#f87171`, the lighter red drawn as text and tints, so it does not match.
-pub const DESTRUCTIVE_FILL: u32 = 0xdc2626;
 
 /// The reference's `size`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -199,7 +195,7 @@ impl ButtonVariant {
                 border: None,
             },
             Self::Destructive => {
-                let fill: Hsla = rgb(DESTRUCTIVE_FILL).into();
+                let fill = cx.app_theme().destructive_fill;
                 Paint { bg: fill, hover: fill.opacity(0.9), fg: white(), border: None }
             }
         }

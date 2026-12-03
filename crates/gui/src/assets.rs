@@ -35,127 +35,104 @@ pub mod image {
     pub const LOGO_TENSORRT: &str = "images/app/logo_tensorrt.webp";
 }
 
-/// Every icon under [`PREFIX`].
-const ICONS: [Embedded; 35] = [
-    ("chevrons-up.svg", include_bytes!("../assets/icons/chevrons-up.svg")),
-    ("chevrons-down.svg", include_bytes!("../assets/icons/chevrons-down.svg")),
-    ("plus.svg", include_bytes!("../assets/icons/plus.svg")),
-    ("minus.svg", include_bytes!("../assets/icons/minus.svg")),
-    ("upload.svg", include_bytes!("../assets/icons/upload.svg")),
-    ("folder-open.svg", include_bytes!("../assets/icons/folder-open.svg")),
-    ("preview-full.svg", include_bytes!("../assets/icons/preview-full.svg")),
-    ("preview-side.svg", include_bytes!("../assets/icons/preview-side.svg")),
-    ("preview-split.svg", include_bytes!("../assets/icons/preview-split.svg")),
-    ("download.svg", include_bytes!("../assets/icons/download.svg")),
-    ("info.svg", include_bytes!("../assets/icons/info.svg")),
-    ("download-row.svg", include_bytes!("../assets/icons/download-row.svg")),
-    ("check.svg", include_bytes!("../assets/icons/check.svg")),
-    ("clock.svg", include_bytes!("../assets/icons/clock.svg")),
-    ("package-open.svg", include_bytes!("../assets/icons/package-open.svg")),
-    ("triangle-alert.svg", include_bytes!("../assets/icons/triangle-alert.svg")),
-    ("triangle-alert-row.svg", include_bytes!("../assets/icons/triangle-alert-row.svg")),
-    ("rotate-ccw.svg", include_bytes!("../assets/icons/rotate-ccw.svg")),
-    ("ellipsis.svg", include_bytes!("../assets/icons/ellipsis.svg")),
-    ("maximize-2.svg", include_bytes!("../assets/icons/maximize-2.svg")),
-    ("chevrons-left-right.svg", include_bytes!("../assets/icons/chevrons-left-right.svg")),
-    ("sliders-horizontal.svg", include_bytes!("../assets/icons/sliders-horizontal.svg")),
-    ("x.svg", include_bytes!("../assets/icons/x.svg")),
-    ("chevron-down.svg", include_bytes!("../assets/icons/chevron-down.svg")),
-    ("check-item.svg", include_bytes!("../assets/icons/check-item.svg")),
-    ("cpu.svg", include_bytes!("../assets/icons/cpu.svg")),
-    ("sparkles.svg", include_bytes!("../assets/icons/sparkles.svg")),
-    ("waves-horizontal.svg", include_bytes!("../assets/icons/waves-horizontal.svg")),
-    ("scan-face.svg", include_bytes!("../assets/icons/scan-face.svg")),
-    ("paintbrush.svg", include_bytes!("../assets/icons/paintbrush.svg")),
-    ("sun.svg", include_bytes!("../assets/icons/sun.svg")),
-    ("palette.svg", include_bytes!("../assets/icons/palette.svg")),
-    ("triangle.svg", include_bytes!("../assets/icons/triangle.svg")),
-    ("hard-drive.svg", include_bytes!("../assets/icons/hard-drive.svg")),
-    ("trash-2.svg", include_bytes!("../assets/icons/trash-2.svg")),
-];
+/// Declares every vendored icon once: its constant in [`icon`], its bytes in [`ICONS`], and, for the tests, the list of
+/// every constant. Kept in one place so the three can never disagree.
+macro_rules! icons {
+    ($($(#[$attr:meta])* $name:ident = $file:literal;)*) => {
+        /// Every icon under [`PREFIX`].
+        const ICONS: &[Embedded] = &[$(($file, include_bytes!(concat!("../assets/icons/", $file)))),*];
 
-/// The names of the icons this application draws, as paths for Kit's `Icon::path`.
-pub mod icon {
+        /// The names of the icons this application draws, as paths for Kit's `Icon::path`.
+        pub mod icon {
+            $($(#[$attr])* pub const $name: &str = concat!("icons/app/", $file);)*
+        }
+
+        /// Every constant of [`icon`].
+        #[cfg(test)]
+        const ALL_ICONS: &[&str] = &[$(icon::$name),*];
+    };
+}
+
+icons! {
     /// Lucide's `chevrons-up`, at stroke 1.5.
-    pub const CHEVRONS_UP: &str = "icons/app/chevrons-up.svg";
+    CHEVRONS_UP = "chevrons-up.svg";
     /// Lucide's `chevrons-down`, at stroke 1.5.
-    #[allow(dead_code, reason = "the unfolded drawer's toggle, which arrives with the drawer's body")]
-    pub const CHEVRONS_DOWN: &str = "icons/app/chevrons-down.svg";
+    CHEVRONS_DOWN = "chevrons-down.svg";
     /// Lucide's `plus`, at stroke 1.5.
-    pub const PLUS: &str = "icons/app/plus.svg";
+    PLUS = "plus.svg";
     /// Lucide's `minus`, at stroke 1.5.
-    pub const MINUS: &str = "icons/app/minus.svg";
+    MINUS = "minus.svg";
     /// Lucide's `upload`, at stroke 1.5.
-    pub const UPLOAD: &str = "icons/app/upload.svg";
+    UPLOAD = "upload.svg";
     /// Lucide's `folder-open`, at stroke 1.25: the empty canvas's, the one icon `gui_tauri` draws thinner.
-    pub const FOLDER_OPEN: &str = "icons/app/folder-open.svg";
+    FOLDER_OPEN = "folder-open.svg";
     /// The enhanced result alone.
-    pub const PREVIEW_FULL: &str = "icons/app/preview-full.svg";
+    PREVIEW_FULL = "preview-full.svg";
     /// Original and enhanced side by side.
-    pub const PREVIEW_SIDE: &str = "icons/app/preview-side.svg";
+    PREVIEW_SIDE = "preview-side.svg";
     /// The two overlaid behind a handle.
-    pub const PREVIEW_SPLIT: &str = "icons/app/preview-split.svg";
+    PREVIEW_SPLIT = "preview-split.svg";
     /// Lucide's `download`, at stroke 1.5: the setup dialog's header tile.
-    pub const DOWNLOAD: &str = "icons/app/download.svg";
+    DOWNLOAD = "download.svg";
     /// Lucide's `info`, at stroke 1.5: the setup dialog's note.
-    pub const INFO: &str = "icons/app/info.svg";
+    INFO = "info.svg";
     /// Lucide's `download`, at stroke 1.75: a setup row that is downloading. A second file because GPUI rasterises the
     /// stroke width written in the file.
-    pub const DOWNLOAD_ROW: &str = "icons/app/download-row.svg";
+    DOWNLOAD_ROW = "download-row.svg";
     /// Lucide's `check`, at stroke 1.75: an installed setup row.
-    pub const CHECK: &str = "icons/app/check.svg";
+    CHECK = "check.svg";
     /// Lucide's `clock`, at stroke 1.75: a queued setup row.
-    pub const CLOCK: &str = "icons/app/clock.svg";
+    CLOCK = "clock.svg";
     /// Lucide's `package-open`, at stroke 1.75: a setup row that is extracting.
-    pub const PACKAGE_OPEN: &str = "icons/app/package-open.svg";
+    PACKAGE_OPEN = "package-open.svg";
     /// Lucide's `triangle-alert`, at stroke 1.5: the failure dialog's header tile.
-    pub const TRIANGLE_ALERT: &str = "icons/app/triangle-alert.svg";
+    TRIANGLE_ALERT = "triangle-alert.svg";
     /// Lucide's `triangle-alert`, at stroke 1.75: the setup row that stopped.
-    pub const TRIANGLE_ALERT_ROW: &str = "icons/app/triangle-alert-row.svg";
+    TRIANGLE_ALERT_ROW = "triangle-alert-row.svg";
     /// Lucide's `rotate-ccw`, at stroke 1.75: the failure dialog's Try again.
-    pub const ROTATE_CCW: &str = "icons/app/rotate-ccw.svg";
+    ROTATE_CCW = "rotate-ccw.svg";
     /// Lucide's `ellipsis`, at stroke 2.75: the file options control `gui_tauri`'s `FileMenuTrigger` draws.
-    pub const ELLIPSIS: &str = "icons/app/ellipsis.svg";
+    ELLIPSIS = "ellipsis.svg";
     /// Lucide's `maximize-2`, at stroke 1.5: the head of the navbar's dimensions comparison.
-    pub const MAXIMIZE_2: &str = "icons/app/maximize-2.svg";
+    MAXIMIZE_2 = "maximize-2.svg";
     /// Lucide's `chevrons-left-right`, at stroke 1.5: the split comparison's divider handle.
-    pub const CHEVRONS_LEFT_RIGHT: &str = "icons/app/chevrons-left-right.svg";
+    CHEVRONS_LEFT_RIGHT = "chevrons-left-right.svg";
     /// Lucide's `sliders-horizontal`, at stroke 1.5: the General page's.
-    pub const SLIDERS_HORIZONTAL: &str = "icons/app/sliders-horizontal.svg";
+    SLIDERS_HORIZONTAL = "sliders-horizontal.svg";
     /// Lucide's `x`, at stroke 1.75: a dialog's close control, which `gui_tauri`'s `DialogTitleBar` draws heavier than
     /// the rest.
-    pub const X: &str = "icons/app/x.svg";
+    X = "x.svg";
     /// Lucide's `chevron-down`, at stroke 1.5: a select's trigger.
-    pub const CHEVRON_DOWN: &str = "icons/app/chevron-down.svg";
+    CHEVRON_DOWN = "chevron-down.svg";
     /// Lucide's `check`, at stroke 1.5: the chosen item of a select's menu. A second file because the setup row's is
     /// drawn at 1.75.
-    pub const CHECK_ITEM: &str = "icons/app/check-item.svg";
+    CHECK_ITEM = "check-item.svg";
     /// Lucide's `cpu`, at stroke 1.5: the Performance page's.
-    pub const CPU: &str = "icons/app/cpu.svg";
+    CPU = "cpu.svg";
     /// Lucide's `sparkles`, at stroke 1.5: the Enhancements page's.
-    pub const SPARKLES: &str = "icons/app/sparkles.svg";
+    SPARKLES = "sparkles.svg";
     /// Lucide's `waves`, at stroke 1.5: Denoise's. `lucide-react`'s `Waves` is an alias of `waves-horizontal`, the
     /// name Kit ships it under.
-    pub const WAVES: &str = "icons/app/waves-horizontal.svg";
+    WAVES = "waves-horizontal.svg";
     /// Lucide's `scan-face`, at stroke 1.5: Face Recovery's.
-    pub const SCAN_FACE: &str = "icons/app/scan-face.svg";
+    SCAN_FACE = "scan-face.svg";
     /// Lucide's `paintbrush`, at stroke 1.5: Colorization's.
-    pub const PAINTBRUSH: &str = "icons/app/paintbrush.svg";
+    PAINTBRUSH = "paintbrush.svg";
     /// Lucide's `sun`, at stroke 1.5: Light Adjustment's.
-    pub const SUN: &str = "icons/app/sun.svg";
+    SUN = "sun.svg";
     /// Lucide's `palette`, at stroke 1.5: Color Balance's.
-    pub const PALETTE: &str = "icons/app/palette.svg";
+    PALETTE = "palette.svg";
     /// Lucide's `triangle`, at stroke 1.5: Sharpen's.
-    pub const TRIANGLE: &str = "icons/app/triangle.svg";
+    TRIANGLE = "triangle.svg";
     /// Lucide's `hard-drive`, at stroke 1.5: the Storage page's.
-    pub const HARD_DRIVE: &str = "icons/app/hard-drive.svg";
+    HARD_DRIVE = "hard-drive.svg";
     /// Lucide's `trash-2`, at stroke 1.5: a model row's delete control and the delete confirmation's icon. Kit does not
     /// ship it, so it is Lucide's own file at the application's stroke.
-    pub const TRASH_2: &str = "icons/app/trash-2.svg";
+    TRASH_2 = "trash-2.svg";
 }
 
 /// The application's own files, each prefix with what it serves.
-const OURS: [(&str, &[Embedded]); 2] = [(PREFIX, &ICONS), (IMAGE_PREFIX, &IMAGES)];
+const OURS: [(&str, &[Embedded]); 2] = [(PREFIX, ICONS), (IMAGE_PREFIX, &IMAGES)];
 
 /// Answers [`PREFIX`] and [`IMAGE_PREFIX`] from the embedded files and every other path from Kit's
 /// [`gpui_kit::assets::Assets`].
@@ -194,7 +171,7 @@ mod tests {
 
     use gpui_kit::{AssetSource, DevicePixels, Image, ImageFormat, SvgRenderer, size};
 
-    use super::{AppAssets, ICONS, IMAGE_PREFIX, IMAGES, PREFIX, icon, image};
+    use super::{ALL_ICONS, AppAssets, ICONS, IMAGE_PREFIX, IMAGES, PREFIX, image};
 
     /// The stroke width written into an SVG's root element.
     fn stroke_width(svg: &str) -> &str {
@@ -207,41 +184,7 @@ mod tests {
     fn every_icon_loads_and_parses_as_svg() {
         let renderer = SvgRenderer::new(Arc::new(AppAssets));
 
-        for path in [
-            icon::CHEVRONS_UP,
-            icon::CHEVRONS_DOWN,
-            icon::PLUS,
-            icon::MINUS,
-            icon::UPLOAD,
-            icon::FOLDER_OPEN,
-            icon::PREVIEW_FULL,
-            icon::PREVIEW_SIDE,
-            icon::PREVIEW_SPLIT,
-            icon::DOWNLOAD,
-            icon::INFO,
-            icon::DOWNLOAD_ROW,
-            icon::CHECK,
-            icon::CLOCK,
-            icon::PACKAGE_OPEN,
-            icon::TRIANGLE_ALERT,
-            icon::TRIANGLE_ALERT_ROW,
-            icon::ROTATE_CCW,
-            icon::CHEVRONS_LEFT_RIGHT,
-            icon::SLIDERS_HORIZONTAL,
-            icon::X,
-            icon::CHEVRON_DOWN,
-            icon::CHECK_ITEM,
-            icon::CPU,
-            icon::SPARKLES,
-            icon::WAVES,
-            icon::SCAN_FACE,
-            icon::PAINTBRUSH,
-            icon::SUN,
-            icon::PALETTE,
-            icon::TRIANGLE,
-            icon::HARD_DRIVE,
-            icon::TRASH_2,
-        ] {
+        for &path in ALL_ICONS {
             let bytes = AppAssets.load(path).unwrap().unwrap_or_else(|| panic!("{path} is not served"));
             assert!(renderer.parse_svg(&bytes).is_ok(), "{path} does not parse as SVG");
         }
