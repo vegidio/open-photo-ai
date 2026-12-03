@@ -22,12 +22,14 @@ use serde::{Deserialize, Serialize};
 use crate::assets::icon;
 use crate::drawer::state::{DrawerState, drawer_state};
 use crate::drawer::{DRAWER_BLEEDING, DRAWER_HEIGHT};
-use crate::images::showing::{Showing, fit_inside};
+use crate::enhancements::progress::Indicator;
+use crate::enhancements::run::{self, Run};
+use crate::images::showing::{Showing, Shown, fit_inside};
 use crate::images::views::{self, View, Viewport, Views, ZOOM_WHEEL_STEP};
 use crate::images::{Files, files, opening, pixels};
 use crate::settings::Background;
 use crate::theme::{ActiveAppTheme, RADIUS_XL};
-use crate::ui::{Button, Particles, ShineBorder};
+use crate::ui::{Button, Particles, Progress, ShineBorder};
 use crate::{settings, surface};
 
 /// The canvas's padding and the gap between its two panes: `p-0.5` and `gap-0.5`.
@@ -50,6 +52,11 @@ const DIVIDER_STEP: f32 = 0.02;
 
 /// The divider's line: `w-0.5`.
 const DIVIDER_WIDTH: Pixels = px(2.0);
+
+/// The progress chip's box: `w-37 h-8`, `top-4 right-4`, `rounded-lg`.
+const CHIP_SIZE: Size<Pixels> = size(px(148.0), px(32.0));
+const CHIP_INSET: Pixels = px(16.0);
+const CHIP_RADIUS: Pixels = px(8.0);
 
 /// The divider's round handle: `size-8`, with a `border-2`.
 const HANDLE: Pixels = px(32.0);
@@ -122,7 +129,12 @@ type Layout = (Bounds<Pixels>, f32);
 /// The canvas, which holds the photograph it draws until the next one can be painted.
 pub struct Preview {
     files: Entity<Files>,
+    /// The current image, which the original pane draws, and the enhanced pane too until a result is shown.
     showing: Showing,
+    /// The held result while it belongs to the current image, which the enhanced pane draws.
+    result: Showing,
+    /// The run of the current image's enhancements: the result it holds and the chip's state.
+    run: Entity<Run>,
     /// The canvas's own size, as last laid out, and the window's scale factor then: what the rendition's bound is
     /// derived from. Zero until the first layout.
     measured: Size<Pixels>,
@@ -153,6 +165,7 @@ pub struct Preview {
     _views: Subscription,
     _drawer: Subscription,
     _settings: Subscription,
+    _run: Subscription,
 }
 
 impl Preview {
@@ -177,9 +190,18 @@ impl Preview {
             cx.notify();
         });
 
+        // A result landing or let go changes what the enhanced pane draws; a report changes the chip.
+        let run = run::run(cx);
+        let run_changed = cx.observe(&run, |this, _, cx| {
+            this.follow(cx);
+            cx.notify();
+        });
+
         Self {
             files,
             showing: Showing::default(),
+            result: Showing::default(),
+            run,
             measured: Size::default(),
             scale: 1.0,
             origin: Point::default(),
@@ -194,6 +216,7 @@ impl Preview {
             _views: views_changed,
             _drawer: drawer_changed,
             _settings: settings_changed,
+            _run: run_changed,
         }
     }
 
@@ -210,13 +233,49 @@ impl Preview {
         let (scale, photo) = record.as_ref().map_or((1.0, (0, 0)), |record| {
             (self.views.read(cx).get(&record.path).scale, record.dimensions.unwrap_or_default())
         });
-        let bound = pixels::ladder_bound(f32::from(pane.width.max(pane.height)) * self.scale, scale, photo);
-        self.showing.follow(record.as_ref(), bound, |this: &mut Self| &mut this.showing, cx);
+        let device = f32::from(pane.width.max(pane.height)) * self.scale;
+        self.showing.follow(
+            record.as_ref(),
+            pixels::ladder_bound(device, scale, photo),
+            |this: &mut Self| &mut this.showing,
+            cx,
+        );
+
+        // The held result, while it was made from the current photograph as it is now. Asked for at its own
+        // dimensions, so a 4x upscale is zoomed into at its real detail.
+        let held = record.as_ref().and_then(|record| {
+            self.run
+                .read(cx)
+                .held()
+                .filter(|held| held.path == record.path && record.identity.as_ref() == Some(&held.source_identity))
+                .cloned()
+        });
+        let bound = held.as_ref().map_or(0, |held| pixels::ladder_bound(device, scale, held.picture.dimensions()));
+        self.result.follow_result(held.as_ref(), bound, |this: &mut Self| &mut this.result, cx);
+    }
+
+    /// The enhanced pane's label: named for what it draws, so Enhanced only while it draws a result.
+    fn enhanced_label(&self) -> String {
+        if self.result.shown().is_some() {
+            t!("preview.pane.enhanced")
+        } else {
+            t!("preview.pane.original")
+        }
+        .to_string()
+    }
+
+    /// What the enhanced pane draws: the result once one is shown, the photograph otherwise.
+    fn enhanced_shown(&self) -> Option<&Shown> {
+        self.result.shown().or(self.showing.shown())
     }
 
     /// What a pane draws a view of in `mode`: the shown photograph and its fitted size, once the canvas has a size.
     fn geometry(&self, mode: PreviewMode) -> Option<Geometry> {
-        let shown = self.showing.shown()?;
+        self.geometry_of(self.showing.shown()?, mode)
+    }
+
+    /// What a pane draws `shown` at in `mode`: its fitted size at its own dimensions, and the pane's size.
+    fn geometry_of(&self, shown: &Shown, mode: PreviewMode) -> Option<Geometry> {
         let pane = pane_size(self.measured, mode);
         let pane = size(f32::from(pane.width), f32::from(pane.height));
         let (width, height) = fit_inside((pane.width, pane.height), shown.dimensions, true);
@@ -535,7 +594,9 @@ impl Render for Preview {
                         } else {
                             this.child(empty(cx))
                         }
-                    }),
+                    })
+                    // Over the panes, from the moment a run is asked for until it ends.
+                    .children(self.run.read(cx).indicator().filter(|_| has_image).map(progress_chip)),
             )
             // The region that takes a drop, and the mark drawn on it while a drag is over it: `gui_tauri`'s shine, two
             // colours sweeping around its border. On the region's own edge, so what is offered is what is taken.
@@ -579,8 +640,12 @@ impl Preview {
     /// either pans it, and its moves and release are heard here, wherever the pointer goes.
     fn comparison(&self, mode: PreviewMode, drawer_open: bool, cx: &Context<Self>) -> impl IntoElement {
         let original = || t!("preview.pane.original").to_string();
+        let enhanced_label = self.enhanced_label();
+        let source = self.showing.shown();
         let geometry = self.geometry(mode);
         let geometry = geometry.as_ref();
+        let result = self.enhanced_shown();
+        let result_geometry = result.and_then(|shown| self.geometry_of(shown, mode));
 
         div()
             .debug_selector(|| "preview-comparison".into())
@@ -591,10 +656,11 @@ impl Preview {
             .gap(INSET)
             .p(INSET)
             .when(mode != PreviewMode::Full, |this| {
-                this.child(self.pane(Side::Original, original(), drawer_open, geometry, cx).flex_1().h_full())
+                this.child(self.pane(Side::Original, original(), drawer_open, source, geometry, cx).flex_1().h_full())
             })
             .map(|this| {
-                let enhanced = self.pane(Side::Enhanced, original(), drawer_open, geometry, cx);
+                let enhanced =
+                    self.pane(Side::Enhanced, enhanced_label, drawer_open, result, result_geometry.as_ref(), cx);
                 match mode {
                     PreviewMode::Split => this.child(self.split_overlay(enhanced)).child(self.divider(cx)),
                     PreviewMode::Full | PreviewMode::Side => this.child(enhanced.flex_1().h_full()),
@@ -732,11 +798,12 @@ impl Preview {
         side: Side,
         label: String,
         drawer_open: bool,
+        shown: Option<&Shown>,
         geometry: Option<&Geometry>,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let theme = cx.theme();
-        let plate = self.showing.shown().zip(geometry).map(|(shown, geometry)| {
+        let plate = shown.zip(geometry).map(|(shown, geometry)| {
             let view = views::clamp(self.views.read(cx).get(&geometry.path), geometry.fitted, geometry.pane);
             let at = views::offset(view, geometry.fitted, geometry.pane);
             img(ImageSource::Render(shown.image.clone()))
@@ -801,6 +868,60 @@ impl Preview {
                     .child(label),
             )
     }
+}
+
+/// The progress chip: `gui_tauri`'s `ProgressBar`, 148x32px at 16px from the canvas's top-right corner.
+///
+/// - Three stacked drop shadows, a hairline contact shadow and two wider, softer casts, so it reads as raised over any
+///   photograph.
+/// - The track is the app's [`Progress`] (Kit's base primitive, which makes it a progress indicator to a screen reader)
+///   filling the box, at the chain's fraction. Kit's styled bar has a fixed height, so it cannot be 32px.
+/// - The bevel is drawn over the track and its fill: a 1px light top edge, a 1px dark bottom edge and an 8% white
+///   hairline. GPUI has no inset shadow, so each is a bordered overlay.
+/// - The label, centred, 13px medium white, on one line.
+fn progress_chip(indicator: Indicator) -> impl IntoElement {
+    let overlay = || div().absolute().top_0().left_0().size_full().rounded(CHIP_RADIUS);
+
+    div()
+        .debug_selector(|| "preview-progress".into())
+        .absolute()
+        .top(CHIP_INSET)
+        .right(CHIP_INSET)
+        .w(CHIP_SIZE.width)
+        .h(CHIP_SIZE.height)
+        .rounded(CHIP_RADIUS)
+        .overflow_hidden()
+        .shadow(vec![
+            BoxShadow::new(px(0.0), px(1.0), black().opacity(0.35)).blur_radius(px(2.0)),
+            BoxShadow::new(px(0.0), px(4.0), black().opacity(0.45))
+                .blur_radius(px(10.0))
+                .spread_radius(px(-2.0)),
+            BoxShadow::new(px(0.0), px(12.0), black().opacity(0.5))
+                .blur_radius(px(28.0))
+                .spread_radius(px(-8.0)),
+        ])
+        .child(
+            Progress::new("preview-progress-bar", indicator.fraction)
+                .height(CHIP_SIZE.height)
+                .radius(CHIP_RADIUS)
+                .debug_selector(|| "preview-progress-bar".into()),
+        )
+        .child(overlay().border_t_1().border_color(white().opacity(0.3)))
+        .child(overlay().border_b_1().border_color(black().opacity(0.35)))
+        .child(overlay().border_1().border_color(white().opacity(0.08)))
+        .child(
+            overlay()
+                .debug_selector(|| "preview-progress-label".into())
+                .flex()
+                .items_center()
+                .justify_center()
+                .px_1()
+                .text_size(px(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(white())
+                .whitespace_nowrap()
+                .child(indicator.text()),
+        )
 }
 
 /// The invitation to supply an image.
@@ -2006,5 +2127,219 @@ mod tests {
 
         assert_eq!(canvas_asks(&identity, &scripted, &levels), levels, "zooming out asked for something");
         assert!(!scripted.waiting().contains(&identity));
+    }
+    // ── The enhanced result ─────────────────────────────────────────────────────────────────────────────────────────
+
+    mod run {
+        use std::path::Path;
+
+        use gpui_kit as gpui;
+        use gpui_kit::{TestAppContext, VisualTestContext, px};
+        use opai::{Family, Stage};
+
+        use super::{PreviewMode, opened};
+        use crate::app::test_preview;
+        use crate::enhancements::new_enhancement;
+        use crate::enhancements::progress::tests::{installing, report};
+        use crate::images::backend::RunOutcome;
+        use crate::images::backend::scripted::{Scripted, enhanced};
+        use crate::images::{test_admit, test_record};
+        use crate::settings::Settings;
+
+        const A: &str = "/photos/a.jpg";
+
+        fn add(path: &str, family: Family, cx: &mut VisualTestContext) {
+            cx.update(|_, cx| {
+                let enhancement =
+                    new_enhancement(family, &test_record(path, 1600, 1200), &Settings::default()).unwrap();
+                crate::enhancements::update(cx, |list| list.add(Path::new(path), enhancement).unwrap());
+            });
+            cx.run_until_parked();
+        }
+
+        fn remove(path: &str, family: Family, cx: &mut VisualTestContext) {
+            cx.update(|_, cx| crate::enhancements::update(cx, |list| list.remove(Path::new(path), family)));
+            cx.run_until_parked();
+        }
+
+        /// The identities each pane draws, original then enhanced, and the enhanced pane's label.
+        fn drawn(cx: &mut VisualTestContext) -> (Option<String>, Option<String>, String) {
+            let preview = test_preview(cx);
+            cx.update(|_, cx| {
+                let preview = preview.read(cx);
+                let identity =
+                    |shown: Option<&crate::images::showing::Shown>| shown.map(|shown| shown.rendition.identity.clone());
+                (identity(preview.showing.shown()), identity(preview.enhanced_shown()), preview.enhanced_label())
+            })
+        }
+
+        /// Answers the run in flight with a result `identity`, and lands its rendition.
+        fn land_result(scripted: &Scripted, identity: &str, cx: &mut VisualTestContext) {
+            scripted.answer_last(enhanced(identity, (3200, 2400)));
+            cx.run_until_parked();
+            assert!(scripted.waiting().contains(&identity.to_string()), "the result's rendition was not asked for");
+            scripted.land(identity, Some((1024, 768)));
+            cx.run_until_parked();
+        }
+
+        fn the_enhanced_pane_draws_the_result_until_the_list_empties(mode: PreviewMode, cx: &mut TestAppContext) {
+            let (scripted, cx) = opened(mode, A, 1600, 1200, cx);
+            let source = test_record(A, 1600, 1200).identity;
+            assert_eq!(drawn(cx), (source.clone(), source.clone(), "Original".into()), "before any result");
+
+            add(A, Family::Upscale, cx);
+            land_result(&scripted, "r1", cx);
+            let result = (source.clone(), Some("r1".to_string()), "Enhanced".to_string());
+            assert_eq!(drawn(cx), result, "the landed result");
+            assert!(cx.debug_bounds("preview-plate-enhanced").is_some(), "the result has no plate");
+
+            add(A, Family::Denoise, cx);
+            assert_eq!(drawn(cx), result, "the result went while the next run was in flight");
+            scripted.answer_last(RunOutcome::Stopped);
+            cx.run_until_parked();
+            assert_eq!(drawn(cx), result, "a stopped run changed the pane");
+            add(A, Family::Sharpen, cx);
+            scripted.answer_last(RunOutcome::Failed("boom".into()));
+            cx.run_until_parked();
+            assert_eq!(drawn(cx), result, "a failed run changed the pane");
+
+            for family in [Family::Upscale, Family::Denoise, Family::Sharpen] {
+                remove(A, family, cx);
+            }
+            assert_eq!(drawn(cx), (source.clone(), source, "Original".into()), "the emptied list kept the result");
+        }
+
+        #[gpui::test]
+        fn side_by_side_draws_the_result_on_the_right_labelled_enhanced(cx: &mut TestAppContext) {
+            the_enhanced_pane_draws_the_result_until_the_list_empties(PreviewMode::Side, cx);
+        }
+
+        #[gpui::test]
+        fn full_draws_the_result_labelled_enhanced(cx: &mut TestAppContext) {
+            the_enhanced_pane_draws_the_result_until_the_list_empties(PreviewMode::Full, cx);
+        }
+
+        #[gpui::test]
+        fn split_draws_the_result_right_of_the_divider_labelled_enhanced(cx: &mut TestAppContext) {
+            the_enhanced_pane_draws_the_result_until_the_list_empties(PreviewMode::Split, cx);
+        }
+
+        #[gpui::test]
+        fn moving_to_another_image_draws_its_source_at_once(cx: &mut TestAppContext) {
+            let (scripted, cx) = opened(PreviewMode::Side, A, 1600, 1200, cx);
+            add(A, Family::Upscale, cx);
+            land_result(&scripted, "r1", cx);
+
+            let b = test_record("/photos/b.jpg", 1600, 1200);
+            test_admit(vec![b.clone()], cx);
+            scripted.land(b.identity.as_deref().unwrap(), Some((1024, 768)));
+            cx.run_until_parked();
+
+            assert_eq!(drawn(cx), (b.identity.clone(), b.identity, "Original".into()));
+        }
+
+        // ── The progress chip ───────────────────────────────────────────────────────────────────────────────────────
+
+        fn chip(cx: &mut VisualTestContext) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+            cx.debug_bounds("preview-progress")
+        }
+
+        /// The chip's label as drawn, and its fill's width.
+        fn chip_state(cx: &mut VisualTestContext) -> (String, f32) {
+            let label = cx.update(|_, cx| {
+                crate::enhancements::run::run(cx).read(cx).indicator().expect("a run is in flight").text()
+            });
+            let fill = cx.debug_bounds("preview-progress-bar-indicator").expect("the fill is drawn");
+            (label, f32::from(fill.size.width))
+        }
+
+        #[gpui::test]
+        fn the_chip_is_up_from_the_ask_until_the_run_settles_labelled_by_what_it_is_doing(cx: &mut TestAppContext) {
+            let (scripted, cx) = opened(PreviewMode::Side, A, 1600, 1200, cx);
+            assert!(chip(cx).is_none(), "a chip with nothing running");
+
+            add(A, Family::Upscale, cx);
+            let canvas = cx.debug_bounds("preview").expect("the canvas is drawn");
+            let bounds = chip(cx).expect("the chip is up as soon as the run is asked for");
+            assert_eq!(bounds.size, gpui_kit::size(px(148.0), px(32.0)));
+            assert_eq!(bounds.top() - canvas.top(), px(16.0));
+            assert_eq!(canvas.right() - bounds.right(), px(16.0));
+            assert_eq!(chip_state(cx), ("Enhancing".into(), 0.0));
+
+            scripted.report_last(&report(Family::Upscale, Stage::Running, 0.5));
+            cx.run_until_parked();
+            assert_eq!(chip_state(cx), ("Upscale".into(), 74.0));
+
+            cx.executor().advance_clock(std::time::Duration::from_millis(16));
+            scripted.report_last(&report(Family::Upscale, installing(0.37), 0.5));
+            cx.run_until_parked();
+            assert_eq!(chip_state(cx).0, "Downloading 37%");
+
+            // It goes when the run settles, whichever way: each outcome on a run of its own.
+            let outcomes = [enhanced("r1", (3200, 2400)), RunOutcome::Failed("boom".into()), RunOutcome::Stopped];
+            for (outcome, next) in outcomes.into_iter().zip([Some(Family::Denoise), Some(Family::Sharpen), None]) {
+                scripted.answer_last(outcome);
+                cx.run_until_parked();
+                assert!(chip(cx).is_none(), "the chip outlived its run");
+                if let Some(family) = next {
+                    add(A, family, cx);
+                    assert!(chip(cx).is_some(), "the next run has no chip");
+                }
+            }
+        }
+
+        // ── Notices ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+        /// Lets a notice slide in, and answers which run notices are drawn.
+        fn notices(cx: &mut VisualTestContext) -> (bool, bool) {
+            cx.executor().advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+            (
+                cx.debug_bounds("enhance-failed-notice").is_some(),
+                cx.debug_bounds("face-detect-failed-notice").is_some(),
+            )
+        }
+
+        #[gpui::test]
+        fn a_failed_run_raises_its_notice_and_keeps_the_pane(cx: &mut TestAppContext) {
+            let (scripted, cx) = opened(PreviewMode::Side, A, 1600, 1200, cx);
+            add(A, Family::Upscale, cx);
+            land_result(&scripted, "r1", cx);
+            add(A, Family::Denoise, cx);
+
+            scripted.answer_last(RunOutcome::Failed("boom".into()));
+            cx.run_until_parked();
+
+            assert_eq!(notices(cx), (true, false));
+            assert_eq!(drawn(cx).1.as_deref(), Some("r1"), "a failure changed the pane");
+        }
+
+        #[gpui::test]
+        fn a_stopped_or_displaced_run_raises_nothing(cx: &mut TestAppContext) {
+            let (scripted, cx) = opened(PreviewMode::Side, A, 1600, 1200, cx);
+            add(A, Family::Upscale, cx);
+            add(A, Family::Denoise, cx);
+            scripted.state().runs.borrow()[0].answer(RunOutcome::Failed("displaced".into()));
+            cx.run_until_parked();
+            scripted.answer_last(RunOutcome::Stopped);
+            cx.run_until_parked();
+
+            assert_eq!(notices(cx), (false, false));
+        }
+
+        #[gpui::test]
+        fn a_failed_face_detection_raises_its_notice_and_still_draws_the_result(cx: &mut TestAppContext) {
+            let (scripted, cx) = opened(PreviewMode::Side, A, 1600, 1200, cx);
+            add(A, Family::FaceRecovery, cx);
+            let RunOutcome::Enhanced { picture, .. } = enhanced("r1", (1600, 1200)) else { unreachable!() };
+
+            scripted.answer_last(RunOutcome::Enhanced { picture, faces_failed: true });
+            cx.run_until_parked();
+            scripted.land("r1", Some((1024, 768)));
+            cx.run_until_parked();
+
+            assert_eq!(notices(cx), (false, true));
+            assert_eq!(drawn(cx).1.as_deref(), Some("r1"));
+        }
     }
 }

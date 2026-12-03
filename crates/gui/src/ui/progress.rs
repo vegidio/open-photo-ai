@@ -23,6 +23,8 @@ pub struct Progress {
     id: ElementId,
     value: f32,
     height: Pixels,
+    /// The corners' radius, or `None` for a pill.
+    radius: Option<Pixels>,
     selector: Option<Rc<dyn Fn() -> String>>,
 }
 
@@ -30,7 +32,20 @@ impl Progress {
     /// A bar at `value`, in `0..=1`, clamped, on a `secondary` track - the one every use in the reference sets. 8px tall
     /// unless set, as shadcn's default is.
     pub fn new(id: impl Into<ElementId>, value: f64) -> Self {
-        Self { id: id.into(), value: value.clamp(0.0, 1.0) as f32, height: px(8.0), selector: None }
+        Self {
+            id: id.into(),
+            value: value.clamp(0.0, 1.0) as f32,
+            height: px(8.0),
+            radius: None,
+            selector: None,
+        }
+    }
+
+    /// Rounds the track's corners, and the indicator's left ones (and right ones once full), by `radius` rather than
+    /// into a pill: the canvas's progress chip is `rounded-lg`.
+    pub fn radius(mut self, radius: Pixels) -> Self {
+        self.radius = Some(radius);
+        self
     }
 
     /// The track's height.
@@ -58,6 +73,7 @@ impl Progress {
     fn build(self, cx: &App) -> BaseProgress {
         let theme = cx.theme();
         let indicator = self.selector.clone();
+        let full = self.value >= 1.0;
 
         BaseProgress::new(self.id)
             .value(self.value * 100.0)
@@ -66,7 +82,10 @@ impl Progress {
             .w_full()
             .flex_none()
             .h(self.height)
-            .rounded_full()
+            .map(|this| match self.radius {
+                Some(radius) => this.rounded(radius),
+                None => this.rounded_full(),
+            })
             .overflow_hidden()
             .bg(theme.secondary)
             .child(
@@ -79,8 +98,13 @@ impl Progress {
                     .left_0()
                     .h_full()
                     .w(relative(self.value))
-                    .rounded_l_full()
-                    .when(self.value >= 1.0, |this| this.rounded_r_full())
+                    .map(|this| match self.radius {
+                        Some(radius) => this
+                            .rounded_tl(radius)
+                            .rounded_bl(radius)
+                            .when(full, |this| this.rounded_tr(radius).rounded_br(radius)),
+                        None => this.rounded_l_full().when(full, |this| this.rounded_r_full()),
+                    })
                     .bg(theme.primary),
             )
     }

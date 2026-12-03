@@ -15,6 +15,7 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 use crate::assets::icon;
+use crate::enhancements::{self, upscale_factor};
 use crate::file_menu::{MenuAnchor, file_menu};
 use crate::images::{Files, ImageRecord, files};
 use crate::theme::{ActiveAppTheme, TEXT_13};
@@ -51,18 +52,22 @@ pub struct Navbar {
     #[cfg(test)]
     pub(crate) renders: usize,
     _files: Subscription,
+    /// An image's list decides the output size its dimensions report.
+    _enhancements: Subscription,
 }
 
 impl Navbar {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let files = files::files(cx);
         let subscription = cx.observe(&files, |_, _, cx| cx.notify());
+        let enhancements_changed = cx.observe(&enhancements::enhancements(cx), |_, _, cx| cx.notify());
         Self {
             files,
             should_move: false,
             #[cfg(test)]
             renders: 0,
             _files: subscription,
+            _enhancements: enhancements_changed,
         }
     }
 }
@@ -116,7 +121,10 @@ impl Render for Navbar {
             .child(div().font_weight(FontWeight::MEDIUM).text_base().line_height(rems(1.5)).child(crate::TITLE))
             .children(current.as_ref().map(|file| current_file(file, cx)))
             .child(div().flex_1())
-            .children(current.as_ref().and_then(|file| dimensions(file, &trigger_width, cx)))
+            .children(current.as_ref().and_then(|file| {
+                let scale = upscale_factor(enhancements::enhancements(cx).read(cx).get(&file.path));
+                dimensions(file, scale, &trigger_width, cx)
+            }))
             // Kit's button prevents the default on press, so pressing one never starts a window move. About is inert
             // until its dialog lands.
             .child(
@@ -190,13 +198,27 @@ fn format_dimensions((width, height): (u32, u32)) -> String {
     format!("{width} x {height}")
 }
 
-/// What the current image measures, and on hover the file's own size against the output's. Absent for a file whose
-/// header could not be read: a block reading nothing is a worse answer than none.
-///
-/// The output is the file's size until enhancements can enlarge it, and the cropped row arrives with Crop.
-fn dimensions(file: &ImageRecord, trigger_width: &Entity<Pixels>, cx: &App) -> Option<impl IntoElement> {
+/// The size `dimensions` comes out at once its list enlarges it by `scale`: each edge rounded, as `gui_tauri` rounds
+/// it.
+fn output_dimensions((width, height): (u32, u32), scale: f64) -> (u32, u32) {
+    let enlarge = |edge: u32| (f64::from(edge) * scale).round() as u32;
+    (enlarge(width), enlarge(height))
+}
+
+/// What the block reports: the size the user is working towards, so the output's where the list enlarges the
+/// photograph and the file's own otherwise. The framing's arrives with Crop.
+fn reported_dimensions(dimensions: (u32, u32), scale: f64) -> (u32, u32) {
+    if scale > 1.0 { output_dimensions(dimensions, scale) } else { dimensions }
+}
+
+/// What the current image measures, and on hover the file's own size against the output's, which its list's upscale
+/// enlarges by `scale`. Absent for a file whose header could not be read: a block reading nothing is a worse answer than
+/// none.
+fn dimensions(file: &ImageRecord, scale: f64, trigger_width: &Entity<Pixels>, cx: &App) -> Option<impl IntoElement> {
     let dimensions = file.dimensions?;
-    let (original, output) = (format_dimensions(dimensions), format_dimensions(dimensions));
+    let original = format_dimensions(dimensions);
+    let output = format_dimensions(output_dimensions(dimensions, scale));
+    let reported = format_dimensions(reported_dimensions(dimensions, scale));
     let theme = cx.theme();
     let (muted, mono) = (theme.muted_foreground, theme.mono_font_family.clone());
     let hover = theme.accent.opacity(0.5);
@@ -223,7 +245,7 @@ fn dimensions(file: &ImageRecord, trigger_width: &Entity<Pixels>, cx: &App) -> O
         .py(px(2.0))
         .hover(move |style| style.bg(hover))
         .child(div().text_size(TEXT_13).line_height(px(16.0)).child(t!("navbar.dimensions.title").to_string()))
-        .child(mono_value(output.clone(), mono, muted))
+        .child(mono_value(reported, mono, muted))
         // Measures the trigger, whose width follows the language and the numbers.
         .child({
             let trigger_width = trigger_width.clone();
@@ -293,7 +315,7 @@ mod tests {
     use gpui_kit as gpui;
     use gpui_kit::{TestAppContext, VisualTestContext, px};
 
-    use super::format_dimensions;
+    use super::{format_dimensions, output_dimensions, reported_dimensions};
     use crate::app::test_frame;
     use crate::images::{ImageRecord, test_admit, test_record};
 
@@ -346,6 +368,15 @@ mod tests {
             "the card's right edge is not under the block's middle"
         );
         assert!((top - trigger.bottom() - px(20.5)).abs() <= px(0.5), "the card is not 20.5px under the block");
+    }
+
+    #[test]
+    fn an_upscale_reports_the_enlarged_size_and_nothing_else_does() {
+        assert_eq!(reported_dimensions((640, 640), 4.0), (2560, 2560));
+        assert_eq!(reported_dimensions((1001, 667), 1.5), (1502, 1001), "each edge is rounded");
+        assert_eq!(reported_dimensions((640, 640), 1.0), (640, 640));
+        // The comparison's output row follows the scale even at 1x.
+        assert_eq!(output_dimensions((640, 480), 1.0), (640, 480));
     }
 
     #[test]

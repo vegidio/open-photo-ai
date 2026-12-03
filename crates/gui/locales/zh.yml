@@ -114,6 +114,16 @@ preview:
     original: "原图"
     enhanced: "增强后"
   divider: "分隔线"
+  progress:
+    downloading: "下载中 %{percent}%"
+    denoise: "降噪"
+    faceRecovery: "人脸修复"
+    colorization: "上色"
+    lightAdjustment: "光线调整"
+    colorBalance: "色彩平衡"
+    upscale: "放大"
+    sharpen: "锐化"
+    enhancing: "增强中"
 common:
   or: "或"
   "yes": "是"
@@ -225,6 +235,8 @@ appMenu:
 errors:
   showLogsFailed: "无法打开日志文件。你可以在应用的配置文件夹中找到它。"
   revealFileFailed: "无法打开文件管理器。"
+  enhanceFailed: "出了点问题。图片增强失败。"
+  faceDetectFailed: "出了点问题。人脸检测失败。"
 models:
   label: "%{model} %{quality}"
   quality:

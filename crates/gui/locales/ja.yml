@@ -114,6 +114,16 @@ preview:
     original: "元画像"
     enhanced: "補正後"
   divider: "分割線"
+  progress:
+    downloading: "ダウンロード中 %{percent}%"
+    denoise: "ノイズ除去"
+    faceRecovery: "顔の復元"
+    colorization: "カラー化"
+    lightAdjustment: "明るさ調整"
+    colorBalance: "カラーバランス"
+    upscale: "アップスケール"
+    sharpen: "シャープ"
+    enhancing: "補正中"
 common:
   or: "または"
   "yes": "はい"
@@ -225,6 +235,8 @@ appMenu:
 errors:
   showLogsFailed: "ログファイルを開けませんでした。アプリの設定フォルダー内にあります。"
   revealFileFailed: "ファイルマネージャーを開けませんでした。"
+  enhanceFailed: "問題が発生しました。画像を補正できませんでした。"
+  faceDetectFailed: "問題が発生しました。顔を検出できませんでした。"
 models:
   label: "%{model} %{quality}"
   quality:

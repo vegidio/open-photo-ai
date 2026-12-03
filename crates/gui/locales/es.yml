@@ -121,6 +121,16 @@ preview:
     original: "Original"
     enhanced: "Mejorada"
   divider: "Divisor"
+  progress:
+    downloading: "Descargando %{percent}%"
+    denoise: "Reducir ruido"
+    faceRecovery: "Rostros"
+    colorization: "Colorizar"
+    lightAdjustment: "Ajustar luz"
+    colorBalance: "Balance color"
+    upscale: "Escalar"
+    sharpen: "Enfocar"
+    enhancing: "Mejorando"
 common:
   or: "O"
   "yes": "Sí"
@@ -240,6 +250,8 @@ appMenu:
 errors:
   showLogsFailed: "No se pudo abrir el archivo de registro. Lo encontrarás en la carpeta de configuración de la app."
   revealFileFailed: "No se pudo abrir el gestor de archivos."
+  enhanceFailed: "Algo ha ido mal. No se ha podido mejorar la imagen."
+  faceDetectFailed: "Algo ha ido mal. No se han podido detectar rostros."
 models:
   label: "%{model} %{quality}"
   quality:

@@ -116,6 +116,16 @@ preview:
     original: "Original"
     enhanced: "Enhanced"
   divider: "Divider"
+  progress:
+    downloading: "Downloading %{percent}%"
+    denoise: "Denoise"
+    faceRecovery: "Face Recovery"
+    colorization: "Colorize"
+    lightAdjustment: "Light Adjust"
+    colorBalance: "Color Balance"
+    upscale: "Upscale"
+    sharpen: "Sharpen"
+    enhancing: "Enhancing"
 common:
   or: "OR"
   "yes": "Yes"
@@ -231,6 +241,8 @@ appMenu:
 errors:
   showLogsFailed: "Couldn't open the log file. You can find it in the app's configuration folder."
   revealFileFailed: "Couldn't open the file manager."
+  enhanceFailed: "Something went wrong. Failed to enhance image."
+  faceDetectFailed: "Something went wrong. Failed to detect faces."
 models:
   label: "%{model} %{quality}"
   quality:

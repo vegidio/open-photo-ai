@@ -116,6 +116,16 @@ preview:
     original: "Origineel"
     enhanced: "Verbeterd"
   divider: "Scheidingslijn"
+  progress:
+    downloading: "Downloaden %{percent}%"
+    denoise: "Ruis"
+    faceRecovery: "Gezichten"
+    colorization: "Inkleuren"
+    lightAdjustment: "Licht"
+    colorBalance: "Kleur"
+    upscale: "Opschalen"
+    sharpen: "Verscherpen"
+    enhancing: "Verbeteren"
 common:
   or: "OF"
   "yes": "Ja"
@@ -231,6 +241,8 @@ appMenu:
 errors:
   showLogsFailed: "Kan het logbestand niet openen. Je vindt het in de configuratiemap van de app."
   revealFileFailed: "Kon de bestandsbeheerder niet openen."
+  enhanceFailed: "Er is iets misgegaan. De afbeelding kon niet worden verbeterd."
+  faceDetectFailed: "Er is iets misgegaan. Gezichten konden niet worden gedetecteerd."
 models:
   label: "%{model} %{quality}"
   quality:

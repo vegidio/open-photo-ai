@@ -116,6 +116,16 @@ preview:
     original: "Original"
     enhanced: "Förbättrad"
   divider: "Avdelare"
+  progress:
+    downloading: "Laddar ner %{percent} %"
+    denoise: "Brusreducering"
+    faceRecovery: "Ansikten"
+    colorization: "Kolorering"
+    lightAdjustment: "Ljusjustering"
+    colorBalance: "Färgbalans"
+    upscale: "Uppskalning"
+    sharpen: "Skärpa"
+    enhancing: "Förbättrar"
 common:
   or: "ELLER"
   "yes": "Ja"
@@ -231,6 +241,8 @@ appMenu:
 errors:
   showLogsFailed: "Det gick inte att öppna loggfilen. Du hittar den i appens konfigurationsmapp."
   revealFileFailed: "Det gick inte att öppna filhanteraren."
+  enhanceFailed: "Något gick fel. Kunde inte förbättra bilden."
+  faceDetectFailed: "Något gick fel. Kunde inte hitta några ansikten."
 models:
   label: "%{model} %{quality}"
   quality:

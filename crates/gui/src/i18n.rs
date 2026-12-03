@@ -428,6 +428,45 @@ mod tests {
     }
 
     #[test]
+    fn the_run_strings_are_in_every_locale_with_rust_i18n_placeholders() {
+        const KEYS: [&str; 11] = [
+            "preview.progress.downloading",
+            "preview.progress.denoise",
+            "preview.progress.faceRecovery",
+            "preview.progress.colorization",
+            "preview.progress.lightAdjustment",
+            "preview.progress.colorBalance",
+            "preview.progress.upscale",
+            "preview.progress.sharpen",
+            "preview.progress.enhancing",
+            "errors.enhanceFailed",
+            "errors.faceDetectFailed",
+        ];
+        let mut problems = Vec::new();
+
+        for language in LANGUAGES {
+            // Read from the file, so a key reached only through the fallback to `en` is seen as missing.
+            let catalogue = catalogue(language);
+            for key in KEYS {
+                let Some(text) = catalogue.get(key) else {
+                    problems.push(format!("{language}: missing {key}"));
+                    continue;
+                };
+                if text.contains("{{") || text.contains("}}") {
+                    problems.push(format!("{language}: {key} keeps an i18next placeholder: {text}"));
+                }
+            }
+            let downloading = catalogue.get("preview.progress.downloading").map(String::as_str).unwrap_or("");
+            if placeholders(downloading) != BTreeSet::from(["percent"]) {
+                problems.push(format!("{language}: preview.progress.downloading does not carry %{{percent}}"));
+            }
+        }
+
+        assert!(problems.is_empty(), "the run strings are wrong:\n{}", problems.join("\n"));
+        assert_eq!(t!("preview.progress.downloading", locale = "en", percent = 41), "Downloading 41%");
+    }
+
+    #[test]
     fn locales_translate_through_rust_i18n() {
         // Named rather than set: setting the process-wide locale would switch every test running beside this one.
         assert_eq!(t!("preview.empty.browse", locale = "en"), "Browse images");

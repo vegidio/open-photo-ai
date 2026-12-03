@@ -116,6 +116,16 @@ preview:
     original: "Original"
     enhanced: "Verbessert"
   divider: "Trennlinie"
+  progress:
+    downloading: "Herunterladen %{percent}%"
+    denoise: "Entrauschen"
+    faceRecovery: "Gesichter"
+    colorization: "Kolorierung"
+    lightAdjustment: "Lichtanpassung"
+    colorBalance: "Farbbalance"
+    upscale: "Hochskalieren"
+    sharpen: "Schärfen"
+    enhancing: "Wird verbessert"
 common:
   or: "ODER"
   "yes": "Ja"
@@ -231,6 +241,8 @@ appMenu:
 errors:
   showLogsFailed: "Die Protokolldatei konnte nicht geöffnet werden. Sie befindet sich im Konfigurationsordner der App."
   revealFileFailed: "Der Dateimanager konnte nicht geöffnet werden."
+  enhanceFailed: "Etwas ist schiefgelaufen. Das Bild konnte nicht verbessert werden."
+  faceDetectFailed: "Etwas ist schiefgelaufen. Gesichter konnten nicht erkannt werden."
 models:
   label: "%{model} %{quality}"
   quality:

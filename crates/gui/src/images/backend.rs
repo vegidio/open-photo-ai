@@ -9,13 +9,19 @@ use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex, Weak};
 
 use gpui_kit::{App, Global, RenderImage, SharedString, Task};
+use opai::{
+    CancellationToken, ChainFaces, ExecutionProvider, FaceSelection, InferenceError, Operation, OutputDepth, Picture,
+    ProcessOptions,
+};
 
 use super::ImageRecord;
 use super::decoded::Decoded;
 use super::pixels::{reduce, render_image};
 use super::record::describe_all;
 use super::renditions::{Claim, Rendition, Renditions};
+use crate::enhancements::progress::Mailbox;
 use crate::runtime;
+use crate::setup::Ready;
 
 /// Everything the views need from outside the window.
 pub trait Backend: 'static {
@@ -29,6 +35,81 @@ pub trait Backend: 'static {
     /// The photograph at `path` reduced to `rendition`'s bound, or `None` where it could not be read or decoded. `keep`
     /// says whether a decode made for it is kept for the next request.
     fn render(&self, path: PathBuf, rendition: Rendition, keep: Keep, cx: &mut App) -> Task<Option<Arc<RenderImage>>>;
+
+    /// Runs `request`'s chain over its photograph, reporting into `reports`, until it lands or `cancel` stops it.
+    fn enhance(
+        &self,
+        request: RunRequest,
+        reports: Mailbox,
+        cancel: CancellationToken,
+        cx: &mut App,
+    ) -> Task<RunOutcome>;
+
+    /// An enhanced result held in memory, reduced to `rendition`'s bound through the same rendition cache a file's
+    /// renditions are kept in, keyed by the picture's own identity. `None` where the reduction could not be kept.
+    fn render_picture(&self, picture: Picture, rendition: Rendition, cx: &mut App) -> Task<Option<Arc<RenderImage>>>;
+
+    /// Lets go of every rendition of the photograph `identity` names, and of their sprites in GPUI's atlas: what
+    /// releasing an enhanced result does once nothing draws it.
+    fn forget(&self, identity: &str, cx: &mut App);
+}
+
+/// One run of an image's enhancements, as the window asks for it. Built from the current record in
+/// [`Files`](super::Files): no other route reaches [`Backend::enhance`].
+#[derive(Debug, Clone)]
+pub struct RunRequest {
+    /// The photograph's file.
+    pub path: PathBuf,
+    /// The identity the window was told about when it opened the file. A file rewritten since is refused.
+    pub identity: String,
+    /// The chain, built from the image's list.
+    pub operations: Vec<Operation>,
+    /// The processor to run on: the saved one, resolved against what this machine offers.
+    pub provider: ExecutionProvider,
+}
+
+/// How a run ended.
+#[derive(Debug, Clone)]
+pub enum RunOutcome {
+    /// It produced `picture`. `faces_failed` when its face recovery's detection failed: the rest of the chain still ran.
+    Enhanced { picture: Picture, faces_failed: bool },
+    /// It was stopped, displaced, or the runtime went down under it. Nothing to show and nothing to say.
+    Stopped,
+    /// It failed, for the reason given: the error's `Display`, for the log.
+    Failed(String),
+}
+
+/// What `opai`'s answer to a run comes to, `cancelled` being whether the run's token was cancelled by the time it
+/// answered.
+///
+/// | `opai` answers | Outcome |
+/// |---|---|
+/// | `Cancelled` or `Shutdown` | stopped |
+/// | any other error | failed |
+/// | a result, after the token was cancelled | stopped: the run landed after it was displaced |
+/// | a result | enhanced, with `faces_failed` from [`ChainFaces::Failed`] |
+pub fn outcome(result: Result<(Picture, ChainFaces), InferenceError>, cancelled: bool) -> RunOutcome {
+    match result {
+        Err(InferenceError::Cancelled | InferenceError::Shutdown) => RunOutcome::Stopped,
+        Err(error) => RunOutcome::Failed(error.to_string()),
+        Ok(_) if cancelled => RunOutcome::Stopped,
+        Ok((picture, faces)) => {
+            let faces_failed = match faces {
+                ChainFaces::Failed(error) => {
+                    tracing::warn!(%error, "the faces could not be detected; the chain ran without restoring any");
+                    true
+                }
+                ChainFaces::NotAsked | ChainFaces::Found(_) => false,
+            };
+            RunOutcome::Enhanced { picture, faces_failed }
+        }
+    }
+}
+
+/// Releases `images` from GPUI's sprite atlas, so GPU memory follows the rendition cache rather than every image ever
+/// drawn. One still on screen is uploaded again on its next paint.
+fn drop_from_atlas(images: Vec<Arc<RenderImage>>, cx: &mut App) {
+    images.into_iter().for_each(|image| cx.drop_image(image, None));
 }
 
 /// Whether a render keeps the photograph it had to decode.
@@ -122,14 +203,101 @@ impl Backend for Native {
                 tracing::error!(%error, "the photograph could not be drawn");
                 (None, Vec::new())
             });
-            // What the cache let go of leaves GPUI's sprite atlas too, so GPU memory follows the cache rather than every
-            // image ever drawn. An evicted rendition still on screen is uploaded again on its next paint.
+            // What the cache let go of leaves GPUI's sprite atlas too.
             if !evicted.is_empty() {
-                cx.update(|cx| evicted.into_iter().for_each(|image| cx.drop_image(image, None)));
+                cx.update(|cx| drop_from_atlas(evicted, cx));
             }
             image
         })
     }
+
+    fn enhance(
+        &self,
+        request: RunRequest,
+        reports: Mailbox,
+        cancel: CancellationToken,
+        cx: &mut App,
+    ) -> Task<RunOutcome> {
+        // A run is asked for only once setup is ready, which is when this global is set.
+        let Some(opai) = cx.try_global::<Ready>().map(|ready| ready.opai.clone()) else {
+            return Task::ready(RunOutcome::Failed("the application is not ready to run models".into()));
+        };
+        let handle = match runtime::handle(cx) {
+            Ok(handle) => handle,
+            Err(reason) => return Task::ready(RunOutcome::Failed(format!("there is no async runtime: {reason}"))),
+        };
+        let running = handle.spawn(run_chain(opai, self.pipeline.clone(), request, reports, cancel));
+
+        cx.foreground_executor()
+            .spawn(async move { running.await.unwrap_or_else(|error| RunOutcome::Failed(error.to_string())) })
+    }
+
+    fn render_picture(&self, picture: Picture, rendition: Rendition, cx: &mut App) -> Task<Option<Arc<RenderImage>>> {
+        let handle = match runtime::handle(cx) {
+            Ok(handle) => handle,
+            Err(reason) => {
+                tracing::error!(%reason, "the enhanced image could not be drawn: there is no async runtime");
+                return Task::ready(None);
+            }
+        };
+        let pipeline = self.pipeline.clone();
+        let rendering = handle.spawn_blocking(move || pipeline.render_picture_blocking(&picture, &rendition));
+
+        cx.spawn(async move |cx| {
+            let (image, evicted) = rendering.await.unwrap_or_else(|error| {
+                tracing::error!(%error, "the enhanced image could not be drawn");
+                (None, Vec::new())
+            });
+            if !evicted.is_empty() {
+                cx.update(|cx| drop_from_atlas(evicted, cx));
+            }
+            image
+        })
+    }
+
+    fn forget(&self, identity: &str, cx: &mut App) {
+        drop_from_atlas(self.pipeline.renditions.forget(identity), cx);
+    }
+}
+
+/// One run, on the tokio runtime: the source read through the shared decoded cache, so the run reuses the decode the
+/// canvas already made, then `opai`'s chain with the reference's options.
+async fn run_chain(
+    opai: opai::Opai,
+    pipeline: Arc<Pipeline>,
+    request: RunRequest,
+    reports: Mailbox,
+    cancel: CancellationToken,
+) -> RunOutcome {
+    let RunRequest { path, identity, operations, provider } = request;
+
+    let loading = {
+        let identity = identity.clone();
+        tokio::task::spawn_blocking(move || pipeline.decoded.load_blocking(&identity, &path))
+    };
+    let source = match loading.await {
+        Ok(Ok(source)) => source,
+        Ok(Err(error)) => return RunOutcome::Failed(format!("the photograph could not be read: {error}")),
+        Err(error) => return RunOutcome::Failed(error.to_string()),
+    };
+    // These are not the pixels the window was told about, so they are not enhanced under that name.
+    if source.identity() != identity {
+        return RunOutcome::Failed("the file changed after it was opened".into());
+    }
+
+    let options = ProcessOptions {
+        provider,
+        depth: OutputDepth::Eight,
+        on_progress: Some(reports.callback()),
+        cancel: cancel.clone(),
+        faces: FaceSelection::restorable(),
+        ..Default::default()
+    };
+    let result = opai.process(&source, &operations, Some(options)).await;
+    if let Ok(enhanced) = &result {
+        tracing::debug!(providers = ?enhanced.providers, "the run executed on these providers");
+    }
+    outcome(result.map(|enhanced| (enhanced.picture, enhanced.faces)), cancel.is_cancelled())
 }
 
 /// How many passing decodes run at once. Each is a whole photograph in memory (a 45-megapixel RAW developed to 16 bits
@@ -256,6 +424,24 @@ impl Pipeline {
         let evicted = job.keep(&image);
         (Some(image), evicted)
     }
+
+    /// The rendition of an in-memory `picture`, and what the cache evicted to keep it. Blocking.
+    ///
+    /// Made once per bound: a second request for the same rendition is served from the cache, as a file's is.
+    fn render_picture_blocking(
+        &self,
+        picture: &Picture,
+        rendition: &Rendition,
+    ) -> (Option<Arc<RenderImage>>, Vec<Arc<RenderImage>>) {
+        match self.renditions.claim(rendition) {
+            Claim::Ready(image) => (Some(image), Vec::new()),
+            Claim::Produce(job) => {
+                let image = render_image(reduce(picture.pixels(), rendition.bound));
+                let evicted = job.keep(&image);
+                (Some(image), evicted)
+            }
+        }
+    }
 }
 
 /// The extensions the picker filters on, spelled so any casing matches when `any_case` is set.
@@ -292,14 +478,37 @@ pub(crate) mod scripted {
     use std::sync::Arc;
 
     use gpui_kit::{App, RenderImage, SharedString, Task};
-    use image::RgbaImage;
+    use image::{DynamicImage, Rgb, RgbImage, RgbaImage};
+    use opai::{CancellationToken, InferenceProgress, Picture};
 
-    use super::{Backend, Keep, Rendition};
+    use super::{Backend, Keep, Rendition, RunOutcome, RunRequest};
+    use crate::enhancements::progress::Mailbox;
     use crate::images::ImageRecord;
     use crate::images::pixels::render_image;
 
     /// Where a pending render's answer goes.
     type Answer = async_channel::Sender<Option<Arc<RenderImage>>>;
+
+    /// One run asked for: what was asked, where its reports go, its token, and where its answer goes.
+    pub struct AskedRun {
+        pub request: RunRequest,
+        pub reports: Mailbox,
+        pub cancel: CancellationToken,
+        answer: async_channel::Sender<RunOutcome>,
+    }
+
+    impl AskedRun {
+        /// Answers this run with `outcome`. Nothing happens if the run's task was already dropped.
+        pub fn answer(&self, outcome: RunOutcome) {
+            let _ = self.answer.try_send(outcome);
+        }
+    }
+
+    /// An enhanced result: a `width` x `height` picture of one colour, under `identity`.
+    pub fn enhanced(identity: &str, (width, height): (u32, u32)) -> RunOutcome {
+        let pixels = DynamicImage::ImageRgb8(RgbImage::from_pixel(width, height, Rgb([200, 120, 40])));
+        RunOutcome::Enhanced { picture: Picture::new("/enhanced", pixels, identity), faces_failed: false }
+    }
 
     /// The scripted backend. Clone it to keep a handle after installing it.
     #[derive(Clone, Default)]
@@ -319,6 +528,10 @@ pub(crate) mod scripted {
         pub pending: RefCell<Vec<(Rendition, Answer)>>,
         /// Every render asked for, in order, with whether it keeps its decode.
         pub asked: RefCell<Vec<(Rendition, Keep)>>,
+        /// Every run asked for, in order, answered or not.
+        pub runs: RefCell<Vec<AskedRun>>,
+        /// The identities whose renditions were forgotten, in order.
+        pub forgotten: RefCell<Vec<String>>,
     }
 
     impl Scripted {
@@ -363,6 +576,26 @@ pub(crate) mod scripted {
         pub fn waiting(&self) -> Vec<String> {
             self.0.pending.borrow().iter().map(|(rendition, _)| rendition.identity.clone()).collect()
         }
+
+        /// How many runs were asked for.
+        pub fn run_count(&self) -> usize {
+            self.0.runs.borrow().len()
+        }
+
+        /// Runs `inspect` on the run asked for last. Panics if none was.
+        pub fn last_run<T>(&self, inspect: impl FnOnce(&AskedRun) -> T) -> T {
+            inspect(self.0.runs.borrow().last().expect("a run was asked for"))
+        }
+
+        /// Answers the run asked for last with `outcome`.
+        pub fn answer_last(&self, outcome: RunOutcome) {
+            self.last_run(|run| run.answer(outcome));
+        }
+
+        /// Reports `report` from the run asked for last.
+        pub fn report_last(&self, report: &InferenceProgress) {
+            self.last_run(|run| run.reports.post(report));
+        }
     }
 
     impl Backend for Scripted {
@@ -396,6 +629,28 @@ pub(crate) mod scripted {
             self.0.pending.borrow_mut().push((rendition, answer));
             cx.foreground_executor().spawn(async move { landed.recv().await.ok().flatten() })
         }
+
+        fn enhance(
+            &self,
+            request: RunRequest,
+            reports: Mailbox,
+            cancel: CancellationToken,
+            cx: &mut App,
+        ) -> Task<RunOutcome> {
+            let (answer, answered) = async_channel::bounded(1);
+            self.0.runs.borrow_mut().push(AskedRun { request, reports, cancel, answer });
+            // An answer channel dropped unanswered is a stop, as a runtime going down is.
+            cx.foreground_executor()
+                .spawn(async move { answered.recv().await.unwrap_or(RunOutcome::Stopped) })
+        }
+
+        fn render_picture(&self, _: Picture, rendition: Rendition, cx: &mut App) -> Task<Option<Arc<RenderImage>>> {
+            self.render(PathBuf::new(), rendition, Keep::Decoded, cx)
+        }
+
+        fn forget(&self, identity: &str, _: &mut App) {
+            self.0.forgotten.borrow_mut().push(identity.to_string());
+        }
     }
 }
 
@@ -404,8 +659,113 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{Keep, Pipeline, Slots, picker_extensions};
+    use image::{DynamicImage, RgbImage};
+    use opai::{ChainFaces, Faces, InferenceError, Picture};
+
+    use super::{Keep, Pipeline, RunOutcome, Slots, outcome, picker_extensions};
     use crate::images::Rendition;
+
+    fn picture(identity: &str, width: u32, height: u32) -> Picture {
+        Picture::new("/enhanced", DynamicImage::ImageRgb8(RgbImage::new(width, height)), identity)
+    }
+
+    fn produced(faces: ChainFaces) -> Result<(Picture, ChainFaces), InferenceError> {
+        Ok((picture("result", 4, 3), faces))
+    }
+
+    #[test]
+    fn a_stop_and_a_shutdown_are_stopped_and_every_other_error_failed() {
+        assert!(matches!(outcome(Err(InferenceError::Cancelled), true), RunOutcome::Stopped));
+        assert!(matches!(outcome(Err(InferenceError::Shutdown), false), RunOutcome::Stopped));
+
+        let failed = outcome(Err(InferenceError::Untileable { width: 0, height: 0 }), false);
+        assert!(matches!(&failed, RunOutcome::Failed(reason) if reason.contains("0x0")), "{failed:?}");
+        // A failure that raced a stop is still a failure: the stop did not cause it.
+        assert!(matches!(
+            outcome(Err(InferenceError::Untileable { width: 0, height: 0 }), true),
+            RunOutcome::Failed(_)
+        ));
+    }
+
+    #[test]
+    fn a_result_that_lands_after_its_token_was_cancelled_is_stopped() {
+        assert!(matches!(outcome(produced(ChainFaces::NotAsked), true), RunOutcome::Stopped));
+    }
+
+    #[test]
+    fn a_result_is_enhanced_and_a_failed_detection_is_carried_beside_it() {
+        let RunOutcome::Enhanced { picture, faces_failed } = outcome(produced(ChainFaces::NotAsked), false) else {
+            panic!("a result was not enhanced");
+        };
+        assert_eq!(picture.identity(), "result");
+        assert!(!faces_failed);
+
+        let found = outcome(produced(ChainFaces::Found(Faces::default())), false);
+        assert!(matches!(found, RunOutcome::Enhanced { faces_failed: false, .. }));
+
+        let failed = outcome(produced(ChainFaces::Failed(InferenceError::Shutdown)), false);
+        assert!(matches!(failed, RunOutcome::Enhanced { faces_failed: true, .. }), "{failed:?}");
+    }
+
+    #[test]
+    fn a_pictures_rendition_is_made_once_per_bound_and_then_served_from_the_cache() {
+        let pipeline = Pipeline::default();
+        let result = picture("result", 800, 600);
+        let small = Rendition { identity: "result".into(), bound: 100 };
+
+        let (first, _) = pipeline.render_picture_blocking(&result, &small);
+        let first = first.expect("the rendition is made");
+        assert_eq!(first.size(0).width.0, 100, "the picture was not reduced to the bound");
+        let (again, _) = pipeline.render_picture_blocking(&picture("result", 1, 1), &small);
+        assert_eq!(again.expect("served").id, first.id, "the same bound was made a second time");
+
+        let (larger, _) =
+            pipeline.render_picture_blocking(&result, &Rendition { identity: "result".into(), bound: 400 });
+        assert_ne!(larger.expect("made").id, first.id, "another bound was served from the first");
+        assert_eq!(pipeline.renditions.forget("result").len(), 2);
+    }
+
+    /// The real run, on the CPU, of the default denoise over `fixtures/test.dat`, through the native backend's chain.
+    ///
+    /// Ignored because it needs this machine's installed ONNX Runtime and downloads the denoise model on its first run,
+    /// which a CI runner has neither the time nor the network for. Run with `cargo test -p gui -- --ignored`.
+    #[test]
+    #[ignore = "runs a real model: needs the installed runtime and the denoise model (downloaded on first run)"]
+    fn a_denoise_on_the_fixture_runs_on_the_cpu_and_keeps_the_sources_dimensions() {
+        use opai::{CancellationToken, ExecutionProvider, Family};
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/test.dat");
+        let identity = opai::image::identity_blocking(&path).expect("the fixture is readable");
+        let source = opai::image::load_blocking(&path).expect("the fixture decodes");
+        let record = crate::images::ImageRecord {
+            path: path.clone(),
+            identity: Some(identity.clone()),
+            dimensions: Some(source.dimensions()),
+            extension: "jpg".into(),
+            size: None,
+        };
+        let enhancement =
+            crate::enhancements::new_enhancement(Family::Denoise, &record, &crate::settings::Settings::default())
+                .expect("denoise is published");
+        let request = super::RunRequest {
+            path,
+            identity,
+            operations: vec![enhancement.operation().expect("the default denoise builds")],
+            provider: ExecutionProvider::Cpu,
+        };
+
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
+        let landed = runtime.block_on(async {
+            let opai = opai::Opai::initialize(opai::APP_NAME, None).await.expect("opai initializes");
+            let (mailbox, _inbox) = crate::enhancements::progress::mailbox();
+            super::run_chain(opai, Arc::default(), request, mailbox, CancellationToken::new()).await
+        });
+
+        let RunOutcome::Enhanced { picture, .. } = landed else {
+            panic!("the denoise did not land: {landed:?}")
+        };
+        assert_eq!(picture.dimensions(), source.dimensions());
+    }
 
     #[test]
     fn no_more_than_the_limit_hold_a_slot_at_once() {

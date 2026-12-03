@@ -116,6 +116,16 @@ preview:
     original: "Αρχική"
     enhanced: "Βελτιωμένη"
   divider: "Διαχωριστικό"
+  progress:
+    downloading: "Λήψη %{percent}%"
+    denoise: "Θόρυβος"
+    faceRecovery: "Πρόσωπα"
+    colorization: "Χρωματισμός"
+    lightAdjustment: "Φωτισμός"
+    colorBalance: "Χρώματα"
+    upscale: "Μεγέθυνση"
+    sharpen: "Όξυνση"
+    enhancing: "Βελτίωση"
 common:
   or: "Ή"
   "yes": "Ναι"
@@ -231,6 +241,8 @@ appMenu:
 errors:
   showLogsFailed: "Δεν ήταν δυνατό το άνοιγμα του αρχείου καταγραφής. Θα το βρείτε στον φάκελο ρυθμίσεων της εφαρμογής."
   revealFileFailed: "Δεν ήταν δυνατό το άνοιγμα του διαχειριστή αρχείων."
+  enhanceFailed: "Κάτι πήγε στραβά. Η βελτίωση της εικόνας απέτυχε."
+  faceDetectFailed: "Κάτι πήγε στραβά. Ο εντοπισμός προσώπων απέτυχε."
 models:
   label: "%{model} %{quality}"
   quality:
