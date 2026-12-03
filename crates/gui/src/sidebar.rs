@@ -18,7 +18,7 @@ use crate::images::views::{self, Viewport};
 use crate::images::{Files, files, framings};
 use crate::settings;
 use crate::theme::{ActiveAppTheme, TEXT_13};
-use crate::ui::{Button, ButtonVariant, Switch};
+use crate::ui::{Button, ButtonSize, ButtonVariant, Switch};
 
 /// `w-64`.
 pub const WIDTH: Pixels = px(256.0);
@@ -158,6 +158,7 @@ impl Render for Miniature {
 
         // A file whose pixels cannot be drawn shows neither, as `gui_tauri`'s broken image shows nothing.
         div()
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -202,6 +203,7 @@ impl Render for Miniature {
                                     .border_color(white())
                             })),
                     )
+                    .child(crop_button(shown.path.clone(), cx))
                 }
                 (true, None) => this,
                 (false, _) => this.child(
@@ -215,6 +217,25 @@ impl Render for Miniature {
                 ),
             })
     }
+}
+
+/// The way in to Crop/Rotate: an `outline icon-sm` button on `secondary`, over the area's lower right-hand corner rather
+/// than the miniature's, so a wide photograph's does not float a third of the way up the panel.
+///
+/// Drawn only with the miniature: `gui-shell`'s one control acting on an image that is hidden rather than disabled
+/// without one, since this area is not a control strip but a sentence saying there is no preview.
+fn crop_button(path: std::path::PathBuf, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    div().absolute().right_3().bottom_3().debug_selector(|| "sidebar-crop".into()).child(
+        Button::new("sidebar-crop")
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::IconSm)
+            .accessibility_label(t!("crop.open").to_string())
+            .icon(Icon::default().path(icon::CROP).size(px(18.0)))
+            .border_color(theme.input)
+            .bg(theme.secondary)
+            .on_click(move |_, _, cx| crate::crop::open(&path, cx)),
+    )
 }
 
 /// Turns Autopilot to `on`. Written through the settings, which persist it in the background and re-render this view.

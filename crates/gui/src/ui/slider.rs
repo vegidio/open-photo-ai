@@ -24,7 +24,7 @@
 //! quantity".
 
 use gpui_kit::base::slider::SliderState;
-use gpui_kit::base::{Placement, Slider as BaseSlider, SliderIndicator, SliderThumb, SliderTrack};
+use gpui_kit::base::{POPUP_PRIORITY, Placement, Slider as BaseSlider, SliderIndicator, SliderThumb, SliderTrack};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -285,7 +285,9 @@ fn value_bubble(text: SharedString, cx: &App) -> impl IntoElement {
             )
             .child(tooltip::arrow(Placement::Top, cx)),
     )
-    .with_priority(1)
+    // Kit's priority for what must appear above a dialog: a slider inside one (the Crop/Rotate dialog's fine rotation)
+    // would otherwise have its bubble painted under the card, which Kit's dialog defers at `10 + layer`.
+    .with_priority(POPUP_PRIORITY)
 }
 
 #[cfg(test)]

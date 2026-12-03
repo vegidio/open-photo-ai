@@ -290,6 +290,48 @@ mod tests {
         assert_eq!(files, LANGUAGES);
     }
 
+    /// The Crop/Rotate dialog's strings (`gui-crop-3`) say in every language what `gui_tauri`'s catalogue says, which is
+    /// read here and never edited.
+    #[test]
+    fn the_crop_strings_are_in_every_locale() {
+        const KEYS: [&str; 15] = [
+            "crop.title",
+            "crop.aspectRatio",
+            "crop.zoomHint",
+            "crop.ratio.free",
+            "crop.ratio.square",
+            "crop.width",
+            "crop.height",
+            "crop.open",
+            "crop.rotate",
+            "crop.flipHorizontal",
+            "crop.flipVertical",
+            "crop.swap",
+            "common.apply",
+            "common.reset",
+            "navbar.dimensions.title",
+        ];
+        let reference_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gui_tauri/frontend/i18n/locales");
+        let mut problems = Vec::new();
+
+        for language in LANGUAGES {
+            let ours = catalogue(language);
+            let path = reference_dir.join(format!("{language}.json"));
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let mut theirs = Catalogue::new();
+            flatten("", &value, &mut theirs);
+
+            for key in KEYS {
+                match (ours.get(key), theirs.get(key)) {
+                    (Some(ours), Some(theirs)) if ours == theirs => {}
+                    (ours, theirs) => problems.push(format!("{language}: {key} is {ours:?}, gui_tauri has {theirs:?}")),
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
     #[test]
     fn locales_are_complete() {
         let en = catalogue(DEFAULT_LANGUAGE);

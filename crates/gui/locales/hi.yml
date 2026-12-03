@@ -128,6 +128,8 @@ preview:
     sharpen: "शार्पन"
     enhancing: "सुधार जारी"
 common:
+  apply: "लागू करें"
+  reset: "रीसेट करें"
   or: "या"
   "yes": "हाँ"
   "no": "नहीं"
@@ -300,3 +302,17 @@ models:
   quality:
     hd: "HD"
     md: "SD"
+crop:
+  title: "क्रॉप/घुमाएँ"
+  aspectRatio: "आस्पेक्ट अनुपात"
+  zoomHint: "आप माउस व्हील या ट्रैकपैड पिंच का उपयोग करके बाईं ओर की छवि को ज़ूम इन और आउट कर सकते हैं।"
+  ratio:
+    free: "मुक्त"
+    square: "वर्ग"
+  width: "चौ"
+  height: "ऊँ"
+  open: "क्रॉप/घुमाएँ"
+  rotate: "90 डिग्री घुमाएँ"
+  flipHorizontal: "क्षैतिज रूप से पलटें"
+  flipVertical: "लंबवत रूप से पलटें"
+  swap: "चौड़ाई और ऊँचाई बदलें"

@@ -47,13 +47,6 @@ impl Framings {
     /// is recorded as none, so dismissing the dialog having changed nothing frames nothing. Refused where the path is
     /// not open in `files`, and a framing is refused for a file whose dimensions could not be read, since there is
     /// nothing to frame it against.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "nothing sets a framing until the Crop/Rotate dialog (gui-crop-3); only tests do"
-        )
-    )]
     pub fn set(&mut self, files: &Files, path: &Path, crop: Option<Crop>) -> bool {
         let Some(record) = files.record(path) else { return false };
         let crop = match (crop, record.dimensions) {
@@ -135,13 +128,6 @@ pub fn get(path: &Path, cx: &App) -> Option<Crop> {
 
 /// Sets the framing of the image at `path`, as [`Framings::set`] decides, and on a change emits [`Reframed`] and then
 /// notifies.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "nothing sets a framing until the Crop/Rotate dialog (gui-crop-3); only tests do"
-    )
-)]
 pub fn set(path: &Path, crop: Option<Crop>, cx: &mut App) {
     let files = files::files(cx);
     framings(cx).update(cx, |framings, cx| {

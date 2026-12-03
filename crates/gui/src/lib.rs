@@ -8,11 +8,6 @@ mod app;
 mod app_menu;
 mod assets;
 mod autopilot;
-// Mounted by nothing until the Crop/Rotate dialog brings it into use.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "nothing mounts the cropper until the Crop/Rotate dialog (gui-crop-3)")
-)]
 mod crop;
 mod drawer;
 mod enhancements;

@@ -14,6 +14,8 @@ use opai::SupportedProviders;
 use rust_i18n::t;
 
 use crate::autopilot::{self, AutopilotEvent};
+use crate::crop::OpenCrop;
+use crate::crop::dialog::CropDialog;
 use crate::drawer::{self, Drawer};
 use crate::enhancements::run::{self, RunEvent};
 use crate::faces::OpenPicker;
@@ -41,6 +43,8 @@ enum Modal {
     Settings,
     /// Screen 14b: the Select faces dialog, while the user has it open.
     Faces,
+    /// Screen 19: the Crop/Rotate dialog, while the user has it open.
+    Crop,
 }
 
 impl Modal {
@@ -50,13 +54,15 @@ impl Modal {
     /// The setup dialog while installing or failed. The TensorRT question only once ready, on a machine that offers
     /// TensorRT, until it is answered. So a failed setup never asks, a retry that succeeds asks as a first attempt would,
     /// and the two are never up together. The Settings dialog next, while it is open and neither of the others is up,
-    /// and the Select faces dialog last.
+    /// then the Select faces dialog, and the Crop/Rotate dialog last. The last three never meet: each refuses to open over
+    /// another dialog.
     fn of(
         status: Status,
         providers: Option<&SupportedProviders>,
         tensorrt_asked: bool,
         settings_open: bool,
         faces_open: bool,
+        crop_open: bool,
     ) -> Option<Self> {
         if status.shows_dialog() {
             return Some(Self::Setup);
@@ -68,7 +74,10 @@ impl Modal {
         if settings_open {
             return Some(Self::Settings);
         }
-        faces_open.then_some(Self::Faces)
+        if faces_open {
+            return Some(Self::Faces);
+        }
+        crop_open.then_some(Self::Crop)
     }
 }
 
@@ -98,6 +107,8 @@ pub struct Shell {
     settings: Option<(Entity<SettingsDialog>, Subscription)>,
     /// The Select faces dialog while it is open, which holds its working copy; dropped when it closes.
     faces: Option<(Entity<SelectFaces>, [Subscription; 2])>,
+    /// The Crop/Rotate dialog while it is open, which holds its cropper; dropped when it closes.
+    crop: Option<(Entity<CropDialog>, [Subscription; 2])>,
     /// The navbar's Settings button.
     _open_settings: Subscription,
     _setup: Subscription,
@@ -109,6 +120,8 @@ pub struct Shell {
     _autopilot: Subscription,
     /// A face recovery's Select faces button.
     _open_faces: Subscription,
+    /// The miniature's Crop/Rotate button.
+    _open_crop: Subscription,
     /// Passes the shell's notifications on to [`Self::modal_layer`].
     _modal_layer: Subscription,
 }
@@ -159,6 +172,10 @@ impl Shell {
                 this.open_faces(&event.0, window, cx);
             });
 
+        let open_crop = cx.subscribe_in(&crate::crop::requests(cx), window, |this, _, event: &OpenCrop, window, cx| {
+            this.open_crop(&event.0, window, cx);
+        });
+
         let shell = cx.weak_entity();
         let modal_layer = cx.new(|_| ModalLayer {
             shell,
@@ -183,12 +200,14 @@ impl Shell {
             copied: None,
             settings: None,
             faces: None,
+            crop: None,
             _open_settings: open_settings,
             _setup: subscription,
             _settings: settings,
             _run: run_events,
             _autopilot: autopilot_events,
             _open_faces: open_faces,
+            _open_crop: open_crop,
             _modal_layer: follow_layer,
         }
     }
@@ -202,6 +221,7 @@ impl Shell {
             settings::tensorrt_asked(cx),
             self.settings.is_some(),
             self.faces.is_some(),
+            self.crop.is_some(),
         )
     }
 
@@ -222,6 +242,39 @@ impl Shell {
             cx.observe(&dialog, |_, _, cx| cx.notify()),
         ];
         self.faces = Some((dialog, subscriptions));
+        self.follow_modal(window, cx);
+    }
+
+    /// Opens the Crop/Rotate dialog over the image at `path`, on the framing recorded for it. Not over another dialog,
+    /// and not for an image that is not open or whose dimensions could not be read: there is nothing to frame against.
+    fn open_crop(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
+        let record = crate::images::files::files(cx).read(cx).record(path).cloned();
+        let Some(record) = record.filter(|record| record.dimensions.is_some()) else { return };
+        if self.modal(cx).is_some() {
+            return;
+        }
+        let framing = crate::images::framings::get(path, cx);
+        let focus = self.dialog_focus.clone();
+        let dialog = cx.new(|cx| CropDialog::new(&record, framing, focus, window, cx));
+        let subscriptions = [
+            cx.subscribe_in(&dialog, window, |this, _, _: &crate::crop::dialog::Closed, window, cx| {
+                this.crop = None;
+                this.follow_modal(window, cx);
+            }),
+            // The image closed behind the dialog, from the menu bar a dialog does not block: the dialog goes without
+            // writing, rather than staying up over a photograph that no longer exists.
+            cx.observe_in(&crate::images::files::files(cx), window, |this, files, window, cx| {
+                let closed = this
+                    .crop
+                    .as_ref()
+                    .is_some_and(|(dialog, _)| files.read(cx).record(dialog.read(cx).path()).is_none());
+                if closed {
+                    this.crop = None;
+                    this.follow_modal(window, cx);
+                }
+            }),
+        ];
+        self.crop = Some((dialog, subscriptions));
         self.follow_modal(window, cx);
     }
 
@@ -335,6 +388,10 @@ impl Shell {
                 Some((dialog, _)) => crate::faces::dialog::overlay(dialog, &self.dialog_focus, window, cx),
                 None => div().into_any_element(),
             },
+            Modal::Crop => match &self.crop {
+                Some((dialog, _)) => crate::crop::dialog::overlay(dialog, &self.dialog_focus, window, cx),
+                None => div().into_any_element(),
+            },
         })
     }
 }
@@ -429,6 +486,16 @@ pub(crate) fn test_preview(cx: &mut VisualTestContext) -> Entity<Preview> {
         let shell = gpui_kit::base::Root::read(window, cx).view().clone();
         let shell = shell.downcast::<Shell>().unwrap_or_else(|_| panic!("the root draws the shell"));
         shell.read(cx).preview.clone()
+    })
+}
+
+/// The Crop/Rotate dialog open in the window [`test_frame`] opened, if any.
+#[cfg(test)]
+pub(crate) fn test_crop_dialog(cx: &mut VisualTestContext) -> Option<Entity<CropDialog>> {
+    cx.update(|window, cx| {
+        let shell = gpui_kit::base::Root::read(window, cx).view().clone();
+        let shell = shell.downcast::<Shell>().unwrap_or_else(|_| panic!("the root draws the shell"));
+        shell.read(cx).crop.as_ref().map(|(dialog, _)| dialog.clone())
     })
 }
 
@@ -890,29 +957,42 @@ mod tests {
             for asked in [false, true] {
                 // Installing or failed: the setup dialog, whatever else is true.
                 for settings_open in [false, true] {
-                    assert_eq!(Modal::of(Status::Running, providers, asked, settings_open, false), Some(Modal::Setup));
-                    assert_eq!(Modal::of(Status::Failed, providers, asked, settings_open, false), Some(Modal::Setup));
+                    assert_eq!(
+                        Modal::of(Status::Running, providers, asked, settings_open, false, false),
+                        Some(Modal::Setup)
+                    );
+                    assert_eq!(
+                        Modal::of(Status::Failed, providers, asked, settings_open, false, false),
+                        Some(Modal::Setup)
+                    );
                 }
                 // Before anything has reported work: nothing but Settings, if it is open.
-                assert_eq!(Modal::of(Status::Idle, providers, asked, false, false), None);
-                assert_eq!(Modal::of(Status::Idle, providers, asked, true, false), Some(Modal::Settings));
+                assert_eq!(Modal::of(Status::Idle, providers, asked, false, false, false), None);
+                assert_eq!(Modal::of(Status::Idle, providers, asked, true, false, false), Some(Modal::Settings));
             }
         }
 
         // Ready: the question only where TensorRT is offered and it has not been answered, over Settings.
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false, false), Some(Modal::TensorRt));
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, true, false), Some(Modal::TensorRt));
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, false, false), None);
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, true, false), Some(Modal::Settings));
-        assert_eq!(Modal::of(Status::Ready, Some(&cuda_only), false, false, false), None);
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false), None);
-        assert_eq!(Modal::of(Status::Ready, None, false, false, false), None);
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false, false, false), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, true, false, false), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, false, false, false), None);
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, true, false, false), Some(Modal::Settings));
+        assert_eq!(Modal::of(Status::Ready, Some(&cuda_only), false, false, false, false), None);
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, false), None);
+        assert_eq!(Modal::of(Status::Ready, None, false, false, false, false), None);
 
         // The Select faces dialog last: setup, the TensorRT question and Settings all take precedence.
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, true), Some(Modal::Faces));
-        assert_eq!(Modal::of(Status::Running, Some(&none), false, false, true), Some(Modal::Setup));
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false, true), Some(Modal::TensorRt));
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, true, true), Some(Modal::Settings));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, true, false), Some(Modal::Faces));
+        assert_eq!(Modal::of(Status::Running, Some(&none), false, false, true, false), Some(Modal::Setup));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false, true, false), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, true, true, false), Some(Modal::Settings));
+
+        // The Crop/Rotate dialog after every other.
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, true), Some(Modal::Crop));
+        assert_eq!(Modal::of(Status::Running, Some(&none), false, false, false, true), Some(Modal::Setup));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false, false, true), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, true, false, true), Some(Modal::Settings));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, true, true), Some(Modal::Faces));
     }
 
     #[gpui::test]
@@ -1354,5 +1434,263 @@ mod autopilot_tests {
     #[gpui::test]
     fn a_stopped_analysis_raises_nothing(cx: &mut TestAppContext) {
         assert!(!answered(Err(SuggestError::Stopped), cx));
+    }
+}
+
+#[cfg(test)]
+mod crop_tests {
+    use std::cell::Cell;
+    use std::path::Path;
+    use std::rc::Rc;
+
+    use gpui_kit as gpui;
+    use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, point, px};
+
+    use super::{Modal, Shell};
+    use crate::images::crop::Crop;
+    use crate::images::crop::tests::crop;
+    use crate::images::framings::{self, Reframed};
+    use crate::images::{files, test_admit, test_record};
+
+    const A: &str = "/photos/a.jpg";
+
+    /// The window, set up, with `/photos/a.jpg` (4000 × 3000) open.
+    fn frame(cx: &mut TestAppContext) -> &mut VisualTestContext {
+        let (_, cx) = super::test_frame(cx);
+        cx.update(|window, _| window.activate_window());
+        test_admit(vec![test_record(A, 4000, 3000)], cx);
+        cx
+    }
+
+    fn shell(cx: &mut VisualTestContext) -> gpui_kit::Entity<Shell> {
+        cx.update(|window, cx| {
+            let root = gpui_kit::base::Root::read(window, cx).view().clone();
+            root.downcast::<Shell>().unwrap_or_else(|_| panic!("the root draws the shell"))
+        })
+    }
+
+    fn modal(cx: &mut VisualTestContext) -> Option<Modal> {
+        let shell = shell(cx);
+        cx.update(|_, cx| shell.read(cx).modal(cx))
+    }
+
+    fn open(cx: &mut VisualTestContext) {
+        cx.update(|_, cx| crate::crop::open(Path::new(A), cx));
+        cx.run_until_parked();
+    }
+
+    fn up(cx: &mut VisualTestContext) -> bool {
+        cx.debug_bounds("crop-overlay").is_some()
+    }
+
+    fn press(selector: &'static str, cx: &mut VisualTestContext) {
+        let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not drawn")).center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    fn framing(cx: &mut VisualTestContext) -> Option<Crop> {
+        cx.update(|_, cx| framings::get(Path::new(A), cx))
+    }
+
+    fn set_framing(framing: Option<Crop>, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| framings::set(Path::new(A), framing, cx));
+        cx.run_until_parked();
+    }
+
+    /// Counts every `Reframed` from now on.
+    fn count_reframed(cx: &mut VisualTestContext) -> Rc<Cell<usize>> {
+        let count = Rc::new(Cell::new(0));
+        let counting = count.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&framings::framings(cx), move |_, _: &Reframed, _| counting.set(counting.get() + 1))
+                .detach();
+        });
+        count
+    }
+
+    fn cropper(cx: &mut VisualTestContext) -> gpui_kit::Entity<crate::crop::cropper::Cropper> {
+        let dialog = super::test_crop_dialog(cx).expect("the dialog is open");
+        cx.update(|_, cx| dialog.read(cx).cropper().clone())
+    }
+
+    // 4.1
+
+    #[gpui::test]
+    fn opening_over_a_framed_image_seeds_the_cropper_with_its_framing(cx: &mut TestAppContext) {
+        let cx = frame(cx);
+        let recorded = crop(120, 80, 2000, 1500, -12_000, false, true);
+        set_framing(Some(recorded), cx);
+
+        open(cx);
+
+        assert_eq!(modal(cx), Some(Modal::Crop));
+        let cropper = cropper(cx);
+        assert_eq!(cx.update(|_, cx| cropper.read(cx).crop()), Some(recorded));
+        assert_eq!(cx.update(|_, cx| cropper.read(cx).fine_rotation()), -12.0);
+        let dialog = super::test_crop_dialog(cx).unwrap();
+        assert_eq!(cx.update(|_, cx| dialog.read(cx).shown_rotation(cx)), -12.0, "the slider is not seeded");
+    }
+
+    #[gpui::test]
+    fn the_dialog_does_not_open_over_settings_and_settings_does_not_open_over_it(cx: &mut TestAppContext) {
+        let cx = frame(cx);
+        press("navbar-settings", cx);
+        open(cx);
+        assert!(!up(cx), "the dialog opened over Settings");
+        assert_eq!(modal(cx), Some(Modal::Settings));
+        press("settings-cancel", cx);
+
+        open(cx);
+        let shell = shell(cx);
+        let navbar = cx.update(|_, cx| shell.read(cx).navbar.clone());
+        cx.update(|_, cx| navbar.update(cx, |_, cx| cx.emit(crate::navbar::OpenSettings)));
+        cx.run_until_parked();
+        assert!(up(cx), "Settings took the dialog down");
+        assert_eq!(modal(cx), Some(Modal::Crop));
+        assert!(cx.debug_bounds("settings-overlay").is_none(), "Settings opened over the dialog");
+    }
+
+    #[gpui::test]
+    fn the_dialog_does_not_open_for_an_image_it_cannot_frame(cx: &mut TestAppContext) {
+        let (_, cx) = super::test_frame(cx);
+        let mut unmeasured = test_record(A, 4000, 3000);
+        unmeasured.dimensions = None;
+        test_admit(vec![unmeasured], cx);
+        open(cx);
+        assert!(!up(cx));
+        cx.update(|_, cx| crate::crop::open(Path::new("/photos/not-open.jpg"), cx));
+        cx.run_until_parked();
+        assert!(!up(cx));
+    }
+
+    #[gpui::test]
+    fn closing_the_image_closes_the_dialog_with_nothing_recorded(cx: &mut TestAppContext) {
+        let cx = frame(cx);
+        open(cx);
+        press("crop-rotate", cx);
+
+        cx.update(|_, cx| {
+            files::files(cx).update(cx, |files, cx| {
+                files.close(Path::new(A));
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+
+        assert!(!up(cx), "the dialog stayed up over a closed image");
+        assert_eq!(modal(cx), None);
+        assert_eq!(framing(cx), None);
+    }
+
+    // 4.2
+
+    #[gpui::test]
+    fn escape_the_close_control_and_cancel_leave_the_framing_as_it_was(cx: &mut TestAppContext) {
+        let cx = frame(cx);
+        let recorded = crop(10, 10, 3000, 2000, 0, false, false);
+        set_framing(Some(recorded), cx);
+        let reframed = count_reframed(cx);
+
+        for way_out in ["escape", "crop-close", "crop-cancel"] {
+            open(cx);
+            press("crop-rotate", cx);
+            press("crop-ratio-16:9:unmarked", cx);
+            match way_out {
+                "escape" => {
+                    cx.simulate_keystrokes("escape");
+                    cx.run_until_parked();
+                }
+                selector => press(selector, cx),
+            }
+            assert!(!up(cx), "{way_out} left the dialog up");
+            assert_eq!(framing(cx), Some(recorded), "{way_out} wrote the framing");
+        }
+        assert_eq!(reframed.get(), 0);
+    }
+
+    #[gpui::test]
+    fn a_backdrop_press_leaves_the_dialog_up(cx: &mut TestAppContext) {
+        let cx = frame(cx);
+        open(cx);
+        cx.simulate_click(point(px(10.0), px(360.0)), Modifiers::default());
+        cx.run_until_parked();
+        assert!(up(cx), "a press on the backdrop closed the dialog");
+    }
+
+    #[gpui::test]
+    fn applying_a_new_rectangle_reframes_once_and_the_navbar_reports_it(cx: &mut TestAppContext) {
+        let cx = frame(cx);
+        let reframed = count_reframed(cx);
+        open(cx);
+        let cropper = cropper(cx);
+        cx.update(|_, cx| {
+            cropper.update(cx, |cropper, cx| {
+                cropper.set_width(1200, cx);
+                cropper.set_height(800, cx);
+            })
+        });
+        cx.run_until_parked();
+
+        press("crop-apply", cx);
+
+        assert!(!up(cx), "Apply left the dialog up");
+        assert_eq!(reframed.get(), 1);
+        assert_eq!(framing(cx), Some(crop(0, 0, 1200, 800, 0, false, false)));
+        // The navbar compares three sizes, the framed one among them, once an image is framed.
+        let trigger = cx.debug_bounds("navbar-dimensions").expect("the navbar reports dimensions");
+        cx.simulate_mouse_move(trigger.center(), None, Modifiers::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("navbar-dimensions-cropped").is_some(), "the navbar does not report the framing");
+    }
+
+    #[gpui::test]
+    fn applying_without_a_change_reframes_nothing(cx: &mut TestAppContext) {
+        let cx = frame(cx);
+        let reframed = count_reframed(cx);
+        open(cx);
+        press("crop-apply", cx);
+        assert_eq!((reframed.get(), framing(cx)), (0, None), "an untouched unframed image was framed");
+
+        // Framed with a turn and a mirror, so the seed has to split the turn back and keep the rectangle exactly.
+        let recorded = crop(37, 41, 2111, 1333, -45_000, true, false);
+        set_framing(Some(recorded), cx);
+        let reframed = count_reframed(cx);
+        open(cx);
+        press("crop-apply", cx);
+        assert_eq!((reframed.get(), framing(cx)), (0, Some(recorded)), "an untouched framed image was reframed");
+    }
+
+    #[gpui::test]
+    fn reset_then_apply_records_no_framing(cx: &mut TestAppContext) {
+        let cx = frame(cx);
+        set_framing(Some(crop(100, 100, 1000, 1000, 30_000, true, true)), cx);
+        open(cx);
+        press("crop-reset", cx);
+        press("crop-apply", cx);
+        assert_eq!(framing(cx), None);
+    }
+
+    // 4.3
+
+    #[gpui::test]
+    fn the_miniatures_button_is_drawn_only_with_an_image_and_opens_the_dialog_on_it(cx: &mut TestAppContext) {
+        let (scripted, cx) = super::test_frame(cx);
+        assert!(cx.debug_bounds("sidebar-crop").is_none(), "the button is drawn with nothing open");
+
+        test_admit(vec![test_record(A, 4000, 3000)], cx);
+        // The miniature is drawn once its rendition lands.
+        scripted.land(&test_record(A, 4000, 3000).identity.unwrap(), Some((4000, 3000)));
+        cx.run_until_parked();
+        let button = cx.debug_bounds("sidebar-crop").expect("the button is not drawn with an image");
+        let area = cx.debug_bounds("sidebar-miniature").expect("the miniature is drawn");
+        assert!(button.right() <= px(1280.0) - px(12.0) + px(0.5), "the button is not inset 12px from the right");
+        assert!(button.size.width == px(32.0) && button.size.height == px(32.0), "{button:?} is not icon-sm");
+        assert!(area.size.width > px(0.0));
+
+        press("sidebar-crop", cx);
+        assert_eq!(modal(cx), Some(Modal::Crop));
+        let dialog = super::test_crop_dialog(cx).expect("the dialog is open");
+        assert_eq!(cx.update(|_, cx| dialog.read(cx).path().to_path_buf()), Path::new(A));
     }
 }

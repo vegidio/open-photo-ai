@@ -133,6 +133,8 @@ preview:
     sharpen: "Enfocar"
     enhancing: "Mejorando"
 common:
+  apply: "Aplicar"
+  reset: "Restablecer"
   or: "O"
   "yes": "Sí"
   "no": "No"
@@ -312,3 +314,17 @@ models:
   quality:
     hd: "HD"
     md: "SD"
+crop:
+  title: "Recortar/Girar"
+  aspectRatio: "Proporción"
+  zoomHint: "Puedes usar la rueda del ratón o el gesto de pellizco en el panel táctil para acercar y alejar la imagen de la izquierda."
+  ratio:
+    free: "Libre"
+    square: "Cuadr."
+  width: "an"
+  height: "al"
+  open: "Recortar/Girar"
+  rotate: "Girar 90 grados"
+  flipHorizontal: "Voltear horizontalmente"
+  flipVertical: "Voltear verticalmente"
+  swap: "Intercambiar ancho y alto"
