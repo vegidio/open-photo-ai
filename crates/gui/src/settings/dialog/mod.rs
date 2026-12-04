@@ -68,6 +68,9 @@ pub struct SettingsDialog {
     /// it would in the webview. Inside the overlay, so Escape still reaches the dialog from here.
     focus: FocusHandle,
     scroll: ScrollHandle,
+    /// How many times the dialog has been rendered, for the test that it is rebuilt with the modal layer.
+    #[cfg(test)]
+    pub(crate) renders: usize,
 }
 
 impl EventEmitter<Closed> for SettingsDialog {}
@@ -90,6 +93,8 @@ impl SettingsDialog {
             storage,
             focus,
             scroll: ScrollHandle::new(),
+            #[cfg(test)]
+            renders: 0,
         }
     }
 
@@ -197,14 +202,11 @@ pub fn overlay(dialog: &Entity<SettingsDialog>, focus: &FocusHandle, cx: &mut Ap
     let card = modal::surface("settings", WIDTH, cx)
         .h(HEIGHT)
         .child(modal::closable_title_bar("settings", title.clone(), cancel.clone(), cx))
-        // Cached, so the frames the canvas's particle field asks for behind the dialog do not redraw it.
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .child(dialog.clone().cached(StyleRefinement::default().size_full())),
-        );
+        // Not cached: the dialog is drawn inside the overlay's deferred draw, and GPUI 0.3.14 lays out a deferred
+        // draw after a re-rendering parent has stopped forcing its cached children to redraw. A cached view there
+        // replays a range saved in an older frame, which draws the wrong output or panics in `Scene`. The modal
+        // layer around it is cached, which is what keeps the particle field's frames from redrawing the dialog.
+        .child(div().flex().flex_1().min_h_0().child(dialog.clone()));
 
     let settings = modal::overlay("settings", focus, Some(title), card, modal::Dismiss::Escape(cancel), cx);
     match storage::confirmation(dialog, cx) {
@@ -215,6 +217,10 @@ pub fn overlay(dialog: &Entity<SettingsDialog>, focus: &FocusHandle, cx: &mut Ap
 
 impl Render for SettingsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
         let page = *pages::page(self.page);
         let this = cx.entity().downgrade();
         let theme = cx.theme();

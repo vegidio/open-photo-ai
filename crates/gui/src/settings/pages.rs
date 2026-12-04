@@ -16,10 +16,10 @@ pub enum PageId {
     Performance,
     /// Screen 17c: each enhancement's default model, and whether Autopilot may suggest it.
     Enhancements,
-    /// Screen 17d: the quality each lossy export format is written at.
-    Export,
     /// Screen 17e: the disk the image cache and the models take, and when unused models are deleted.
     Storage,
+    /// Screen 17d: the quality each lossy export format is written at.
+    Export,
 }
 
 /// One page: what the nav draws for it, what its header says, and the preferences it holds.
@@ -60,18 +60,18 @@ pub const PAGES: &[Page] = &[
         fields: &[Field::Models, Field::AutopilotExcluded],
     },
     Page {
-        id: PageId::Export,
-        icon: icon::UPLOAD,
-        title: "settings.pages.export.title",
-        description: "settings.pages.export.description",
-        fields: &[Field::Quality],
-    },
-    Page {
         id: PageId::Storage,
         icon: icon::HARD_DRIVE,
         title: "settings.pages.storage.title",
         description: "settings.pages.storage.description",
         fields: &[Field::AutoDelete, Field::AutoDeleteDays],
+    },
+    Page {
+        id: PageId::Export,
+        icon: icon::UPLOAD,
+        title: "settings.pages.export.title",
+        description: "settings.pages.export.description",
+        fields: &[Field::Quality],
     },
 ];
 
@@ -195,10 +195,10 @@ mod tests {
     }
 
     #[test]
-    fn the_surface_opens_on_general_then_lists_performance_enhancements_export_and_storage() {
+    fn the_surface_opens_on_general_then_lists_performance_enhancements_storage_and_export() {
         assert_eq!(
             PAGES.iter().map(|page| page.id).collect::<Vec<_>>(),
-            [PageId::General, PageId::Performance, PageId::Enhancements, PageId::Export, PageId::Storage]
+            [PageId::General, PageId::Performance, PageId::Enhancements, PageId::Storage, PageId::Export]
         );
     }
 

@@ -262,8 +262,18 @@ fn dimensions(
     let row = {
         let mono = mono.clone();
         move |label: String, text: String, selector: String| {
+            let (cell_selector, text_selector) = (format!("{selector}-label"), format!("{selector}-label-text"));
             [
-                div().text_size(px(12.0)).line_height(px(16.0)).child(label).into_any_element(),
+                // `minmax(56px,auto)`: the label column is as wide as its widest label, never under 56px. The text is
+                // its own element so the tests can measure it apart from the cell, which stretches to the column.
+                div()
+                    .min_w(px(56.0))
+                    .flex()
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .child(div().child(label).debug_selector(move || text_selector))
+                    .debug_selector(move || cell_selector)
+                    .into_any_element(),
                 mono_value(text, mono.clone(), muted).debug_selector(move || selector).into_any_element(),
             ]
         }
@@ -328,9 +338,10 @@ fn dimensions(
                                 .child(t!("navbar.dimensions.title").to_string()),
                         ),
                 )
-                // `grid-cols-[minmax(56px,auto)_auto] gap-x-3 gap-y-2`.
+                // `grid-cols-[minmax(56px,auto)_auto] gap-x-3 gap-y-2`. Content-sized columns: `grid_cols(2)` is
+                // `repeat(2, minmax(0, 1fr))`, which makes the label column as wide as the widest value.
                 .child(
-                    div().mt_2().ml_7().grid().grid_cols(2).gap_x_3().gap_y_2().children(
+                    div().mt_2().ml_7().grid().grid_cols_max_content(2).gap_x_3().gap_y_2().children(
                         compared
                             .iter()
                             .flat_map(|(label, size, selector)| row(label.clone(), size.clone(), selector.clone())),
@@ -469,6 +480,56 @@ mod tests {
         cx.run_until_parked();
 
         assert_eq!(compared_rows(cx), [true, true, true], "a framed image did not compare three sizes");
+    }
+
+    #[gpui::test]
+    fn each_label_sits_12px_from_its_value(cx: &mut TestAppContext) {
+        use crate::images::crop::tests::crop;
+        use crate::images::framings;
+
+        let (_, cx) = test_frame(cx);
+        let record = test_record("/photos/a.jpg", 4000, 3000);
+        test_admit(vec![record.clone()], cx);
+        cx.update(|_, cx| framings::set(&record.path, Some(crop(0, 0, 1200, 800, 0, true, false)), cx));
+        cx.run_until_parked();
+        assert_eq!(compared_rows(cx), [true, true, true]);
+
+        // (label cell, label text, value) selectors, per row.
+        let rows = [
+            (
+                "navbar-dimensions-original-label",
+                "navbar-dimensions-original-label-text",
+                "navbar-dimensions-original",
+            ),
+            (
+                "navbar-dimensions-cropped-label",
+                "navbar-dimensions-cropped-label-text",
+                "navbar-dimensions-cropped",
+            ),
+            (
+                "navbar-dimensions-output-label",
+                "navbar-dimensions-output-label-text",
+                "navbar-dimensions-output",
+            ),
+        ]
+        .map(|(cell, text, value)| {
+            let mut found = |selector| cx.debug_bounds(selector).expect("a label or value is not drawn");
+            (found(cell), found(text), found(value))
+        });
+        // The label column is as wide as its widest label and never under 56px, not as wide as the values.
+        let widest = rows
+            .iter()
+            .map(|(_, text, _)| text.size.width)
+            .fold(px(56.0), |widest, width| widest.max(width));
+        for (cell, _, value) in rows {
+            assert!(
+                (cell.size.width - widest).abs() <= px(0.5),
+                "the label column is {:?}, not {widest:?}",
+                cell.size.width
+            );
+            let gap = value.left() - cell.right();
+            assert!((gap - px(12.0)).abs() <= px(0.5), "a label is {gap:?} from its value, not 12px");
+        }
     }
 
     #[test]

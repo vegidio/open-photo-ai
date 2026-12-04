@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::base::motion::transition;
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -521,13 +522,17 @@ pub fn place() -> StyleRefinement {
 }
 
 impl Render for Preview {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The drag is over once nothing is in the air: dropped, or carried out of the window (GPUI clears it and redraws).
         if !cx.has_active_drag() {
             self.dragged_over = None;
         }
         let has_image = self.files.read(cx).has_images();
         let drawer_open = self.drawer.read(cx).is_open();
+        // The labels travel with the drawer: the drawer's own transition, started by the same change of its state, so
+        // the two move together and a fold during an unfold turns both back from where they are.
+        let labels_bottom =
+            transition("preview-label-bottom", label_bottom(drawer_open), crate::drawer::slide(), window, cx);
         let mode = settings::get(cx).preview_mode;
         self.settle(mode, cx);
         self.drawn = self.drawn_views(self.views.read(cx), cx);
@@ -567,7 +572,7 @@ impl Render for Preview {
                     )
                     .map(|this| {
                         if has_image {
-                            this.child(self.comparison(mode, drawer_open, cx))
+                            this.child(self.comparison(mode, labels_bottom, cx))
                         } else {
                             this.child(empty(cx))
                         }
@@ -615,7 +620,7 @@ impl Preview {
     ///
     /// Both panes draw the shown photograph at its one [`View`], so they are looked at together. A drag that starts on
     /// either pans it, and its moves and release are heard here, wherever the pointer goes.
-    fn comparison(&self, mode: PreviewMode, drawer_open: bool, cx: &Context<Self>) -> impl IntoElement {
+    fn comparison(&self, mode: PreviewMode, labels_bottom: Pixels, cx: &Context<Self>) -> impl IntoElement {
         let original = || t!("preview.pane.original").to_string();
         let enhanced_label = self.enhanced_label();
         let source = self.showing.shown();
@@ -633,11 +638,11 @@ impl Preview {
             .gap(INSET)
             .p(INSET)
             .when(mode != PreviewMode::Full, |this| {
-                this.child(self.pane(Side::Original, original(), drawer_open, source, geometry, cx).flex_1().h_full())
+                this.child(self.pane(Side::Original, original(), labels_bottom, source, geometry, cx).flex_1().h_full())
             })
             .map(|this| {
                 let enhanced =
-                    self.pane(Side::Enhanced, enhanced_label, drawer_open, result, result_geometry.as_ref(), cx);
+                    self.pane(Side::Enhanced, enhanced_label, labels_bottom, result, result_geometry.as_ref(), cx);
                 match mode {
                     PreviewMode::Split => this.child(self.split_overlay(enhanced)).child(self.divider(cx)),
                     PreviewMode::Full | PreviewMode::Side => this.child(enhanced.flex_1().h_full()),
@@ -774,7 +779,7 @@ impl Preview {
         &self,
         side: Side,
         label: String,
-        drawer_open: bool,
+        labels_bottom: Pixels,
         shown: Option<&Shown>,
         geometry: Option<&Geometry>,
         cx: &Context<Self>,
@@ -828,7 +833,7 @@ impl Preview {
                 div()
                     .debug_selector(move || format!("preview-label-{}", side.name()))
                     .absolute()
-                    .bottom(label_bottom(drawer_open))
+                    .bottom(labels_bottom)
                     .map(|this| match side {
                         Side::Original => this.left(px(10.0)),
                         Side::Enhanced => this.right(px(10.0)),

@@ -341,14 +341,11 @@ pub fn overlay(dialog: &Entity<CropDialog>, focus: &FocusHandle, window: &mut Wi
         .bottom(INSET)
         .left(INSET)
         .child(modal::closable_title_bar("crop", title.clone(), dismiss.clone(), cx))
-        // Cached, so the frames the canvas's particle field asks for behind the dialog do not redraw it.
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .child(dialog.clone().cached(StyleRefinement::default().size_full())),
-        );
+        // Not cached: the dialog is drawn inside the overlay's deferred draw, and GPUI 0.3.14 lays out a deferred
+        // draw after a re-rendering parent has stopped forcing its cached children to redraw. A cached view there
+        // replays a range saved in an older frame, which draws the wrong output or panics in `Scene`. The modal
+        // layer around it is cached, which is what keeps the particle field's frames from redrawing the dialog.
+        .child(div().flex().flex_1().min_h_0().child(dialog.clone()));
 
     modal::overlay("crop", focus, Some(title), card, modal::Dismiss::Escape(dismiss), cx)
 }

@@ -108,7 +108,7 @@ settings:
     daysAgo_one: "Há %{count} dia"
     daysAgo_many: "Há %{count} dias"
     daysAgo_other: "Há %{count} dias"
-    faceDetection: "Detecção de rostos"
+    detection: "Detecção"
     deleteLabel: "Excluir modelo"
     freeFailed: "Não foi possível esvaziar o cache de imagens."
     inUse: "%{model} está sendo usado por uma melhoria. Tente de novo quando ela terminar."

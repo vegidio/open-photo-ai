@@ -1119,6 +1119,47 @@ mod tests {
         (shell, cx)
     }
 
+    /// GPUI 0.3.14 lays out a deferred draw after a re-rendering parent has stopped forcing its cached children to
+    /// redraw, so a cached view inside the overlay would replay a range saved in an older frame: the wrong output, or
+    /// a panic in `Scene` (the crash this guards against). The dialog is drawn uncached there, so it is rebuilt every
+    /// time the modal layer is.
+    #[gpui::test]
+    fn the_dialog_is_rebuilt_every_time_the_modal_layer_is(cx: &mut TestAppContext) {
+        let (shell, cx) = settings_shell(None, cx);
+        press("navbar-settings", cx);
+        let (navbar, modal_layer, dialog) = cx.update(|_, cx| {
+            let shell = shell.read(cx);
+            (shell.navbar.clone(), shell.modal_layer.clone(), shell.settings.as_ref().unwrap().0.clone())
+        });
+        let frame = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            })
+        };
+        let renders =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| (modal_layer.read(cx).renders, dialog.read(cx).renders));
+        frame(cx);
+        let before = renders(cx);
+        // Frames in which other views change, then one in which the modal layer alone redraws, the dialog unchanged.
+        for _ in 0..3 {
+            cx.update(|_, cx| navbar.update(cx, |_, cx| cx.notify()));
+            frame(cx);
+        }
+        cx.update(|_, cx| modal_layer.update(cx, |_, cx| cx.notify()));
+        frame(cx);
+        frame(cx);
+
+        let after = renders(cx);
+        let (layer, dialog) = (after.0 - before.0, after.1 - before.1);
+        assert!(layer > 0, "the modal layer never redrew");
+        assert_eq!(
+            dialog, layer,
+            "the dialog replayed an older frame instead of being rebuilt with the modal layer"
+        );
+        assert!(settings_up(cx), "the dialog is not drawn");
+    }
+
     fn settings_up(cx: &mut VisualTestContext) -> bool {
         cx.debug_bounds("settings-overlay").is_some()
     }

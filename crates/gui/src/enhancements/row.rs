@@ -133,7 +133,7 @@ impl RenderOnce for EnhancementRow {
         let app = cx.app_theme();
         let (border, secondary, input, foreground) = (theme.border, theme.secondary, theme.input, theme.foreground);
 
-        let remove = remove_button(&key, &remove_focus, &self.path, family, (input, foreground));
+        let remove = remove_button(&key, &remove_focus, &self.path, family, (secondary, input, foreground));
         let trigger = trigger_button(&key, index, presented.name, &popover, &trigger_focus, open);
 
         let row = div()
@@ -264,15 +264,25 @@ impl RowState {
     }
 }
 
-/// The row's remove control, in the `(background, foreground)` given: takes the `family` enhancement off the image at
-/// `path`.
-fn remove_button(key: &str, focus: &FocusHandle, path: &Path, family: Family, (bg, fg): (Hsla, Hsla)) -> Button {
+/// The row's remove control, in the `(rest, hover, foreground)` colours given: takes the `family` enhancement off the image at
+/// `path`. It rests in the row's own hovered colour, so on a hovered row only its glyph shows, and takes the lighter
+/// `hover` only while the pointer is on it: revealing the control is not inviting a press (`gui-enhance`). This inverts
+/// `gui_tauri`, whose ✕ is lighter at rest and darker under the pointer, on purpose. The colours are this button's own
+/// refinements, so no other secondary button changes.
+fn remove_button(
+    key: &str,
+    focus: &FocusHandle,
+    path: &Path,
+    family: Family,
+    (rest, hover, fg): (Hsla, Hsla, Hsla),
+) -> Button {
     Button::new(ElementId::Name(format!("{key}-remove").into()))
         .variant(ButtonVariant::Secondary)
         .size(ButtonSize::IconSm)
         .w(REMOVE_SIZE)
         .h(REMOVE_SIZE)
-        .bg(bg)
+        .bg(rest)
+        .hover_bg(hover)
         .text_color(fg)
         .icon(Icon::default().path(icon::X).size(REMOVE_GLYPH).text_color(fg))
         .accessibility_label(t!("enhancements.remove").to_string())
@@ -429,6 +439,63 @@ mod tests {
 
         assert_eq!(families("/photos/a.jpg", cx), [Family::Denoise, Family::Upscale]);
         assert!(cx.debug_bounds("enhancement-options").is_none(), "the press on the control opened the options");
+    }
+
+    /// The fills painted exactly over `bounds` in the last frame, in paint order.
+    fn fills_at(bounds: Bounds<Pixels>, cx: &mut VisualTestContext) -> Vec<gpui_kit::Background> {
+        cx.update(|window, _| {
+            let scaled = bounds.scale(window.scale_factor());
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| (quad.bounds.origin.x - scaled.origin.x).0.abs() <= 0.5)
+                .filter(|quad| (quad.bounds.origin.y - scaled.origin.y).0.abs() <= 0.5)
+                .filter(|quad| (quad.bounds.size.width - scaled.size.width).0.abs() <= 0.5)
+                .filter(|quad| (quad.bounds.size.height - scaled.size.height).0.abs() <= 0.5)
+                .map(|quad| quad.background)
+                .collect()
+        })
+    }
+
+    #[gpui::test]
+    fn the_remove_control_is_emphasised_only_under_the_pointer(cx: &mut TestAppContext) {
+        use gpui_kit::component::ActiveTheme;
+
+        let cx = shell(cx);
+        add("/photos/a.jpg", Family::Sharpen, cx);
+        let (secondary, input) = cx.update(|_, cx| (cx.theme().secondary, cx.theme().input));
+        assert_ne!(secondary, input, "the theme draws the two states alike");
+
+        // The pointer on the row, clear of the control: the control is drawn in the row's own colour.
+        let sharpen = row(Family::Sharpen, cx).unwrap();
+        cx.simulate_mouse_move(
+            gpui_kit::point(sharpen.left() + gpui_kit::px(24.0), sharpen.center().y),
+            None,
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
+        let remove = cx.debug_bounds(selector("remove", Family::Sharpen)).expect("hovering did not reveal it");
+        let fills = fills_at(remove, cx);
+        assert!(fills.contains(&secondary.into()), "at rest the control is not in the row's colour: {fills:?}");
+        assert!(!fills.contains(&input.into()), "at rest the control is already emphasised");
+
+        // The pointer on the control: it takes the lighter fill.
+        cx.simulate_mouse_move(remove.center(), None, Modifiers::default());
+        cx.run_until_parked();
+        let fills = fills_at(remove, cx);
+        assert!(fills.contains(&input.into()), "under the pointer the control is not emphasised: {fills:?}");
+
+        // Back on the row: the emphasis goes.
+        cx.simulate_mouse_move(
+            gpui_kit::point(sharpen.left() + gpui_kit::px(24.0), sharpen.center().y),
+            None,
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
+        assert!(
+            !fills_at(remove, cx).contains(&input.into()),
+            "the emphasis stayed after the pointer left the control"
+        );
     }
 
     fn panel(cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {

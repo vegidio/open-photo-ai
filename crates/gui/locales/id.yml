@@ -101,7 +101,7 @@ settings:
     today: "Hari ini"
     yesterday: "Kemarin"
     daysAgo_other: "%{count} hari lalu"
-    faceDetection: "Deteksi wajah"
+    detection: "Deteksi"
     deleteLabel: "Hapus model"
     freeFailed: "Tidak dapat mengosongkan cache gambar."
     inUse: "%{model} sedang digunakan oleh peningkatan. Coba lagi setelah selesai."

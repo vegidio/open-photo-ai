@@ -103,7 +103,7 @@ settings:
     yesterday: "Gisteren"
     daysAgo_one: "%{count} dag geleden"
     daysAgo_other: "%{count} dagen geleden"
-    faceDetection: "Gezichtsdetectie"
+    detection: "Detectie"
     deleteLabel: "Model verwijderen"
     freeFailed: "Kan de afbeeldingscache niet legen."
     inUse: "%{model} wordt gebruikt door een verbetering. Probeer het opnieuw wanneer die klaar is."
