@@ -103,7 +103,7 @@ settings:
     yesterday: "Χθες"
     daysAgo_one: "Πριν από %{count} ημέρα"
     daysAgo_other: "Πριν από %{count} ημέρες"
-    faceDetection: "Ανίχνευση προσώπων"
+    detection: "Ανίχνευση"
     deleteLabel: "Διαγραφή μοντέλου"
     freeFailed: "Δεν ήταν δυνατή η εκκαθάριση της κρυφής μνήμης εικόνων."
     inUse: "Το %{model} χρησιμοποιείται από μια βελτίωση. Δοκιμάστε ξανά όταν ολοκληρωθεί."

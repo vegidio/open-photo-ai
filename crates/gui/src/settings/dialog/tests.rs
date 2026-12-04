@@ -152,9 +152,14 @@ fn page(dialog: &Entity<SettingsDialog>, cx: &mut VisualTestContext) -> PageId {
     cx.update(|_, cx| dialog.read(cx).page)
 }
 
-/// Shows the page at `index` in the nav.
-fn show(index: usize, cx: &mut VisualTestContext) {
-    click(&format!("settings-nav-{index}"), cx);
+/// The nav's index of the page `id`, read from the table the nav draws, so a reorder does not break the tests.
+fn nav_index(id: PageId) -> usize {
+    PAGES.iter().position(|page| page.id == id).expect("the page is not in the nav")
+}
+
+/// Shows the page `id`, through its row in the nav.
+fn show(id: PageId, cx: &mut VisualTestContext) {
+    click(&format!("settings-nav-{}", nav_index(id)), cx);
 }
 
 /// How many processor cards are drawn, and which one is chosen.
@@ -177,22 +182,27 @@ fn it_opens_on_the_first_page_with_its_title_and_description(cx: &mut TestAppCon
 #[gpui::test]
 fn the_nav_lists_five_pages_and_choosing_each_shows_it(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
-    assert!(cx.debug_bounds("settings-nav-4").is_some(), "Storage is not listed");
+    assert!(cx.debug_bounds("settings-nav-4").is_some(), "Export is not listed");
     assert!(cx.debug_bounds("settings-nav-5").is_none(), "a sixth page is listed");
 
-    for (index, expected) in PAGES.iter().enumerate() {
-        show(index, cx);
+    assert_eq!(
+        PAGES.iter().map(|page| page.id).collect::<Vec<_>>(),
+        [PageId::General, PageId::Performance, PageId::Enhancements, PageId::Storage, PageId::Export],
+        "the nav does not read General, Performance, Enhancements, Storage, Export"
+    );
+    for expected in PAGES {
+        show(expected.id, cx);
         assert_eq!(page(&dialog, cx), expected.id);
         assert!(cx.debug_bounds("settings-page-title").is_some(), "{:?} has no title", expected.id);
         assert!(cx.debug_bounds("settings-page-description").is_some(), "{:?} has no description", expected.id);
     }
-    assert_eq!(page(&dialog, cx), PageId::Storage);
-    assert!(cx.debug_bounds("storage-cache").is_some(), "the Storage body is not drawn");
-    show(3, cx);
+    assert_eq!(page(&dialog, cx), PageId::Export);
     assert!(cx.debug_bounds("settings-quality-0").is_some(), "the Export body is not drawn");
-    show(2, cx);
+    show(PageId::Storage, cx);
+    assert!(cx.debug_bounds("storage-cache").is_some(), "the Storage body is not drawn");
+    show(PageId::Enhancements, cx);
     assert!(cx.debug_bounds("settings-enhancement-0").is_some(), "the Enhancements body is not drawn");
-    show(1, cx);
+    show(PageId::Performance, cx);
     assert!(cx.debug_bounds("settings-processor-card-0").is_some(), "the Performance body is not drawn");
 }
 
@@ -202,9 +212,9 @@ fn a_page_change_keeps_the_draft(cx: &mut TestAppContext) {
     edit_all(&dialog, cx);
     let edited = draft(&dialog, cx);
 
-    show(1, cx);
+    show(PageId::Performance, cx);
     assert_eq!(page(&dialog, cx), PageId::Performance);
-    show(0, cx);
+    show(PageId::General, cx);
 
     assert_eq!(page(&dialog, cx), PageId::General);
     assert_eq!(draft(&dialog, cx), edited);
@@ -227,12 +237,12 @@ fn reset_changes_only_the_current_pages_fields(cx: &mut TestAppContext) {
     });
 
     // Performance holds only the processor.
-    show(1, cx);
+    show(PageId::Performance, cx);
     click("settings-reset", cx);
     assert_eq!(draft(&dialog, cx).processor, ExecutionProvider::Auto);
     assert_eq!(draft(&dialog, cx).background, Background::Dotted);
 
-    show(0, cx);
+    show(PageId::General, cx);
     click("settings-reset", cx);
     assert_eq!(draft(&dialog, cx), Settings { autopilot: false, ..Settings::default() });
     assert_eq!(cx.update(|_, cx| settings::get(cx)), Settings::default(), "Reset reached the store");
@@ -274,7 +284,7 @@ fn choosing_the_other_background_changes_only_the_draft(cx: &mut TestAppContext)
 #[gpui::test]
 fn an_rtx_report_draws_four_cards_with_auto_chosen(cx: &mut TestAppContext) {
     let (_, _, cx) = dialog(rtx(), cx);
-    show(1, cx);
+    show(PageId::Performance, cx);
 
     assert_eq!(cards(cx), (4, Some(0)));
 }
@@ -282,7 +292,7 @@ fn an_rtx_report_draws_four_cards_with_auto_chosen(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_cpu_only_report_draws_two_cards(cx: &mut TestAppContext) {
     let (_, _, cx) = dialog(cpu_only(), cx);
-    show(1, cx);
+    show(PageId::Performance, cx);
 
     assert_eq!(cards(cx), (2, Some(0)));
 }
@@ -291,7 +301,7 @@ fn a_cpu_only_report_draws_two_cards(cx: &mut TestAppContext) {
 fn a_stored_processor_the_machine_does_not_offer_is_shown_as_auto(cx: &mut TestAppContext) {
     let (dialog, _, cx) =
         dialog_with(cpu_only(), None, |cx| settings::update(cx, |s| s.processor = ExecutionProvider::Cuda), cx);
-    show(1, cx);
+    show(PageId::Performance, cx);
 
     assert_eq!(cards(cx), (2, Some(0)), "Auto is not shown chosen");
     assert_eq!(draft(&dialog, cx).processor, ExecutionProvider::Cuda, "the stored choice was repaired");
@@ -300,7 +310,7 @@ fn a_stored_processor_the_machine_does_not_offer_is_shown_as_auto(cx: &mut TestA
 #[gpui::test]
 fn after_answering_no_to_tensorrt_cuda_is_shown_chosen(cx: &mut TestAppContext) {
     let (_, _, cx) = dialog_with(rtx(), None, |cx| settings::answer_tensorrt(cx, false), cx);
-    show(1, cx);
+    show(PageId::Performance, cx);
 
     // Auto, TensorRT, CUDA, CPU.
     assert_eq!(cards(cx), (4, Some(2)));
@@ -309,7 +319,7 @@ fn after_answering_no_to_tensorrt_cuda_is_shown_chosen(cx: &mut TestAppContext) 
 #[gpui::test]
 fn choosing_a_card_changes_only_the_draft(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
-    show(1, cx);
+    show(PageId::Performance, cx);
 
     click("settings-processor-card-1", cx);
 
@@ -321,7 +331,7 @@ fn choosing_a_card_changes_only_the_draft(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_enhancements_page_has_seven_rows_in_apply_order(cx: &mut TestAppContext) {
     let (_, _, cx) = dialog(rtx(), cx);
-    show(2, cx);
+    show(PageId::Enhancements, cx);
 
     let rows: Vec<_> = (0..ENHANCEMENTS.len())
         .map(|index| bounds(&format!("settings-enhancement-{index}"), cx).expect("a row is missing"))
@@ -338,7 +348,7 @@ fn the_enhancements_page_has_seven_rows_in_apply_order(cx: &mut TestAppContext) 
 #[gpui::test]
 fn each_select_shows_its_resolved_model_and_lists_every_option_with_rules_between_models(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
-    show(2, cx);
+    show(PageId::Enhancements, cx);
     let choices = draft(&dialog, cx).models;
 
     for (index, enhancement) in ENHANCEMENTS.iter().enumerate() {
@@ -370,7 +380,7 @@ fn each_select_shows_its_resolved_model_and_lists_every_option_with_rules_betwee
 #[gpui::test]
 fn choosing_a_model_and_toggling_a_switch_change_only_the_draft(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
-    show(2, cx);
+    show(PageId::Enhancements, cx);
     let second = model_options(Family::Denoise)[1].choice;
 
     click("settings-model-0-trigger", cx);
@@ -426,7 +436,7 @@ fn leave(cx: &mut VisualTestContext) {
 #[gpui::test]
 fn the_export_page_draws_avif_heic_jpeg_and_webp_each_at_its_default(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
-    show(3, cx);
+    show(PageId::Export, cx);
     assert_eq!(page(&dialog, cx), PageId::Export);
 
     let rows: Vec<_> = (0..4)
@@ -453,7 +463,7 @@ fn the_export_page_draws_avif_heic_jpeg_and_webp_each_at_its_default(cx: &mut Te
 #[gpui::test]
 fn an_edit_to_the_draft_reaches_the_slider_and_the_box_on_the_next_render(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
-    show(3, cx);
+    show(PageId::Export, cx);
 
     cx.update(|_, cx| {
         dialog.update(cx, |dialog, cx| dialog.edit(|draft| draft.quality.set(ExportFormat::Jpeg, Some(33)), cx))
@@ -466,7 +476,7 @@ fn an_edit_to_the_draft_reaches_the_slider_and_the_box_on_the_next_render(cx: &m
 #[gpui::test]
 fn a_drag_on_jpegs_slider_changes_only_jpegs_draft_and_box(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
-    show(3, cx);
+    show(PageId::Export, cx);
 
     let track = bounds("settings-quality-2-slider", cx).unwrap();
     let (from, to) = (track.center(), gpui_kit::point(track.left() + track.size.width / 4.0, track.center().y));
@@ -491,7 +501,7 @@ fn a_drag_on_jpegs_slider_changes_only_jpegs_draft_and_box(cx: &mut TestAppConte
 #[gpui::test]
 fn typing_42_then_enter_makes_the_draft_and_the_slider_42(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
-    show(3, cx);
+    show(PageId::Export, cx);
 
     type_into(&dialog, JPEG_ROW, "42", cx);
     cx.simulate_keystrokes("enter");
@@ -504,7 +514,7 @@ fn typing_42_then_enter_makes_the_draft_and_the_slider_42(cx: &mut TestAppContex
 #[gpui::test]
 fn typing_250_then_leaving_the_box_gives_100(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
-    show(3, cx);
+    show(PageId::Export, cx);
 
     type_into(&dialog, JPEG_ROW, "250", cx);
     leave(cx);
@@ -516,7 +526,7 @@ fn typing_250_then_leaving_the_box_gives_100(cx: &mut TestAppContext) {
 #[gpui::test]
 fn clearing_the_box_or_typing_text_then_leaving_keeps_the_previous_value(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
-    show(3, cx);
+    show(PageId::Export, cx);
 
     for text in ["", "abc"] {
         type_into(&dialog, JPEG_ROW, text, cx);
@@ -530,7 +540,7 @@ fn clearing_the_box_or_typing_text_then_leaving_keeps_the_previous_value(cx: &mu
 #[gpui::test]
 fn typing_4_without_committing_leaves_the_draft_and_the_slider(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
-    show(3, cx);
+    show(PageId::Export, cx);
 
     type_into(&dialog, JPEG_ROW, "4", cx);
 
@@ -549,7 +559,7 @@ fn press_at(at: gpui_kit::Point<gpui_kit::Pixels>, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn pressing_a_rows_name_while_typing_commits_the_box(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
-    show(3, cx);
+    show(PageId::Export, cx);
 
     type_into(&dialog, JPEG_ROW, "42", cx);
     let row = bounds("settings-quality-2", cx).unwrap();
@@ -562,7 +572,7 @@ fn pressing_a_rows_name_while_typing_commits_the_box(cx: &mut TestAppContext) {
 #[gpui::test]
 fn pressing_inside_the_box_being_typed_in_does_not_commit_it(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
-    show(3, cx);
+    show(PageId::Export, cx);
 
     type_into(&dialog, JPEG_ROW, "4", cx);
     press_at(bounds("settings-quality-2-input", cx).unwrap().center(), cx);
@@ -574,7 +584,7 @@ fn pressing_inside_the_box_being_typed_in_does_not_commit_it(cx: &mut TestAppCon
 #[gpui::test]
 fn focusing_a_box_and_leaving_it_untouched_records_no_choice(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
-    show(3, cx);
+    show(PageId::Export, cx);
 
     let input = cx.update(|_, cx| dialog.read(cx).export_controls().input(JPEG_ROW));
     cx.update(|window, cx| {
@@ -592,7 +602,7 @@ fn focusing_a_box_and_leaving_it_untouched_records_no_choice(cx: &mut TestAppCon
 fn reset_on_export_restores_jpeg_and_keeps_the_language(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
     edit_all(&dialog, cx);
-    show(3, cx);
+    show(PageId::Export, cx);
     type_into(&dialog, JPEG_ROW, "42", cx);
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
@@ -613,7 +623,7 @@ fn reset_on_export_restores_jpeg_and_keeps_the_language(cx: &mut TestAppContext)
 
 /// Sets JPEG to 42 through its box and moves focus out of it.
 fn change_jpeg(dialog: &Entity<SettingsDialog>, cx: &mut VisualTestContext) {
-    show(3, cx);
+    show(PageId::Export, cx);
     type_into(dialog, JPEG_ROW, "42", cx);
     leave(cx);
     assert_eq!(jpeg(dialog, cx), Some(42));
@@ -639,7 +649,7 @@ fn save_with_jpegs_box_still_being_edited_saves_the_typed_value(cx: &mut TestApp
     let dir = rust_sak::fs::mk_temp_dir("gui-settings-dialog-test").unwrap();
     let (dialog, closed, cx) = dialog_with(rtx(), Some(dir.path().into()), |_| {}, cx);
 
-    show(3, cx);
+    show(PageId::Export, cx);
     type_into(&dialog, JPEG_ROW, "42", cx);
     click("settings-save", cx);
 
@@ -667,7 +677,7 @@ fn escape_with_focus_in_jpegs_box_closes_the_dialog_and_writes_nothing(cx: &mut 
     let dir = rust_sak::fs::mk_temp_dir("gui-settings-dialog-test").unwrap();
     let (dialog, closed, cx) = host(rtx(), Some(dir.path().into()), |_| {}, true, cx);
 
-    show(3, cx);
+    show(PageId::Export, cx);
     type_into(&dialog, JPEG_ROW, "42", cx);
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
@@ -686,9 +696,9 @@ fn written(dir: &rust_sak::fs::TempDir) -> Option<serde_json::Value> {
 /// Changes the processor to CUDA, Denoise's model to its second option and Colorization's Autopilot to off, through
 /// the pages.
 fn change_the_three(cx: &mut VisualTestContext) {
-    show(1, cx);
+    show(PageId::Performance, cx);
     click("settings-processor-card-2", cx);
-    show(2, cx);
+    show(PageId::Enhancements, cx);
     click("settings-model-0-trigger", cx);
     click("settings-model-0-item-1", cx);
     click("settings-autopilot-2", cx);
@@ -751,7 +761,7 @@ fn reset_on_performance_after_a_tensorrt_no_saves_auto_and_keeps_the_answer(cx: 
     let (_, _, cx) = dialog_with(rtx(), Some(dir.path().into()), |cx| settings::answer_tensorrt(cx, false), cx);
     assert_eq!(written(&dir).expect("the answer was not written")["processor"], "CUDA");
 
-    show(1, cx);
+    show(PageId::Performance, cx);
     click("settings-reset", cx);
     click("settings-save", cx);
 
@@ -761,9 +771,6 @@ fn reset_on_performance_after_a_tensorrt_no_saves_auto_and_keeps_the_answer(cx: 
     assert!(cx.update(|_, cx| settings::tensorrt_asked(cx)));
 }
 // The Storage page. A test has no `Opai`, so the page is fed what a measure would return through its seam.
-
-/// The nav's index of the Storage page.
-const STORAGE: usize = 4;
 
 fn upscale(codename: &'static str) -> ModelRef {
     ModelRef { family: Family::Upscale, codename }
@@ -788,7 +795,7 @@ fn three() -> Vec<ModelEntry> {
 
 /// Shows Storage and feeds it `models` and a 1.8 GB cache.
 fn storage_with(dialog: &Entity<SettingsDialog>, models: Vec<ModelEntry>, cx: &mut VisualTestContext) {
-    show(STORAGE, cx);
+    show(PageId::Storage, cx);
     cx.update(|_, cx| {
         dialog.update(cx, |dialog, cx| {
             dialog.storage_mut().set_measured(Some(1843 * 1024 * 1024), models);
@@ -823,11 +830,11 @@ fn asking(dialog: &Entity<SettingsDialog>, cx: &mut VisualTestContext) -> Option
 #[gpui::test]
 fn showing_general_measures_nothing_and_showing_storage_does(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
-    show(1, cx);
+    show(PageId::Performance, cx);
     assert_eq!(measured(&dialog, cx), Measure::NotYet);
 
     // No `Ready` application in a test, so the measure has nothing to ask and the page reads as unavailable.
-    show(STORAGE, cx);
+    show(PageId::Storage, cx);
     assert_eq!(measured(&dialog, cx), Measure::Unavailable);
     assert!(cx.debug_bounds("storage-row-0").is_none());
 }

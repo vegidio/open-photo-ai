@@ -101,7 +101,7 @@ settings:
     today: "今日"
     yesterday: "昨日"
     daysAgo_other: "%{count} 日前"
-    faceDetection: "顔検出"
+    detection: "検出"
     deleteLabel: "モデルを削除"
     freeFailed: "画像キャッシュを空にできませんでした。"
     inUse: "%{model} は補正で使用中です。完了してからもう一度お試しください。"

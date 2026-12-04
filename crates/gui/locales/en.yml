@@ -103,7 +103,7 @@ settings:
     yesterday: "Yesterday"
     daysAgo_one: "%{count} day ago"
     daysAgo_other: "%{count} days ago"
-    faceDetection: "Face detection"
+    detection: "Detection"
     deleteLabel: "Delete model"
     freeFailed: "Couldn't empty the image cache."
     inUse: "%{model} is being used by an enhancement. Try again when it finishes."

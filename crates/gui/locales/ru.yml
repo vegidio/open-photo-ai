@@ -107,7 +107,7 @@ settings:
     daysAgo_few: "%{count} дня назад"
     daysAgo_many: "%{count} дней назад"
     daysAgo_other: "%{count} дня назад"
-    faceDetection: "Обнаружение лиц"
+    detection: "Обнаружение"
     deleteLabel: "Удалить модель"
     freeFailed: "Не удалось очистить кэш изображений."
     inUse: "%{model} используется улучшением. Повторите попытку, когда оно завершится."

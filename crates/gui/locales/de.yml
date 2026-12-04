@@ -103,7 +103,7 @@ settings:
     yesterday: "Gestern"
     daysAgo_one: "Vor %{count} Tag"
     daysAgo_other: "Vor %{count} Tagen"
-    faceDetection: "Gesichtserkennung"
+    detection: "Erkennung"
     deleteLabel: "Modell löschen"
     freeFailed: "Der Bildcache konnte nicht geleert werden."
     inUse: "%{model} wird gerade von einer Verbesserung verwendet. Versuchen Sie es erneut, wenn sie abgeschlossen ist."

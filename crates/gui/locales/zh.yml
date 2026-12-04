@@ -101,7 +101,7 @@ settings:
     today: "今天"
     yesterday: "昨天"
     daysAgo_other: "%{count} 天前"
-    faceDetection: "人脸检测"
+    detection: "检测"
     deleteLabel: "删除模型"
     freeFailed: "无法清空图像缓存。"
     inUse: "%{model} 正被某个增强使用。请在其完成后重试。"

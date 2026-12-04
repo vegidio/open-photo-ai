@@ -103,7 +103,7 @@ settings:
     yesterday: "I går"
     daysAgo_one: "För %{count} dag sedan"
     daysAgo_other: "För %{count} dagar sedan"
-    faceDetection: "Ansiktsigenkänning"
+    detection: "Detektering"
     deleteLabel: "Ta bort modell"
     freeFailed: "Det gick inte att tömma bildcachen."
     inUse: "%{model} används av en förbättring. Försök igen när den är klar."

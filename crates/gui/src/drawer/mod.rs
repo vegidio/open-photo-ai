@@ -27,10 +27,7 @@ use crate::images::{Files, files};
 use crate::preview::PreviewMode;
 use crate::settings;
 use crate::theme::{ActiveAppTheme, TEXT_13};
-use crate::ui::{
-    Button, ButtonSize, ButtonVariant, Checkbox, DISABLED_OPACITY, Segment, SegmentedControl, Slider,
-    vertical_separator,
-};
+use crate::ui::{Button, ButtonSize, ButtonVariant, Checkbox, Segment, SegmentedControl, Slider, vertical_separator};
 
 /// The header's height, which the canvas is inset by permanently: `DRAWER_BLEEDING` in `lib/constants.ts`.
 pub const DRAWER_BLEEDING: Pixels = px(48.0);
@@ -44,8 +41,9 @@ const ZOOM_STEP: f32 = 0.1;
 /// How long the body takes to slide: `duration-300`.
 const SLIDE: Duration = Duration::from_millis(300);
 
-/// The slide: 300ms of Tailwind's `ease-out`, and one step under the system's reduce-motion preference.
-fn slide() -> Transition {
+/// The slide: 300ms of Tailwind's `ease-out`, and one step under the system's reduce-motion preference. The one
+/// definition of the drawer's motion: the pane labels ([`crate::preview`]) move with the drawer through it too.
+pub(crate) fn slide() -> Transition {
     let ease_out = Easing::cubic_bezier(0.0, 0.0, 0.2, 1.0).expect("the control points are inside the unit square");
     Transition::new(SLIDE).easing(ease_out).reduced_motion(ReducedMotion::Finish)
 }
@@ -297,7 +295,7 @@ impl DrawerHeader {
         )
     }
 
-    /// Select all, beside its label.
+    /// Select all, with its label as part of the checkbox.
     ///
     /// The label fades with its checkbox (`has-[:disabled]:opacity-50`), on top of the checkbox's own fade. It reads
     /// Unselect all once every file is picked, which is what using it will then do: from none and from some it picks
@@ -307,32 +305,29 @@ impl DrawerHeader {
         let label =
             t!(if self.selection == Selection::All { "drawer.unselectAll" } else { "drawer.selectAll" }).to_string();
         let files = self.files.clone();
-        div()
+        // The label is the checkbox's own, as the reference's `<label htmlFor>` makes it: a press on it operates the
+        // checkbox, and it names it. The row's classes are the checkbox root's, and the checkbox fades the whole row
+        // while disabled (`has-[:disabled]:opacity-50`), once.
+        Checkbox::new("drawer-select-all")
             .debug_selector(|| "drawer-select-all".into())
-            .flex()
-            .items_center()
+            .state(self.selection.checkbox())
+            .text(label)
+            .disabled(disabled)
             .gap_2()
             .h_8()
             .px_2()
+            .rounded_md()
             .text_size(TEXT_13)
-            .when(disabled, |this| this.opacity(DISABLED_OPACITY))
-            .child(
-                Checkbox::new("drawer-select-all")
-                    .state(self.selection.checkbox())
-                    .label(label.clone())
-                    .disabled(disabled)
-                    .on_change(move |_, _, cx| {
-                        files.update(cx, |files, cx| {
-                            if Selection::of(files) == Selection::All {
-                                files.unpick_all();
-                            } else {
-                                files.pick_all();
-                            }
-                            cx.notify();
-                        });
-                    }),
-            )
-            .child(label)
+            .on_change(move |_, _, cx| {
+                files.update(cx, |files, cx| {
+                    if Selection::of(files) == Selection::All {
+                        files.unpick_all();
+                    } else {
+                        files.pick_all();
+                    }
+                    cx.notify();
+                });
+            })
     }
 
     /// The comparison tray.
@@ -691,6 +686,49 @@ pub(crate) mod tests {
         assert!(picked(cx).is_empty(), "from all");
         press(at, cx);
         assert_eq!(picked(cx), every, "from none");
+    }
+
+    /// A point on the Select all label's text: past the row's 8px padding, the 16px box and the 8px gap.
+    fn on_the_label(cx: &mut VisualTestContext) -> Point<gpui_kit::Pixels> {
+        let row = cx.debug_bounds("drawer-select-all").expect("Select all is drawn");
+        assert!(row.size.width > px(48.0), "the label is not part of the checkbox");
+        Point::new(row.left() + px(40.0), row.center().y)
+    }
+
+    #[gpui::test]
+    fn pressing_the_select_all_label_picks_and_unpicks_as_the_checkbox_does(cx: &mut TestAppContext) {
+        let (_, cx) = test_frame(cx);
+        test_admit(records(3), cx);
+        settle(cx);
+        let every: Vec<PathBuf> = records(3).into_iter().map(|record| record.path).collect();
+        assert_eq!(picked(cx).len(), 1, "opening into an empty window picks the first");
+
+        let at = on_the_label(cx);
+        press(at, cx);
+        assert_eq!(picked(cx), every, "from some");
+        press(at, cx);
+        assert!(picked(cx).is_empty(), "from all, the label reading Unselect all");
+        press(at, cx);
+        assert_eq!(picked(cx), every, "from none");
+    }
+
+    #[gpui::test]
+    fn a_disabled_select_all_ignores_its_label(cx: &mut TestAppContext) {
+        let (_, cx) = test_frame(cx);
+        settle(cx);
+
+        let at = on_the_label(cx);
+        press(at, cx);
+
+        assert!(picked(cx).is_empty(), "a press on the label picked something");
+        let disabled = cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|node| node.role() == Some(gpui_kit::Role::CheckBox) && node.label() == Some("Select all"))
+                .map(|node| node.disabled() == Some(true))
+        });
+        assert_eq!(disabled, Some(true), "Select all is not one disabled checkbox named by its label");
     }
 
     // ── The comparison control ──────────────────────────────────────────────────────────────────────────────────────

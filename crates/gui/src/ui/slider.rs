@@ -212,6 +212,9 @@ impl RenderOnce for Slider {
                                         .left_0()
                                         .h_full()
                                         .w(relative(fraction))
+                                        // The track's `overflow_hidden` clips to its rectangle, not its rounded
+                                        // corners, so the fill rounds its own start. Its end is under the thumb.
+                                        .rounded_l_full()
                                         .bg(theme.primary),
                                 )
                             }),
@@ -470,6 +473,25 @@ mod tests {
         let cx = filled(true, cx);
         let range = cx.debug_bounds("slider-range").expect("the range is not drawn");
         assert_eq!(range.size.width, px(58.0));
+
+        // Its start is as round as the track's, and its end, under the thumb, is square.
+        let corners = cx.update(|window, _| {
+            let scaled = range.scale(window.scale_factor());
+            window
+                .painted_quads()
+                .into_iter()
+                // The last paint at the range's bounds: the test frame also holds an earlier, square copy of each
+                // element (the track's and the thumb's too), which is not what the window shows.
+                .rfind(|quad| quad.bounds == scaled)
+                .expect("the range is not painted")
+                .corner_radii
+        });
+        let half = f32::from(range.size.height) / 2.0;
+        assert!(
+            corners.top_left.0 >= half && corners.bottom_left.0 >= half,
+            "the range's start is not round: {corners:?}"
+        );
+        assert_eq!((corners.top_right.0, corners.bottom_right.0), (0.0, 0.0), "the range's end is rounded");
     }
 
     #[gpui::test]

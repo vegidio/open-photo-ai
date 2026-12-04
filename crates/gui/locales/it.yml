@@ -105,7 +105,7 @@ settings:
     daysAgo_one: "%{count} giorno fa"
     daysAgo_many: "%{count} giorni fa"
     daysAgo_other: "%{count} giorni fa"
-    faceDetection: "Rilevamento volti"
+    detection: "Rilevamento"
     deleteLabel: "Elimina modello"
     freeFailed: "Impossibile svuotare la cache delle immagini."
     inUse: "%{model} è in uso da parte di un miglioramento. Riprova quando ha finito."

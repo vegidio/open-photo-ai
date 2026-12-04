@@ -6,6 +6,12 @@
 //! The drawer's thumbnails draw it larger and over a photograph (`DrawerItem.tsx`: `size-[18px] border-white/70
 //! bg-background/55`): [`Checkbox::size`] and [`Checkbox::overlay`], the same primitive with the application's other
 //! size and colours rather than a second checkbox.
+//!
+//! **With a label** ([`Checkbox::text`]) it is the reference's `<label htmlFor>` around its checkbox: the primitive's
+//! root is the whole row, so a press anywhere on the label operates it and the label names it, and the 16px box is an
+//! element inside, drawn from the known state, which carries the focus ring as the reference rings the Radix button
+//! rather than the `<label>`. The row's own layout is the caller's, through [`Styled`]. Without a label the root is the
+//! box, as before.
 
 use std::rc::Rc;
 
@@ -33,9 +39,12 @@ pub struct Checkbox {
     state: CheckboxState,
     disabled: bool,
     label: Option<SharedString>,
+    text: Option<SharedString>,
     on_change: Option<OnChange>,
     size: Pixels,
     overlay: bool,
+    selector: Option<String>,
+    style: StyleRefinement,
 }
 
 impl Checkbox {
@@ -45,9 +54,12 @@ impl Checkbox {
             state: CheckboxState::Unchecked,
             disabled: false,
             label: None,
+            text: None,
             on_change: None,
             size: BOX,
             overlay: false,
+            selector: None,
+            style: StyleRefinement::default(),
         }
     }
 
@@ -62,9 +74,22 @@ impl Checkbox {
         self
     }
 
-    /// The name announced for the checkbox.
+    /// The name announced for the checkbox, where it shows no [`text`](Self::text) of its own.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// The label drawn after the box, as part of the checkbox: pressing it operates the checkbox and it names it. The
+    /// row's layout (gap, height, padding, text size) is set on the checkbox through [`Styled`].
+    pub fn text(mut self, text: impl Into<SharedString>) -> Self {
+        self.text = Some(text.into());
+        self
+    }
+
+    /// A selector the tests find the checkbox's root by.
+    pub fn debug_selector(mut self, selector: impl FnOnce() -> String) -> Self {
+        self.selector = Some(selector());
         self
     }
 
@@ -85,6 +110,12 @@ impl Checkbox {
     pub fn overlay(mut self, overlay: bool) -> Self {
         self.overlay = overlay;
         self
+    }
+}
+
+impl Styled for Checkbox {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
     }
 }
 
@@ -112,14 +143,39 @@ impl RenderOnce for Checkbox {
             (false, _) => theme.input,
         };
 
+        let mark = mark.map(|mark| CheckboxIndicator::new().state(state).flex().child(mark.size(INDICATOR)));
         let checkbox = BaseCheckbox::new(self.id)
             .state(state)
             .disabled(self.disabled)
             .track_focus(&focus)
-            .when_some(self.label, |this, label| this.accessibility_label(label))
+            .when_some(self.label.or_else(|| self.text.clone()), |this, label| this.accessibility_label(label))
             .when_some(self.on_change, |this, handler| {
                 this.on_change(move |next, _, window, cx| handler(&(next == CheckboxState::Checked), window, cx))
             })
+            .when_some(self.selector, |this, selector| this.debug_selector(move || selector))
+            .styles(|styles| styles.disabled(|style| style.opacity(DISABLED_OPACITY)));
+
+        let Some(text) = self.text else {
+            // The root is the box.
+            let mut checkbox = checkbox
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(self.size)
+                .rounded(RADIUS_SM)
+                .border_1()
+                .border_color(border)
+                .when(self.overlay, |this| this.bg(theme.background.opacity(0.55)))
+                .styles(|styles| styles.checked(|style| style.bg(theme.primary)))
+                .when_some(mark, |this, mark| this.child(mark));
+            checkbox.style().refine(&self.style);
+            return focus_ring(checkbox, ring, border, window, cx).into_any_element();
+        };
+
+        // The root is the row; the box inside is drawn from the state, and rings with the root's focus.
+        let checked = state == CheckboxState::Checked;
+        let tick_box = div()
             .flex()
             .flex_none()
             .items_center()
@@ -128,17 +184,16 @@ impl RenderOnce for Checkbox {
             .rounded(RADIUS_SM)
             .border_1()
             .border_color(border)
-            .when(self.overlay, |this| this.bg(theme.background.opacity(0.55)))
-            .styles(|styles| {
-                styles
-                    .checked(|style| style.bg(theme.primary))
-                    .disabled(|style| style.opacity(DISABLED_OPACITY))
-            })
-            .when_some(mark, |this, mark| {
-                this.child(CheckboxIndicator::new().state(state).flex().child(mark.size(INDICATOR)))
-            });
-
-        focus_ring(checkbox, ring, border, window, cx)
+            .when(self.overlay && !checked, |this| this.bg(theme.background.opacity(0.55)))
+            .when(checked, |this| this.bg(theme.primary))
+            // The box keeps its own `disabled:opacity-50` inside the row's, as the reference's Radix button does
+            // inside its `has-[:disabled]:opacity-50` label.
+            .when(self.disabled, |this| this.opacity(DISABLED_OPACITY))
+            .when_some(mark, |this, mark| this.child(mark));
+        let mut checkbox =
+            checkbox.flex().items_center().child(focus_ring(tick_box, ring, border, window, cx)).child(text);
+        checkbox.style().refine(&self.style);
+        checkbox.into_any_element()
     }
 }
 
@@ -203,6 +258,77 @@ mod tests {
         assert_eq!((bounds.size.width, bounds.size.height), (px(18.0), px(18.0)));
         cx.simulate_click(bounds.center(), Modifiers::default());
         assert_eq!(reported.take(), [true]);
+    }
+
+    /// A labelled checkbox laid out as the drawer's Select all row, whose label reads `Select all`.
+    fn labelled(disabled: bool, cx: &mut TestAppContext) -> (Reported<bool>, &mut VisualTestContext) {
+        crate::ui::test_harness(cx, move |reported: Reported<bool>| {
+            gpui_kit::div().flex().child(
+                Checkbox::new("labelled")
+                    .text("Select all")
+                    .debug_selector(|| "labelled".into())
+                    .disabled(disabled)
+                    .gap_2()
+                    .h_8()
+                    .px_2()
+                    .on_change(move |value, _, _| reported.borrow_mut().push(*value)),
+            )
+        })
+    }
+
+    /// A point on the label's text: past the 8px padding, the 16px box and the 8px gap.
+    fn on_the_text(cx: &mut VisualTestContext) -> gpui_kit::Point<gpui_kit::Pixels> {
+        let row = cx.debug_bounds("labelled").expect("the checkbox is drawn");
+        assert!(row.size.width > px(48.0), "the label is not inside the checkbox: {row:?}");
+        point(row.left() + px(40.0), row.center().y)
+    }
+
+    #[gpui::test]
+    fn pressing_the_label_asks_to_check_it(cx: &mut TestAppContext) {
+        let (reported, cx) = labelled(false, cx);
+        let at = on_the_text(cx);
+        cx.simulate_click(at, Modifiers::default());
+        assert_eq!(reported.take(), [true]);
+    }
+
+    #[gpui::test]
+    fn a_disabled_checkbox_ignores_a_press_on_its_label(cx: &mut TestAppContext) {
+        let (reported, cx) = labelled(true, cx);
+        let at = on_the_text(cx);
+        cx.simulate_click(at, Modifiers::default());
+        assert_eq!(reported.take(), Vec::<bool>::new());
+    }
+
+    #[gpui::test]
+    fn the_label_names_the_checkbox(cx: &mut TestAppContext) {
+        let (_, cx) = labelled(false, cx);
+        let named = cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .filter(|node| node.role() == Some(gpui_kit::Role::CheckBox))
+                .map(|node| node.label().map(str::to_owned))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(named, [Some("Select all".to_owned())], "the label and the box are not one named checkbox");
+    }
+
+    #[gpui::test]
+    fn the_labelled_box_is_sixteen_pixels_at_the_rows_start(cx: &mut TestAppContext) {
+        let (_, cx) = labelled(false, cx);
+        let row = cx.debug_bounds("labelled").unwrap();
+        let tick_box = cx.update(|window, _| {
+            let scaled = row.scale(window.scale_factor());
+            let side = 16.0 * window.scale_factor();
+            window
+                .painted_quads()
+                .into_iter()
+                .rfind(|quad| {
+                    (quad.bounds.size.width.0 - side).abs() < 0.5 && (quad.bounds.size.height.0 - side).abs() < 0.5
+                })
+                .map(|quad| (quad.bounds.origin.x - scaled.origin.x).0 / window.scale_factor())
+        });
+        assert_eq!(tick_box, Some(8.0), "the 16px box is not drawn after the row's 8px padding");
     }
 
     #[gpui::test]

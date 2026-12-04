@@ -46,9 +46,9 @@ test suite="all": (_check-suite suite)
     {{ if suite != "rust" { "just _pnpm test" } else { "" } }}
 
 # Extra arguments are passed to the CLI, e.g. `just run cli --help`.
-# Run a component (`gui`, `gui_tauri` or `cli`) in development mode.
+# Run a component (`gui`, `gui_tauri` or `cli`) in development mode, with a backtrace printed on any panic.
 run target *args: (_check-target target)
-    {{ if target == "gui" { "cargo run -p gui" } else if target == "gui_tauri" { "just _pnpm tauri dev" } else { "cargo run -p cli -- " + args } }}
+    RUST_BACKTRACE=1 {{ if target == "gui" { "cargo run -p gui" } else if target == "gui_tauri" { "just _pnpm tauri dev" } else { "cargo run -p cli -- " + args } }}
 
 # Runs pnpm from inside the Tauri GUI rather than with `--dir`: corepack picks the pnpm version from the
 # `packageManager` field of the package.json in the *current* directory, and never sees `--dir`, so run from the root

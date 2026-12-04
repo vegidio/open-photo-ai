@@ -257,12 +257,66 @@ fn the_labels_sit_ten_pixels_above_each_pane_with_the_drawer_folded(cx: &mut Tes
     assert_eq!(label_bottom(true), px(138.0));
 }
 
-/// Unfolds or folds the drawer, and draws the frame.
+/// Unfolds or folds the drawer, and draws the frame its slide ends on: the labels travel with it.
 fn set_drawer(open: bool, cx: &mut VisualTestContext) {
+    start_drawer(open, cx);
+    crate::drawer::tests::settle(cx);
+}
+
+/// Unfolds or folds the drawer, without letting its slide run.
+fn start_drawer(open: bool, cx: &mut VisualTestContext) {
     cx.update(|_, cx| {
         crate::drawer::state::drawer_state(cx).update(cx, |state, cx| state.set_open(open, cx));
     });
     cx.run_until_parked();
+}
+
+/// How far the original pane's label sits above the pane's bottom edge, `ms` further into the drawer's slide.
+fn label_after(ms: u64, cx: &mut VisualTestContext) -> Pixels {
+    cx.executor().advance_clock(std::time::Duration::from_millis(ms));
+    cx.run_until_parked();
+    crate::drawer::tests::next_frame(cx);
+    let pane = cx.debug_bounds("preview-pane-original").expect("the pane is drawn");
+    let label = cx.debug_bounds("preview-label-original").expect("the label is drawn");
+    pane.bottom() - label.bottom()
+}
+
+#[gpui::test]
+fn the_labels_travel_with_the_drawer_as_it_slides(cx: &mut TestAppContext) {
+    let (_, cx) = test_frame(cx);
+    test_admit(vec![test_record("/photos/a.jpg", 40, 30)], cx);
+    set_drawer(false, cx);
+    assert_eq!(label_after(0, cx), px(10.0));
+
+    start_drawer(true, cx);
+    // The slide starts on the frame the change is drawn in.
+    label_after(0, cx);
+    let halfway = label_after(150, cx);
+    assert!(
+        halfway > px(10.0) && halfway < px(138.0),
+        "halfway through the unfold the label is at {halfway:?}"
+    );
+
+    assert_eq!(label_after(200, cx), px(138.0), "the label is not above the drawer once the slide ends");
+}
+
+#[gpui::test]
+fn the_labels_turn_back_with_a_drawer_folded_mid_unfold(cx: &mut TestAppContext) {
+    let (_, cx) = test_frame(cx);
+    test_admit(vec![test_record("/photos/a.jpg", 40, 30)], cx);
+    set_drawer(false, cx);
+
+    start_drawer(true, cx);
+    label_after(0, cx);
+    let turned_at = label_after(100, cx);
+    assert!(turned_at > px(10.0) && turned_at < px(138.0), "the unfold had not started: {turned_at:?}");
+
+    start_drawer(false, cx);
+    let after = label_after(16, cx);
+    assert!(after <= turned_at, "the label kept rising after the drawer turned back");
+    assert!(turned_at - after < px(30.0), "the label jumped from {turned_at:?} to {after:?}");
+
+    assert_eq!(label_after(400, cx), px(10.0), "the label is not back down once the fold ends");
 }
 
 #[gpui::test]

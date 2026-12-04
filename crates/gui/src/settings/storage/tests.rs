@@ -83,15 +83,15 @@ fn the_default_follows_the_draft_and_detection_never_is() {
 }
 
 #[test]
-fn detection_is_named_face_detection() {
-    assert_eq!(family_label_in(Family::Detection, "en"), "Face detection");
+fn detection_is_named_detection() {
+    assert_eq!(family_label_in(Family::Detection, "en"), "Detection");
     assert_eq!(family_label_in(Family::Upscale, "en"), "Upscale");
 }
 
 #[test]
 fn the_page_reads_in_german_without_falling_back_to_english() {
     assert_eq!(last_used_label_in(Some(3), "de"), "Vor 3 Tagen");
-    assert_eq!(family_label_in(Family::Detection, "de"), "Gesichtserkennung");
+    assert_eq!(family_label_in(Family::Detection, "de"), "Erkennung");
     for key in [
         "settings.pages.storage.title",
         "settings.storage.cache.title",

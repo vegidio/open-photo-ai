@@ -103,7 +103,7 @@ settings:
     yesterday: "कल"
     daysAgo_one: "%{count} दिन पहले"
     daysAgo_other: "%{count} दिन पहले"
-    faceDetection: "चेहरा पहचान"
+    detection: "पहचान"
     deleteLabel: "मॉडल हटाएँ"
     freeFailed: "छवि कैश खाली नहीं किया जा सका।"
     inUse: "%{model} का उपयोग एक सुधार कर रहा है। उसके पूरा होने पर फिर से प्रयास करें।"

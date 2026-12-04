@@ -59,7 +59,8 @@ pub fn is_default(model: ModelRef, draft: &Settings) -> bool {
         && resolved(&draft.models, model.family).is_some_and(|choice| choice.codename == model.codename)
 }
 
-/// What `family` is called in the table: its enhancement's name, or "Face detection" for the model that finds faces.
+/// What `family` is called in the table: its enhancement's name, or "Detection", the family of the model that finds
+/// faces.
 pub fn family_label(family: Family) -> String {
     family_label_in(family, &rust_i18n::locale())
 }
@@ -68,7 +69,7 @@ pub fn family_label(family: Family) -> String {
 pub(super) fn family_label_in(family: Family, locale: &str) -> String {
     match presented(family) {
         Some(enhancement) => t!(enhancement.name, locale = locale).to_string(),
-        None => t!("settings.storage.faceDetection", locale = locale).to_string(),
+        None => t!("settings.storage.detection", locale = locale).to_string(),
     }
 }
 
