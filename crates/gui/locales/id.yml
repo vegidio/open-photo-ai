@@ -168,6 +168,9 @@ enhancements:
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
   infoFaces: "%{name}, %{faces}, %{quality}"
+  skipped:
+    line: "%{model} dilewati"
+    tip: "%{model} tidak dapat memproses gambar ini, jadi model ini dilewati. Model %{family} lain mungkin berhasil."
   faces_other: "%{count} Wajah"
   faces_partial_other: "%{enabled}/%{count} Wajah"
   faceSelector:
@@ -347,6 +350,7 @@ export:
     writing: "Menulis"
     done: "Selesai"
     failed: "Gagal"
+    warning: "Peringatan"
     writeFailed: "Tidak dapat menulis %{name} ke %{folder}."
     enhanceFailed: "Tidak dapat menyempurnakan gambar ini."
     unreadable: "Tidak dapat membaca gambar ini."
@@ -357,3 +361,5 @@ export:
     running_other: "%{written} dari %{count} ditulis · %{remaining} tersisa"
     ended_other: "%{written} dari %{count} ditulis"
     endedFailed_other: "%{written} dari %{count} ditulis, %{failed} gagal"
+    endedWarned_other: "%{written} dari %{count} ditulis, %{warned} dengan peringatan"
+    endedFailedWarned_other: "%{written} dari %{count} ditulis, %{failed} gagal, %{warned} dengan peringatan"

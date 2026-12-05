@@ -224,7 +224,7 @@ async fn a_chain_stored_end_to_end_decodes_one_entry_rather_than_every_prefix() 
     // Corrupting every prefix *but the last* changes nothing: a run that decoded them would fail to, and would
     // then have to re-run the operations it had skipped.
     for key in &keys[..keys.len() - 1] {
-        cache.set_bytes(key, b"\x89PNG\r\n\x1a\n and then nothing", ENTRY_TTL).unwrap();
+        cache.set_bytes(key, &crate::cache::truncated_step(), ENTRY_TTL).unwrap();
     }
 
     let backend = Fake::new();
@@ -250,7 +250,7 @@ async fn a_stored_prefix_that_will_not_decode_runs_the_operations_it_had_skipped
     // The *last* prefix is the corrupt one, so the walk skips both operations and then finds it will not decode.
     let last = identity_after(source.identity(), &chain, ChannelDepth::Eight);
     settled();
-    cache.set_bytes(&last, b"\x89PNG\r\n\x1a\n and then nothing", ENTRY_TTL).unwrap();
+    cache.set_bytes(&last, &crate::cache::truncated_step(), ENTRY_TTL).unwrap();
 
     let backend = Fake::new();
     let served = cached_run(&backend, Some(&cache), &source, &chain, OutputDepth::Eight).await.unwrap();

@@ -1476,7 +1476,7 @@ mod run {
         add(A, Family::FaceRecovery, cx);
         let RunOutcome::Enhanced { picture, .. } = enhanced("r1", (1600, 1200)) else { unreachable!() };
 
-        scripted.answer_last(RunOutcome::Enhanced { picture, faces_failed: true, found: None });
+        scripted.answer_last(RunOutcome::Enhanced { picture, faces_failed: true, found: None, tiles: Vec::new() });
         cx.run_until_parked();
         scripted.land("r1", Some((1024, 768)));
         cx.run_until_parked();

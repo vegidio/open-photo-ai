@@ -43,7 +43,7 @@ use crate::error::InferenceError;
 use crate::models::ArtifactId;
 use crate::pipeline::Backend;
 use crate::pipeline::{
-    DepthGeneric, OnOneGraph, Ran, Shared, Shown, SingleGraph, Square, checkpoint, reflected, reporter,
+    DepthGeneric, OnOneGraph, Shared, Shown, SingleGraph, Square, SquareRun, checkpoint, reflected, reporter,
 };
 use crate::sessions::SessionHandle;
 use imaging::bilinear::{self, Axis};
@@ -134,7 +134,7 @@ impl DepthGeneric for Mixed {
         //
         // The resampled photograph is **dropped**. Nothing here divides by what the model was shown: the fit reads
         // it back out of the tensor at the graph's own range, and the blend reads the photograph's own pixels.
-        let Ran { tensor, output, presented: Shown { planned, .. } } = self.graph.present_and_run::<B, _>(
+        let SquareRun { tensor, output, presented: Shown { planned, .. } } = self.graph.present_and_run::<B, _>(
             &sessions[0],
             input,
             square,
@@ -436,6 +436,7 @@ mod tests {
         balancing(bias)
             .run(source, std::slice::from_ref(&handle), depth, None, &|| false)
             .expect("a colour balance over a photograph")
+            .image
     }
 
     /// The two tensors one run builds — what was presented and what the fake graph answered — plus the crop the
@@ -509,7 +510,8 @@ mod tests {
 
         let produced = balancing(1.0)
             .run(&photograph(53, 31), std::slice::from_ref(&handle), ChannelDepth::Eight, None, &|| false)
-            .expect("a colour balance over a photograph");
+            .expect("a colour balance over a photograph")
+            .image;
 
         assert_eq!((produced.width(), produced.height()), (53, 31), "the result is not the photograph's own size");
 

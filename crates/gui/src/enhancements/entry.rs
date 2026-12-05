@@ -169,6 +169,14 @@ impl Enhancement {
 
     /// The info line a row draws under the name, in the window's language: `Kyoto, 2x, HD`. `faces` is a face
     /// recovery's `(found, chosen)` once its image's faces are known, which the line counts: `Athens, 1/2 Faces, HD`.
+    /// The model's name as the catalogue labels it ("São Paulo", not "Saopaulo"), never translated.
+    pub fn model_name(&self) -> &'static str {
+        model_options(self.family)
+            .into_iter()
+            .find(|option| option.choice == self.model)
+            .map_or(self.model.codename, |option| option.model)
+    }
+
     pub fn info(&self, faces: Option<(usize, usize)>) -> String {
         self.info_in(&rust_i18n::locale(), faces)
     }

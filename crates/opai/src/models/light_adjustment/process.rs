@@ -35,7 +35,7 @@ use crate::error::InferenceError;
 use crate::models::ArtifactId;
 use crate::pipeline::Backend;
 use crate::pipeline::{
-    DepthGeneric, OnOneGraph, Ran, Shared, Shown, SingleGraph, Square, checkpoint, reflected, reporter,
+    DepthGeneric, OnOneGraph, Shared, Shown, SingleGraph, Square, SquareRun, checkpoint, reflected, reporter,
 };
 use crate::sessions::SessionHandle;
 use imaging::mix::blended;
@@ -220,14 +220,9 @@ impl DepthGeneric for Adjust {
 
         // Checked at each of the four step boundaries, which is the only schedule a four-step run offers; the first
         // two are the presentation's and the graph run's.
-        let Ran { output, presented: Shown { planned, resampled: shown }, .. } = self.graph.present_and_run::<B, _>(
-            &sessions[0],
-            input,
-            square,
-            &report,
-            cancelled,
-            reflected(self.canvas, RANGE),
-        )?;
+        let SquareRun { output, presented: Shown { planned, resampled: shown }, .. } = self
+            .graph
+            .present_and_run::<B, _>(&sessions[0], input, square, &report, cancelled, reflected(self.canvas, RANGE))?;
 
         // The extension dropped **here**, before the upsample: cropping afterwards would mean resampling the mirror
         // of the photograph's own edge into the pixels that are kept, at an aspect ratio that is the canvas's.
@@ -608,7 +603,8 @@ mod tests {
 
         let produced = adjusting(1.0)
             .run(&photograph(53, 31), std::slice::from_ref(&handle), ChannelDepth::Eight, None, &|| false)
-            .expect("an adjustment over a photograph");
+            .expect("an adjustment over a photograph")
+            .image;
 
         assert_eq!((produced.width(), produced.height()), (53, 31), "the result is not the photograph's own size");
 
@@ -720,7 +716,8 @@ mod tests {
             let (handle, _) = session(1.1);
             let produced = adjusting(1.0)
                 .run(&source, std::slice::from_ref(&handle), depth, None, &|| false)
-                .expect("an adjustment over a photograph");
+                .expect("an adjustment over a photograph")
+                .image;
 
             assert_eq!((produced.width(), produced.height()), (40, 25));
             assert_eq!(produced.as_rgb16().is_some(), sixteen, "{depth:?} did not produce the depth asked for");
@@ -742,7 +739,8 @@ mod tests {
 
         let produced = adjusting(1.0)
             .run(&translucent, std::slice::from_ref(&handle), ChannelDepth::Eight, None, &|| false)
-            .expect("an adjustment over a translucent photograph");
+            .expect("an adjustment over a translucent photograph")
+            .image;
 
         assert!(produced.as_rgb8().is_some(), "a translucent photograph did not come back as colour alone");
     }
@@ -757,7 +755,8 @@ mod tests {
 
         let produced = adjusting(0.0)
             .run(&source, std::slice::from_ref(&handle), ChannelDepth::Eight, None, &|| false)
-            .expect("an adjustment at a bias of zero");
+            .expect("an adjustment at a bias of zero")
+            .image;
 
         let original = Sampler::new(&source);
         let produced = produced.as_rgb8().expect("an eight-bit run");
@@ -793,10 +792,12 @@ mod tests {
 
         let up = adjusting(1.0)
             .run(&source, std::slice::from_ref(&brighter), ChannelDepth::Eight, None, &|| false)
-            .expect("a positive bias");
+            .expect("a positive bias")
+            .image;
         let down = adjusting(-1.0)
             .run(&source, std::slice::from_ref(&darker), ChannelDepth::Eight, None, &|| false)
-            .expect("a negative bias");
+            .expect("a negative bias")
+            .image;
 
         let (before, up, down) = (mean(&source), mean(&up), mean(&down));
 

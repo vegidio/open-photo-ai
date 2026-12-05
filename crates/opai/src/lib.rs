@@ -232,6 +232,7 @@ pub use models::{
     Rect, Resolution, Scale, Sharpen, SharpenParams, SharpenVariant, Strength, Subject, UnknownRole, Upscale,
     UpscaleParams, UpscaleVariant, VariantEntry, catalogue,
 };
+pub use pipeline::TileCount;
 pub use progress::{Dependency, OnPlan, OnProgress, Phase, PlannedDependency, Progress};
 pub use providers::{ExecutionProvider, SupportedProviders};
 /// What the storage requests report: the run cache's size, the installed models, and what a delete or a sweep gave

@@ -109,7 +109,24 @@ pub enum Stage {
         path: PathBuf,
         bytes: u64,
     },
+    /// Written to `path` in `bytes`, as [`Done`](Self::Done) is, but one of its enhancements was skipped: `message` is
+    /// what the enhancement list says about the first of them in apply order.
+    Warning {
+        path: PathBuf,
+        bytes: u64,
+        message: String,
+    },
     Failed(Failure),
+}
+
+impl Stage {
+    /// Where a written row's file is, and how large: Done or Warning.
+    pub fn written(&self) -> Option<(&Path, u64)> {
+        match self {
+            Self::Done { path, bytes } | Self::Warning { path, bytes, .. } => Some((path, *bytes)),
+            _ => None,
+        }
+    }
 }
 
 /// The file being worked on, and what an Abort has to stop for it.
@@ -139,8 +156,11 @@ impl Drop for Current {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Summary {
     pub total: usize,
+    /// Every row written, those with a warning included.
     pub written: usize,
     pub failed: usize,
+    /// The rows written with a warning.
+    pub warned: usize,
     /// The rows still Queued, less the one being worked on.
     pub remaining: usize,
 }
@@ -253,11 +273,15 @@ impl Batch {
 
     /// The counts behind the title's summary.
     pub fn summary(&self) -> Summary {
-        let mut summary = Summary { total: self.queue.len(), written: 0, failed: 0, remaining: 0 };
+        let mut summary = Summary { total: self.queue.len(), written: 0, failed: 0, warned: 0, remaining: 0 };
         let current = self.current.as_ref().map(|current| current.path.as_path());
         for (path, stage) in self.queue.iter().zip(&self.stages) {
             match stage {
                 Stage::Done { .. } => summary.written += 1,
+                Stage::Warning { .. } => {
+                    summary.written += 1;
+                    summary.warned += 1;
+                }
                 Stage::Failed(_) => summary.failed += 1,
                 Stage::Queued if current != Some(path.as_path()) => summary.remaining += 1,
                 _ => {}
@@ -373,7 +397,7 @@ mod tests {
         let mut batch = running(&[done()]);
         batch.set(Path::new("/p/b.jpg"), Stage::Enhancing(0.2));
 
-        assert_eq!(batch.summary(), Summary { total: 4, written: 1, failed: 0, remaining: 2 });
+        assert_eq!(batch.summary(), Summary { total: 4, written: 1, failed: 0, warned: 0, remaining: 2 });
     }
 
     #[test]
@@ -398,7 +422,7 @@ mod tests {
         let mut batch = running(&[done(), Stage::Failed(Failure::Unreadable), done(), done()]);
         batch.finish();
 
-        assert_eq!(batch.summary(), Summary { total: 4, written: 3, failed: 1, remaining: 0 });
+        assert_eq!(batch.summary(), Summary { total: 4, written: 3, failed: 1, warned: 0, remaining: 0 });
         assert_eq!(batch.overall_fraction(), 1.0, "a failed row is not finished on the bar");
     }
 
@@ -428,7 +452,7 @@ mod tests {
         assert!(!batch.is_aborted());
         assert!(batch.current().is_none());
         assert!(queue().iter().all(|path| *batch.stage(path) == Stage::Queued));
-        assert_eq!(batch.summary(), Summary { total: 4, written: 0, failed: 0, remaining: 4 });
+        assert_eq!(batch.summary(), Summary { total: 4, written: 0, failed: 0, warned: 0, remaining: 4 });
     }
 
     #[test]

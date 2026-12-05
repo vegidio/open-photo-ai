@@ -290,10 +290,14 @@ mod tests {
 
         for precision in FloatPrecision::ALL {
             let handle = session(Some((0, 4.0)));
-            let produced = sharpening(SharpenVariant::Petersburg(precision))
+            let ran = sharpening(SharpenVariant::Petersburg(precision))
                 .run(&source, std::slice::from_ref(&handle), ChannelDepth::Eight, None, &|| false)
                 .expect("a sharpen over a photograph");
-            let produced = produced.as_rgb8().expect("eight-bit");
+            // Guarded, so it reports its two tiles and at least the one that exploded as kept. How many more a
+            // model's own guard keeps against the fake is `filter`'s to test, not the seam's.
+            let tiles = ran.tiles.expect("a guarded model reports its tiles");
+            assert!(tiles.run == 2 && tiles.kept >= 1, "{precision:?}: {tiles:?}");
+            let produced = ran.image.into_rgb8();
 
             for (x, y) in [(0, 0), (10, 150), (200, 30)] {
                 assert_eq!(produced.get_pixel(x, y).0, original::<u8>(&sampler, x, y), "{precision:?} ({x}, {y})");
@@ -314,10 +318,12 @@ mod tests {
 
         for variant in [SharpenVariant::Moscow(FloatPrecision::Fp32), SharpenVariant::Novgorod(FloatPrecision::Fp16)] {
             let handle = session(Some((0, 4.0)));
-            let produced = sharpening(variant)
+            let ran = sharpening(variant)
                 .run(&source, std::slice::from_ref(&handle), ChannelDepth::Eight, None, &|| false)
                 .expect("a sharpen over a photograph");
-            let produced = produced.as_rgb8().expect("eight-bit");
+            // Not guarded, so no counts at all rather than none kept.
+            assert_eq!(ran.tiles, None, "{variant:?}");
+            let produced = ran.image.into_rgb8();
 
             for (x, y) in [(0, 0), (10, 150), (200, 30), (400, 100)] {
                 assert_eq!(

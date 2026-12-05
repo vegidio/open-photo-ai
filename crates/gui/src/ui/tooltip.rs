@@ -9,6 +9,11 @@
 //! setup dialog's "Copied!" shows the same bubble on a click, which no hover tooltip can claim, and draws it itself with
 //! [`arrow`] and [`bubble`] from here, so the two cannot drift apart.
 //!
+//! A hover tooltip can also be aligned to the trigger's end rather than centred on it ([`Align::End`]), at a fixed
+//! width, with its arrow near the bubble's end pointing at the trigger's centre: the sidebar's skipped-enhancement
+//! tooltip, below its warning icon. Kit's `TooltipRequest` only centres, so the bubble is placed by the bounds it is
+//! requested against rather than by a positioner of this module's own.
+//!
 //! A hover tooltip can also be drawn in a danger tone at a fixed width, and kept up through a press of its trigger, with
 //! its label changed under the pointer ([`show`]): the export queue's Failed pill, whose red tooltip a click copies and
 //! then reads "Copied to the clipboard" until the pointer leaves.
@@ -59,6 +64,8 @@ pub enum Tone {
     Inverted,
     /// A red-600 bubble and arrow with white text: the export queue's Failed tooltip.
     Danger,
+    /// A `warning` bubble and arrow with `background` text: the export queue's Warning tooltip (screen 16f).
+    Warning,
 }
 
 impl Tone {
@@ -67,6 +74,7 @@ impl Tone {
         match self {
             Self::Inverted => (cx.theme().foreground, cx.theme().background),
             Self::Danger => (rgb(RED_600).into(), gpui_kit::white()),
+            Self::Warning => (cx.theme().warning, cx.theme().background),
         }
     }
 }
@@ -124,6 +132,22 @@ pub fn arrow_in(placement: Placement, tone: Tone, cx: &App) -> impl IntoElement 
     if vertical { arrow.w(ARROW * 2.0).h(ARROW_BOX) } else { arrow.w(ARROW_BOX).h(ARROW * 2.0) }
 }
 
+/// Where a bubble sits along the trigger's side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Align {
+    /// Centred on the trigger, its arrow in the middle: Radix's default.
+    #[default]
+    Center,
+    /// Ending [`END_INSET`] past the trigger's centre, its arrow that far in from the bubble's end so it points at the
+    /// trigger's centre. Only for a bubble above or below its trigger, at a fixed [`HoverOptions::width`]; anything else
+    /// is centred.
+    End,
+}
+
+/// How far in from an end-aligned bubble's end its arrow's centre sits: screen 06b's arrow, an 8px square at `right:
+/// 10px`.
+pub const END_INSET: Pixels = px(14.0);
+
 /// Where a hover tooltip shows, how it is sized and drawn, and whether a press keeps it. The default is the reference's
 /// `TooltipContent`: above the trigger, touching it, inverted, on one line, and closed by a press.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -145,6 +169,8 @@ pub struct HoverOptions {
     /// Whether a press of the trigger leaves the bubble up, as the reference's controlled Failed tooltip does, rather
     /// than closing it as Radix's own tooltip does.
     pub keep_on_press: bool,
+    /// Where the bubble sits along the trigger's side.
+    pub align: Align,
 }
 
 impl HoverOptions {
@@ -158,7 +184,16 @@ impl HoverOptions {
         line_height: None,
         padding: None,
         keep_on_press: false,
+        align: Align::Center,
     };
+
+    /// The alignment that is actually drawn: [`Align::End`] only where it can be, above or below at a fixed width.
+    fn drawn_align(&self) -> Align {
+        match (self.align, self.placement, self.width) {
+            (Align::End, Placement::Top | Placement::Bottom, Some(_)) => Align::End,
+            _ => Align::Center,
+        }
+    }
 }
 
 impl Default for HoverOptions {
@@ -219,12 +254,21 @@ struct Placed {
     bubble: AnyView,
     placement: Placement,
     tone: Tone,
+    align: Align,
 }
 
 impl Render for Placed {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (bubble, arrow) = (self.bubble.clone(), arrow_in(self.placement, self.tone, cx));
-        let placed = div().flex().items_center();
+        let placed = match self.align {
+            Align::Center => div().flex().items_center(),
+            // The arrow's box is as wide as its base, so its centre is END_INSET in when its box is END_INSET - ARROW in.
+            Align::End => div().flex().items_end(),
+        };
+        let arrow = match self.align {
+            Align::Center => arrow.into_any_element(),
+            Align::End => div().mr(END_INSET - ARROW).child(arrow).into_any_element(),
+        };
         match self.placement {
             Placement::Top => placed.flex_col().child(bubble).child(arrow),
             Placement::Bottom => placed.flex_col().child(arrow).child(bubble),
@@ -263,11 +307,20 @@ fn content(label: SharedString, options: HoverOptions, window: &mut Window, cx: 
         (None, None) => tooltip,
     };
     let bubble = tooltip.build(window, cx);
-    cx.new(|_| Placed { bubble, placement: options.placement, tone: options.tone }).into()
+    let align = options.drawn_align();
+    cx.new(|_| Placed { bubble, placement: options.placement, tone: options.tone, align }).into()
 }
 
 /// The request that shows `label` against `bounds`, placed and drawn by `options`.
 fn request(bounds: Bounds<Pixels>, label: SharedString, options: HoverOptions) -> TooltipRequest {
+    // Kit centres a bubble on the bounds it is shown against, so an end-aligned one is shown against a box as wide as
+    // the bubble whose end is END_INSET past the trigger's centre: centred on that, the bubble ends there.
+    let bounds = match (options.drawn_align(), options.width) {
+        (Align::End, Some(width)) => {
+            Bounds::new(point(bounds.center().x + END_INSET - width, bounds.origin.y), size(width, bounds.size.height))
+        }
+        _ => bounds,
+    };
     TooltipRequest::new(bounds, move |window, cx| content(label.clone(), options, window, cx))
         .with_placement(options.placement)
         .with_offset(options.offset)
@@ -416,6 +469,7 @@ mod tests {
         line_height: Some(px(17.4)),
         padding: Some((px(10.0), px(8.0))),
         keep_on_press: true,
+        align: super::Align::Center,
     };
 
     /// One trigger with a danger tooltip, which a press re-shows reading "Copied".
@@ -454,6 +508,11 @@ mod tests {
         let (fill, text) = cx.update(|cx| Tone::Danger.colours(cx));
         assert_eq!(fill, Hsla::from(rgb(0xe7000b)));
         assert_eq!(text, gpui_kit::white());
+
+        // The warning tone: screen 16f's `#facc15` bubble with the dark background's text.
+        let (fill, text) = cx.update(|cx| Tone::Warning.colours(cx));
+        assert_eq!(fill, Hsla::from(rgb(0xfacc15)));
+        assert_eq!(text, cx.update(|cx| cx.theme().background));
 
         // The inverted tone is the one every other tooltip keeps.
         let (fill, text) = cx.update(|cx| Tone::Inverted.colours(cx));

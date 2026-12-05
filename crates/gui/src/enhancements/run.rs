@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, Global, Subscription, Task};
-use opai::{CancellationToken, ExecutionProvider, Family, Picture, SupportedProviders};
+use opai::{CancellationToken, ExecutionProvider, Family, Picture, SupportedProviders, TileCount};
 
 use super::Enhancement;
 use super::progress::{self, Indicator};
@@ -62,6 +62,11 @@ pub struct Held {
     pub crop: Option<Crop>,
     /// The enhanced pixels, shared rather than copied.
     pub picture: Picture,
+    /// The list it was made with, in apply order, which says which rows its report still describes.
+    pub operations: Vec<Enhancement>,
+    /// What each of those steps reported about its tiles, in the same order: which rows are marked skipped
+    /// ([`skipped::marked`](super::skipped::marked)).
+    pub tiles: Vec<Option<TileCount>>,
 }
 
 /// What a run that ended has to say to the user. A stop has nothing to say, so it is not one of these.
@@ -253,7 +258,7 @@ impl Run {
         let path = flight.wanted.path.clone();
 
         match outcome {
-            RunOutcome::Enhanced { picture, faces_failed, found } => {
+            RunOutcome::Enhanced { picture, faces_failed, found, tiles } => {
                 tracing::debug!(path = %path.display(), result = picture.identity(), "an enhancement run landed");
                 // Before the picture: the faces it found are what its row counts. Recording them leaves the choice as
                 // it is, so the run wanted afterwards is this one and nothing starts.
@@ -274,6 +279,8 @@ impl Run {
                     source_identity: flight.wanted.identity.clone(),
                     crop: flight.wanted.crop,
                     picture,
+                    operations: flight.wanted.operations.clone(),
+                    tiles,
                 });
                 if faces_failed {
                     tracing::warn!(path = %path.display(), "the faces could not be detected; none was restored");
@@ -346,6 +353,12 @@ pub fn follow_setup(setup: &Entity<Setup>, cx: &mut App) {
 /// The window's [`Run`]. Panics if [`init`] has not run.
 pub fn run(cx: &App) -> Entity<Run> {
     cx.global::<WindowRun>().0.clone()
+}
+
+/// The window's [`Run`], or `None` before [`init`] has run: for a view that draws what a run left and may be drawn
+/// without one.
+pub fn try_run(cx: &App) -> Option<Entity<Run>> {
+    cx.try_global::<WindowRun>().map(|run| run.0.clone())
 }
 
 #[cfg(test)]
@@ -814,6 +827,96 @@ mod tests {
         cx.executor().advance_clock(super::FRAME);
         cx.run_until_parked();
         assert_eq!(indicator(cx), Some(Indicator::WAITING), "a displaced run's report reached the chip");
+    }
+
+    // ── Skipped marks ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// Whether the row at `index` of `path`'s list is marked skipped by the held result, as the sidebar asks it.
+    fn marked(path: &str, index: usize, cx: &mut TestAppContext) -> bool {
+        cx.update(|cx| {
+            let list = crate::enhancements::enhancements(cx).read(cx).get(Path::new(path)).to_vec();
+            let crop = crate::images::framings::get(Path::new(path), cx);
+            run(cx)
+                .read(cx)
+                .held()
+                .is_some_and(|held| crate::enhancements::skipped::marked(held, Path::new(path), crop, &list, index))
+        })
+    }
+
+    fn kept(run: u32, kept: u32) -> Option<opai::TileCount> {
+        Some(opai::TileCount { run, kept })
+    }
+
+    /// The entry at `index` of `path`'s list.
+    fn entry(path: &str, index: usize, cx: &mut TestAppContext) -> crate::enhancements::Enhancement {
+        cx.update(|cx| crate::enhancements::enhancements(cx).read(cx).get(Path::new(path))[index])
+    }
+
+    fn replace(path: &str, enhancement: crate::enhancements::Enhancement, cx: &mut TestAppContext) {
+        cx.update(|cx| crate::enhancements::replace(Path::new(path), enhancement, cx));
+        cx.run_until_parked();
+    }
+
+    /// A model of `family` other than the one `enhancement` runs.
+    fn other_model(enhancement: crate::enhancements::Enhancement) -> crate::enhancements::Enhancement {
+        let other = model_options(enhancement.family)
+            .into_iter()
+            .map(|option| option.choice)
+            .find(|choice| choice.codename != enhancement.model.codename)
+            .unwrap();
+        enhancement.with_model(other)
+    }
+
+    #[gpui::test]
+    fn a_skipped_step_stays_marked_while_a_later_one_changes(cx: &mut TestAppContext) {
+        use crate::images::backend::scripted::enhanced_with_tiles;
+
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::Denoise, cx);
+        add(A, Family::Upscale, cx);
+        assert_eq!(families(A, cx), [Family::Denoise, Family::Upscale]);
+        land(&scripted, enhanced_with_tiles("r1", (80, 60), vec![kept(6, 6), None]), cx);
+        assert!(marked(A, 0, cx), "a step that kept every tile was not marked");
+        assert!(!marked(A, 1, cx), "a step that reports no counts was marked");
+
+        // The upscale's scale changes: a new run is in flight, and the denoise stays marked meanwhile.
+        let upscale = entry(A, 1, cx);
+        replace(A, upscale.with_scale(4.0), cx);
+        assert_eq!(scripted.run_count(), 2, "the change started no run");
+        assert!(marked(A, 0, cx), "a later change cleared the mark");
+    }
+
+    #[gpui::test]
+    fn a_change_to_the_skipped_step_or_to_one_before_it_clears_its_mark(cx: &mut TestAppContext) {
+        use crate::images::backend::scripted::enhanced_with_tiles;
+
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::Denoise, cx);
+        add(A, Family::Sharpen, cx);
+        assert_eq!(families(A, cx), [Family::Denoise, Family::Sharpen]);
+
+        // The denoise itself changes model: its mark goes until a result for the new list lands.
+        land(&scripted, enhanced_with_tiles("r1", (40, 30), vec![kept(6, 6), None]), cx);
+        assert!(marked(A, 0, cx));
+        replace(A, other_model(entry(A, 0, cx)), cx);
+        assert!(!marked(A, 0, cx), "the changed step kept its mark");
+
+        // The sharpen is the skipped one, and the denoise before it changes.
+        land(&scripted, enhanced_with_tiles("r2", (40, 30), vec![None, kept(6, 6)]), cx);
+        assert!(marked(A, 1, cx));
+        replace(A, other_model(entry(A, 0, cx)), cx);
+        assert!(!marked(A, 1, cx), "a change before the skipped step kept its mark");
+    }
+
+    #[gpui::test]
+    fn a_step_that_kept_only_some_of_its_tiles_is_never_marked(cx: &mut TestAppContext) {
+        use crate::images::backend::scripted::enhanced_with_tiles;
+
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::Denoise, cx);
+        land(&scripted, enhanced_with_tiles("r1", (40, 30), vec![kept(40, 39)]), cx);
+
+        assert!(!marked(A, 0, cx), "a partial keep was marked");
     }
 
     // ── Framing ─────────────────────────────────────────────────────────────────────────────────────────────────────

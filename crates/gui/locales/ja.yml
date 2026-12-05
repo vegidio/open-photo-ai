@@ -168,6 +168,9 @@ enhancements:
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}, %{scale}x, %{quality}"
   infoFaces: "%{name}, %{faces}, %{quality}"
+  skipped:
+    line: "%{model} はスキップされました"
+    tip: "%{model} はこの画像を処理できないため、スキップされました。別の%{family}モデルなら動作する可能性があります。"
   faces_other: "顔 %{count} 個"
   faces_partial_other: "顔 %{enabled}/%{count} 個"
   faceSelector:
@@ -347,6 +350,7 @@ export:
     writing: "書き込み中"
     done: "完了"
     failed: "失敗"
+    warning: "警告"
     writeFailed: "%{name} を %{folder} に書き込めませんでした。"
     enhanceFailed: "この画像を補正できませんでした。"
     unreadable: "この画像を読み込めませんでした。"
@@ -357,3 +361,5 @@ export:
     running_other: "%{count} 個中 %{written} 個を書き込み済み · 残り %{remaining} 個"
     ended_other: "%{count} 個中 %{written} 個を書き込み済み"
     endedFailed_other: "%{count} 個中 %{written} 個を書き込み済み、%{failed} 個が失敗"
+    endedWarned_other: "%{count} 個中 %{written} 個を書き込み済み、%{warned} 個に警告"
+    endedFailedWarned_other: "%{count} 個中 %{written} 個を書き込み済み、%{failed} 個が失敗、%{warned} 個に警告"

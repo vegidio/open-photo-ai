@@ -28,7 +28,7 @@ use crate::error::InferenceError;
 use crate::models::ArtifactId;
 use crate::models::strength::Strength;
 use crate::pipeline::Backend;
-use crate::pipeline::{ImagePipeline, OnOneGraph, Shared, SingleGraph, reporter};
+use crate::pipeline::{ImagePipeline, OnOneGraph, Ran, Shared, SingleGraph, TileCount, reporter};
 use crate::sessions::SessionHandle;
 use imaging::mix::blended;
 use imaging::tensor::{Channel, Normalisation, Sampler};
@@ -223,7 +223,7 @@ impl<B: Backend> ImagePipeline<B> for Filter {
         depth: ChannelDepth,
         progress: Option<&dyn Fn(f64)>,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<DynamicImage, InferenceError> {
+    ) -> Result<Ran, InferenceError> {
         let report = reporter(progress);
 
         // The driver's to leave to its caller, so that a multi-pass run does not return to the start at each pass.
@@ -245,11 +245,18 @@ impl<B: Backend> ImagePipeline<B> for Filter {
         // dark, heavily noisy tiles it was never trained on — a night sky — and the same noise lifted to an exposure
         // it has seen denoises cleanly. A tile the model handles the first time is never retried, so a rescue changes
         // nothing about a photograph the guard never fired on.
+        //
+        // Counted here, per run, rather than through the test-only statics below: those are shared by every run in
+        // the process, and a caller needs to know what *its* run kept. A tile is counted as kept on the one path that
+        // copies its input, so a tile the rescue saved is the model's, as it is in the picture.
         let mut lifted = Vec::new();
+        let (mut ran, mut kept) = (0_u32, 0_u32);
         let mut tile = |input: &[f32], output: &mut [f32]| -> Result<(), B::Error> {
             B::run_tile(session, input, output)?;
 
             let Some(guard) = guard else { return Ok(()) };
+
+            ran += 1;
 
             if guard.accepts(input, output) {
                 return Ok(());
@@ -272,6 +279,7 @@ impl<B: Backend> ImagePipeline<B> for Filter {
             }
 
             output.copy_from_slice(input);
+            kept += 1;
 
             #[cfg(test)]
             GUARDED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -309,7 +317,11 @@ impl<B: Backend> ImagePipeline<B> for Filter {
 
         report(1.0);
 
-        Ok(result)
+        // Of the tiled run, before the blend: a strength that brings the result back towards the photograph does not
+        // change what the guard did. An unguarded model reports nothing, rather than nothing kept.
+        let tiles = guard.map(|_| TileCount { run: ran, kept });
+
+        Ok(Ran { image: result, tiles })
     }
 }
 
@@ -433,7 +445,7 @@ mod tests {
 
     use image::{ImageBuffer, Rgb};
 
-    use crate::pipeline::test_support::{DARKENS, Fake, FakeSession, PAIR, darkened, original, session};
+    use crate::pipeline::test_support::{DARKENS, Fake, FakeSession, PAIR, darkened, exploding, original, session};
 
     use crate::models::artifact::Family;
     use crate::models::precision::Precision;
@@ -467,6 +479,16 @@ mod tests {
         handle: &SessionHandle<FakeSession>,
         depth: ChannelDepth,
     ) -> DynamicImage {
+        ran(pipeline, source, handle, depth).image
+    }
+
+    /// Runs `pipeline` over `source` as [`run`] does, keeping what it reports about its tiles.
+    fn ran(
+        pipeline: &Shared<Fake>,
+        source: &DynamicImage,
+        handle: &SessionHandle<FakeSession>,
+        depth: ChannelDepth,
+    ) -> Ran {
         pipeline
             .run(source, std::slice::from_ref(handle), depth, None, &|| false)
             .expect("a filter over a photograph")
@@ -818,6 +840,69 @@ mod tests {
             assert_eq!(produced.as_rgb16().is_some(), sixteen, "{depth:?} did not produce the depth asked for");
             assert_eq!(produced.as_rgb8().is_some(), !sixteen, "{depth:?} did not produce the depth asked for");
         }
+    }
+
+    // What a run reports about its tiles. 1824x1152 at 256/16 is eight columns by five rows: forty tiles.
+
+    /// The forty-tile photograph the counting tests run.
+    const FORTY: (u32, u32) = (1824, 1152);
+
+    #[test]
+    fn a_run_reports_forty_tiles_run_and_the_three_the_guard_kept() {
+        let handle = exploding(|tile| [3, 17, 38].contains(&tile), 4.0);
+        let ran = ran(&guarded(1.0), &photograph(FORTY.0, FORTY.1), &handle, ChannelDepth::Eight);
+
+        assert_eq!(handle.session().runs.load(Ordering::Relaxed), 40, "the grid was not forty tiles");
+        assert_eq!(ran.tiles, Some(TileCount { run: 40, kept: 3 }));
+        assert_eq!((ran.image.width(), ran.image.height()), FORTY, "a run that kept some tiles returned no picture");
+    }
+
+    #[test]
+    fn a_run_whose_every_tile_diverges_reports_every_tile_kept_and_returns_the_photograph() {
+        // At a strength other than 1 too: the counts are the tiled run's, before the blend.
+        let source = photograph(FORTY.0, FORTY.1);
+        let sampler = Sampler::new(&source);
+
+        for strength in [1.0, 0.4] {
+            let handle = exploding(|_| true, 4.0);
+            let ran = ran(&guarded(strength), &source, &handle, ChannelDepth::Eight);
+
+            assert_eq!(ran.tiles, Some(TileCount { run: 40, kept: 40 }), "at {strength}");
+
+            for (x, y, pixel) in ran.image.as_rgb8().expect("eight-bit").enumerate_pixels() {
+                assert_eq!(pixel.0, original::<u8>(&sampler, x, y), "at {strength}: ({x}, {y}) was not kept");
+            }
+        }
+    }
+
+    #[test]
+    fn a_run_whose_no_tile_diverges_reports_its_tiles_and_none_kept() {
+        let ran = ran(&guarded(1.0), &photograph(FORTY.0, FORTY.1), &session(None), ChannelDepth::Eight);
+
+        assert_eq!(ran.tiles, Some(TileCount { run: 40, kept: 0 }));
+    }
+
+    #[test]
+    fn a_tile_the_rescue_saved_is_not_kept() {
+        // The first tile explodes and its retry does not: it is the model's, and counted as such.
+        let rescued_run = ran(&rescued(LOOSE), &night(), &session(Some((0, 4.0))), ChannelDepth::Eight);
+        assert_eq!(rescued_run.tiles, Some(TileCount { run: 2, kept: 0 }));
+
+        // Every retry drifts too, so both tiles are kept after their second chance.
+        let failed_rescue = ran(&rescued(TIGHT), &night(), &session(None), ChannelDepth::Eight);
+        assert_eq!(failed_rescue.tiles, Some(TileCount { run: 2, kept: 2 }));
+    }
+
+    #[test]
+    fn an_unguarded_model_reports_no_counts_rather_than_nothing_kept() {
+        let ran = ran(
+            &filtering(1.0, None),
+            &photograph(PAIR.0, PAIR.1),
+            &exploding(|_| true, 4.0),
+            ChannelDepth::Eight,
+        );
+
+        assert_eq!(ran.tiles, None);
     }
 
     #[test]

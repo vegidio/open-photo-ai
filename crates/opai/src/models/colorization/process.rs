@@ -32,7 +32,7 @@ use super::{ab, jaipur::rgb};
 use crate::error::InferenceError;
 use crate::models::ArtifactId;
 use crate::pipeline::Backend;
-use crate::pipeline::{ImagePipeline, OnOneGraph, Ran, Shared, SingleGraph, Square, reporter};
+use crate::pipeline::{ImagePipeline, OnOneGraph, Ran, Shared, SingleGraph, Square, SquareRun, reporter};
 use crate::sessions::SessionHandle;
 use imaging::ChannelDepth;
 use imaging::tensor::{Channel, Sampler};
@@ -147,16 +147,18 @@ impl<B: Backend> ImagePipeline<B> for Colorize {
         depth: ChannelDepth,
         progress: Option<&dyn Fn(f64)>,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<DynamicImage, InferenceError> {
+    ) -> Result<Ran, InferenceError> {
         // Dispatched once at the top, so the full-resolution compose is compiled per channel type rather than
         // branching per pixel. Written out rather than through `DepthGeneric`, whose body is generic over any
         // `Channel`: the compose needs `Encoded`, the gamma encoding this family alone defines per depth.
-        match depth {
+        let image = match depth {
             ChannelDepth::Eight => self.colorized::<u8, B>(input, sessions, progress, cancelled).map(u8::into_dynamic),
             ChannelDepth::Sixteen => {
                 self.colorized::<u16, B>(input, sessions, progress, cancelled).map(u16::into_dynamic)
             }
-        }
+        }?;
+
+        Ok(Ran::unguarded(image))
     }
 }
 
@@ -181,7 +183,7 @@ impl Colorize {
         // Checked where the reference checks its context: before the stretch, after the input is built, and after the
         // graph run. Nothing is checked after the compose, because the image is finished by then. A cancelled run
         // returns no image at all.
-        let Ran { output, .. } =
+        let SquareRun { output, .. } =
             self.graph.present_and_run::<B, _>(&sessions[0], input, square, &report, cancelled, |input| {
                 (self.contract.input(input), ())
             })?;
@@ -379,6 +381,7 @@ mod tests {
         colorizing(variant)
             .run(source, std::slice::from_ref(handle), depth, None, &|| false)
             .expect("a colorization over a photograph")
+            .image
     }
 
     /// A photograph of one colour.

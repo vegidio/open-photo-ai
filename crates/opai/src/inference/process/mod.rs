@@ -38,11 +38,11 @@ use super::execute::{ExecuteOptions, execute};
 use super::faces::{ChainFaces, FaceSelection, FacedChain, find_chain_faces};
 use super::handover::Handover;
 use super::progress::{ChainProgress, OnInference};
-use crate::cache::RunCache;
+use crate::cache::{RunCache, StoredStep};
 use crate::error::InferenceError;
 use crate::image::Picture;
 use crate::models::{Detection, Faces, Operation};
-use crate::pipeline::{Backend, Shared};
+use crate::pipeline::{self, Backend, Shared, TileCount};
 use crate::providers::ExecutionProvider;
 use crate::sessions::SessionHandle;
 use crate::task::spawn_blocking;
@@ -253,7 +253,7 @@ where
         },
     });
 
-    let (pixels, providers) = outcome.map_err(|failure| failure.error)?;
+    let Ran { image: pixels, providers, tiles } = outcome.map_err(|failure| failure.error)?;
 
     // The path is the source's: it says where the pixels came from, never where they are going, so a result carries
     // the photograph it was made from and writing it is still a destination the caller names.
@@ -264,7 +264,7 @@ where
     // sometimes busy, for no correctness gain at all.
     let picture = Picture::new(source.path(), pixels, identity_after(source.identity(), operations, depth));
 
-    Ok(Enhanced { picture, providers, faces })
+    Ok(Enhanced { picture, providers, faces, tiles })
 }
 
 /// The operations of a run as one field value, comma-separated: two steps of one chain read as `<tag>,<tag>`.
@@ -274,6 +274,17 @@ fn operation_ids(operations: &[Operation]) -> String {
     // Cache tags because that is what the per-step records below and the cache keys are keyed on — so one `grep` over
     // `opai.log` for an operation returns the run it belonged to as well as what each step of it did.
     operations.iter().map(Operation::cache_tag).collect::<Vec<_>>().join(",")
+}
+
+/// What [`run`] hands back: the chain's result, what it ran on, and what each step reported about its tiles.
+pub(crate) struct Ran {
+    /// The picture the last step produced, or the source for an empty chain.
+    pub(crate) image: Arc<DynamicImage>,
+    /// What the run asked for and what it actually ran on.
+    pub(crate) providers: ProviderReport,
+    /// One entry per step, in apply order: what that step's run reported, whether it was computed here or served
+    /// from the store.
+    pub(crate) tiles: Vec<Option<TileCount>>,
 }
 
 /// Why a run produced no image, and which step it was on when it did not.
@@ -310,6 +321,9 @@ impl From<InferenceError> for RunFailure {
 ///
 /// An empty chain returns `source` unchanged, identity included: applying nothing derives nothing.
 ///
+/// Each step's tile report is the one its run produced. A step served from the store reports what the run that stored
+/// it reported, read off the entry without decoding its picture.
+///
 /// # Errors
 ///
 /// [`RunFailure`], carrying the [`InferenceError`] and the step it happened in, and in every case **no image at all** —
@@ -329,11 +343,11 @@ pub(crate) async fn run<B: Backend>(
     on_progress: Option<OnInference>,
     cancel: &CancellationToken,
     cache: Option<&RunCache>,
-) -> Result<(Arc<DynamicImage>, ProviderReport), RunFailure> {
+) -> Result<Ran, RunFailure> {
     if planned.is_empty() {
         // No session, so nothing to report having run on — which is a different answer from "it ran on what was
         // asked for", and is exactly the distinction `ProviderReport::actual` exists to keep.
-        return Ok((source, ProviderReport::new(provider, [])));
+        return Ok(Ran { image: source, providers: ProviderReport::new(provider, []), tiles: Vec::new() });
     }
 
     let progress = ChainProgress::new(on_progress, planned.len());
@@ -350,8 +364,12 @@ pub(crate) async fn run<B: Backend>(
     // The bytes of the newest cached prefix walked past, not yet decoded, and the index the run of hits carrying them
     // began at. A hit supersedes the one before it — each stored entry is the whole picture at that point in the
     // chain — so only the newest is kept, and it is decoded once, when something actually needs the pixels.
-    let mut pending: Option<Vec<u8>> = None;
+    let mut pending: Option<StoredStep> = None;
     let mut skipped_from = 0_usize;
+
+    // What each step reported about its tiles, by index. Written by a hit as much as by a run, so a rewind that runs a
+    // stored span again overwrites what that span's entries said with what the new runs say.
+    let mut reported: Vec<Option<TileCount>> = vec![None; planned.len()];
 
     // Cache reads are suppressed below this index. Only a prefix that would not decode raises it; see the rewind.
     let mut distrust_before = 0_usize;
@@ -386,9 +404,14 @@ pub(crate) async fn run<B: Backend>(
             let reading = cache.clone();
             let wanted = key.clone();
             let stored = spawn_blocking::<_, InferenceError, _>(move || reading.get_bytes(&wanted)).await?;
+
+            // The envelope only, which is a dozen bytes: the picture behind it is decoded once, below, and only if
+            // it is the one the run uses. An entry without one is from before steps kept their counts and is a miss:
+            // serving it would report a step that was skipped as applied. The run below replaces it.
+            let stored = stored.and_then(RunCache::open_step);
             metrics::cache_lookup(metrics::STEP, stored.is_some());
 
-            if let Some(bytes) = stored {
+            if let Some(stored) = stored {
                 // `debug`, because it repeats once per operation and a user dragging a slider would otherwise fill
                 // their file with it. See this module's header for the rule.
                 tracing::debug!(operation = %operation.operation().cache_tag(), index, key, "step served from the store");
@@ -406,8 +429,9 @@ pub(crate) async fn run<B: Backend>(
                     skipped_from = index;
                 }
                 // Replaces the previous prefix's bytes, which are dropped undecoded: they describe the same picture
-                // at an earlier point, and nothing between here and the next miss reads them.
-                pending = Some(bytes);
+                // at an earlier point, and nothing between here and the next miss reads them. Their counts are kept.
+                reported[index] = stored.tiles;
+                pending = Some(stored);
                 index += 1;
                 continue;
             }
@@ -415,8 +439,8 @@ pub(crate) async fn run<B: Backend>(
 
         // A miss, so this operation needs the pixels the skipped prefix stored — which is the one point at which they
         // are worth decoding.
-        if let Some(bytes) = pending.take() {
-            match materialize(bytes).await? {
+        if let Some(stored) = pending.take() {
+            match materialize(stored).await? {
                 Some(image) => current = Arc::new(image),
                 None => {
                     // The stored bytes no longer decode: a truncated write, an interrupted shutdown. That is a miss
@@ -499,7 +523,9 @@ pub(crate) async fn run<B: Backend>(
 
                     // One call, whatever the model is. Shared from here on, so the store's writer and the rest of the
                     // chain hold one buffer rather than two.
-                    let produced = pipeline.run(&input, &sessions, depth, report, &stopped).map(Arc::new);
+                    let produced = pipeline
+                        .run(&input, &sessions, depth, report, &stopped)
+                        .map(|pipeline::Ran { image, tiles }| (Arc::new(image), tiles));
 
                     // Only what actually succeeded — a cancelled or failed operation arrives as an `Err`, so nothing
                     // needs to check the token a second time — and the result is handed back either way: a write that
@@ -511,8 +537,8 @@ pub(crate) async fn run<B: Backend>(
                     // milliseconds to seconds, and nothing in this run needs it done: the next step and the caller have
                     // the pixels. A later read of this key waits for the write rather than missing it — see
                     // `RunCache::put_later`.
-                    if let (Ok(image), Some((cache, key))) = (&produced, &writing) {
-                        cache.put_later(key, Arc::clone(image));
+                    if let (Ok((image, tiles)), Some((cache, key))) = (&produced, &writing) {
+                        cache.put_later(key, Arc::clone(image), *tiles);
                     }
 
                     (sessions, produced)
@@ -524,7 +550,7 @@ pub(crate) async fn run<B: Backend>(
                     let (sessions, produced) = ran.await?;
                     let ran = running.elapsed();
 
-                    Ok((sessions, produced.map(|image| (image, ran))))
+                    Ok((sessions, produced.map(|(image, tiles)| (image, tiles, ran))))
                 }
             })
             .instrument(step.clone())
@@ -537,7 +563,7 @@ pub(crate) async fn run<B: Backend>(
         // Not recorded here: `process`'s closing record names the step, and a second record would be a second account
         // of one failure. Not the operations that had already succeeded either: a caller given a partial result has
         // no way to tell it from a finished enhancement and would show it to a user as one.
-        let (produced, ran) = produced.map_err(in_step)?;
+        let (produced, tiles, ran) = produced.map_err(in_step)?;
 
         // The counterpart of the hit above, at the same level and with the same fields, so one `grep` over an
         // operation's id returns every step of every run that touched it and says which way each went.
@@ -549,6 +575,7 @@ pub(crate) async fn run<B: Backend>(
         metrics::STEP_DURATION.record_with_tags(ran.as_secs_f64(), &[("model", &model), ("provider", ran_on)]);
 
         current = produced;
+        reported[index] = tiles;
         index += 1;
     }
 
@@ -560,7 +587,7 @@ pub(crate) async fn run<B: Backend>(
     // not only the first one whose provider differed from what was asked for.
     let report = ProviderReport::new(provider, held.iter().map(SessionHandle::provider));
 
-    Ok((current, report))
+    Ok(Ran { image: current, providers: report, tiles: reported })
 }
 
 /// The provider a step's sessions ran on, as its duration is tagged: one provider, or `mixed` where its graphs were
@@ -573,11 +600,11 @@ fn ran_on<S>(sessions: &[SessionHandle<S>]) -> &'static str {
 }
 
 /// Decodes a stored entry off the async runtime, or `None` where it no longer decodes as an image.
-async fn materialize(bytes: Vec<u8>) -> Result<Option<DynamicImage>, InferenceError> {
+async fn materialize(stored: StoredStep) -> Result<Option<DynamicImage>, InferenceError> {
     // Its own function because the decode is the expensive half of a cache read and the chain does exactly one of them
     // per run, however many entries it walked past: a several-hundred-megabyte PNG is the work the tile loop is kept
     // off the runtime for, and it would be no better here.
-    spawn_blocking::<_, InferenceError, _>(move || RunCache::decode(&bytes)).await
+    spawn_blocking::<_, InferenceError, _>(move || RunCache::decode(stored.picture())).await
 }
 
 #[cfg(test)]
