@@ -3,23 +3,31 @@ schema: spec-driven
 context: |
   # Project
 
-  Open Photo AI (OPAI) is an open-source alternative to Topaz Photo AI. This repository is a ground-up
-  rewrite in Rust + Tauri of the previous Go + Wails v3 implementation.
+  Open Photo AI (OPAI) is an open-source alternative to Topaz Photo AI, written in Rust.
+
+  The GUI is itself being rewritten: from Tauri 2 + React to GPUI-Kit, so the whole application is
+  Rust and the GUI shares memory with `opai` instead of talking to it across a webview. Use raw GPUI
+  only where GPUI-Kit does not cover a need. See "GUI rewrite" below.
 
   # Architecture
 
-  The three crates live under `crates/`, and the workspace keeps the same layering as the Go
-  project:
+  The crates live under `crates/`, layered as follows:
 
   - `opai` - the core library crate. ALL logic lives here: inference and model execution, downloading
     and installing dependencies (ONNX Runtime, GPU libraries, models), image decoding/encoding and
     file manipulation, caching, settings. It knows nothing about any user interface.
-  - `gui` - the Tauri 2 application. Depends on `opai` and contains only code that concerns the GUI:
-    Tauri commands and events, window and app state plumbing, and the React frontend.
+  - `gui` - the GPUI-Kit application (binary `OpenPhotoAI`). Depends on `opai` and contains only code
+    that concerns the GUI: views, window and app state, theming and i18n.
+  - `gui_tauri` - the Tauri 2 + React application (binary `OpenPhotoAITauri`), the GUI that still
+    ships today. FROZEN: it is a reference implementation for the rewrite, never edited again - not
+    even for bug fixes - and deleted once `gui` reaches parity.
   - `cli` - the terminal application. Depends on `opai` and contains only code that concerns the CLI:
     argument parsing, terminal output and progress rendering.
 
   The test for where something belongs: if both `gui` and `cli` would need it, it belongs in `opai`.
+  `gui_tauri` does NOT count as a front end for this rule. `gui` shares no code with it and does not
+  move GUI-only state into `opai` because `gui_tauri` also has it: it re-derives that state from the
+  behaviour, using `gui_tauri` as reference. Logic `cli` would also need still goes to `opai`.
 
   `imaging` is a leaf crate under `opai`, not a fourth layer: the pixel primitives every model is
   built from (tile grid, padding, tensor conversion, blending, presentation, the tiling driver). It
@@ -27,6 +35,25 @@ context: |
   keeps it that way. It is `publish = false` and only `opai` depends on it.
   Logic must not be duplicated into, or trapped inside, a front end. Later consumers (a benchmark
   binary, for instance) are added as further crates depending on `opai`, never by widening a front end.
+
+  # GUI rewrite
+
+  - Look and feel MUST be identical to `gui_tauri`: layout, spacing, colours, typography, icons,
+    motion and copy. The rewrite changes the toolkit, not what the user sees.
+  - Where the design comes from, in order: the running `gui_tauri` and its frontend code
+    (`crates/gui_tauri/frontend/`) first; where that leaves the design unclear, the project's Claude
+    Design file is the authority:
+    https://claude.ai/design/p/5af0898d-6d54-4b96-b2c7-2e3967dfb75d?file=Open+Photo+AI+%28screens%29.dc.html
+    An agent that cannot open it says so instead of guessing.
+  - The `gui-*` specs remain the behaviour contract. Port behaviour, not mechanism.
+  - The workarounds `gui_tauri` built for the webview boundary are REDESIGNED for shared memory, not
+    ported. Among them: the `opai://` scheme and its re-encoded rendition cache (hand GPUI decoded
+    pixels instead); operations "named, not spelled" with a TypeScript catalogue mirror (pass `opai`
+    types); IPC progress thinning; stopping jobs by string name (hold the handle); traceparent
+    stitching and the window-error log bridge; the analytics choice mirrored to a file; the
+    hidden-until-the-frontend-commits window; and plugin-based platform reads.
+  - GPUI-Kit's documented floor is macOS 15, and a Vulkan driver on Linux - possibly higher than
+    `gui_tauri`'s. The change that packages `gui` states the supported OS versions.
 
   # rust-sak comes first
 
@@ -93,7 +120,7 @@ context: |
 
   # Stack
 
-  - Backend: Rust (edition 2024), Tauri 2.
+  - Backend: Rust (edition 2024).
   - Inference: ONNX Runtime via the `ort` crate (pykeio/ort)
   - ONNX Runtime binaries are NOT vendored or taken from a package manager. Download them at runtime
     GitHub release assets on vegidio/open-photo-ai, at
@@ -101,10 +128,13 @@ context: |
     namespaced per dependency family (`runtime/1.30.0`, `tensorrt/10.14.1`).
   - Execution providers: Auto, CPU, CoreML, CUDA, TensorRT - with automatic CPU fallback when a
     provider fails to build a session. Other providers may be added later; do not design them in now.
-  - Frontend: React, TypeScript, Vite, Shadcn, Tailwind, Zustand, i18next, Biome, Vitest. Reuse the
-    Wails app's frontend as a guideline, and reimplement it where Tauri or a cleaner design
-    calls for it. The design is inspired by the Wails app's frontend, but we will implement a new
-    design using Claude Design: https://claude.ai/design/p/5af0898d-6d54-4b96-b2c7-2e3967dfb75d?file=Open+Photo+AI+%28screens%29.dc.html
+  - GUI (`gui`): GPUI-Kit (`gpui-kit`, pinned exactly), which pins its own GPUI snapshot
+    (`gpui-pre`). Depend on `gpui-kit` only - never on `gpui`/`gpui-pre` directly, and never override
+    the GPUI version Kit pins; a Kit upgrade is its own change. Its styled components are modelled on
+    shadcn/ui, it bundles Lucide icons, themes through colour tokens, and localises through
+    `rust-i18n`. Linux builds need the Vulkan, Wayland, xkbcommon and fontconfig development packages.
+  - Frozen GUI (`gui_tauri`): Tauri 2 with a React, TypeScript, Vite, Shadcn, Tailwind, Zustand,
+    i18next, Biome and Vitest frontend. Read it as the reference; never edit it.
   - RAW decoding: settled, and it went into rust-sak rather than here. This app uses rust-sak's `image-raw`
     feature, which decodes through zenraw over rawler/rawloader - pure Rust, no C toolchain or system deps.
 
@@ -179,9 +209,8 @@ context: |
 
     * IMPORTING ACROSS A MODEL BOUNDARY. A `use` that reaches from one model's directory
       into another's is a promotion that has not happened yet. It is a bug, not a shortcut.
-    * COPYING. imaging's lib.rs already records the reference implementation's own
-      conclusion on this: written inside one pipeline it would be rewritten inside the
-      next, and the two would disagree.
+    * COPYING. imaging's lib.rs already records why: written inside one pipeline it
+      would be rewritten inside the next, and the two would disagree.
 
   WHEN. The promotion happens in the change that introduces the second caller, and BEFORE
   that caller is written, so the new model is built against the shared location from its
@@ -204,7 +233,6 @@ rules:
     - Say which crates the change touches (`opai`, `gui`, `cli`), and if it puts logic in a front end, justify why it is not shared logic belonging in `opai`.
     - If the change needs infrastructure, state what you found in `rust-sak` for it - including "nothing" - before proposing anything else. A proposal that rebuilds a `rust-sak` module is wrong.
     - 'Estimate the task count before writing anything else. If the feature needs more than 15 tasks, do not propose it as one change: divide it into slices, propose only the current slice as this change, and name it as part of the series.'
-  specs:
   design:
     - When the feature is sliced across several changes, include a "Slices" section listing the whole series in order - each slice's name, what it delivers, what it depends on, and whether it is done, current or pending. Include this list in EVERY slice's design.md, not only the first, and mark which slice this change is.
     - State how the work divides across `opai`, `gui` and `cli`, and keep every piece of logic both front ends would need in `opai`.
@@ -216,9 +244,9 @@ rules:
     - 'Never write more than 15 tasks. This is a hard limit: if the work does not fit, the change is too big and belongs in slices, each its own change - go back and re-scope rather than compressing several steps into one task.'
     - Cover only this change's own slice. Do not add tasks for work a later slice will do.
     - When the design calls for extending `rust-sak`, give that its own tasks - change, test, release, then adopt here - rather than hiding it inside a task about this project.
-    - When a change is user-visible, give the frontend its own tasks (components, i18n keys, Tauri command bindings) rather than folding them into backend tasks.
+    - When a change is user-visible, give the frontend its own tasks (GPUI views and i18n keys in `gui`) rather than folding them into backend tasks. Never add tasks that edit `gui_tauri`.
     - Include a task for `cargo fmt`, `cargo clippy` and the test suite whenever Rust code changes.
-    - When adding i18n keys, add them to every existing locale file, not only `en.json`.
+    - When adding i18n keys, add them to every existing locale file of `gui`.
 
 operations:
   apply:
@@ -226,8 +254,9 @@ operations:
       - Implement only this change's tasks. If the design lists later slices, leave them alone - they are separate changes.
       - Before writing any infrastructure code, re-check ../rust-sak for it. If you find yourself writing a downloader, a retry loop, an archive extractor, a hasher, an image codec wrapper, a cache or a hardware probe, stop - that is a rust-sak module.
       - Work on `rust-sak` happens in its own repository at ../rust-sak; do not vendor or copy its code into this project, and confirm before pushing anything to it.
-      - Run `cargo fmt --check`, `cargo clippy` and `cargo test` before calling Rust work complete; run the frontend lint, typecheck and test scripts when the frontend changed.
-      - When reproducing a behaviour, read the corresponding Go and Typescript code in ../open-photo-ai first instead of working from the spec alone - the details that matter are usually in its comments. Match what it does, not how it is written.
+      - Run `cargo fmt --check`, `cargo clippy` and `cargo test` before calling Rust work complete.
+      - When reproducing a behaviour, read the corresponding code in `crates/gui_tauri` (Rust and TypeScript) first instead of working from the spec alone - the details that matter are usually in its comments. Match what it does, not how it is written, and redesign webview-boundary workarounds instead of porting them.
+      - 'Never edit `crates/gui_tauri`: it is frozen. If a task seems to need it, stop and ask.'
       - Never stub a model or fabricate inference output to make a test pass. If a model file is unavailable, say so and leave the test failing or ignored with a stated reason.
   archive:
     guidance:
