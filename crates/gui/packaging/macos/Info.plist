@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+    The template for OpenPhotoAI.app/Contents/Info.plist. The Justfile's `_stage-gui` copies it into the bundle and
+    replaces both version keys with the workspace version (`cargo pkgid -p gui`) through `plutil -replace`, so 0.0.0 is
+    never shipped.
+-->
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleIdentifier</key>
+    <string>io.vinicius.opai</string>
+    <key>CFBundleName</key>
+    <string>Open Photo AI</string>
+    <key>CFBundleDisplayName</key>
+    <string>Open Photo AI</string>
+    <key>CFBundleExecutable</key>
+    <string>OpenPhotoAI</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleIconFile</key>
+    <string>icon</string>
+    <key>CFBundleIconName</key>
+    <string>Icon</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>0.0.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>15.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.photography</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © Vinicius Egidio. Licensed under the AGPL-3.0.</string>
+</dict>
+</plist>

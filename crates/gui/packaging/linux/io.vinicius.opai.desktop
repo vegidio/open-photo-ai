@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Open Photo AI
+Comment=Enhance photos with AI
+Exec=OpenPhotoAI
+Icon=io.vinicius.opai
+Terminal=false
+Categories=Graphics;Photography;
+StartupWMClass=io.vinicius.opai

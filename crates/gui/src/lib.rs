@@ -45,6 +45,12 @@ use gpui_kit::*;
 /// The window's title, as `tauri.conf.json` names it in `gui_tauri`.
 const TITLE: &str = "Open Photo AI";
 
+/// The application's identifier, as `tauri.conf.json` names it in `gui_tauri`. On Linux it is the window's Wayland
+/// `app_id` and X11 `WM_CLASS`, and it must equal the `.desktop` file's stem and `StartupWMClass` in
+/// `packaging/linux/` so the desktop attaches the launcher's icon to the window. It is also the macOS bundle identifier
+/// in `packaging/macos/Info.plist`.
+const APP_ID: &str = "io.vinicius.opai";
+
 /// The window's default and minimum size, matching `tauri.conf.json` in `gui_tauri`.
 const WINDOW_SIZE: Size<Pixels> = size(px(1280.0), px(720.0));
 
@@ -117,6 +123,8 @@ pub fn run(prepared: Result<(), opai::InitError>) {
             // On macOS GPUI opens a maximised window at its restore bounds and zooms it a tick later, animated: shown
             // at once, it would appear small and then grow. So it opens hidden, and is shown once the zoom has ended.
             show: !hidden_until_zoomed,
+            // Ignored on macOS and Windows.
+            app_id: Some(APP_ID.into()),
             ..Default::default()
         };
 
@@ -155,4 +163,30 @@ fn titlebar() -> TitlebarOptions {
 
     #[cfg(not(target_os = "macos"))]
     TitlebarOptions { title: Some(TITLE.into()), ..Default::default() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::APP_ID;
+    use std::path::Path;
+
+    /// The launcher entry the Linux packages install. The desktop attaches its icon to the running window only when
+    /// the file's name and its `StartupWMClass` are the window's application id.
+    #[test]
+    fn the_desktop_entry_is_named_after_the_app_id() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/linux");
+        let entries: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap_or_else(|error| panic!("{}: {error}", dir.display()))
+            .map(|entry| entry.expect("a directory entry").path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "desktop"))
+            .collect();
+        let [path] = entries.as_slice() else {
+            panic!("expected one .desktop file in {}, found {entries:?}", dir.display())
+        };
+        let entry = std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+
+        assert_eq!(path.file_stem().and_then(|stem| stem.to_str()), Some(APP_ID));
+        let class = entry.lines().find_map(|line| line.strip_prefix("StartupWMClass=")).map(str::trim);
+        assert_eq!(class, Some(APP_ID), "StartupWMClass in {}", path.display());
+    }
 }

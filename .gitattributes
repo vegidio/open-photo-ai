@@ -1,0 +1,4 @@
+# Assets compared byte for byte, or embedded as they are, keep LF on every platform: a Windows checkout with
+# core.autocrlf would otherwise turn them into CRLF (the Lucide icon copies in crates/gui/assets are checked against
+# Kit's own LF files).
+*.svg text eol=lf

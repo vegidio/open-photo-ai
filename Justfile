@@ -13,13 +13,13 @@ build_dir := justfile_directory() / "build"
 default:
     @just --list
 
-# `gui` is staged as a bare binary, `build/OpenPhotoAI[.exe]`; `gui_tauri` as `build/OpenPhotoAITauri.*`.
+# `gui` is staged as `build/OpenPhotoAI.app` on macOS, `build/OpenPhotoAI.{deb,rpm}` on Linux and
+# `build/OpenPhotoAI.exe` on Windows; `gui_tauri` the same way as `build/OpenPhotoAITauri.*`.
 # Build a component (`gui`, `gui_tauri` or `cli`) for this OS into build/. Pass `arm64` or `x64` to override the arch.
-build target arch=host_arch: (_check-target target) (_compile (if arch == "arm64" { "aarch64" } else if arch == "x64" { "x86_64" } else { error("arch must be arm64 or x64, got: " + arch) }) + "-" + os_triple target)
+build target arch=host_arch: (_check-target target) (_check-tools target) (_compile (if arch == "arm64" { "aarch64" } else if arch == "x64" { "x86_64" } else { error("arch must be arm64 or x64, got: " + arch) }) + "-" + os_triple target)
 
-# `gui_tauri` is packaged as .deb and .rpm on Linux instead, unzipped; the CLI is a .zip everywhere. Packaging `gui` is
-# not supported yet, and is refused before anything is built.
-# Build a component (`gui_tauri` or `cli`) like `build`, then package it as build/opai-<target>_<os>_<arch>.zip.
+# `gui` and `gui_tauri` are packaged as .deb and .rpm on Linux instead, unzipped; the CLI is a .zip everywhere.
+# Build a component (`gui`, `gui_tauri` or `cli`) like `build`, then package it as build/opai-<target>_<os>_<arch>.zip.
 package target arch=host_arch: (_check-packageable target) (build target arch)
     @just _package-{{ target }} "opai-{{ target }}_{{ os() }}_{{ arch }}"
 
@@ -63,8 +63,27 @@ _check-suite suite:
 _check-target target:
     @{{ if target =~ '^(gui|gui_tauri|cli)$' { "" } else { error("target must be gui, gui_tauri or cli, got: " + target) } }}
 
-_check-packageable target: (_check-target target)
-    @{{ if target == "gui" { error("packaging gui is not supported yet; use `just build gui` for a bare binary, or `just package gui_tauri`") } else { "" } }}
+_check-packageable target: (_check-target target) (_check-tools target)
+
+# The tools building a component needs beyond cargo, checked before anything compiles. On Linux `gui`'s .deb and .rpm
+# are made by two cargo subcommands that are not crate dependencies, so they are installed once by hand.
+[linux]
+_check-tools target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [ "{{ target }}" = gui ] || exit 0
+    missing=()
+    cargo deb --version >/dev/null 2>&1 || missing+=("cargo-deb (makes the .deb): cargo install --locked cargo-deb")
+    cargo generate-rpm --version >/dev/null 2>&1 || missing+=("cargo-generate-rpm (makes the .rpm): cargo install --locked cargo-generate-rpm")
+    if [ ${#missing[@]} -gt 0 ]; then
+        echo "error: building gui on Linux needs tools that are not installed:" >&2
+        printf '  %s\n' "${missing[@]}" >&2
+        exit 1
+    fi
+
+[macos]
+[windows]
+_check-tools target:
 
 _compile triple target:
     rustup target add {{ triple }}
@@ -74,9 +93,21 @@ _compile-cli triple:
     cargo build --release -p cli --target {{ triple }}
     @just _stage-cli {{ triple }}
 
-# The GPUI-Kit GUI is staged as the bare release binary: it has no bundle yet.
+# The GPUI-Kit GUI has no bundler: `_stage-gui` assembles the macOS .app itself, and on Linux the .deb and .rpm are
+# made from the release binary by cargo-deb and cargo-generate-rpm, configured in crates/gui/Cargo.toml. On Windows the
+# icon and version are already in the .exe, embedded by crates/gui/build.rs.
+[macos]
+[windows]
 _compile-gui triple:
     cargo build --release -p gui --target {{ triple }}
+    @just _stage-gui {{ triple }}
+
+# Built stripped, so the .rpm ships the same small binary as the .deb: cargo-deb strips it, cargo-generate-rpm doesn't.
+[linux]
+_compile-gui triple:
+    CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --release -p gui --target {{ triple }}
+    cargo deb -p gui --no-build --target {{ triple }}
+    cargo generate-rpm -p crates/gui --target {{ triple }}
     @just _stage-gui {{ triple }}
 
 _compile-gui_tauri triple:
@@ -84,11 +115,35 @@ _compile-gui_tauri triple:
     @just _pnpm tauri build --target {{ triple }} {{ bundle_flags }}
     @just _stage-gui_tauri {{ triple }}
 
-[unix]
+# Assembled by hand from crates/gui/packaging: the Info.plist template with the workspace version stamped into it (the
+# text after `cargo pkgid`'s last `#` or `@`), the binary, and both icons - icon.icns, and Assets.car for the Liquid
+# Glass icon on macOS 26. Then the whole bundle is signed ad hoc: the linker's signature covers only the binary, and a
+# bundle whose Info.plist and resources no signature seals is the one Gatekeeper calls "damaged".
+[macos]
 _stage-gui triple:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    app="{{ build_dir }}/OpenPhotoAI.app"
+    version="$(cargo pkgid -p gui | sed -E 's/.*[#@]//')"
+    rm -rf "$app"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+    cp crates/gui/packaging/macos/Info.plist "$app/Contents/Info.plist"
+    plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
+    plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
+    cp "target/{{ triple }}/release/OpenPhotoAI" "$app/Contents/MacOS/OpenPhotoAI"
+    cp crates/gui/packaging/icons/icon.icns crates/gui/packaging/icons/Assets.car "$app/Contents/Resources/"
+    codesign --force --sign - --timestamp=none "$app"
+    codesign --verify --deep --strict "$app"
+    echo "Built $app ($version)"
+
+[linux]
+_stage-gui triple:
+    rm -f "{{ build_dir }}/OpenPhotoAI.deb" "{{ build_dir }}/OpenPhotoAI.rpm"
     mkdir -p "{{ build_dir }}"
-    cp "target/{{ triple }}/release/OpenPhotoAI" "{{ build_dir }}/OpenPhotoAI"
-    @echo "Built {{ build_dir }}/OpenPhotoAI"
+    cp "$(ls -t target/{{ triple }}/debian/*.deb | head -n 1)" "{{ build_dir }}/OpenPhotoAI.deb"
+    cp "$(ls -t target/{{ triple }}/generate-rpm/*.rpm | head -n 1)" "{{ build_dir }}/OpenPhotoAI.rpm"
+    @echo "Built {{ build_dir }}/OpenPhotoAI.deb"
+    @echo "Built {{ build_dir }}/OpenPhotoAI.rpm"
 
 [windows]
 _stage-gui triple:
@@ -130,6 +185,25 @@ _stage-cli triple:
     New-Item -ItemType Directory -Force -Path "{{ build_dir }}" | Out-Null
     Copy-Item -Force "target/{{ triple }}/release/opai.exe" "{{ build_dir }}/opai.exe"
     @echo "Built {{ build_dir }}/opai.exe"
+
+[macos]
+_package-gui base:
+    cd "{{ build_dir }}" && rm -f "{{ base }}.zip" && zip -9 -r -y -q "{{ base }}.zip" OpenPhotoAI.app
+    @echo "Packaged {{ build_dir }}/{{ base }}.zip"
+
+# The .deb and .rpm are already compressed and are released as they are, so they're only renamed.
+[linux]
+_package-gui base:
+    cp "{{ build_dir }}/OpenPhotoAI.deb" "{{ build_dir }}/{{ base }}.deb"
+    cp "{{ build_dir }}/OpenPhotoAI.rpm" "{{ build_dir }}/{{ base }}.rpm"
+    @echo "Packaged {{ build_dir }}/{{ base }}.deb"
+    @echo "Packaged {{ build_dir }}/{{ base }}.rpm"
+
+[windows]
+_package-gui base:
+    if (Test-Path "{{ build_dir }}/{{ base }}.zip") { Remove-Item -Force "{{ build_dir }}/{{ base }}.zip" }
+    Compress-Archive -CompressionLevel Optimal -Path "{{ build_dir }}/OpenPhotoAI.exe" -DestinationPath "{{ build_dir }}/{{ base }}.zip"
+    @echo "Packaged {{ build_dir }}/{{ base }}.zip"
 
 [macos]
 _package-gui_tauri base:

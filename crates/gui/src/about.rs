@@ -396,7 +396,7 @@ mod tests {
 
         drag_across("about-version", cx);
         assert_eq!(selected(cx), version);
-        cx.simulate_keystrokes("cmd-c");
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" });
         assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some(version.as_str()));
 
         clear_selection(cx);
