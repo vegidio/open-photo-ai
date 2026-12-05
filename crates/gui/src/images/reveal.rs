@@ -3,7 +3,6 @@
 //! The entitlement ("only files the user has opened can be revealed") is checked against [`Files`] directly, and the
 //! step that reveals or gives notice is [`crate::reveal`]'s, shared with the export dialog.
 
-use std::fmt;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, Window};
@@ -20,16 +19,13 @@ pub enum Refusal {
     Missing(PathBuf),
 }
 
-impl fmt::Display for Refusal {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl crate::reveal::Refusal for Refusal {
+    fn path(&self) -> &Path {
         match self {
-            Self::NotOpen(path) => write!(f, "{} is not an open image", path.display()),
-            Self::Missing(path) => write!(f, "{} is no longer a file on disk", path.display()),
+            Self::NotOpen(path) | Self::Missing(path) => path,
         }
     }
-}
 
-impl crate::reveal::Refusal for Refusal {
     fn reason(&self) -> &'static str {
         match self {
             Self::NotOpen(_) => "not an open image",

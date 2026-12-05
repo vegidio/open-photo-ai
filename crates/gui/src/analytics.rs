@@ -39,16 +39,8 @@ pub fn begin(enabled: bool) {
 fn begin_with(opted_out: &AtomicBool, enabled: bool, start: impl FnOnce() -> Result<Sending, TelemetryError>) {
     if !enabled {
         opted_out.store(true, Ordering::SeqCst);
-        tracing::debug!("telemetry is not sending: the user turned analytics off");
-
-        return;
     }
-
-    match start() {
-        Ok(Sending::Yes) => {}
-        Ok(Sending::NoCollector) => tracing::debug!("telemetry is not sending: this build names no collector"),
-        Err(error) => tracing::warn!(%error, "telemetry could not start; running without it"),
-    }
+    opai::telemetry::start_if(enabled, start);
 }
 
 // ── On a Save ─────────────────────────────────────────────────────────────────────────────────────────────────────

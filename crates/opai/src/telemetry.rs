@@ -89,6 +89,37 @@ pub fn start() -> Result<Sending, TelemetryError> {
     begin(ENDPOINT, AUTH)
 }
 
+/// Starts telemetry through `start` if `enabled`, and records at `debug` or `warn` why it is not sending where it is
+/// off, where this build names no collector, or where it could not start. The front ends' one way in: each passes
+/// [`start`], or its own stand-in under test.
+pub fn start_if(enabled: bool, start: impl FnOnce() -> Result<Sending, TelemetryError>) {
+    if !enabled {
+        tracing::debug!("telemetry is not sending: the user turned analytics off");
+        return;
+    }
+
+    match start() {
+        Ok(Sending::Yes) => {}
+        Ok(Sending::NoCollector) => tracing::debug!("telemetry is not sending: this build names no collector"),
+        Err(error) => tracing::warn!(%error, "telemetry could not start; running without it"),
+    }
+}
+
+/// The file types among `extensions`: sorted, distinct, lowercase extensions without their dot, joined by commas.
+/// Sorted and de-duplicated so "jpg then raw" and "raw then jpg" are one value on a dashboard. Both front ends' import
+/// events carry it: extensions only, never a file's name.
+pub fn format_list<'a>(extensions: impl IntoIterator<Item = &'a str>) -> String {
+    let mut extensions: Vec<String> = extensions
+        .into_iter()
+        .map(|extension| extension.trim_start_matches('.').to_lowercase())
+        .filter(|extension| !extension.is_empty())
+        .collect();
+    extensions.sort();
+    extensions.dedup();
+
+    extensions.join(",")
+}
+
 /// Stops sending, after sending what is held.
 ///
 /// Blocks for at most one export timeout (10 s). Records emitted afterwards still reach the file. Safe to repeat, and

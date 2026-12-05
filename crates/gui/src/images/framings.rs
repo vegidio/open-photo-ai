@@ -91,8 +91,12 @@ pub fn identity_under(identity: &str, crop: Option<Crop>) -> String {
 /// The dimensions of what `record` frames to under `framings`: the framing's where it has one, and otherwise the
 /// file's. `None` for a file whose header could not be read.
 pub fn framed_dimensions(record: &ImageRecord, framings: &Framings) -> Option<(u32, u32)> {
-    let dimensions = record.dimensions?;
-    Some(framings.get(&record.path).map_or(dimensions, |crop| (crop.width(), crop.height())))
+    Some(framed_size(record.dimensions?, framings.get(&record.path)))
+}
+
+/// The size a `file` of these dimensions frames to under `crop`: the framing's where there is one, the file's otherwise.
+pub fn framed_size(file: (u32, u32), crop: Option<Crop>) -> (u32, u32) {
+    crop.map_or(file, |crop| (crop.width(), crop.height()))
 }
 
 /// The window's [`Framings`], as a global handle.

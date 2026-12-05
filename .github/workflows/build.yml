@@ -11,6 +11,8 @@ on:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # The Vulkan, Wayland, xkbcommon and fontconfig packages GPUI needs to compile `gui` on Linux.
+  LINUX_DEPS: build-essential pkg-config libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libvulkan-dev
 
 jobs:
   version:
@@ -44,11 +46,10 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
 
-      # The Vulkan, Wayland, xkbcommon and fontconfig packages GPUI needs to compile `gui`.
       - name: Install dependencies
         run: |
           sudo apt update
-          sudo apt install -y build-essential pkg-config libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libvulkan-dev
+          sudo apt install -y $LINUX_DEPS
 
       - name: Run Rust tests
         run: cargo test --workspace
@@ -107,12 +108,11 @@ jobs:
         with:
           tool: just
 
-      # The Vulkan, Wayland, xkbcommon and fontconfig packages GPUI needs to compile `gui` on Linux.
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt update
-          sudo apt install -y build-essential pkg-config libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libvulkan-dev
+          sudo apt install -y $LINUX_DEPS
 
       # The two cargo subcommands that make `gui`'s .deb and .rpm; both are pure Rust, so no dpkg-deb or rpmbuild.
       # Pinned (the versions current in December 2026) so a new packager release can't change the packages between
@@ -131,18 +131,12 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.VERSION }}
         run: |
-          # The `${file}` below is a JavaScript template literal, single-quoted on purpose so the shell leaves it alone.
-          # shellcheck disable=SC2016
           node -e '
             const fs = require("fs");
-            const v = process.env.VERSION;
-            const stamp = (file, pattern) => {
-              const before = fs.readFileSync(file, "utf8");
-              const after = before.replace(pattern, (_, head, tail) => head + v + tail);
-              if (after === before && !before.match(pattern)) throw new Error(`no version found in ${file}`);
-              fs.writeFileSync(file, after);
-            };
-            stamp("Cargo.toml", /(\[workspace\.package\][^\[]*?^version = ")[^"]*(")/m);
+            const pattern = /(\[workspace\.package\][^\[]*?^version = ")[^"]*(")/m;
+            const before = fs.readFileSync("Cargo.toml", "utf8");
+            if (!pattern.test(before)) throw new Error("no version found in Cargo.toml");
+            fs.writeFileSync("Cargo.toml", before.replace(pattern, (_, head, tail) => head + process.env.VERSION + tail));
           '
           grep -n '^version = ' Cargo.toml
 

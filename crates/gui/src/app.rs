@@ -62,18 +62,13 @@ impl Modal {
     /// The setup dialog while installing or failed. The TensorRT question only once ready, on a machine that offers
     /// TensorRT, until it is answered. So a failed setup never asks, a retry that succeeds asks as a first attempt would,
     /// and the two are never up together. The Settings dialog next, while it is open and neither of the others is up,
-    /// then the Select faces dialog, the Crop/Rotate dialog, the export dialog and the About dialog last. The last five
-    /// never meet: each refuses to open over another dialog.
-    #[allow(clippy::too_many_arguments)]
+    /// then whichever dialog the user `opened`: Settings, Select faces, Crop/Rotate, export or About. Those never
+    /// meet: each refuses to open over another dialog, so the shell holds at most one ([`Opened`]).
     fn of(
         status: Status,
         providers: Option<&SupportedProviders>,
         tensorrt_asked: bool,
-        settings_open: bool,
-        faces_open: bool,
-        crop_open: bool,
-        export_open: bool,
-        about_open: bool,
+        opened: Option<Self>,
     ) -> Option<Self> {
         if status.shows_dialog() {
             return Some(Self::Setup);
@@ -82,19 +77,35 @@ impl Modal {
         if status == Status::Ready && offers_tensorrt && !tensorrt_asked {
             return Some(Self::TensorRt);
         }
-        if settings_open {
-            return Some(Self::Settings);
+        opened
+    }
+}
+
+/// The dialog the user opened, while it is open: at most one, since each refuses to open over another. Each holds its
+/// own state and is dropped when it closes.
+enum Opened {
+    /// Settings, which holds its draft.
+    Settings { dialog: Entity<SettingsDialog>, _held: Subscription },
+    /// Select faces, which holds its working copy.
+    Faces { dialog: Entity<SelectFaces>, _held: [Subscription; 2] },
+    /// Crop/Rotate, which holds its cropper.
+    Crop { dialog: Entity<CropDialog>, _held: [Subscription; 2] },
+    /// Export, which holds its queue and its quality draft.
+    Export { dialog: Entity<ExportDialog>, _held: [Subscription; 2] },
+    /// About, which holds no state of its own.
+    About,
+}
+
+impl Opened {
+    /// The dialog it draws.
+    fn modal(&self) -> Modal {
+        match self {
+            Self::Settings { .. } => Modal::Settings,
+            Self::Faces { .. } => Modal::Faces,
+            Self::Crop { .. } => Modal::Crop,
+            Self::Export { .. } => Modal::Export,
+            Self::About => Modal::About,
         }
-        if faces_open {
-            return Some(Self::Faces);
-        }
-        if crop_open {
-            return Some(Self::Crop);
-        }
-        if export_open {
-            return Some(Self::Export);
-        }
-        about_open.then_some(Self::About)
     }
 }
 
@@ -125,16 +136,8 @@ pub struct Shell {
     /// The timer that takes the failure dialog's "Copied!" down, while it is up. View state, not setup state: dropping
     /// it cancels the timer, which is what Try again does.
     copied: Option<Task<()>>,
-    /// The Settings dialog while it is open, which holds its draft; dropped when it closes.
-    settings: Option<(Entity<SettingsDialog>, Subscription)>,
-    /// The Select faces dialog while it is open, which holds its working copy; dropped when it closes.
-    faces: Option<(Entity<SelectFaces>, [Subscription; 2])>,
-    /// The Crop/Rotate dialog while it is open, which holds its cropper; dropped when it closes.
-    crop: Option<(Entity<CropDialog>, [Subscription; 2])>,
-    /// The export dialog while it is open, which holds its queue and its quality draft; dropped when it closes.
-    export: Option<(Entity<ExportDialog>, [Subscription; 2])>,
-    /// Whether the About dialog is open. It holds no state of its own, so a flag is all the shell keeps.
-    about_open: bool,
+    /// The dialog the user opened, while it is open.
+    opened: Option<Opened>,
     /// Whether `app_ready` was sent: once per launch, at the first success of setup.
     announced_ready: bool,
     /// The navbar's Settings button.
@@ -248,11 +251,7 @@ impl Shell {
             modal_layer,
             dialog_focus: cx.focus_handle(),
             copied: None,
-            settings: None,
-            faces: None,
-            crop: None,
-            export: None,
-            about_open: false,
+            opened: None,
             announced_ready: false,
             _open_settings: open_settings,
             _open_about: open_about,
@@ -275,11 +274,7 @@ impl Shell {
             setup.status(),
             setup.providers(),
             settings::tensorrt_asked(cx),
-            self.settings.is_some(),
-            self.faces.is_some(),
-            self.crop.is_some(),
-            self.export.is_some(),
-            self.about_open,
+            self.opened.as_ref().map(Opened::modal),
         )
     }
 
@@ -293,13 +288,13 @@ impl Shell {
         let dialog = cx.new(|cx| SelectFaces::new(path, cx));
         let subscriptions = [
             cx.subscribe_in(&dialog, window, |this, _, _: &crate::faces::dialog::Closed, window, cx| {
-                this.faces = None;
+                this.opened = None;
                 this.follow_modal(window, cx);
             }),
             // A toggle, or the photograph landing, redraws the dialog, which is drawn here.
             cx.observe(&dialog, |_, _, cx| cx.notify()),
         ];
-        self.faces = Some((dialog, subscriptions));
+        self.opened = Some(Opened::Faces { dialog, _held: subscriptions });
         self.follow_modal(window, cx);
     }
 
@@ -316,23 +311,23 @@ impl Shell {
         let dialog = cx.new(|cx| CropDialog::new(&record, framing, focus, window, cx));
         let subscriptions = [
             cx.subscribe_in(&dialog, window, |this, _, _: &crate::crop::dialog::Closed, window, cx| {
-                this.crop = None;
+                this.opened = None;
                 this.follow_modal(window, cx);
             }),
             // The image closed behind the dialog, from the menu bar a dialog does not block: the dialog goes without
             // writing, rather than staying up over a photograph that no longer exists.
             cx.observe_in(&crate::images::files::files(cx), window, |this, files, window, cx| {
-                let closed = this
-                    .crop
-                    .as_ref()
-                    .is_some_and(|(dialog, _)| files.read(cx).record(dialog.read(cx).path()).is_none());
+                let closed = matches!(
+                    &this.opened,
+                    Some(Opened::Crop { dialog, .. }) if files.read(cx).record(dialog.read(cx).path()).is_none()
+                );
                 if closed {
-                    this.crop = None;
+                    this.opened = None;
                     this.follow_modal(window, cx);
                 }
             }),
         ];
-        self.crop = Some((dialog, subscriptions));
+        self.opened = Some(Opened::Crop { dialog, _held: subscriptions });
         self.follow_modal(window, cx);
     }
 
@@ -345,13 +340,13 @@ impl Shell {
         let dialog = cx.new(|cx| ExportDialog::new(window, cx));
         let subscriptions = [
             cx.subscribe_in(&dialog, window, |this, _, _: &crate::export::dialog::Closed, window, cx| {
-                this.export = None;
+                this.opened = None;
                 this.follow_modal(window, cx);
             }),
             // A row landing its thumbnail, or a choice changing, redraws the dialog, which is drawn here.
             cx.observe(&dialog, |_, _, cx| cx.notify()),
         ];
-        self.export = Some((dialog, subscriptions));
+        self.opened = Some(Opened::Export { dialog, _held: subscriptions });
         self.follow_modal(window, cx);
     }
 
@@ -365,10 +360,10 @@ impl Shell {
         let providers = self.setup.read(cx).providers().copied();
         let dialog = cx.new(|cx| SettingsDialog::new(providers, window, cx));
         let closed = cx.subscribe_in(&dialog, window, |this, _, _: &Closed, window, cx| {
-            this.settings = None;
+            this.opened = None;
             this.follow_modal(window, cx);
         });
-        self.settings = Some((dialog, closed));
+        self.opened = Some(Opened::Settings { dialog, _held: closed });
         self.follow_modal(window, cx);
     }
 
@@ -377,13 +372,15 @@ impl Shell {
         if self.modal(cx).is_some() {
             return;
         }
-        self.about_open = true;
+        self.opened = Some(Opened::About);
         self.follow_modal(window, cx);
     }
 
     /// Closes the About dialog: its close control, Escape and a press on the backdrop. Nothing else changes.
     fn close_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.about_open = false;
+        if matches!(self.opened, Some(Opened::About)) {
+            self.opened = None;
+        }
         self.follow_modal(window, cx);
     }
 
@@ -492,29 +489,27 @@ impl Shell {
                 cx.update_entity(&setup, |setup, cx| dialog::overlay(setup, &self.dialog_focus, actions, cx))
             }
             Modal::TensorRt => tensorrt::overlay(&self.dialog_focus, cx),
-            Modal::Settings => match &self.settings {
-                Some((dialog, _)) => settings::dialog::overlay(dialog, &self.dialog_focus, cx),
+            // The rest are the dialog the user opened, which is what `modal` derived them from.
+            Modal::Settings | Modal::Faces | Modal::Crop | Modal::Export | Modal::About => match &self.opened {
+                Some(Opened::Settings { dialog, .. }) => settings::dialog::overlay(dialog, &self.dialog_focus, cx),
+                Some(Opened::Faces { dialog, .. }) => {
+                    crate::faces::dialog::overlay(dialog, &self.dialog_focus, window, cx)
+                }
+                Some(Opened::Crop { dialog, .. }) => {
+                    crate::crop::dialog::overlay(dialog, &self.dialog_focus, window, cx)
+                }
+                Some(Opened::Export { dialog, .. }) => {
+                    crate::export::dialog::overlay(dialog, &self.dialog_focus, window, cx)
+                }
+                Some(Opened::About) => {
+                    let shell = cx.entity().downgrade();
+                    let close: crate::ui::modal::OnDismiss = Rc::new(move |window, cx| {
+                        let _ = shell.update(cx, |shell, cx| shell.close_about(window, cx));
+                    });
+                    crate::about::overlay(&self.dialog_focus, close, cx)
+                }
                 None => div().into_any_element(),
             },
-            Modal::Faces => match &self.faces {
-                Some((dialog, _)) => crate::faces::dialog::overlay(dialog, &self.dialog_focus, window, cx),
-                None => div().into_any_element(),
-            },
-            Modal::Crop => match &self.crop {
-                Some((dialog, _)) => crate::crop::dialog::overlay(dialog, &self.dialog_focus, window, cx),
-                None => div().into_any_element(),
-            },
-            Modal::Export => match &self.export {
-                Some((dialog, _)) => crate::export::dialog::overlay(dialog, &self.dialog_focus, window, cx),
-                None => div().into_any_element(),
-            },
-            Modal::About => {
-                let shell = cx.entity().downgrade();
-                let close: crate::ui::modal::OnDismiss = Rc::new(move |window, cx| {
-                    let _ = shell.update(cx, |shell, cx| shell.close_about(window, cx));
-                });
-                crate::about::overlay(&self.dialog_focus, close, cx)
-            }
         })
     }
 }
@@ -626,13 +621,27 @@ pub(crate) fn test_preview(cx: &mut VisualTestContext) -> Entity<Preview> {
     })
 }
 
+#[cfg(test)]
+impl Shell {
+    /// The Settings dialog, while it is open.
+    fn settings_dialog(&self) -> Option<&Entity<SettingsDialog>> {
+        match &self.opened {
+            Some(Opened::Settings { dialog, .. }) => Some(dialog),
+            _ => None,
+        }
+    }
+}
+
 /// The export dialog open in the window [`test_frame`] opened, if any.
 #[cfg(test)]
 pub(crate) fn test_export_dialog(cx: &mut VisualTestContext) -> Option<Entity<ExportDialog>> {
     cx.update(|window, cx| {
         let shell = gpui_kit::base::Root::read(window, cx).view().clone();
         let shell = shell.downcast::<Shell>().unwrap_or_else(|_| panic!("the root draws the shell"));
-        shell.read(cx).export.as_ref().map(|(dialog, _)| dialog.clone())
+        match &shell.read(cx).opened {
+            Some(Opened::Export { dialog, .. }) => Some(dialog.clone()),
+            _ => None,
+        }
     })
 }
 
@@ -642,7 +651,10 @@ pub(crate) fn test_crop_dialog(cx: &mut VisualTestContext) -> Option<Entity<Crop
     cx.update(|window, cx| {
         let shell = gpui_kit::base::Root::read(window, cx).view().clone();
         let shell = shell.downcast::<Shell>().unwrap_or_else(|_| panic!("the root draws the shell"));
-        shell.read(cx).crop.as_ref().map(|(dialog, _)| dialog.clone())
+        match &shell.read(cx).opened {
+            Some(Opened::Crop { dialog, .. }) => Some(dialog.clone()),
+            _ => None,
+        }
     })
 }
 
@@ -1105,126 +1117,57 @@ mod tests {
                 // Installing or failed: the setup dialog, whatever else is true.
                 for settings_open in [false, true] {
                     assert_eq!(
-                        Modal::of(Status::Running, providers, asked, settings_open, false, false, false, false),
+                        Modal::of(Status::Running, providers, asked, settings_open.then_some(Modal::Settings)),
                         Some(Modal::Setup)
                     );
                     assert_eq!(
-                        Modal::of(Status::Failed, providers, asked, settings_open, false, false, false, false),
+                        Modal::of(Status::Failed, providers, asked, settings_open.then_some(Modal::Settings)),
                         Some(Modal::Setup)
                     );
                 }
                 // Before anything has reported work: nothing but Settings, if it is open.
-                assert_eq!(Modal::of(Status::Idle, providers, asked, false, false, false, false, false), None);
-                assert_eq!(
-                    Modal::of(Status::Idle, providers, asked, true, false, false, false, false),
-                    Some(Modal::Settings)
-                );
+                assert_eq!(Modal::of(Status::Idle, providers, asked, None), None);
+                assert_eq!(Modal::of(Status::Idle, providers, asked, Some(Modal::Settings)), Some(Modal::Settings));
             }
         }
 
         // Ready: the question only where TensorRT is offered and it has not been answered, over Settings.
-        assert_eq!(
-            Modal::of(Status::Ready, Some(&rtx()), false, false, false, false, false, false),
-            Some(Modal::TensorRt)
-        );
-        assert_eq!(
-            Modal::of(Status::Ready, Some(&rtx()), false, true, false, false, false, false),
-            Some(Modal::TensorRt)
-        );
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, false, false, false, false, false), None);
-        assert_eq!(
-            Modal::of(Status::Ready, Some(&rtx()), true, true, false, false, false, false),
-            Some(Modal::Settings)
-        );
-        assert_eq!(Modal::of(Status::Ready, Some(&cuda_only), false, false, false, false, false, false), None);
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, false, false, false), None);
-        assert_eq!(Modal::of(Status::Ready, None, false, false, false, false, false, false), None);
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, None), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, Some(Modal::Settings)), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, None), None);
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, Some(Modal::Settings)), Some(Modal::Settings));
+        assert_eq!(Modal::of(Status::Ready, Some(&cuda_only), false, None), None);
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, None), None);
+        assert_eq!(Modal::of(Status::Ready, None, false, None), None);
 
         // The Select faces dialog last: setup, the TensorRT question and Settings all take precedence.
-        assert_eq!(
-            Modal::of(Status::Ready, Some(&none), false, false, true, false, false, false),
-            Some(Modal::Faces)
-        );
-        assert_eq!(
-            Modal::of(Status::Running, Some(&none), false, false, true, false, false, false),
-            Some(Modal::Setup)
-        );
-        assert_eq!(
-            Modal::of(Status::Ready, Some(&rtx()), false, false, true, false, false, false),
-            Some(Modal::TensorRt)
-        );
-        assert_eq!(
-            Modal::of(Status::Ready, Some(&none), false, true, true, false, false, false),
-            Some(Modal::Settings)
-        );
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, Some(Modal::Faces)), Some(Modal::Faces));
+        assert_eq!(Modal::of(Status::Running, Some(&none), false, Some(Modal::Faces)), Some(Modal::Setup));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, Some(Modal::Faces)), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, Some(Modal::Settings)), Some(Modal::Settings));
 
         // The Crop/Rotate dialog after every other.
-        assert_eq!(
-            Modal::of(Status::Ready, Some(&none), false, false, false, true, false, false),
-            Some(Modal::Crop)
-        );
-        assert_eq!(
-            Modal::of(Status::Running, Some(&none), false, false, false, true, false, false),
-            Some(Modal::Setup)
-        );
-        assert_eq!(
-            Modal::of(Status::Ready, Some(&rtx()), false, false, false, true, false, false),
-            Some(Modal::TensorRt)
-        );
-        assert_eq!(
-            Modal::of(Status::Ready, Some(&none), false, true, false, true, false, false),
-            Some(Modal::Settings)
-        );
-        assert_eq!(
-            Modal::of(Status::Ready, Some(&none), false, false, true, true, false, false),
-            Some(Modal::Faces)
-        );
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, Some(Modal::Crop)), Some(Modal::Crop));
+        assert_eq!(Modal::of(Status::Running, Some(&none), false, Some(Modal::Crop)), Some(Modal::Setup));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, Some(Modal::Crop)), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, Some(Modal::Settings)), Some(Modal::Settings));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, Some(Modal::Faces)), Some(Modal::Faces));
 
         // The export dialog after every other.
-        assert_eq!(
-            Modal::of(Status::Ready, Some(&none), false, false, false, false, true, false),
-            Some(Modal::Export)
-        );
-        assert_eq!(
-            Modal::of(Status::Running, Some(&none), false, false, false, false, true, false),
-            Some(Modal::Setup)
-        );
-        assert_eq!(
-            Modal::of(Status::Ready, Some(&none), false, true, false, false, true, false),
-            Some(Modal::Settings)
-        );
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, true, true, false), Some(Modal::Crop));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, Some(Modal::Export)), Some(Modal::Export));
+        assert_eq!(Modal::of(Status::Running, Some(&none), false, Some(Modal::Export)), Some(Modal::Setup));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, Some(Modal::Settings)), Some(Modal::Settings));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, Some(Modal::Crop)), Some(Modal::Crop));
 
         // The About dialog after every other.
-        assert_eq!(
-            Modal::of(Status::Ready, Some(&none), false, false, false, false, false, true),
-            Some(Modal::About)
-        );
-        assert_eq!(
-            Modal::of(Status::Idle, Some(&none), false, false, false, false, false, true),
-            Some(Modal::About)
-        );
-        assert_eq!(
-            Modal::of(Status::Running, Some(&none), false, false, false, false, false, true),
-            Some(Modal::Setup)
-        );
-        assert_eq!(
-            Modal::of(Status::Ready, Some(&rtx()), false, false, false, false, false, true),
-            Some(Modal::TensorRt)
-        );
-        assert_eq!(
-            Modal::of(Status::Ready, Some(&none), false, true, false, false, false, true),
-            Some(Modal::Settings)
-        );
-        assert_eq!(
-            Modal::of(Status::Ready, Some(&none), false, false, true, false, false, true),
-            Some(Modal::Faces)
-        );
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, true, false, true), Some(Modal::Crop));
-        assert_eq!(
-            Modal::of(Status::Ready, Some(&none), false, false, false, false, true, true),
-            Some(Modal::Export)
-        );
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, Some(Modal::About)), Some(Modal::About));
+        assert_eq!(Modal::of(Status::Idle, Some(&none), false, Some(Modal::About)), Some(Modal::About));
+        assert_eq!(Modal::of(Status::Running, Some(&none), false, Some(Modal::About)), Some(Modal::Setup));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, Some(Modal::About)), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, Some(Modal::Settings)), Some(Modal::Settings));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, Some(Modal::Faces)), Some(Modal::Faces));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, Some(Modal::Crop)), Some(Modal::Crop));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, Some(Modal::Export)), Some(Modal::Export));
     }
 
     #[gpui::test]
@@ -1361,7 +1304,7 @@ mod tests {
         press("navbar-settings", cx);
         let (navbar, modal_layer, dialog) = cx.update(|_, cx| {
             let shell = shell.read(cx);
-            (shell.navbar.clone(), shell.modal_layer.clone(), shell.settings.as_ref().unwrap().0.clone())
+            (shell.navbar.clone(), shell.modal_layer.clone(), shell.settings_dialog().unwrap().clone())
         });
         let frame = |cx: &mut VisualTestContext| {
             cx.update(|window, cx| {
@@ -1404,7 +1347,7 @@ mod tests {
 
     /// The open dialog's draft, edited with every preference General holds away from its default.
     fn edit_general(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
-        let dialog = cx.update(|_, cx| shell.read(cx).settings.as_ref().expect("the dialog is open").0.clone());
+        let dialog = cx.update(|_, cx| shell.read(cx).settings_dialog().expect("the dialog is open").clone());
         cx.update(|_, cx| {
             dialog.update(cx, |dialog, cx| {
                 dialog.edit(
@@ -1468,7 +1411,7 @@ mod tests {
         press("settings-cancel", cx);
 
         press("navbar-settings", cx);
-        let dialog = cx.update(|_, cx| shell.read(cx).settings.as_ref().unwrap().0.clone());
+        let dialog = cx.update(|_, cx| shell.read(cx).settings_dialog().unwrap().clone());
         assert_eq!(cx.update(|_, cx| dialog.read(cx).draft()), settings::Settings::default());
     }
 
@@ -1558,7 +1501,7 @@ mod tests {
         let recording = crate::test_log::Recording::start();
 
         press("navbar-settings", cx);
-        let dialog = cx.update(|_, cx| shell.read(cx).settings.as_ref().expect("the dialog is open").0.clone());
+        let dialog = cx.update(|_, cx| shell.read(cx).settings_dialog().expect("the dialog is open").clone());
         cx.update(|_, cx| {
             dialog.update(cx, |dialog, cx| {
                 dialog.edit(
@@ -1743,7 +1686,7 @@ mod tests {
         cx.update(|_, cx| settings::update(cx, |settings| settings.background = settings::Background::Dotted));
 
         press("navbar-settings", cx);
-        let dialog = cx.update(|_, cx| shell.read(cx).settings.as_ref().unwrap().0.clone());
+        let dialog = cx.update(|_, cx| shell.read(cx).settings_dialog().unwrap().clone());
         assert_eq!(cx.update(|_, cx| dialog.read(cx).draft().background), settings::Background::Dotted);
     }
 

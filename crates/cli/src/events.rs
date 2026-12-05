@@ -51,7 +51,7 @@ pub fn files_added(paths: &[&Path]) {
 
 /// An enhancement planned for an image, from its flags or by autopilot.
 pub fn enhancement_added(family: Family, source: Source) {
-    tracing::info!(target: TARGET, family = family_name(family), source = source.as_str(), "enhancement_added");
+    tracing::info!(target: TARGET, family = family.as_str(), source = source.as_str(), "enhancement_added");
 }
 
 /// An image's analysis, completed: how many enhancements it suggested, zero included.
@@ -87,30 +87,7 @@ pub fn export_format_of(format: opai::ImageFormat) -> Option<ExportFormat> {
 /// The file types among `paths`: sorted, distinct, lowercase extensions joined by commas, as the GUI's `files_added`
 /// summarises one import. Extensions only, never a file's name.
 pub fn format_list(paths: &[&Path]) -> String {
-    let mut extensions: Vec<String> = paths
-        .iter()
-        .filter_map(|path| path.extension())
-        .map(|extension| extension.to_string_lossy().to_lowercase())
-        .filter(|extension| !extension.is_empty())
-        .collect();
-    extensions.sort();
-    extensions.dedup();
-
-    extensions.join(",")
-}
-
-/// `family` as the GUI's events and the library's serde spell it.
-fn family_name(family: Family) -> &'static str {
-    match family {
-        Family::Detection => "detection",
-        Family::Denoise => "denoise",
-        Family::FaceRecovery => "face_recovery",
-        Family::Colorization => "colorization",
-        Family::LightAdjustment => "light_adjustment",
-        Family::ColorBalance => "color_balance",
-        Family::Sharpen => "sharpen",
-        Family::Upscale => "upscale",
-    }
+    opai::telemetry::format_list(paths.iter().filter_map(|path| path.extension()?.to_str()))
 }
 
 #[cfg(test)]
@@ -185,36 +162,5 @@ mod tests {
         for format in ExportFormat::ALL {
             assert_eq!(export_format_of(format.into()), Some(format));
         }
-    }
-
-    #[test]
-    fn families_are_spelled_as_the_window_spells_them() {
-        let names: Vec<_> = [
-            Family::Detection,
-            Family::Denoise,
-            Family::FaceRecovery,
-            Family::LightAdjustment,
-            Family::ColorBalance,
-            Family::Colorization,
-            Family::Sharpen,
-            Family::Upscale,
-        ]
-        .map(family_name)
-        .into();
-
-        // The library's `Family`, in its declaration order.
-        assert_eq!(
-            names,
-            [
-                "detection",
-                "denoise",
-                "face_recovery",
-                "light_adjustment",
-                "color_balance",
-                "colorization",
-                "sharpen",
-                "upscale"
-            ]
-        );
     }
 }

@@ -133,6 +133,17 @@ pub enum PreviewMode {
     Split,
 }
 
+impl PreviewMode {
+    /// The stored spelling, which the analytics events carry too.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Side => "side",
+            Self::Split => "split",
+        }
+    }
+}
+
 /// The pane labels' and the plates' places in the two panes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {

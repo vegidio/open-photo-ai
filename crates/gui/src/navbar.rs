@@ -18,6 +18,7 @@ use crate::assets::icon;
 use crate::enhancements::{self, upscale_factor};
 use crate::file_menu::{MenuAnchor, file_menu};
 use crate::images::crop::Crop;
+use crate::images::framings::framed_size;
 use crate::images::{Files, ImageRecord, files, format_dimensions, framings, output_dimensions};
 use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::{Button, ButtonSize, ButtonVariant, vertical_separator};
@@ -225,11 +226,6 @@ fn current_file(file: &ImageRecord, cx: &App) -> impl IntoElement {
 /// A dimension as the block draws it: `font-mono text-[12px]/[16px] text-muted-foreground`.
 fn mono_value(text: String, font: SharedString, color: Hsla) -> Div {
     div().font_family(font).text_size(px(12.0)).line_height(px(16.0)).text_color(color).child(text)
-}
-
-/// The size what is worked on starts at: the framing's where the photograph has one, the `file`'s own otherwise.
-fn framed_size(file: (u32, u32), crop: Option<Crop>) -> (u32, u32) {
-    crop.map_or(file, |crop| (crop.width(), crop.height()))
 }
 
 /// What the block reports: the size the user is working towards, so the output's where the list enlarges the

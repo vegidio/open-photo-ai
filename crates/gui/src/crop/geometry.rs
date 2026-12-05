@@ -10,7 +10,7 @@
 //! (`Model::turn_rect`); a mirror reflects its centre in the unturned frame (`Model::flip`). The turn is held as
 //! quarter turns plus a fine rotation.
 
-use crate::images::crop::Crop;
+use crate::images::crop::{Crop, MILLIDEGREES_PER_DEGREE};
 
 /// The shortest either edge may be, in *rendition* pixels.
 const MIN_RENDITION_EDGE: f64 = 16.0;
@@ -19,7 +19,7 @@ const MIN_RENDITION_EDGE: f64 = 16.0;
 const QUARTER: i32 = 90_000;
 
 /// A whole turn, in millidegrees.
-const FULL_TURN: i32 = 4 * QUARTER;
+pub(crate) const FULL_TURN: i32 = 4 * QUARTER;
 
 /// The fine rotation's range either way, in millidegrees: the slider's -90..=90.
 const FINE_LIMIT: i32 = QUARTER;
@@ -161,7 +161,7 @@ impl Model {
 
     /// The slider's fine rotation, in degrees.
     pub fn fine_rotation(&self) -> f64 {
-        f64::from(self.fine_millidegrees) / 1_000.0
+        f64::from(self.fine_millidegrees) / MILLIDEGREES_PER_DEGREE
     }
 
     /// The whole turn as the two controls hold it, unwrapped: in -90 000..=360 000.
@@ -236,7 +236,8 @@ impl Model {
         if !degrees.is_finite() {
             return false;
         }
-        let fine = (degrees * 1_000.0).round().clamp(f64::from(-FINE_LIMIT), f64::from(FINE_LIMIT)) as i32;
+        let fine =
+            (degrees * MILLIDEGREES_PER_DEGREE).round().clamp(f64::from(-FINE_LIMIT), f64::from(FINE_LIMIT)) as i32;
         if fine == self.fine_millidegrees {
             return false;
         }
@@ -589,7 +590,7 @@ fn sin_cos(millidegrees: i32) -> (f64, f64) {
         QUARTER => (1.0, 0.0),
         180_000 => (0.0, -1.0),
         270_000 => (-1.0, 0.0),
-        angle => (f64::from(angle) / 1_000.0).to_radians().sin_cos(),
+        angle => (f64::from(angle) / MILLIDEGREES_PER_DEGREE).to_radians().sin_cos(),
     }
 }
 

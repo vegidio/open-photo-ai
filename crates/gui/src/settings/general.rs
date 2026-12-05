@@ -139,7 +139,7 @@ fn tile(background: Background, chosen: bool, cx: &App) -> AnyElement {
     let outline = if chosen { theme.primary } else { theme.border };
 
     div()
-        .debug_selector(move || format!("settings-background-{}", name(background)))
+        .debug_selector(move || format!("settings-background-{}", background.as_str()))
         .relative()
         .w_full()
         .h(TILE_HEIGHT)
@@ -167,14 +167,6 @@ fn tile(background: Background, chosen: bool, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The stored spelling, which the debug selectors use.
-fn name(background: Background) -> &'static str {
-    match background {
-        Background::Particles => "particles",
-        Background::Dotted => "dotted",
-    }
-}
-
 /// Which surface the canvas draws behind the image, each shown as a live sample. Named by the card's own title.
 fn background_card(draft: &Settings, dialog: &WeakEntity<SettingsDialog>, cx: &App) -> Div {
     let title = t!("settings.app.background.title").to_string();
@@ -182,7 +174,7 @@ fn background_card(draft: &Settings, dialog: &WeakEntity<SettingsDialog>, cx: &A
         .into_iter()
         .map(|background| RadioOption {
             tile: Some(tile(background, draft.background == background, cx)),
-            ..RadioOption::new(background, t!(format!("settings.app.background.{}", name(background))).to_string())
+            ..RadioOption::new(background, t!(format!("settings.app.background.{}", background.as_str())).to_string())
         })
         .collect();
 

@@ -157,6 +157,14 @@ pub enum Background {
 impl Background {
     /// Both, in the order the Settings page offers them.
     pub const ALL: [Self; 2] = [Self::Particles, Self::Dotted];
+
+    /// The stored spelling: the settings file's, the debug selectors' and the analytics events'.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Particles => "particles",
+            Self::Dotted => "dotted",
+        }
+    }
 }
 
 /// Reads the stored comparison, answering anything it does not recognise with the default and a warning.
@@ -223,7 +231,7 @@ fn lenient_window<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<W
 
 /// Reads a stored field as a `T`, answering anything that does not read as one with `fallback` and a warning naming
 /// `what` the field is, so a value this build does not know costs the file nothing else.
-fn lenient_or<'de, D, T>(deserializer: D, fallback: T, what: &str) -> Result<T, D::Error>
+pub(crate) fn lenient_or<'de, D, T>(deserializer: D, fallback: T, what: &str) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
     T: serde::de::DeserializeOwned + std::fmt::Debug,

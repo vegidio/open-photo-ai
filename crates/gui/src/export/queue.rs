@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use opai::Family;
-use opai::export::{ExportFormat, Naming, QualityRange, name_for};
+use opai::export::{ExportFormat, Naming, name_for};
 
 use crate::enhancements::{Enhancement, Enhancements, upscale_factor};
 use crate::images::{Files, ImageRecord, format_dimensions, output_dimensions};
@@ -94,17 +94,17 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
-/// The one lossy format every queued file is written in, and its range, or `None` where there is none: the queue holds
+/// The one lossy format every queued file is written in, or `None` where there is none: the queue holds
 /// two formats (a mixed Preserve), a lossless one, or nothing. One slider cannot honestly stand for two formats, whose
 /// scales are not comparable.
-pub fn queue_quality(written: impl IntoIterator<Item = ExportFormat>) -> Option<(ExportFormat, QualityRange)> {
-    let mut common: Option<(ExportFormat, QualityRange)> = None;
+pub fn queue_quality(written: impl IntoIterator<Item = ExportFormat>) -> Option<ExportFormat> {
+    let mut common = None;
     for format in written {
-        let quality = range(format)?;
-        if common.is_some_and(|(shared, _)| shared != format) {
+        range(format)?;
+        if common.is_some_and(|shared| shared != format) {
             return None;
         }
-        common = Some((format, quality));
+        common = Some(format);
     }
     common
 }
@@ -215,16 +215,10 @@ mod tests {
         // Preserve over a JPEG and a PNG: two formats, no slider.
         assert_eq!(queue_quality(written(&["/a.jpg", "/b.png"], &preserve)), None);
         // Preserve over two JPEGs: the JPEG range.
-        assert_eq!(
-            queue_quality(written(&["/a.jpg", "/b.jpeg"], &preserve)).map(|(format, _)| format),
-            Some(ExportFormat::Jpeg)
-        );
-        // All WebP: the WebP range, as `opai` publishes it.
+        assert_eq!(queue_quality(written(&["/a.jpg", "/b.jpeg"], &preserve)), Some(ExportFormat::Jpeg));
+        // All WebP: the WebP slider.
         let webp = naming("", "", ExportFormat::Webp.into());
-        assert_eq!(
-            queue_quality(written(&["/a.jpg", "/b.png"], &webp)),
-            Some((ExportFormat::Webp, range(ExportFormat::Webp).unwrap()))
-        );
+        assert_eq!(queue_quality(written(&["/a.jpg", "/b.png"], &webp)), Some(ExportFormat::Webp));
         // A lossless format, and an empty queue, have nothing to show.
         assert_eq!(queue_quality(written(&["/a.jpg"], &naming("", "", ExportFormat::Png.into()))), None);
         assert_eq!(queue_quality([]), None);
