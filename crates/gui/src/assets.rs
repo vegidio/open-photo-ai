@@ -10,7 +10,10 @@
 //!
 //! The images are `gui_tauri`'s, converted once where GPUI cannot decode the original: `logo_tensorrt.webp` is
 //! `gui_tauri`'s `logo_tensorrt.avif` (GPUI has no AVIF decoder) as a lossless WebP at the same 474×216, pixel for pixel
-//! what the AVIF decodes to. The conversion was an authoring step, not a build one.
+//! what the AVIF decodes to. `app_icon.webp` is `gui_tauri`'s 907×907 `icon.avif` scaled to 288×288, twice the 144px
+//! the About dialog draws it at, as a lossy WebP at quality 92 with its alpha kept lossless: at that size it shows no
+//! visible difference from a lossless encoding, at a quarter of the bytes. The conversions were authoring steps, not
+//! build ones.
 
 use std::borrow::Cow;
 use std::io;
@@ -27,12 +30,17 @@ pub const IMAGE_PREFIX: &str = "images/app/";
 type Embedded = (&'static str, &'static [u8]);
 
 /// Every image under [`IMAGE_PREFIX`].
-const IMAGES: [Embedded; 1] = [("logo_tensorrt.webp", include_bytes!("../assets/images/logo_tensorrt.webp"))];
+const IMAGES: [Embedded; 2] = [
+    ("logo_tensorrt.webp", include_bytes!("../assets/images/logo_tensorrt.webp")),
+    ("app_icon.webp", include_bytes!("../assets/images/app_icon.webp")),
+];
 
 /// The names of the images this application draws, as paths for GPUI's `img`.
 pub mod image {
     /// NVIDIA's TensorRT logo, 474×216: the TensorRT question's.
     pub const LOGO_TENSORRT: &str = "images/app/logo_tensorrt.webp";
+    /// The application's icon, 288×288 with transparency: the About dialog's.
+    pub const APP_ICON: &str = "images/app/app_icon.webp";
 }
 
 /// Declares every vendored icon once: its constant in [`icon`], its bytes in [`ICONS`], and, for the tests, the list of
@@ -233,6 +241,24 @@ mod tests {
             .to_image_data(SvgRenderer::new(Arc::new(AppAssets)))
             .expect("the logo decodes");
         assert_eq!(decoded.size(0), size(DevicePixels(474), DevicePixels(216)));
+    }
+
+    #[test]
+    fn the_app_icon_is_served_and_decodes_as_a_288_by_288_webp_with_alpha() {
+        let bytes = AppAssets.load(image::APP_ICON).unwrap().expect("the icon is served");
+        assert_eq!(&bytes[..4], b"RIFF");
+        assert_eq!(&bytes[8..16], b"WEBPVP8X", "not an extended WebP");
+        assert_ne!(bytes[20] & 0x10, 0, "the WebP declares no alpha");
+
+        let decoded = Image::from_bytes(ImageFormat::Webp, bytes.into_owned())
+            .to_image_data(SvgRenderer::new(Arc::new(AppAssets)))
+            .expect("the icon decodes");
+        assert_eq!(decoded.size(0), size(DevicePixels(288), DevicePixels(288)));
+        // BGRA: the corners are outside the rounded square, so transparent; the centre is opaque.
+        let pixels = decoded.as_bytes(0).expect("one frame");
+        let alpha = |x: usize, y: usize| pixels[(y * 288 + x) * 4 + 3];
+        assert_eq!(alpha(0, 0), 0, "the corner is not transparent");
+        assert_eq!(alpha(144, 144), 255, "the centre is not opaque");
     }
 
     #[test]

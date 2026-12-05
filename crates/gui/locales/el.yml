@@ -8,6 +8,9 @@ navbar:
     original: "Αρχική"
     cropped: "Περικομμένη"
     output: "Έξοδος"
+  about_dialog:
+    iconAlt: "Εικονίδιο εφαρμογής"
+    version: "Έκδοση %{version}"
 settings:
   title: "Ρυθμίσεις"
   reset: "Επαναφορά προεπιλογών"

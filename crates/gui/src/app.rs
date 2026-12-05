@@ -22,7 +22,7 @@ use crate::export::OpenExport;
 use crate::export::dialog::ExportDialog;
 use crate::faces::OpenPicker;
 use crate::faces::dialog::SelectFaces;
-use crate::navbar::{self, Navbar, OpenSettings};
+use crate::navbar::{self, Navbar, OpenAbout, OpenSettings};
 use crate::preview::{CanvasBackground, Preview};
 use crate::settings;
 use crate::settings::dialog::{Closed, SettingsDialog};
@@ -49,6 +49,8 @@ enum Modal {
     Crop,
     /// Screens 17a and 17b: the export dialog, while the user has it open.
     Export,
+    /// Screen 20: the About dialog, while the user has it open.
+    About,
 }
 
 impl Modal {
@@ -58,8 +60,9 @@ impl Modal {
     /// The setup dialog while installing or failed. The TensorRT question only once ready, on a machine that offers
     /// TensorRT, until it is answered. So a failed setup never asks, a retry that succeeds asks as a first attempt would,
     /// and the two are never up together. The Settings dialog next, while it is open and neither of the others is up,
-    /// then the Select faces dialog, the Crop/Rotate dialog and the export dialog last. The last four never meet: each
-    /// refuses to open over another dialog.
+    /// then the Select faces dialog, the Crop/Rotate dialog, the export dialog and the About dialog last. The last five
+    /// never meet: each refuses to open over another dialog.
+    #[allow(clippy::too_many_arguments)]
     fn of(
         status: Status,
         providers: Option<&SupportedProviders>,
@@ -68,6 +71,7 @@ impl Modal {
         faces_open: bool,
         crop_open: bool,
         export_open: bool,
+        about_open: bool,
     ) -> Option<Self> {
         if status.shows_dialog() {
             return Some(Self::Setup);
@@ -85,7 +89,10 @@ impl Modal {
         if crop_open {
             return Some(Self::Crop);
         }
-        export_open.then_some(Self::Export)
+        if export_open {
+            return Some(Self::Export);
+        }
+        about_open.then_some(Self::About)
     }
 }
 
@@ -119,8 +126,12 @@ pub struct Shell {
     crop: Option<(Entity<CropDialog>, [Subscription; 2])>,
     /// The export dialog while it is open, which holds its queue and its quality draft; dropped when it closes.
     export: Option<(Entity<ExportDialog>, [Subscription; 2])>,
+    /// Whether the About dialog is open. It holds no state of its own, so a flag is all the shell keeps.
+    about_open: bool,
     /// The navbar's Settings button.
     _open_settings: Subscription,
+    /// The navbar's About button.
+    _open_about: Subscription,
     _setup: Subscription,
     /// Answering the TensorRT question is a settings change, which takes its dialog down.
     _settings: Subscription,
@@ -201,6 +212,8 @@ impl Shell {
         let navbar = cx.new(Navbar::new);
         let open_settings =
             cx.subscribe_in(&navbar, window, |this, _, _: &OpenSettings, window, cx| this.open_settings(window, cx));
+        let open_about =
+            cx.subscribe_in(&navbar, window, |this, _, _: &OpenAbout, window, cx| this.open_about(window, cx));
 
         let sidebar = cx.new(|cx| Sidebar::new(window, cx));
         let open_export =
@@ -220,7 +233,9 @@ impl Shell {
             faces: None,
             crop: None,
             export: None,
+            about_open: false,
             _open_settings: open_settings,
+            _open_about: open_about,
             _setup: subscription,
             _settings: settings,
             _run: run_events,
@@ -244,6 +259,7 @@ impl Shell {
             self.faces.is_some(),
             self.crop.is_some(),
             self.export.is_some(),
+            self.about_open,
         )
     }
 
@@ -333,6 +349,21 @@ impl Shell {
             this.follow_modal(window, cx);
         });
         self.settings = Some((dialog, closed));
+        self.follow_modal(window, cx);
+    }
+
+    /// Opens the About dialog, with or without an image open. Not over another dialog.
+    fn open_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal(cx).is_some() {
+            return;
+        }
+        self.about_open = true;
+        self.follow_modal(window, cx);
+    }
+
+    /// Closes the About dialog: its close control, Escape and a press on the backdrop. Nothing else changes.
+    fn close_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.about_open = false;
         self.follow_modal(window, cx);
     }
 
@@ -437,6 +468,13 @@ impl Shell {
                 Some((dialog, _)) => crate::export::dialog::overlay(dialog, &self.dialog_focus, window, cx),
                 None => div().into_any_element(),
             },
+            Modal::About => {
+                let shell = cx.entity().downgrade();
+                let close: crate::ui::modal::OnDismiss = Rc::new(move |window, cx| {
+                    let _ = shell.update(cx, |shell, cx| shell.close_about(window, cx));
+                });
+                crate::about::overlay(&self.dialog_focus, close, cx)
+            }
         })
     }
 }
@@ -1013,47 +1051,126 @@ mod tests {
                 // Installing or failed: the setup dialog, whatever else is true.
                 for settings_open in [false, true] {
                     assert_eq!(
-                        Modal::of(Status::Running, providers, asked, settings_open, false, false, false),
+                        Modal::of(Status::Running, providers, asked, settings_open, false, false, false, false),
                         Some(Modal::Setup)
                     );
                     assert_eq!(
-                        Modal::of(Status::Failed, providers, asked, settings_open, false, false, false),
+                        Modal::of(Status::Failed, providers, asked, settings_open, false, false, false, false),
                         Some(Modal::Setup)
                     );
                 }
                 // Before anything has reported work: nothing but Settings, if it is open.
-                assert_eq!(Modal::of(Status::Idle, providers, asked, false, false, false, false), None);
-                assert_eq!(Modal::of(Status::Idle, providers, asked, true, false, false, false), Some(Modal::Settings));
+                assert_eq!(Modal::of(Status::Idle, providers, asked, false, false, false, false, false), None);
+                assert_eq!(
+                    Modal::of(Status::Idle, providers, asked, true, false, false, false, false),
+                    Some(Modal::Settings)
+                );
             }
         }
 
         // Ready: the question only where TensorRT is offered and it has not been answered, over Settings.
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false, false, false, false), Some(Modal::TensorRt));
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, true, false, false, false), Some(Modal::TensorRt));
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, false, false, false, false), None);
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, true, false, false, false), Some(Modal::Settings));
-        assert_eq!(Modal::of(Status::Ready, Some(&cuda_only), false, false, false, false, false), None);
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, false, false), None);
-        assert_eq!(Modal::of(Status::Ready, None, false, false, false, false, false), None);
+        assert_eq!(
+            Modal::of(Status::Ready, Some(&rtx()), false, false, false, false, false, false),
+            Some(Modal::TensorRt)
+        );
+        assert_eq!(
+            Modal::of(Status::Ready, Some(&rtx()), false, true, false, false, false, false),
+            Some(Modal::TensorRt)
+        );
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, false, false, false, false, false), None);
+        assert_eq!(
+            Modal::of(Status::Ready, Some(&rtx()), true, true, false, false, false, false),
+            Some(Modal::Settings)
+        );
+        assert_eq!(Modal::of(Status::Ready, Some(&cuda_only), false, false, false, false, false, false), None);
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, false, false, false), None);
+        assert_eq!(Modal::of(Status::Ready, None, false, false, false, false, false, false), None);
 
         // The Select faces dialog last: setup, the TensorRT question and Settings all take precedence.
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, true, false, false), Some(Modal::Faces));
-        assert_eq!(Modal::of(Status::Running, Some(&none), false, false, true, false, false), Some(Modal::Setup));
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false, true, false, false), Some(Modal::TensorRt));
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, true, true, false, false), Some(Modal::Settings));
+        assert_eq!(
+            Modal::of(Status::Ready, Some(&none), false, false, true, false, false, false),
+            Some(Modal::Faces)
+        );
+        assert_eq!(
+            Modal::of(Status::Running, Some(&none), false, false, true, false, false, false),
+            Some(Modal::Setup)
+        );
+        assert_eq!(
+            Modal::of(Status::Ready, Some(&rtx()), false, false, true, false, false, false),
+            Some(Modal::TensorRt)
+        );
+        assert_eq!(
+            Modal::of(Status::Ready, Some(&none), false, true, true, false, false, false),
+            Some(Modal::Settings)
+        );
 
         // The Crop/Rotate dialog after every other.
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, true, false), Some(Modal::Crop));
-        assert_eq!(Modal::of(Status::Running, Some(&none), false, false, false, true, false), Some(Modal::Setup));
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false, false, true, false), Some(Modal::TensorRt));
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, true, false, true, false), Some(Modal::Settings));
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, true, true, false), Some(Modal::Faces));
+        assert_eq!(
+            Modal::of(Status::Ready, Some(&none), false, false, false, true, false, false),
+            Some(Modal::Crop)
+        );
+        assert_eq!(
+            Modal::of(Status::Running, Some(&none), false, false, false, true, false, false),
+            Some(Modal::Setup)
+        );
+        assert_eq!(
+            Modal::of(Status::Ready, Some(&rtx()), false, false, false, true, false, false),
+            Some(Modal::TensorRt)
+        );
+        assert_eq!(
+            Modal::of(Status::Ready, Some(&none), false, true, false, true, false, false),
+            Some(Modal::Settings)
+        );
+        assert_eq!(
+            Modal::of(Status::Ready, Some(&none), false, false, true, true, false, false),
+            Some(Modal::Faces)
+        );
 
         // The export dialog after every other.
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, false, true), Some(Modal::Export));
-        assert_eq!(Modal::of(Status::Running, Some(&none), false, false, false, false, true), Some(Modal::Setup));
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, true, false, false, true), Some(Modal::Settings));
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, true, true), Some(Modal::Crop));
+        assert_eq!(
+            Modal::of(Status::Ready, Some(&none), false, false, false, false, true, false),
+            Some(Modal::Export)
+        );
+        assert_eq!(
+            Modal::of(Status::Running, Some(&none), false, false, false, false, true, false),
+            Some(Modal::Setup)
+        );
+        assert_eq!(
+            Modal::of(Status::Ready, Some(&none), false, true, false, false, true, false),
+            Some(Modal::Settings)
+        );
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, true, true, false), Some(Modal::Crop));
+
+        // The About dialog after every other.
+        assert_eq!(
+            Modal::of(Status::Ready, Some(&none), false, false, false, false, false, true),
+            Some(Modal::About)
+        );
+        assert_eq!(
+            Modal::of(Status::Idle, Some(&none), false, false, false, false, false, true),
+            Some(Modal::About)
+        );
+        assert_eq!(
+            Modal::of(Status::Running, Some(&none), false, false, false, false, false, true),
+            Some(Modal::Setup)
+        );
+        assert_eq!(
+            Modal::of(Status::Ready, Some(&rtx()), false, false, false, false, false, true),
+            Some(Modal::TensorRt)
+        );
+        assert_eq!(
+            Modal::of(Status::Ready, Some(&none), false, true, false, false, false, true),
+            Some(Modal::Settings)
+        );
+        assert_eq!(
+            Modal::of(Status::Ready, Some(&none), false, false, true, false, false, true),
+            Some(Modal::Faces)
+        );
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, true, false, true), Some(Modal::Crop));
+        assert_eq!(
+            Modal::of(Status::Ready, Some(&none), false, false, false, false, true, true),
+            Some(Modal::Export)
+        );
     }
 
     #[gpui::test]

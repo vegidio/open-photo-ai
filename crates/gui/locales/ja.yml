@@ -8,6 +8,9 @@ navbar:
     original: "元画像"
     cropped: "切り抜き後"
     output: "出力"
+  about_dialog:
+    iconAlt: "アプリアイコン"
+    version: "バージョン %{version}"
 settings:
   title: "設定"
   reset: "既定値に戻す"

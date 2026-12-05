@@ -374,6 +374,36 @@ mod tests {
         }
     }
 
+    /// The About dialog's strings say in every language what `gui_tauri`'s catalogue says, its `{{version}}` read as
+    /// `%{version}`, and the version line names its version in `en` and `de`.
+    #[test]
+    fn the_about_dialog_strings_are_in_every_locale_and_interpolate() {
+        const KEYS: [&str; 2] = ["navbar.about_dialog.version", "navbar.about_dialog.iconAlt"];
+        let reference_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gui_tauri/frontend/i18n/locales");
+        let mut problems = Vec::new();
+
+        for language in LANGUAGES {
+            let ours = catalogue(language);
+            let path = reference_dir.join(format!("{language}.json"));
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let mut theirs = Catalogue::new();
+            flatten("", &value, &mut theirs);
+
+            for key in KEYS {
+                let converted = theirs.get(key).map(|text| text.replace("{{", "%{").replace("}}", "}"));
+                if converted.is_none() || ours.get(key) != converted.as_ref() {
+                    problems.push(format!("{language}: {key} is {:?}, gui_tauri has {converted:?}", ours.get(key)));
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+
+        assert_eq!(t!("navbar.about_dialog.version", locale = "en", version = "1.2.3"), "Version 1.2.3");
+        assert_eq!(t!("navbar.about_dialog.version", locale = "de", version = "1.2.3"), "Version 1.2.3");
+        assert_eq!(t!("navbar.about_dialog.version", locale = "pt", version = "1.2.3"), "Versão 1.2.3");
+    }
+
     #[test]
     fn locales_are_complete() {
         let en = catalogue(DEFAULT_LANGUAGE);

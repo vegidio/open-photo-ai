@@ -8,6 +8,9 @@ navbar:
     original: "Original"
     cropped: "Recadré"
     output: "Sortie"
+  about_dialog:
+    iconAlt: "Icône de l'application"
+    version: "Version %{version}"
 settings:
   title: "Paramètres"
   reset: "Rétablir les valeurs par défaut"

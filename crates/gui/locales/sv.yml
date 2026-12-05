@@ -8,6 +8,9 @@ navbar:
     original: "Original"
     cropped: "Beskuren"
     output: "Utdata"
+  about_dialog:
+    iconAlt: "Appikon"
+    version: "Version %{version}"
 settings:
   title: "Inställningar"
   reset: "Återställ standardvärden"
