@@ -13,7 +13,7 @@ version = "26.10.0"
 edition = "2024"
 authors = ["Vinicius Egidio"]
 license = "AGPL-3.0"
-repository = "https://github.com/vegidio/opai-rust"
+repository = "https://github.com/vegidio/open-photo-ai"
 # No `rust-version` pin: an application makes no MSRV commitment.
 
 [workspace.lints.rust]

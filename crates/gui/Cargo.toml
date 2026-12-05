@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "GPUI-Kit front end for Open Photo AI."
+description = "Enhance photos with AI: upscale, denoise, sharpen, restore faces, balance colour and more."
 
 [lib]
 # `_lib` suffix avoids a name clash with the bin target (mainly a Windows issue). The split exists so the crate's
@@ -103,3 +103,52 @@ gpui-kit = { version = "=0.11.0", features = ["test-support"] }
 # reads `locales/*.yml` from disk with it, so a missing key is seen as missing rather than filled in by the runtime's
 # fallback to `en`, and the catalogues are parsed exactly as the runtime parses them.
 serde-saphyr = "1.3.0"
+
+# The icon and VERSIONINFO `build.rs` embeds into the Windows binary. Already in the lock file at this version through
+# GPUI, which embeds its manifest with it. Only built on a Windows host: see `build.rs`.
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3.0.11"
+
+# The Linux `.deb`, built by `cargo deb -p gui --no-build --target <triple>` (the Justfile's `_compile-gui`). Asset
+# paths are relative to this crate, except `target/release/`, which `cargo-deb` rewrites to the target's directory.
+#
+# The package name is the one Tauri gave `gui_tauri`'s package, so this one upgrades it in place. `$auto` adds what
+# the binary links; the libraries named after it are the ones GPUI `dlopen`s at run time (the Vulkan loader, Wayland,
+# xkbcommon-x11), which `dpkg-shlibdeps` cannot see.
+[package.metadata.deb]
+name = "open-photo-ai"
+maintainer = "Vinicius Egidio"
+copyright = "Vinicius Egidio"
+section = "graphics"
+priority = "optional"
+# No Debian revision: the package version is the workspace version, as for `gui_tauri`'s package.
+revision = ""
+depends = "$auto, libvulkan1, libxkbcommon-x11-0, libwayland-client0, libfontconfig1"
+recommends = "mesa-vulkan-drivers"
+assets = [
+    ["target/release/OpenPhotoAI", "usr/bin/", "755"],
+    ["packaging/linux/io.vinicius.opai.desktop", "usr/share/applications/", "644"],
+    ["packaging/icons/32x32.png", "usr/share/icons/hicolor/32x32/apps/io.vinicius.opai.png", "644"],
+    ["packaging/icons/128x128.png", "usr/share/icons/hicolor/128x128/apps/io.vinicius.opai.png", "644"],
+    ["packaging/icons/256x256.png", "usr/share/icons/hicolor/256x256/apps/io.vinicius.opai.png", "644"],
+]
+
+# The Linux `.rpm`, built by `cargo generate-rpm -p crates/gui --target <triple>`. The same files and the same name as
+# the `.deb`. `auto-req` adds what the binary links; `requires` names the `dlopen`ed libraries, as Fedora names them.
+[package.metadata.generate-rpm]
+name = "open-photo-ai"
+packager = "Vinicius Egidio"
+auto-req = "auto"
+assets = [
+    { source = "target/release/OpenPhotoAI", dest = "/usr/bin/OpenPhotoAI", mode = "755" },
+    { source = "packaging/linux/io.vinicius.opai.desktop", dest = "/usr/share/applications/io.vinicius.opai.desktop", mode = "644" },
+    { source = "packaging/icons/32x32.png", dest = "/usr/share/icons/hicolor/32x32/apps/io.vinicius.opai.png", mode = "644" },
+    { source = "packaging/icons/128x128.png", dest = "/usr/share/icons/hicolor/128x128/apps/io.vinicius.opai.png", mode = "644" },
+    { source = "packaging/icons/256x256.png", dest = "/usr/share/icons/hicolor/256x256/apps/io.vinicius.opai.png", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+vulkan-loader = "*"
+libxkbcommon-x11 = "*"
+libwayland-client = "*"
+fontconfig = "*"

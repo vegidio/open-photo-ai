@@ -1,0 +1,48 @@
+// The resources `build.rs` links into OpenPhotoAI.exe (and only into it, not into the test harnesses).
+//
+// No RT_MANIFEST here: GPUI's own build script already links one (Common Controls v6, per-monitor DPI awareness,
+// Windows 10 `supportedOS`) into every executable that links GPUI, and a second one with the same id fails the link.
+//
+// The version is never written here. `build.rs` passes it from CARGO_PKG_VERSION_* as /D macros, so the binary reports
+// the version the workspace's Cargo.toml carries:
+//   OPAI_VERSION_MAJOR, OPAI_VERSION_MINOR, OPAI_VERSION_PATCH   numbers, for FILEVERSION and PRODUCTVERSION
+//   OPAI_VERSION                                                 the full version, e.g. 26.12.0, for the strings
+
+#define OPAI_STRINGIZE_(x) #x
+#define OPAI_STRINGIZE(x) OPAI_STRINGIZE_(x)
+#define OPAI_VERSION_STRING OPAI_STRINGIZE(OPAI_VERSION)
+
+// Id 1 is the icon GPUI loads for the window and the taskbar button, and the lowest icon id is the one Explorer shows
+// for the file.
+1 ICON "../icons/icon.ico"
+
+// 1 is VS_VERSION_INFO; 0x40004 is VOS_NT_WINDOWS32 and 0x1 is VFT_APP. Spelled as numbers so no SDK header is needed.
+1 VERSIONINFO
+FILEVERSION     OPAI_VERSION_MAJOR, OPAI_VERSION_MINOR, OPAI_VERSION_PATCH, 0
+PRODUCTVERSION  OPAI_VERSION_MAJOR, OPAI_VERSION_MINOR, OPAI_VERSION_PATCH, 0
+FILEFLAGSMASK   0x3F
+FILEFLAGS       0x0
+FILEOS          0x40004
+FILETYPE        0x1
+FILESUBTYPE     0x0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        // U.S. English, Unicode.
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Vinicius Egidio"
+            VALUE "FileDescription",  "Open Photo AI"
+            VALUE "FileVersion",      OPAI_VERSION_STRING
+            VALUE "InternalName",     "OpenPhotoAI.exe"
+            VALUE "LegalCopyright",   "Copyright \251 Vinicius Egidio. Licensed under the AGPL-3.0."
+            VALUE "OriginalFilename", "OpenPhotoAI.exe"
+            VALUE "ProductName",      "Open Photo AI"
+            VALUE "ProductVersion",   OPAI_VERSION_STRING
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
