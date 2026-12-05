@@ -27,7 +27,7 @@ pub mod showing;
 pub mod views;
 
 pub use files::Files;
-pub use record::ImageRecord;
+pub use record::{ImageRecord, file_name_lossy};
 pub use renditions::Rendition;
 
 #[cfg(test)]

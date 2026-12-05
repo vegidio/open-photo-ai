@@ -21,7 +21,7 @@ use super::decoded::Decoded;
 use super::pixels::{reduce, reduce_framed, render_image};
 use super::record::describe_all;
 use super::renditions::{Claim, Rendition, Renditions};
-use crate::command::{self, ActionError, Command, Ended, Outcome};
+use crate::command::{self, Command, Ended, Outcome};
 use crate::enhancements::progress::Mailbox;
 use crate::export::batch::Failure;
 use crate::faces::FaceChoice;
@@ -205,11 +205,12 @@ pub enum SuggestError {
 
 // The spans' reasons are fixed: `opai`'s error text names the files it failed on, and a span carries no path.
 
-impl ActionError for SuggestError {
+impl<T> Outcome for Result<T, SuggestError> {
     fn ended(&self) -> Ended {
         match self {
-            Self::Stopped => Ended::Stopped,
-            Self::Failed(_) => Ended::Failed("the Autopilot analysis failed"),
+            Ok(_) => Ended::Finished,
+            Err(SuggestError::Stopped) => Ended::Stopped,
+            Err(SuggestError::Failed(_)) => Ended::Failed("the Autopilot analysis failed"),
         }
     }
 }
@@ -530,15 +531,10 @@ async fn run_chain(
         depth: OutputDepth::Eight,
         on_progress: Some(reports.callback()),
         cancel: cancel.clone(),
-        // The faces the image's choice keeps, decided per face as the detection finds them.
-        faces: FaceSelection::Detect(Arc::new(move |_, face| choice.keeps(face))),
+        faces: keeping(choice),
         ..Default::default()
     };
-    let mut result = opai.process(&source, &operations, Some(options)).await;
-    if let Ok(enhanced) = &mut result {
-        tracing::debug!(providers = ?enhanced.providers, "the run executed on these providers");
-        forced_skip(&operations, &mut enhanced.tiles);
-    }
+    let result = process(&opai, source, &operations, options, "run").await;
     outcome(result.map(|enhanced| (enhanced.picture, enhanced.faces, enhanced.tiles)), cancel.is_cancelled())
 }
 
@@ -578,24 +574,38 @@ async fn export_file(
             progress.post(&ExportProgress::Enhancing(report.chain_fraction));
         })),
         cancel: cancel.clone(),
-        faces: FaceSelection::Detect(Arc::new(move |_, face| choice.keeps(face))),
+        faces: keeping(choice),
         ..Default::default()
     };
-    let mut result = opai.process(&source, &operations, Some(options)).await;
-    drop(source);
-    if let Ok(enhanced) = &mut result {
-        forced_skip(&operations, &mut enhanced.tiles);
-    }
-
-    let (enhanced, tiles) = match result {
-        Ok(enhanced) => {
-            tracing::debug!(providers = ?enhanced.providers, "the export executed on these providers");
-            (Ok(enhanced.picture), enhanced.tiles)
-        }
+    let (enhanced, tiles) = match process(&opai, source, &operations, options, "export").await {
+        Ok(enhanced) => (Ok(enhanced.picture), enhanced.tiles),
         Err(error) => (Err(error), Vec::new()),
     };
     let target = Target { destination, format, quality, overwrite };
     write_result(enhanced, tiles, &target, &reports, &cancel).await
+}
+
+/// The faces `choice` keeps, decided per face as the detection finds them.
+fn keeping(choice: FaceChoice) -> FaceSelection {
+    FaceSelection::Detect(Arc::new(move |_, face| choice.keeps(face)))
+}
+
+/// `operations` run over `source` under `options`, which is let go of once the chain has answered: the run's and the
+/// export's one call into `opai`. The providers a `what` executed on go to the log at debug.
+async fn process(
+    opai: &opai::Opai,
+    source: Picture,
+    operations: &[Operation],
+    options: ProcessOptions,
+    what: &str,
+) -> Result<opai::Enhanced, InferenceError> {
+    let mut result = opai.process(&source, operations, Some(options)).await;
+    drop(source);
+    if let Ok(enhanced) = &mut result {
+        tracing::debug!(providers = ?enhanced.providers, "the {what} executed on these providers");
+        forced_skip(operations, &mut enhanced.tiles);
+    }
+    result
 }
 
 /// The environment variable a debug build reads to report steps as skipped: a comma-separated list of families, by

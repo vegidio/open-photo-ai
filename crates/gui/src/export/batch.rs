@@ -12,10 +12,10 @@ use rust_i18n::t;
 
 use crate::enhancements::Enhancement;
 use crate::faces::FaceChoice;
-use crate::images::ImageRecord;
 use crate::images::backend::ExportRequest;
 use crate::images::crop::Crop;
-use crate::settings::export::{ExportQualities, quality_for, range};
+use crate::images::{ImageRecord, file_name_lossy};
+use crate::settings::export::{ExportQualities, quality_for};
 
 /// Where a batch is: before Save, while it runs, or once it finished, failed in part or was aborted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,9 +73,7 @@ pub fn describe(failure: &Failure) -> String {
         Failure::Analysis(reason) => followed_by(t!("export.queue.analysisFailed").to_string(), reason.as_deref()),
         Failure::Enhance(message) => followed_by(t!("export.queue.enhanceFailed").to_string(), Some(message)),
         Failure::Write { destination, message } => {
-            let name = destination
-                .file_name()
-                .map_or_else(|| destination.to_string_lossy().into_owned(), |name| name.to_string_lossy().into_owned());
+            let name = file_name_lossy(destination);
             let folder = destination.parent().map(|folder| folder.display().to_string()).unwrap_or_default();
             let written = t!("export.queue.writeFailed", name = name, folder = folder).to_string();
             followed_by(written, Some(message))
@@ -343,7 +341,7 @@ pub fn request(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| Failure::Enhance(error.to_string()))?;
     let (destination, named) = destination_for(&record.path, &snapshot.naming, snapshot.folder.as_deref());
-    let quality = range(named.format).and_then(|_| quality_for(&snapshot.qualities, named.format)).map(f64::from);
+    let quality = quality_for(&snapshot.qualities, named.format).map(f64::from);
 
     Ok(ExportRequest {
         path: record.path.clone(),
@@ -365,6 +363,7 @@ mod tests {
 
     use super::*;
     use crate::images::test_record;
+    use crate::settings::export::range;
 
     fn queue() -> Vec<PathBuf> {
         ["/p/a.jpg", "/p/b.jpg", "/p/c.jpg", "/p/d.jpg"].map(PathBuf::from).to_vec()

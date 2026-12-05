@@ -8,7 +8,6 @@
 //! GPUI's `reveal_path` reports nothing back, so a file manager that fails to open cannot be reported. That is accepted
 //! for both callers.
 
-use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, Window};
@@ -34,8 +33,11 @@ fn show_in_key_for(macos: bool, windows: bool) -> &'static str {
     }
 }
 
-/// Why a reveal was refused, in full for the log and in words naming no file for the action's span.
-pub trait Refusal: Display {
+/// Why a reveal was refused: "{path} is {reason}" in full for the log, and the reason alone, naming no file, for the
+/// action's span.
+pub trait Refusal {
+    /// The path refused.
+    fn path(&self) -> &Path;
     /// The refusal, without the path it names.
     fn reason(&self) -> &'static str;
 }
@@ -62,7 +64,8 @@ pub fn show(
             command::end(&span, Ended::Finished);
         }
         Err(refusal) => {
-            tracing::warn!(reason = %refusal, "showing a file in the file manager failed");
+            let full = format!("{} is {}", refusal.path().display(), refusal.reason());
+            tracing::warn!(reason = %full, "showing a file in the file manager failed");
             notify_failure(selector, t!(notice_key).to_string(), window, cx);
             command::end(&span, Ended::Failed(refusal.reason()));
         }

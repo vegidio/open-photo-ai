@@ -128,9 +128,8 @@ impl Run {
     /// The processor a run starts on now: the saved one, as the Settings page shows it against what this machine
     /// offers. `None` until setup is ready, when nothing runs.
     pub fn provider(&self, cx: &App) -> Option<ExecutionProvider> {
-        let providers = self.providers.as_ref()?;
         // A stored choice this machine no longer offers runs as Auto.
-        Some(performance::shown(settings::get(cx).processor, &performance::offered(Some(providers))))
+        performance::effective(|| settings::get(cx).processor, self.providers.as_ref())
     }
 
     /// The run the window wants now, or `None`: no current image, one whose bytes could not be read, an empty list, or

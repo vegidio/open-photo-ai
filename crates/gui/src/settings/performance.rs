@@ -57,9 +57,18 @@ pub fn shown(stored: ExecutionProvider, offered: &[ExecutionProvider]) -> Execut
     if offered.contains(&stored) { stored } else { ExecutionProvider::Auto }
 }
 
+/// The processor work starts on: the `stored` one, read only once setup has reported, as [`shown`] reads it against
+/// what `providers` offers; `None` until then, when nothing runs. The run's and Autopilot's one answer.
+pub fn effective(
+    stored: impl FnOnce() -> ExecutionProvider,
+    providers: Option<&SupportedProviders>,
+) -> Option<ExecutionProvider> {
+    providers.map(|providers| shown(stored(), &offered(Some(providers))))
+}
+
 /// The lowercase id the catalogues key a processor's description by: `rust-sak`'s name, lowercased, the
 /// stored spelling.
-fn key(processor: ExecutionProvider) -> String {
+pub(crate) fn key(processor: ExecutionProvider) -> String {
     processor.as_str().to_ascii_lowercase()
 }
 

@@ -162,10 +162,12 @@ pub fn track<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Subscripti
     }
     settings::note_window(cx, placement);
 
+    // One wait at a time: each change replaces the last, and dropping a task cancels it.
+    let settling: Cell<Option<Task<()>>> = Cell::new(None);
     cx.observe_window_bounds(window, move |_, window, cx| {
         let (placement, turn) = tracker.borrow_mut().changed(window.window_bounds(), window.is_maximized());
         settings::note_window(cx, placement);
-        if let Some(turn) = turn {
+        settling.set(turn.map(|turn| {
             let tracker = Rc::downgrade(&tracker);
             let timer = cx.background_executor().timer(SETTLE);
             cx.spawn(async move |_, _| {
@@ -174,8 +176,7 @@ pub fn track<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Subscripti
                     tracker.borrow_mut().settled(turn);
                 }
             })
-            .detach();
-        }
+        }));
     })
 }
 

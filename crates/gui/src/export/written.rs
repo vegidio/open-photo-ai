@@ -5,7 +5,6 @@
 //! batch stays revealable after its dialog has closed; it dies with the process, so it covers this session only.
 
 use std::collections::HashSet;
-use std::fmt;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, Global, Window};
@@ -43,16 +42,13 @@ pub enum Refusal {
     Missing(PathBuf),
 }
 
-impl fmt::Display for Refusal {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl crate::reveal::Refusal for Refusal {
+    fn path(&self) -> &Path {
         match self {
-            Self::NotExported(path) => write!(f, "{} is not a file this session has exported", path.display()),
-            Self::Missing(path) => write!(f, "{} is no longer a file on disk", path.display()),
+            Self::NotExported(path) | Self::Missing(path) => path,
         }
     }
-}
 
-impl crate::reveal::Refusal for Refusal {
     fn reason(&self) -> &'static str {
         match self {
             Self::NotExported(_) => "not a file this session has exported",

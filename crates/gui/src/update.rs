@@ -1,7 +1,8 @@
 //! Whether a newer release of the application is published, which the navbar answers with an "Update Available"
 //! button.
 //!
-//! Here rather than in `opai`: only this front end asks. `cli` never checks, and neither did the Go/Wails app.
+//! Here rather than in `opai`, which makes no network request of GitHub's. `cli` makes the same check once per run
+//! (`cli/src/update.rs`).
 //!
 //! **Once per launch.** [`start`] is called from the launch path, not when the navbar mounts, so "once" holds by
 //! construction rather than by the navbar never being rebuilt, and a test can set the answer without a request of

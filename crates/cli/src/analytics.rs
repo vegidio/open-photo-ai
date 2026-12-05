@@ -41,16 +41,7 @@ pub fn enabled(flag: bool, env: Option<&OsStr>) -> bool {
 /// `main` calls it with [`enabled`]'s answer and `opai::telemetry::start`, once the arguments have parsed: `--help`,
 /// `--version` and a usage error never open a connection.
 pub fn begin(enabled: bool, start: impl FnOnce() -> Result<Sending, TelemetryError>) {
-    if !enabled {
-        tracing::debug!("telemetry is not sending: the user turned analytics off");
-        return;
-    }
-
-    match start() {
-        Ok(Sending::Yes) => {}
-        Ok(Sending::NoCollector) => tracing::debug!("telemetry is not sending: this build names no collector"),
-        Err(error) => tracing::warn!(%error, "telemetry could not start; running without it"),
-    }
+    opai::telemetry::start_if(enabled, start);
 }
 
 /// Records the session's end, then stops telemetry through `stop`.

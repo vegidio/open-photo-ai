@@ -19,6 +19,7 @@ use opai::{ExecutionProvider, Family};
 use crate::i18n::Language;
 use crate::preview::PreviewMode;
 use crate::settings::pages::Field;
+use crate::settings::performance::key;
 use crate::settings::{Background, Settings};
 
 /// The target every event is recorded under.
@@ -144,8 +145,8 @@ pub fn app_ready(
     window_width: u32,
     window_height: u32,
 ) {
-    let (processor, language, background) = (processor_name(processor), language.tag(), background_name(background));
-    tracing::info!(target: TARGET, processor, language, background, autopilot, window_width, window_height, "app_ready");
+    let (processor, language, background) = (key(processor), language.tag(), background.as_str());
+    tracing::info!(target: TARGET, processor = processor.as_str(), language, background, autopilot, window_width, window_height, "app_ready");
 }
 
 /// Images admitted: how many, how they came in, and their types.
@@ -162,13 +163,13 @@ pub fn files_refused(paths: &[PathBuf]) {
 
 /// An enhancement added to an image, by the user or by Autopilot.
 pub fn enhancement_added(family: Family, source: EnhancementSource) {
-    let (family, source) = (family_name(family), source.as_str());
+    let (family, source) = (family.as_str(), source.as_str());
     tracing::info!(target: TARGET, family, source, "enhancement_added");
 }
 
 /// An enhancement the user removed.
 pub fn enhancement_removed(family: Family) {
-    let family = family_name(family);
+    let family = family.as_str();
     tracing::info!(target: TARGET, family, "enhancement_removed");
 }
 
@@ -179,7 +180,7 @@ pub fn autopilot_run(count: usize) {
 
 /// The comparison view changed.
 pub fn preview_mode_changed(mode: PreviewMode) {
-    let mode = preview_mode_name(mode);
+    let mode = mode.as_str();
     tracing::info!(target: TARGET, mode, "preview_mode_changed");
 }
 
@@ -191,8 +192,8 @@ pub fn crop_applied(rotated: bool, flipped: bool, has_ratio: bool) {
 
 /// A batch export started.
 pub fn export_started(file_count: usize, format: FormatChoice, processor: ExecutionProvider) {
-    let (format, processor) = (format.to_string(), processor_name(processor));
-    tracing::info!(target: TARGET, file_count, format = %format, processor, "export_started");
+    let (format, processor) = (format.to_string(), key(processor));
+    tracing::info!(target: TARGET, file_count, format = %format, processor = processor.as_str(), "export_started");
 }
 
 /// A batch export ended, run to the end or not. Milliseconds, unbucketed.
@@ -221,66 +222,11 @@ pub fn update_opened() {
 
 // ── Spellings ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/// The file types in one import: sorted, distinct, lowercase extensions joined by commas. Sorted and de-duplicated so
-/// "jpg then raw" and "raw then jpg" are one value on a dashboard. Extensions only, never a file's name.
-pub fn format_list<'a>(extensions: impl IntoIterator<Item = &'a str>) -> String {
-    let mut extensions: Vec<String> = extensions
-        .into_iter()
-        .map(|extension| extension.trim_start_matches('.').to_lowercase())
-        .filter(|extension| !extension.is_empty())
-        .collect();
-    extensions.sort();
-    extensions.dedup();
-
-    extensions.join(",")
-}
+pub use opai::telemetry::format_list;
 
 /// [`format_list`] over the files at `paths`, reading each one's extension and nothing else of it.
 pub fn formats_of(paths: &[PathBuf]) -> String {
     format_list(paths.iter().filter_map(|path| path.extension()).filter_map(|extension| extension.to_str()))
-}
-
-/// `processor` as the settings file and the command line's `--processor` spell it.
-fn processor_name(processor: ExecutionProvider) -> &'static str {
-    match processor {
-        ExecutionProvider::Auto => "auto",
-        ExecutionProvider::Cpu => "cpu",
-        ExecutionProvider::CoreMl => "coreml",
-        ExecutionProvider::Cuda => "cuda",
-        ExecutionProvider::TensorRt => "tensorrt",
-        ExecutionProvider::WebGpu => "webgpu",
-    }
-}
-
-/// `background` as the settings file spells it.
-fn background_name(background: Background) -> &'static str {
-    match background {
-        Background::Particles => "particles",
-        Background::Dotted => "dotted",
-    }
-}
-
-/// `mode` as the settings file spells it.
-fn preview_mode_name(mode: PreviewMode) -> &'static str {
-    match mode {
-        PreviewMode::Full => "full",
-        PreviewMode::Side => "side",
-        PreviewMode::Split => "split",
-    }
-}
-
-/// `family` as the library's serde and the command line spell it.
-fn family_name(family: Family) -> &'static str {
-    match family {
-        Family::Detection => "detection",
-        Family::Denoise => "denoise",
-        Family::FaceRecovery => "face_recovery",
-        Family::Colorization => "colorization",
-        Family::LightAdjustment => "light_adjustment",
-        Family::ColorBalance => "color_balance",
-        Family::Sharpen => "sharpen",
-        Family::Upscale => "upscale",
-    }
 }
 
 #[cfg(test)]

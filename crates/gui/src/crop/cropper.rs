@@ -36,11 +36,11 @@ use gpui_kit::{
     WeakEntity, Window, canvas, div, fill, point, px, size, white,
 };
 
-use super::geometry::{Grip, Model, Rect};
+use super::geometry::{FULL_TURN, Grip, Model, Rect};
 use super::pose::Pose;
 use super::turned::{Transform, Turned};
 use crate::images::backend::{self, Keep};
-use crate::images::crop::Crop;
+use crate::images::crop::{Crop, MILLIDEGREES_PER_DEGREE};
 use crate::images::{ImageRecord, Rendition};
 
 /// The longest edge of the rendition the cropper turns, which covers the pane at
@@ -451,8 +451,8 @@ impl Cropper {
         }
         self.animate = animate;
         let millidegrees = self.model.millidegrees();
-        let delta = (millidegrees - self.millidegrees + 180_000).rem_euclid(360_000) - 180_000;
-        self.degrees += f64::from(delta) / 1_000.0;
+        let delta = (millidegrees - self.millidegrees + FULL_TURN / 2).rem_euclid(FULL_TURN) - FULL_TURN / 2;
+        self.degrees += f64::from(delta) / MILLIDEGREES_PER_DEGREE;
         self.millidegrees = millidegrees;
         if transform {
             let wanted = self.transform();

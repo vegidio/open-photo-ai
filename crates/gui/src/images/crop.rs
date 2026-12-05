@@ -20,7 +20,7 @@ use opai::Picture;
 // A thousandth of a degree over a 60-megapixel edge is a fifth of a pixel, so nothing a user can express is lost to
 // the unit; see `Crop` for why the turn is an integer.
 /// How many of [`Crop`]'s millidegrees make one degree.
-const MILLIDEGREES_PER_DEGREE: f64 = 1_000.0;
+pub(crate) const MILLIDEGREES_PER_DEGREE: f64 = 1_000.0;
 
 /// The framing a user applied to one photograph: two flips, a turn, and the rectangle to cut.
 ///

@@ -122,8 +122,7 @@ impl Autopilot {
     /// The processor an analysis is asked on now, as a run's is: the saved one against what this machine offers.
     /// `None` until setup is ready.
     fn provider(&self, settings: &Settings) -> Option<ExecutionProvider> {
-        let providers = self.providers.as_ref()?;
-        Some(performance::shown(settings.processor, &performance::offered(Some(providers))))
+        performance::effective(|| settings.processor, self.providers.as_ref())
     }
 
     /// Stops the analyses of photographs no longer open, re-asks those whose framing changed, then walks the trigger,

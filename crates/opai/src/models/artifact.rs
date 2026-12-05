@@ -33,6 +33,20 @@ pub enum Family {
 }
 
 impl Family {
+    /// The family as serde spells it (`snake_case`), which the front ends' analytics events carry too.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Detection => "detection",
+            Self::Denoise => "denoise",
+            Self::FaceRecovery => "face_recovery",
+            Self::Colorization => "colorization",
+            Self::LightAdjustment => "light_adjustment",
+            Self::ColorBalance => "color_balance",
+            Self::Sharpen => "sharpen",
+            Self::Upscale => "upscale",
+        }
+    }
+
     /// Every family the library names, in declaration order.
     ///
     /// The one list, so a family added later is covered by everything that iterates families rather than by whichever
@@ -183,6 +197,14 @@ impl std::fmt::Display for ArtifactId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn as_str_is_the_serde_spelling() {
+        for family in Family::ALL {
+            assert_eq!(serde_json::to_string(&family).unwrap(), format!("\"{}\"", family.as_str()));
+        }
+        assert_eq!(Family::FaceRecovery.as_str(), "face_recovery");
+    }
 
     #[test]
     fn each_family_renders_its_documented_prefix() {

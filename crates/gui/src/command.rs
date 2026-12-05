@@ -96,20 +96,6 @@ pub trait Outcome {
     fn ended(&self) -> Ended;
 }
 
-/// An action's error, read for whether it is a stop or a failure.
-pub trait ActionError {
-    fn ended(&self) -> Ended;
-}
-
-impl<T, E: ActionError> Outcome for Result<T, E> {
-    fn ended(&self) -> Ended {
-        match self {
-            Ok(_) => Ended::Finished,
-            Err(error) => error.ended(),
-        }
-    }
-}
-
 /// Records on `span` how its action ended. `error` is what the collector's bridge turns into a failed status.
 pub fn end(span: &Span, ended: Ended) {
     match ended {
@@ -176,11 +162,12 @@ mod tests {
         Failed,
     }
 
-    impl ActionError for Probe {
+    impl Outcome for Result<(), Probe> {
         fn ended(&self) -> Ended {
             match self {
-                Self::Stopped => Ended::Stopped,
-                Self::Failed => Ended::Failed("the probe failed"),
+                Ok(()) => Ended::Finished,
+                Err(Probe::Stopped) => Ended::Stopped,
+                Err(Probe::Failed) => Ended::Failed("the probe failed"),
             }
         }
     }

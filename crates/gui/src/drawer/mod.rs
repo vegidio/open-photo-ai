@@ -20,6 +20,7 @@ use rust_i18n::t;
 
 use self::state::{DrawerState, drawer_state};
 use self::strip::Strip;
+pub use self::strip::THUMBNAIL_BOUND;
 use crate::assets::icon;
 use crate::images::views::{self, ZOOM_BUTTON_STEP, ZOOM_MAX, ZOOM_MIN};
 use crate::images::{Files, files};

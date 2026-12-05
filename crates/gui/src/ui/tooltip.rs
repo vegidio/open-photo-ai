@@ -355,19 +355,16 @@ pub fn hover_with<E>(trigger: E, label: SharedString, overlay: &Entity<TooltipOv
 where
     E: StatefulInteractiveElement + ParentElement,
 {
-    hover_anchored(trigger, label, overlay, options, Anchor::default(), |_, _, _| {})
+    hover_anchored(trigger, label, overlay, options, Anchor::default())
 }
 
-/// [`hover_with`], measuring the trigger into `anchor` for a host that re-shows the bubble with [`show`], and telling
-/// `hovered` each time the pointer enters or leaves, after the bubble is shown or hidden: GPUI keeps one hover listener
-/// per element, so a host that has to know takes it from here.
+/// [`hover_with`], measuring the trigger into `anchor` for a host that re-shows the bubble with [`show`].
 pub fn hover_anchored<E>(
     trigger: E,
     label: SharedString,
     overlay: &Entity<TooltipOverlay>,
     options: HoverOptions,
     anchor: Anchor,
-    hovered: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> E
 where
     E: StatefulInteractiveElement + ParentElement,
@@ -392,7 +389,6 @@ where
                     overlay.request_hide(window, cx);
                 }
             });
-            hovered(*entered, window, cx);
         });
     if options.keep_on_press {
         return trigger;
@@ -484,7 +480,7 @@ mod tests {
                 .justify_end()
                 .items_center()
                 .pr_8()
-                .child(hover_anchored(trigger, LONG.into(), &overlay, DANGER, anchor, |_, _, _| {}))
+                .child(hover_anchored(trigger, LONG.into(), &overlay, DANGER, anchor))
                 .child(overlay)
         }
     }

@@ -80,6 +80,13 @@ pub fn render_image(bgra: RgbaImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![Frame::new(bgra)]))
 }
 
+/// [`render_image`]'s inverse: a copy of `image`'s first frame, its bytes in the order GPUI holds them. `None` for an
+/// image with no frame, or one whose bytes do not fill its size.
+pub fn rgba_of(image: &RenderImage) -> Option<RgbaImage> {
+    let size = image.size(0);
+    RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, image.as_bytes(0)?.to_vec())
+}
+
 /// The bytes a rendition's pixels occupy, which is what the rendition cache budgets.
 pub fn weight(image: &RenderImage) -> usize {
     (0..image.frame_count()).filter_map(|frame| image.as_bytes(frame)).map(<[u8]>::len).sum()

@@ -24,6 +24,7 @@
 //! raw GPUI.
 
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -70,7 +71,8 @@ const COLUMN_SURFACE: u32 = 0x141417;
 const ZINC_200: u32 = 0xe4e4e7;
 /// The thumbnail's side.
 const THUMBNAIL: Pixels = px(48.0);
-/// What the thumbnail is rendered at: twice the 48px it is drawn at.
+/// What a framed thumbnail is rendered at: twice the 48px it is drawn at. An unframed one asks for the drawer's
+/// rendition instead, which the drawer has usually made already.
 pub const THUMBNAIL_BOUND: u32 = 96;
 /// The right column's width.
 const RIGHT_COLUMN: Pixels = px(190.0);
@@ -131,13 +133,6 @@ const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
 /// The dialog is done with.
 pub struct Closed;
 
-/// Whether the loop goes on to the next file, or stops where it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Next {
-    Next,
-    Stop,
-}
-
 /// The dialog went away while its batch ran: the loop ends there.
 struct Gone;
 
@@ -181,8 +176,6 @@ pub struct ExportDialog {
     thumbnails: HashMap<PathBuf, Thumb>,
     queue_scroll: ScrollHandle,
     settings_scroll: ScrollHandle,
-    /// The row whose Failed reason was copied: its tooltip reads "Copied to the clipboard" until the pointer leaves.
-    copied: Option<usize>,
     /// The row whose reveal control the pointer is on, which lights its folder.
     reveal_hovered: Option<usize>,
     files: Entity<Files>,
@@ -226,7 +219,7 @@ impl ExportDialog {
 
         let mut sliders = HashMap::new();
         for (format, range) in settings::export::lossy() {
-            let value = settings::export::quality_for(&draft, format).unwrap_or(range.default);
+            let value = draft.get(format).unwrap_or(range.default);
             let state = cx.new(|_| {
                 SliderState::new()
                     .min(f32::from(range.min))
@@ -257,7 +250,6 @@ impl ExportDialog {
             thumbnails: HashMap::new(),
             queue_scroll: ScrollHandle::new(),
             settings_scroll: ScrollHandle::new(),
-            copied: None,
             reveal_hovered: None,
             files,
             _subscriptions: subscriptions,
@@ -266,8 +258,9 @@ impl ExportDialog {
         dialog
     }
 
-    /// Asks for each row's thumbnail: the photograph as framed, at [`THUMBNAIL_BOUND`], a passing read as the drawer's
-    /// thumbnails are, so a long queue does not evict the canvas's decode.
+    /// Asks for each row's thumbnail, a passing read as the drawer's thumbnails are, so a long queue does not evict the
+    /// canvas's decode: the photograph as framed at [`THUMBNAIL_BOUND`], or, unframed, the drawer's own rendition, so
+    /// the file is not decoded again for it.
     fn request_thumbnails(&mut self, cx: &mut Context<Self>) {
         for path in self.batch.queue().to_vec() {
             let Some(record) = self.files.read(cx).record(&path).cloned() else { continue };
@@ -276,7 +269,8 @@ impl ExportDialog {
                 continue;
             };
             let crop = framings::get(&path, cx);
-            let rendition = Rendition { identity, bound: THUMBNAIL_BOUND, crop };
+            let bound = if crop.is_some() { THUMBNAIL_BOUND } else { crate::drawer::THUMBNAIL_BOUND };
+            let rendition = Rendition { identity, bound, crop };
             let rendering = backend::backend(cx).render(path.clone(), rendition, Keep::Passing, cx);
             let landing = path.clone();
             let pending = cx.spawn(async move |this, cx| {
@@ -359,11 +353,6 @@ impl ExportDialog {
         self.batch.phase() == Phase::Running
     }
 
-    /// The quality the slider shows for `format`: the draft's, or the format's published starting value.
-    fn shown_quality(&self, format: ExportFormat) -> Option<u8> {
-        settings::export::quality_for(&self.draft, format)
-    }
-
     /// Escape, the close box, Cancel or Close: the quality draft goes with the dialog. Refused while a batch runs,
     /// whatever route asks: the one way out of a running batch is Abort.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
@@ -383,7 +372,7 @@ impl ExportDialog {
             return;
         }
         let rows = self.rows(cx);
-        if let Some((format, _)) = queue::queue_quality(rows.iter().map(|(_, facts)| facts.format)) {
+        if let Some(format) = queue::queue_quality(rows.iter().map(|(_, facts)| facts.format)) {
             let quality = self.draft.get(format);
             settings::update(cx, |settings| settings.quality.set(format, quality));
         }
@@ -418,7 +407,6 @@ impl ExportDialog {
     fn export_again(&mut self, cx: &mut Context<Self>) {
         if self.batch.phase() == Phase::Ended {
             self.batch.reset();
-            self.copied = None;
             self.reveal_hovered = None;
             cx.notify();
         }
@@ -623,8 +611,8 @@ async fn run_batch(this: WeakEntity<ExportDialog>, snapshot: Snapshot, mut finis
             Err(_) => return,
         }
         match export_one(&this, &path, &snapshot, cx).await {
-            Ok(Next::Next) => {}
-            Ok(Next::Stop) => {
+            Ok(ControlFlow::Continue(())) => {}
+            Ok(ControlFlow::Break(())) => {
                 completed = false;
                 break;
             }
@@ -672,17 +660,17 @@ async fn export_one(
     path: &Path,
     snapshot: &Snapshot,
     cx: &mut AsyncApp,
-) -> Result<Next, Gone> {
+) -> Result<ControlFlow<()>, Gone> {
     let record = cx.update(|cx| files::files(cx).read(cx).record(path).cloned());
     let Some(identity) = record.and_then(|record| record.identity) else {
         update(this, cx, |this, cx| this.fail(path, Failure::Unreadable, cx))?;
-        return Ok(Next::Next);
+        return Ok(ControlFlow::Continue(()));
     };
     let generation = update(this, cx, |this, cx| this.begin(path, cx))?;
 
     let Some(provider) = cx.update(|cx| run::run(cx).read(cx).provider(cx)) else {
         update(this, cx, |this, cx| this.fail(path, Failure::NotReady, cx))?;
-        return Ok(Next::Next);
+        return Ok(ControlFlow::Continue(()));
     };
 
     // 3. Autopilot, for a photograph that never had a list.
@@ -705,7 +693,7 @@ async fn export_one(
         })?;
         if aborted {
             update(this, cx, |this, cx| this.halt(path, cx))?;
-            return Ok(Next::Stop);
+            return Ok(ControlFlow::Break(()));
         }
         // A stop nobody here asked for is reported as a failed analysis rather than exported with a list it never
         // finished.
@@ -716,7 +704,7 @@ async fn export_one(
         };
         if let Some(failure) = failure {
             update(this, cx, |this, cx| this.fail(path, failure, cx))?;
-            return Ok(Next::Next);
+            return Ok(ControlFlow::Continue(()));
         }
     }
 
@@ -751,7 +739,7 @@ async fn export_one(
         // A detection cannot be stopped: an Abort during it lands here.
         if update(this, cx, |this, _| this.batch.is_aborted())? {
             update(this, cx, |this, cx| this.halt(path, cx))?;
-            return Ok(Next::Stop);
+            return Ok(ControlFlow::Break(()));
         }
     }
 
@@ -768,7 +756,7 @@ async fn export_one(
         Ok(request) => request,
         Err(failure) => {
             update(this, cx, |this, cx| this.fail(path, failure, cx))?;
-            return Ok(Next::Next);
+            return Ok(ControlFlow::Continue(()));
         }
     };
 
@@ -798,23 +786,21 @@ async fn export_one(
                 written::keep(path.clone(), cx);
                 // Written with a warning where a step was skipped, saying what the list says about the first of them.
                 let skipped = skipped::first_skipped(&tiles).and_then(|index| stack.get(index));
-                match skipped {
-                    Some(enhancement) => {
-                        let message = skipped::message(enhancement);
-                        (Stage::Warning { path, bytes, message }, Next::Next)
-                    }
-                    None => (Stage::Done { path, bytes }, Next::Next),
-                }
+                let stage = match skipped {
+                    Some(enhancement) => Stage::Warning { path, bytes, message: skipped::message(enhancement) },
+                    None => Stage::Done { path, bytes },
+                };
+                (stage, ControlFlow::Continue(()))
             }
             // Only Abort stops an export, and the stopped file wrote nothing.
-            ExportOutcome::Stopped => (Stage::Queued, Next::Stop),
+            ExportOutcome::Stopped => (Stage::Queued, ControlFlow::Break(())),
             ExportOutcome::Failed(failure) => {
                 tracing::warn!(path = %path.display(), ?failure, "a file was not exported");
-                (Stage::Failed(failure), Next::Next)
+                (Stage::Failed(failure), ControlFlow::Continue(()))
             }
         };
         this.set_stage(path, stage, cx);
-        if aborted { Next::Stop } else { next }
+        if aborted { ControlFlow::Break(()) } else { next }
     })
 }
 
@@ -979,7 +965,7 @@ impl ExportDialog {
             .items_end()
             .w(RIGHT_COLUMN)
             .gap(px(3.0))
-            .child(stage_pill(index, stage, overlay, &this, cx))
+            .child(stage_pill(index, stage, overlay, cx))
             .child(
                 div()
                     .debug_selector(move || format!("export-row-size-{index}"))
@@ -1165,9 +1151,10 @@ impl ExportDialog {
             });
 
         // Only where one lossy format stands for the whole queue.
-        let quality = queue::queue_quality(rows.iter().map(|(_, facts)| facts.format)).and_then(|(format, _)| {
+        let quality = queue::queue_quality(rows.iter().map(|(_, facts)| facts.format)).and_then(|format| {
             let slider = self.sliders.get(&format)?;
-            let value = self.shown_quality(format)?;
+            // The draft's, or the format's published starting value.
+            let value = settings::export::quality_for(&self.draft, format)?;
             // A slider seeded before the format was shown follows the draft, which may have moved through another.
             if slider.state.read(cx).value().end() != f32::from(value) {
                 slider.state.update(cx, |state, cx| state.set_value(f32::from(value), window, cx));
@@ -1308,13 +1295,7 @@ fn written_bytes(stage: &Stage) -> Option<u64> {
 
 /// A row's stage, as a pill: Queued on `secondary`, the three in progress on `primary` at 14%, Done on `success-bright`
 /// at 12%, and Failed in red with its icon, which explains itself ([`failed_pill`]).
-fn stage_pill(
-    index: usize,
-    stage: &Stage,
-    overlay: &Entity<TooltipOverlay>,
-    this: &WeakEntity<ExportDialog>,
-    cx: &App,
-) -> AnyElement {
+fn stage_pill(index: usize, stage: &Stage, overlay: &Entity<TooltipOverlay>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let app = cx.app_theme();
     let (key, background, color) = match stage {
@@ -1324,7 +1305,7 @@ fn stage_pill(
         Stage::Writing => ("export.queue.writing", theme.primary.opacity(0.14), theme.primary),
         Stage::Done { .. } => ("export.queue.done", app.success_bright.opacity(0.12), app.success_bright),
         Stage::Warning { message, .. } => return warning_pill(index, message, overlay, cx),
-        Stage::Failed(failure) => return failed_pill(index, failure, overlay, this),
+        Stage::Failed(failure) => return failed_pill(index, failure, overlay),
     };
     pill(index).bg(background).text_color(color).child(t!(key).to_string()).into_any_element()
 }
@@ -1363,12 +1344,7 @@ fn warning_pill(index: usize, message: &str, overlay: &Entity<TooltipOverlay>, c
 /// Hovering it shows [`batch::describe`]'s reason in a red tooltip to its left; clicking it copies that reason to the
 /// clipboard, and the tooltip then reads "Copied to the clipboard" until the pointer leaves. A second hover reads the
 /// reason again. The queue takes no keyboard focus, so hover and click are the only routes.
-fn failed_pill(
-    index: usize,
-    failure: &Failure,
-    overlay: &Entity<TooltipOverlay>,
-    this: &WeakEntity<ExportDialog>,
-) -> AnyElement {
+fn failed_pill(index: usize, failure: &Failure, overlay: &Entity<TooltipOverlay>) -> AnyElement {
     let (red, text) = (Hsla::from(rgb(RED_500)), Hsla::from(rgb(RED_400)));
     let anchor = tooltip::Anchor::default();
     let pill = pill(index)
@@ -1379,38 +1355,16 @@ fn failed_pill(
         .child(Icon::default().path("icons/circle-alert.svg").size(px(12.0)).text_color(text))
         .child(t!("export.queue.failed").to_string())
         .on_click({
-            let (failure, overlay, anchor, this) = (failure.clone(), overlay.clone(), anchor.clone(), this.clone());
+            let (failure, overlay, anchor) = (failure.clone(), overlay.clone(), anchor.clone());
             move |_, window, cx| {
                 // Composed as the bubble's is, so what is copied is what was read.
                 cx.write_to_clipboard(ClipboardItem::new_string(batch::describe(&failure)));
-                let _ = this.update(cx, |dialog, cx| {
-                    dialog.copied = Some(index);
-                    cx.notify();
-                });
                 let copied = t!("export.queue.copied").to_string().into();
                 tooltip::show(&overlay, &anchor, copied, FAILED_TOOLTIP, window, cx);
             }
         });
 
-    let this = this.clone();
-    tooltip::hover_anchored(
-        pill,
-        batch::describe(failure).into(),
-        overlay,
-        FAILED_TOOLTIP,
-        anchor,
-        move |entered, _, cx| {
-            if !entered {
-                let _ = this.update(cx, |dialog, cx| {
-                    if dialog.copied == Some(index) {
-                        dialog.copied = None;
-                        cx.notify();
-                    }
-                });
-            }
-        },
-    )
-    .into_any_element()
+    tooltip::hover_anchored(pill, batch::describe(failure).into(), overlay, FAILED_TOOLTIP, anchor).into_any_element()
 }
 
 /// A Done row's reveal control: 28px, rounded, on `secondary` with a `muted-foreground` folder, `input` and
@@ -1913,8 +1867,6 @@ mod tests {
             before,
             "a click copied"
         );
-        let dialog = dialog(cx);
-        assert_eq!(cx.update(|_, cx| dialog.read(cx).copied), None);
     }
 
     #[test]
@@ -2055,7 +2007,7 @@ mod tests {
         press("export-save", cx);
         let before = choices(cx);
         let dialog = dialog(cx);
-        let quality = cx.update(|_, cx| dialog.read(cx).shown_quality(ExportFormat::Webp));
+        let quality = cx.update(|_, cx| settings::export::quality_for(&dialog.read(cx).draft, ExportFormat::Webp));
 
         press("export-overwrite", cx);
         press("export-overwrite-row", cx);
@@ -2071,7 +2023,7 @@ mod tests {
 
         assert_eq!(choices(cx), before, "a setting changed while running");
         assert_eq!(
-            cx.update(|_, cx| dialog.read(cx).shown_quality(ExportFormat::Webp)),
+            cx.update(|_, cx| settings::export::quality_for(&dialog.read(cx).draft, ExportFormat::Webp)),
             quality,
             "the slider moved"
         );
@@ -2351,8 +2303,6 @@ mod tests {
         );
         assert!(bubble("Copied to the clipboard", cx), "the bubble does not confirm the copy");
         assert!(!bubble(REASON, cx), "the reason is still shown beside the confirmation");
-        let dialog = dialog(cx);
-        assert_eq!(cx.update(|_, cx| dialog.read(cx).copied), Some(0));
     }
 
     #[gpui::test]
@@ -2362,8 +2312,6 @@ mod tests {
         press("export-stage-0", cx);
 
         away(cx);
-        let dialog = dialog(cx);
-        assert_eq!(cx.update(|_, cx| dialog.read(cx).copied), None, "leaving did not clear the copy");
         assert!(cx.debug_bounds("tooltip").is_none(), "leaving left the bubble up");
 
         hover("export-stage-0", cx);
@@ -2579,7 +2527,10 @@ mod tests {
 
         assert!(cx.debug_bounds("export-quality").is_some(), "no slider for an all-WebP queue");
         let dialog = dialog(cx);
-        assert_eq!(cx.update(|_, cx| dialog.read(cx).shown_quality(ExportFormat::Webp)), Some(42));
+        assert_eq!(
+            cx.update(|_, cx| settings::export::quality_for(&dialog.read(cx).draft, ExportFormat::Webp)),
+            Some(42)
+        );
         let slider = cx.update(|_, cx| dialog.read(cx).sliders[&ExportFormat::Webp].state.read(cx).value().end());
         assert_eq!(slider, 42.0);
     }
@@ -2610,7 +2561,7 @@ mod tests {
         cx.simulate_click(at, Modifiers::default());
         cx.run_until_parked();
         let dialog = dialog(cx);
-        let moved = cx.update(|_, cx| dialog.read(cx).shown_quality(ExportFormat::Jpeg));
+        let moved = cx.update(|_, cx| settings::export::quality_for(&dialog.read(cx).draft, ExportFormat::Jpeg));
         assert_ne!(
             moved,
             settings::export::quality_for(&before, ExportFormat::Jpeg),

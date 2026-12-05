@@ -9,13 +9,16 @@
 //! Not through `Rendition { crop: Some(..) }`, which slice 1's `frame` could answer: every slider position would become
 //! an entry in the rendition cache's byte budget, evicting the canvas's renditions for angles never asked for again.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Context, RenderImage, Task};
-use image::{DynamicImage, RgbaImage, imageops};
+use image::{DynamicImage, imageops};
 
-use crate::images::pixels::render_image;
+use super::geometry::FULL_TURN;
+use crate::images::crop::MILLIDEGREES_PER_DEGREE;
+use crate::images::pixels::{render_image, rgba_of};
 
 /// What the photograph is drawn under: the two mirrors and the turn, in millidegrees, positive clockwise.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -28,7 +31,7 @@ pub struct Transform {
 impl Transform {
     /// Whether it leaves the photograph as it is.
     pub fn is_identity(self) -> bool {
-        !self.flip_horizontal && !self.flip_vertical && self.millidegrees.rem_euclid(360_000) == 0
+        !self.flip_horizontal && !self.flip_vertical && self.millidegrees.rem_euclid(FULL_TURN) == 0
     }
 }
 
@@ -41,41 +44,54 @@ pub fn turn(source: &Arc<RenderImage>, transform: Transform) -> Arc<RenderImage>
     if transform.is_identity() {
         return source.clone();
     }
-    let size = source.size(0);
-    let bytes = source.as_bytes(0).map(<[u8]>::to_vec).unwrap_or_default();
-    let Some(mut pixels) = RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, bytes) else {
-        return source.clone();
-    };
-    if transform.flip_horizontal {
-        imageops::flip_horizontal_in_place(&mut pixels);
-    }
-    if transform.flip_vertical {
-        imageops::flip_vertical_in_place(&mut pixels);
-    }
-    let pixels = if transform.millidegrees == 0 {
-        pixels
+    let Some(pixels) = rgba_of(source) else { return source.clone() };
+    turn_pixels(Cow::Owned(DynamicImage::ImageRgba8(pixels)), transform)
+}
+
+/// [`turn`], from a draft: copied only where a mirror or the lack of a turn needs pixels of its own.
+fn turn_draft(draft: &DynamicImage, transform: Transform) -> Arc<RenderImage> {
+    turn_pixels(Cow::Borrowed(draft), transform)
+}
+
+/// The pixels half of [`turn`]: mirrors in place on owned pixels, then the turn, which reads them borrowed.
+fn turn_pixels(pixels: Cow<'_, DynamicImage>, transform: Transform) -> Arc<RenderImage> {
+    let pixels = if transform.flip_horizontal || transform.flip_vertical {
+        let mut mirrored = pixels.into_owned().into_rgba8();
+        if transform.flip_horizontal {
+            imageops::flip_horizontal_in_place(&mut mirrored);
+        }
+        if transform.flip_vertical {
+            imageops::flip_vertical_in_place(&mut mirrored);
+        }
+        Cow::Owned(DynamicImage::ImageRgba8(mirrored))
     } else {
-        let degrees = f64::from(transform.millidegrees) / 1_000.0;
-        rust_sak::image::rotate(&DynamicImage::ImageRgba8(pixels), degrees).into_rgba8()
+        pixels
+    };
+    let pixels = if transform.millidegrees == 0 {
+        pixels.into_owned().into_rgba8()
+    } else {
+        let degrees = f64::from(transform.millidegrees) / MILLIDEGREES_PER_DEGREE;
+        rust_sak::image::rotate(&pixels, degrees).into_rgba8()
     };
     render_image(pixels)
 }
 
-/// `source` through the 2x2 linear `map` about its centre, onto the expanded canvas `rust_sak::image::transform`
-/// draws. Blocking. Blind to the channel order for the same reasons as [`turn`].
-pub fn warp(source: &Arc<RenderImage>, map: [[f64; 2]; 2]) -> Arc<RenderImage> {
-    let size = source.size(0);
-    let bytes = source.as_bytes(0).map(<[u8]>::to_vec).unwrap_or_default();
-    let Some(pixels) = RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, bytes) else {
-        return source.clone();
-    };
-    render_image(rust_sak::image::transform(&DynamicImage::ImageRgba8(pixels), map).into_rgba8())
+/// `draft` through the 2x2 linear `map` about its centre, onto the expanded canvas `rust_sak::image::transform`
+/// draws. Blocking. Blind to the channel order for the same reasons as [`turn`]. Reads the draft in place, so a frame
+/// copies nothing but its result.
+pub fn warp(draft: &DynamicImage, map: [[f64; 2]; 2]) -> Arc<RenderImage> {
+    render_image(rust_sak::image::transform(draft, map).into_rgba8())
 }
 
 /// The longest edge of an image's pixels.
 fn longest(image: &RenderImage) -> u32 {
     let size = image.size(0);
     size.width.0.max(size.height.0).max(0) as u32
+}
+
+/// The longest edge of a draft.
+fn longest_draft(draft: &DynamicImage) -> u32 {
+    draft.width().max(draft.height())
 }
 
 /// The longest edge of the draft a burst of requests is turned from (design D7), and the in-between frames of an
@@ -90,21 +106,23 @@ pub const DRAFT_BOUND: u32 = 1024;
 /// How long the requests must stop for before the full source is turned (design D7).
 pub const SETTLE: Duration = Duration::from_millis(150);
 
-/// `source` reduced so its longest edge is at most [`DRAFT_BOUND`], never enlarged. Blocking.
+/// `source` reduced so its longest edge is at most [`DRAFT_BOUND`], never enlarged, kept as pixels the turns and warps
+/// read in place. Blocking.
 ///
 /// A triangle filter rather than the renditions' Lanczos3: a draft is on screen for a fraction of a second during a
 /// drag, and its cost is paid once per opening.
-fn draft_of(source: &Arc<RenderImage>) -> Arc<RenderImage> {
-    let size = source.size(0);
-    let (width, height) = (size.width.0 as u32, size.height.0 as u32);
-    if width.max(height) <= DRAFT_BOUND {
-        return source.clone();
+fn draft_of(source: &RenderImage) -> Arc<DynamicImage> {
+    let pixels = DynamicImage::ImageRgba8(rgba_of(source).unwrap_or_default());
+    if longest(source) <= DRAFT_BOUND {
+        return Arc::new(pixels);
     }
-    let bytes = source.as_bytes(0).map(<[u8]>::to_vec).unwrap_or_default();
-    let Some(pixels) = RgbaImage::from_raw(width, height, bytes) else { return source.clone() };
     // `resize` fits inside the square box, so the box bounds whichever edge is longer; BGRA goes through untouched.
-    let reduced = DynamicImage::ImageRgba8(pixels).resize(DRAFT_BOUND, DRAFT_BOUND, imageops::FilterType::Triangle);
-    render_image(reduced.into_rgba8())
+    Arc::new(pixels.resize(DRAFT_BOUND, DRAFT_BOUND, imageops::FilterType::Triangle))
+}
+
+/// The draft a background step works from: the one made already, or one made now from `source`.
+fn with_draft(draft: Option<Arc<DynamicImage>>, source: &RenderImage) -> Arc<DynamicImage> {
+    draft.unwrap_or_else(|| draft_of(source))
 }
 
 /// A turned image and the longest edge of the picture it was turned from, the source or the draft, which says how many
@@ -133,11 +151,12 @@ type Frame = (Arc<RenderImage>, u32);
 ///   and always the latest asked for, so a slow warp lowers the frame rate instead of adding lag. The settled turn
 ///   still lands in [`Turned::drawn`] as soon as it is made; the cropper draws the frame instead while moving, and
 ///   [`Turned::frame`] stays up after [`Turned::end_motion`] until the settled turn of the last request has landed.
+#[derive(Default)]
 pub struct Turned {
     /// The unframed rendition, once it has arrived.
     source: Option<Arc<RenderImage>>,
-    /// The source reduced to [`DRAFT_BOUND`], once a burst has needed it.
-    draft: Option<Arc<RenderImage>>,
+    /// The source reduced to [`DRAFT_BOUND`], once a burst or a motion has needed it.
+    draft: Option<Arc<DynamicImage>>,
     /// What was asked for last, and when.
     wanted: Transform,
     asked: Option<Instant>,
@@ -165,20 +184,7 @@ impl Turned {
             this.release_frame(cx);
         })
         .detach();
-        Self {
-            source: None,
-            draft: None,
-            wanted: Transform::default(),
-            asked: None,
-            generation: 0,
-            drawn: None,
-            task: None,
-            moving: false,
-            frame: None,
-            frame_wanted: None,
-            frame_asked: None,
-            frame_task: None,
-        }
+        Self::default()
     }
 
     /// The image to draw, and the transform it was turned for: the most recent turn that landed. `None` until the
@@ -246,14 +252,15 @@ impl Turned {
                 let Ok(Some((map, source, draft))) = next else { break };
                 let (draft, warped) = executor
                     .spawn(async move {
-                        let draft = draft.unwrap_or_else(|| draft_of(&source));
+                        let draft = with_draft(draft, &source);
                         let warped = warp(&draft, map);
                         (draft, warped)
                     })
                     .await;
                 let landed = this.update(cx, |this, cx| {
-                    this.draft.get_or_insert(draft.clone());
-                    this.land_frame(warped, longest(&draft), cx);
+                    let base = longest_draft(&draft);
+                    this.draft.get_or_insert(draft);
+                    this.land_frame(warped, base, cx);
                 });
                 if landed.is_err() {
                     return;
@@ -328,13 +335,13 @@ impl Turned {
                 let from = source.clone();
                 let (draft, turned) = executor
                     .spawn(async move {
-                        let draft = draft.unwrap_or_else(|| draft_of(&from));
-                        let turned = turn(&draft, transform);
+                        let draft = with_draft(draft, &from);
+                        let turned = turn_draft(&draft, transform);
                         (draft, turned)
                     })
                     .await;
                 let landed = this.update(cx, |this, cx| {
-                    let base = longest(&draft);
+                    let base = longest_draft(&draft);
                     this.draft.get_or_insert(draft);
                     this.land(generation, transform, turned, base, cx);
                 });
@@ -710,7 +717,7 @@ mod tests {
             let mut times: Vec<f64> = (0..20)
                 .map(|_| {
                     let started = std::time::Instant::now();
-                    let _ = turn(&draft, turned(degrees * 1_000));
+                    let _ = super::turn_draft(&draft, turned(degrees * 1_000));
                     started.elapsed().as_secs_f64() * 1_000.0
                 })
                 .collect();
@@ -742,8 +749,8 @@ mod tests {
             (f64::from(height) * factor).round() as u32,
             image::imageops::FilterType::Triangle,
         );
-        let draft = render_image(crate::images::pixels::reduce(&sized, 0));
-        println!("draft: {}x{}", draft.size(0).width.0, draft.size(0).height.0);
+        let draft = image::DynamicImage::ImageRgba8(crate::images::pixels::reduce(&sized, 0));
+        println!("draft: {}x{}", draft.width(), draft.height());
 
         let mut all = Vec::new();
         for degrees in [0.0_f64, 12.0, 45.0, 89.0] {

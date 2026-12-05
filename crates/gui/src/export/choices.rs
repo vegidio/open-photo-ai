@@ -14,6 +14,8 @@ use std::path::PathBuf;
 use opai::export::{ExportFormat, FormatChoice, Naming};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::settings::lenient_or;
+
 /// The export dialog's remembered choices. The defaults are a user who never chose: no affixes, the original
 /// directory, overwriting off and PNG.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,21 +71,9 @@ fn unwritable(folder: &Option<PathBuf>) -> bool {
     folder.as_deref().is_none_or(|folder| folder.to_str().is_none())
 }
 
-/// Warns that the stored `what` was unusable and is read as its default.
-fn warn(value: &serde_json::Value, what: &str) {
-    tracing::warn!(%value, "unusable export {what} in the GUI settings; using the default");
-}
-
 /// An affix: a string, and anything else reads as empty.
 fn lenient_affix<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(match value {
-        serde_json::Value::String(affix) => affix,
-        other => {
-            warn(&other, "affix");
-            String::new()
-        }
-    })
+    lenient_or(deserializer, String::new(), "export affix")
 }
 
 /// The folder: a non-empty string, and anything else reads as the original directory. `null` is the original directory
@@ -94,7 +84,7 @@ fn lenient_folder<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<P
         serde_json::Value::String(folder) if !folder.is_empty() => Some(PathBuf::from(folder)),
         serde_json::Value::Null => None,
         other => {
-            warn(&other, "folder");
+            tracing::warn!(value = %other, "unusable export folder in the GUI settings; using the default");
             None
         }
     })
@@ -102,40 +92,17 @@ fn lenient_folder<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<P
 
 /// Overwriting: on only for `true`, and anything but a boolean reads as off.
 fn lenient_overwrite<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(match value {
-        serde_json::Value::Bool(overwrite) => overwrite,
-        other => {
-            warn(&other, "overwrite choice");
-            false
-        }
-    })
+    lenient_or(deserializer, false, "export overwrite choice")
 }
 
 /// The format: a word [`FormatChoice`] reads, and anything else reads as PNG.
 fn lenient_format<'de, D: Deserializer<'de>>(deserializer: D) -> Result<FormatChoice, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    match value.as_str().map(str::parse::<FormatChoice>) {
-        Some(Ok(format)) => Ok(format),
-        _ => {
-            warn(&value, "format");
-            Ok(DEFAULT_FORMAT)
-        }
-    }
+    lenient_or(deserializer, DEFAULT_FORMAT, "export format")
 }
 
-/// The whole record: an object read field by field, and anything else reads as the defaults.
+/// The whole record: an object read field by field, every field leniently, and anything else reads as the defaults.
 pub(crate) fn lenient_choices<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ExportChoices, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    if !value.is_object() {
-        warn(&value, "choices");
-        return Ok(ExportChoices::default());
-    }
-    // Every field reads leniently, so an object cannot fail; the fallback is only for safety.
-    Ok(ExportChoices::deserialize(&value).unwrap_or_else(|error| {
-        tracing::warn!(%value, %error, "unusable export choices in the GUI settings; using the defaults");
-        ExportChoices::default()
-    }))
+    lenient_or(deserializer, ExportChoices::default(), "export choices")
 }
 
 #[cfg(test)]
