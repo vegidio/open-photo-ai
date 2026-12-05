@@ -94,7 +94,7 @@ tauri-plugin-dialog = "2"
 
 # A `#[tauri::command]`'s return value crosses the IPC boundary as JSON. `tauri` re-exports serde but
 # not its derive macro, so it is declared here.
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
 
 # The project's error convention, matching `rust-sak` and the other first-party crates: a command's
 # error crosses the IPC boundary, where an opaque error is useless to the frontend.
