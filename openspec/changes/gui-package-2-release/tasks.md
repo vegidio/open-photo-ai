@@ -1,0 +1,24 @@
+## 1. Release workflow
+
+- [x] 1.1 In `.github/workflows/build.yml`, take `gui_tauri` out of the test gate (design D2). In `test-rust`, remove the pnpm/Node steps and the Tauri apt packages (keep `build-essential pkg-config libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libvulkan-dev`), and replace `just test rust` with `cargo test --workspace --exclude gui_tauri`, with a comment saying why. Delete the `test-node` job and remove it from `build`'s `needs`. Verify that `actionlint` passes (run it through `podman` if it is not installed) and that `cargo test --workspace --exclude gui_tauri` passes locally on macOS.
+- [x] 1.2 Switch the `build` job to `gui` (design D1). Drop pnpm and keep Node 24 without the pnpm cache. Replace the Linux apt list with the GPUI packages. Add a Linux-only `taiki-e/install-action` step installing pinned `cargo-deb` and `cargo-generate-rpm` versions, recorded in a comment. Run `just package gui ${{ matrix.arch }}`, upload `build/opai-gui_*.{zip,deb,rpm}` with `!build/opai-gui_tauri_*` excluded, drop `VITE_FARO_URL`, and rewrite the comments that say the Tauri GUI is the one released. Verify that `actionlint` passes and that `grep -n 'tauri\|pnpm' .github/workflows/build.yml` finds only the release job's changelog step.
+- [x] 1.3 Add the `workflow_dispatch` dry run (design D3). `version` outputs a version only for a tag ref, "Set app version" runs only when that output is non-empty, and `release` gets `if: startsWith(github.ref, 'refs/tags/')`. Verify that `actionlint` passes, and read the workflow through for a tag run and a dispatch run to confirm that exactly one of them can reach `release`.
+
+## 2. Install scripts
+
+- [x] 2.1 Update the comments in `docs/install.sh` and `docs/install.ps1` that would mislead now that the released GUI is the GPUI one (design D4). Make no functional change and add no macOS version check. Verify that `sh -n docs/install.sh` and `shellcheck docs/install.sh` pass, that `pwsh -NoProfile -Command "[ScriptBlock]::Create((Get-Content -Raw docs/install.ps1)) | Out-Null"` parses (if `pwsh` is available), and that `git diff -U0 docs/` changes only comment lines.
+
+## 3. README
+
+- [x] 3.1 Update `README.md`'s System Requirements table: macOS `15+, Apple Silicon only`, and the Linux GPU row says a Vulkan driver is required to run the GUI. Also reword the "App Is Damaged/Blocked…" troubleshooting entry for the ad-hoc-signed macOS bundle (unidentified-developer prompt, `xattr` workaround kept) (design D5). Verify by reading the rendered section (`gh markdown-preview` or the GitHub preview) and checking that the Windows and Linux OS rows are unchanged.
+- [x] 3.2 Update `README.md`'s Build → Dependencies: drop Node.js/pnpm for the GUI, and list the Linux development packages and `cargo install --locked cargo-deb cargo-generate-rpm` (design D5). Verify that the listed apt packages match the ones `build.yml` installs, and that the commands shown match `just build`'s current arguments (`cli` or `gui`, optional arch).
+
+## 4. Validation
+
+- [ ] 4.1 Ask the user for the go-ahead to push the branch, then start the `build` workflow by hand on it (`gh workflow run build.yml --ref <branch>`). Verify that `test-rust` and all five `build` jobs succeed, that `release` is skipped, and that no release or tag was created (`gh release list`). If the user does not want to push, report this task and 4.2 as not done.
+- [ ] 4.2 Download the dry run's artifacts (`gh run download`) into the scratchpad and inspect them. On macOS: `opai-gui_macos_arm64.zip` unzips to `OpenPhotoAI.app`, `codesign --verify --deep --strict` passes, and `plutil -p` shows `io.vinicius.opai` and the workspace version. In an Ubuntu and a Fedora container (`podman`): `dpkg-deb -I` and `rpm -qip` show package `open-photo-ai`, the version and the GPUI dependencies, for both x64 and arm64. Both Windows zips hold `OpenPhotoAI.exe`, and `llvm-readobj --coff-resources` (or a Windows machine) shows the icon and VERSIONINFO. Confirm that no `opai-gui_tauri_*` file is among the artifacts.
+- [ ] 4.3 Once a release carrying this change exists (a tag or a pre-release the user publishes; never pushed without their go-ahead), run the install scripts over an installed 26.11.0. On macOS arm64, `OpenPhotoAI.app` is replaced and opens as the GPUI GUI. On Ubuntu 24.04 x64, `open-photo-ai` is upgraded, one launcher entry remains, and the desktop shortcut opens the new GUI. On Windows x64, `OpenPhotoAI.exe` is replaced and the Start Menu shortcut opens it. Report any platform without a machine as not done.
+
+## 5. Verification
+
+- [x] 5.1 Run `openspec validate gui-package-2-release --strict`, and check `git status` and `git diff --stat`. Verify that validation passes, that nothing under `crates/` (and in particular `crates/gui_tauri`) or the `Justfile` changed, and that `cargo test --workspace --exclude gui_tauri` still passes after every edit.
