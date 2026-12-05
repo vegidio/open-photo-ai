@@ -18,6 +18,7 @@ mod file_menu;
 mod fonts;
 mod i18n;
 mod images;
+mod links;
 mod navbar;
 mod placement;
 mod preview;
@@ -28,8 +29,11 @@ mod setup;
 mod sidebar;
 mod surface;
 mod tensorrt;
+#[cfg(test)]
+mod test_log;
 mod theme;
 mod ui;
+mod update;
 
 // The GUI's catalogues, `locales/<lang>.yml`. Kit loads its own the same way; the locale they are read in is
 // `rust-i18n`'s process-wide one, so `i18n::init` sets both.
@@ -66,6 +70,10 @@ pub fn run(prepared: Result<(), opai::InitError>) {
     application().with_assets(AppAssets).run(move |cx| {
         gpui_kit::init(cx);
         runtime.install(cx);
+        // Pages open through the system's opener, which says when it could not, rather than GPUI's, which does not.
+        links::install(cx);
+        // Once per launch, on the runtime just installed; the window opens without waiting for the answer.
+        update::start(cx);
         // Before the theme, which names the faces, and before the window, so its first frame is already in Geist.
         fonts::register(cx);
         theme::apply(cx);

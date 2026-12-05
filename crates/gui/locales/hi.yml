@@ -3,6 +3,7 @@
 navbar:
   about: "परिचय"
   version: "v%{version}"
+  updateAvailable: "अपडेट उपलब्ध"
   dimensions:
     title: "आयाम"
     original: "मूल"

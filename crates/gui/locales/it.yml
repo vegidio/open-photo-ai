@@ -3,6 +3,7 @@
 navbar:
   about: "Informazioni"
   version: "v%{version}"
+  updateAvailable: "Aggiornamento disponibile"
   dimensions:
     title: "Dimensioni"
     original: "Originale"

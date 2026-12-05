@@ -3,6 +3,7 @@
 navbar:
   about: "Om"
   version: "v%{version}"
+  updateAvailable: "Uppdatering tillgänglig"
   dimensions:
     title: "Mått"
     original: "Original"

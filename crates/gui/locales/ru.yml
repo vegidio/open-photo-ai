@@ -3,6 +3,7 @@
 navbar:
   about: "О программе"
   version: "v%{version}"
+  updateAvailable: "Доступно обновление"
   dimensions:
     title: "Размеры"
     original: "Оригинал"
