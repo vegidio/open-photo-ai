@@ -80,11 +80,21 @@ pub enum Measure {
     NotYet,
     /// The first measure is in flight: sizes read as a dash and the list is empty.
     Loading,
-    /// The cache's bytes on disk (`None` where it is not on disk) and the installed models, in catalogue order.
+    /// The cache's bytes on disk (`None` where it is not on disk) and the installed models, most recently used first,
+    /// the never-used ones last, ties in catalogue order ([`by_last_use`]). Built only through [`Measure::ready`].
     Ready { cache: Option<u64>, models: Vec<ModelEntry> },
     /// No application to ask, no runtime, or the models could not be listed: drawn as [`Measure::Loading`] is, with
     /// Free cache disabled.
     Unavailable,
+}
+
+impl Measure {
+    /// [`Measure::Ready`] with `models`, as `opai` lists them in catalogue order, put in the order the page lists them.
+    /// Every measure, the first and the one after a delete, goes through here, so the view never sorts.
+    pub fn ready(cache: Option<u64>, mut models: Vec<ModelEntry>) -> Self {
+        by_last_use(&mut models);
+        Self::Ready { cache, models }
+    }
 }
 
 /// The Storage page's state that is not a preference, owned by the dialog and dropped with it, so a new dialog measures
@@ -179,7 +189,7 @@ impl StoragePage {
     #[cfg(test)]
     pub fn set_measured(&mut self, cache: Option<u64>, models: Vec<ModelEntry>) {
         self.generation += 1;
-        self.measured = Measure::Ready { cache, models };
+        self.measured = Measure::ready(cache, models);
     }
 
     /// Commits into `draft` the box's text if typed since its last commit, as leaving the box would. For Save, Reset
@@ -250,7 +260,7 @@ fn load(dialog: &mut SettingsDialog, window: &mut Window, cx: &mut Context<Setti
                 return;
             }
             page.measured = match flatten(joined) {
-                Ok((cache, models)) => Measure::Ready { cache, models },
+                Ok((cache, models)) => Measure::ready(cache, models),
                 Err(error) => {
                     tracing::warn!(%error, "could not list the installed models");
                     notify_failure(

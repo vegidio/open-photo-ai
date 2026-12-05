@@ -10,7 +10,7 @@ use crate::assets::icon;
 /// Which page is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageId {
-    /// Screen 17: the language and analytics, the preview background, and the logs.
+    /// Screen 17: the language, the window and analytics, the preview background, and the logs.
     General,
     /// Screen 17b: the processor the AI models run on.
     Performance,
@@ -43,7 +43,7 @@ pub const PAGES: &[Page] = &[
         icon: icon::SLIDERS_HORIZONTAL,
         title: "settings.pages.general.title",
         description: "settings.pages.general.description",
-        fields: &[Field::Language, Field::Background, Field::Analytics],
+        fields: &[Field::Language, Field::RememberWindow, Field::Background, Field::Analytics],
     },
     Page {
         id: PageId::Performance,
@@ -80,6 +80,7 @@ pub const PAGES: &[Page] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Language,
+    RememberWindow,
     Background,
     Analytics,
     Processor,
@@ -93,8 +94,9 @@ pub enum Field {
 impl Field {
     /// Every field, for the check that each is on exactly one page.
     #[cfg(test)]
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Language,
+        Self::RememberWindow,
         Self::Background,
         Self::Analytics,
         Self::Processor,
@@ -114,6 +116,7 @@ impl Field {
     pub fn copy(self, from: &Settings, to: &mut Settings) {
         match self {
             Self::Language => to.language = from.language,
+            Self::RememberWindow => to.remember_window = from.remember_window,
             Self::Background => to.background = from.background,
             Self::Analytics => to.analytics = from.analytics,
             Self::Processor => to.processor = from.processor,
@@ -168,6 +171,7 @@ mod tests {
             processor: ExecutionProvider::Cuda,
             preview_mode: PreviewMode::Split,
             language: Language::from_tag("de"),
+            remember_window: false,
             background: Background::Dotted,
             analytics: false,
             models,
@@ -206,7 +210,13 @@ mod tests {
     fn resetting_general_restores_its_defaults_and_nothing_else() {
         assert_eq!(
             reset(PageId::General, changed()),
-            Settings { language: None, background: Background::Particles, analytics: true, ..changed() }
+            Settings {
+                language: None,
+                remember_window: true,
+                background: Background::Particles,
+                analytics: true,
+                ..changed()
+            }
         );
     }
 
@@ -240,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_copies_exactly_the_nine_surface_fields() {
+    fn merge_copies_exactly_the_ten_surface_fields() {
         let draft = changed();
         let applied = Settings::default();
 
@@ -248,6 +258,7 @@ mod tests {
             merge(applied, &draft),
             Settings {
                 language: draft.language,
+                remember_window: draft.remember_window,
                 background: draft.background,
                 analytics: draft.analytics,
                 processor: draft.processor,

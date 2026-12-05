@@ -66,6 +66,9 @@ settings:
     language:
       title: "Sprache"
       description: "Wird beim Klick auf Speichern übernommen."
+    window:
+      title: "Fenstergröße und -position merken"
+      description: "Die App an der Stelle und in der Größe wieder öffnen, die sie beim letzten Schließen hatte."
     analytics:
       title: "Analyse"
       description: "Anonyme Nutzungsdaten senden. Bilder oder persönliche Daten werden nie erfasst."

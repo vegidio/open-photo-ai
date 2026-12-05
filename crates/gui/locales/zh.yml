@@ -66,6 +66,9 @@ settings:
     language:
       title: "语言"
       description: "点击保存后生效。"
+    window:
+      title: "记住窗口大小和位置"
+      description: "按上次关闭时的位置和大小重新打开应用。"
     analytics:
       title: "使用分析"
       description: "发送匿名使用数据。绝不会收集图像或个人数据。"

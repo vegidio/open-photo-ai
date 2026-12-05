@@ -66,6 +66,9 @@ settings:
     language:
       title: "Language"
       description: "Applied when you click Save."
+    window:
+      title: "Remember window size and position"
+      description: "Reopen the app where it was, at the size it was, when you last closed it."
     analytics:
       title: "Analytics"
       description: "Send anonymous usage data. No images or personal data are ever collected."
