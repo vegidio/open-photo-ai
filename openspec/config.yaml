@@ -42,9 +42,7 @@ context: |
     motion and copy. The rewrite changes the toolkit, not what the user sees.
   - Where the design comes from, in order: the running `gui_tauri` and its frontend code
     (`crates/gui_tauri/frontend/`) first; where that leaves the design unclear, the project's Claude
-    Design file is the authority:
-    https://claude.ai/design/p/5af0898d-6d54-4b96-b2c7-2e3967dfb75d?file=Open+Photo+AI+%28screens%29.dc.html
-    An agent that cannot open it says so instead of guessing.
+    Design Artifact "Open Photo AI" is the authority. An agent that cannot open it says so instead of guessing.
   - The `gui-*` specs remain the behaviour contract. Port behaviour, not mechanism.
   - Build every control and surface on GPUI-Kit, in this order of preference:
     1. Kit's styled component (`gpui_kit::component`), customised through its variants and `Styled`
