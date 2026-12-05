@@ -10,9 +10,9 @@
 //!
 //! The links are Kit's base `Link`, not its styled one: the styled link is always underlined, dims on hover rather than
 //! turning `link-hover`, and takes no keyboard focus, where the reference's is underlined only under the pointer and is
-//! a focusable control with a ring. Which address a link opens is fixed here by [`Link`], a closed set, so nothing can
-//! ask the dialog to open an arbitrary one. GPUI's `open_url` reports nothing back, so a browser that refuses is not
-//! logged, as the reference logs it; the dialog stays open and unchanged either way.
+//! a focusable control with a ring. Which address a link opens is fixed by [`Link`](crate::links::Link), a closed set, so
+//! nothing can ask the dialog to open an arbitrary one; the dialog stays open and unchanged whether the browser opens it
+//! or not.
 
 use gpui_kit::base::SelectableText;
 use gpui_kit::base::actions::Confirm;
@@ -21,6 +21,7 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 use crate::assets::image;
+use crate::links::{Link, open};
 use crate::theme::{RADIUS_SM, TEXT_13};
 use crate::ui::modal::{self, OnDismiss};
 
@@ -46,47 +47,22 @@ const FOCUS_RING: Pixels = px(2.0);
 /// `gui_tauri`'s `APP_COPYRIGHT`. Not translated, as the reference does not translate it.
 pub const COPYRIGHT: &str = "© 2025—2026, Vinicius Egidio";
 
-/// The pages the dialog links to: a closed set, so the dialog can only ever open one of these addresses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Link {
-    /// The source repository.
-    Repository,
-    /// The author's website.
-    Website,
-}
-
-impl Link {
-    /// Every link, in the order the dialog draws them, left to right.
-    pub const ALL: [Self; 2] = [Self::Repository, Self::Website];
-
-    /// The address the link opens: `gui_tauri`'s `ipc/links` targets.
-    pub fn url(self) -> &'static str {
-        match self {
-            Self::Repository => "https://github.com/vegidio/open-photo-ai",
-            Self::Website => "https://vinicius.io",
-        }
-    }
-
-    /// What the link reads: `gui_tauri`'s `APP_LINKS`, not translated.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Repository => "Github",
-            Self::Website => "vinicius.io",
-        }
-    }
-
-    /// The link's id and debug selector.
-    fn id(self) -> &'static str {
-        match self {
-            Self::Repository => "about-link-repository",
-            Self::Website => "about-link-website",
-        }
+/// What a link reads: `gui_tauri`'s `APP_LINKS`, not translated. Only [`Link::ABOUT`]'s links are drawn here.
+fn label(link: Link) -> &'static str {
+    match link {
+        Link::Repository => "Github",
+        Link::Website => "vinicius.io",
+        Link::Releases => unreachable!("the About dialog draws only Link::ABOUT"),
     }
 }
 
-/// Opens `link`'s page in the system's default browser. It takes only a [`Link`], so no other address reaches it.
-fn open(link: Link, cx: &mut App) {
-    cx.open_url(link.url());
+/// A link's id and debug selector.
+fn id(link: Link) -> &'static str {
+    match link {
+        Link::Repository => "about-link-repository",
+        Link::Website => "about-link-website",
+        Link::Releases => unreachable!("the About dialog draws only Link::ABOUT"),
+    }
 }
 
 /// The dialog's overlay and card, for the shell to draw last while it is open. `on_close` is what its close control,
@@ -150,8 +126,8 @@ fn card(title: SharedString, on_close: OnDismiss, cx: &App) -> Div {
                         .items_center()
                         .gap_1p5()
                         .child(selectable_line("about-copyright", COPYRIGHT.to_string(), muted))
-                        .child(div().flex().items_center().gap_2p5().children(Link::ALL.iter().enumerate().flat_map(
-                            |(index, &link)| {
+                        .child(div().flex().items_center().gap_2p5().children(
+                            Link::ABOUT.iter().enumerate().flat_map(|(index, &link)| {
                                 let rule = (index > 0).then(|| {
                                     div()
                                         .debug_selector(|| "about-link-rule".into())
@@ -161,8 +137,8 @@ fn card(title: SharedString, on_close: OnDismiss, cx: &App) -> Div {
                                         .into_any_element()
                                 });
                                 rule.into_iter().chain([link_control(link, cx).into_any_element()])
-                            },
-                        ))),
+                            }),
+                        )),
                 ),
         )
 }
@@ -193,8 +169,8 @@ fn link_control(link: Link, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let (color, hover, ring) = (theme.link, theme.link_hover, theme.ring);
 
-    gpui_kit::base::Link::new(link.id())
-        .debug_selector(move || link.id().into())
+    gpui_kit::base::Link::new(id(link))
+        .debug_selector(move || id(link).into())
         .on_activate(move |_, _, cx| open(link, cx))
         .on_action(move |_: &Confirm, _, cx| open(link, cx))
         .cursor_pointer()
@@ -206,7 +182,7 @@ fn link_control(link: Link, cx: &App) -> impl IntoElement {
         .focus_visible(move |style| {
             style.shadow(vec![BoxShadow::new(px(0.0), px(0.0), ring).spread_radius(FOCUS_RING)])
         })
-        .child(link.label())
+        .child(label(link))
 }
 
 #[cfg(test)]
@@ -218,10 +194,11 @@ mod tests {
     use gpui_kit::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
     use rust_i18n::t;
 
-    use super::{COPYRIGHT, Link, WIDTH};
+    use super::{COPYRIGHT, WIDTH, id, label};
     use crate::app::test_frame;
     use crate::images::files::files;
     use crate::images::{test_admit, test_record};
+    use crate::links::Link;
 
     fn press(selector: &'static str, cx: &mut VisualTestContext) {
         let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not drawn")).center();
@@ -367,10 +344,10 @@ mod tests {
 
     #[gpui::test]
     fn each_link_opens_its_page_and_leaves_the_dialog_up(cx: &mut TestAppContext) {
-        for link in Link::ALL {
+        for link in Link::ABOUT {
             let (_, cx) = test_frame(cx);
             press("navbar-about", cx);
-            press(link.id(), cx);
+            press(id(link), cx);
 
             assert_eq!(cx.opened_url().as_deref(), Some(link.url()));
             assert!(up(cx), "{link:?} took the dialog down");
@@ -442,10 +419,10 @@ mod tests {
     #[test]
     fn the_links_open_the_reference_addresses_under_its_labels() {
         assert_eq!(Link::Repository.url(), "https://github.com/vegidio/open-photo-ai");
-        assert_eq!(Link::Repository.label(), "Github");
+        assert_eq!(label(Link::Repository), "Github");
         assert_eq!(Link::Website.url(), "https://vinicius.io");
-        assert_eq!(Link::Website.label(), "vinicius.io");
-        assert_eq!(Link::ALL, [Link::Repository, Link::Website], "the order the dialog draws them in");
+        assert_eq!(label(Link::Website), "vinicius.io");
+        assert_eq!(Link::ABOUT, [Link::Repository, Link::Website], "the order the dialog draws them in");
     }
 
     #[test]

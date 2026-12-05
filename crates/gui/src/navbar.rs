@@ -4,7 +4,8 @@
 //! macOS, where the system's window controls are drawn over it. It moves the window, as the `data-tauri-drag-region` on
 //! the Tauri header does. With no image open it holds the application's name, Settings, About and the version; with one
 //! open it also reports which (`Navbar.tsx` and `NavbarDimensions.tsx`): its file name and the file options control
-//! beside the application's name, and its dimensions on the right.
+//! beside the application's name, and its dimensions on the right. After the version, "Update Available" where a newer
+//! release is published (see [`crate::update`]).
 
 use std::time::Duration;
 
@@ -21,6 +22,7 @@ use crate::images::crop::Crop;
 use crate::images::{Files, ImageRecord, files, format_dimensions, framings, output_dimensions};
 use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::{Button, ButtonSize, ButtonVariant, vertical_separator};
+use crate::update::{self, UpdateCheck};
 
 /// The strip's height: `h-12`.
 pub const HEIGHT: Pixels = px(48.0);
@@ -62,6 +64,12 @@ pub struct Navbar {
     _enhancements: Subscription,
     /// An image's framing decides the size its dimensions report.
     _framings: Subscription,
+    /// Whether a newer release is published, which decides whether the slot for "Update Available" is kept.
+    update: Entity<UpdateCheck>,
+    /// The width of the button the shell lays over that slot.
+    update_width: Entity<Pixels>,
+    _update: Subscription,
+    _update_width: Subscription,
 }
 
 impl Navbar {
@@ -70,6 +78,10 @@ impl Navbar {
         let subscription = cx.observe(&files, |_, _, cx| cx.notify());
         let enhancements_changed = cx.observe(&enhancements::enhancements(cx), |_, _, cx| cx.notify());
         let framings_changed = cx.observe(&framings::framings(cx), |_, _, cx| cx.notify());
+        let update = update::check(cx);
+        let update_changed = cx.observe(&update, |_, _, cx| cx.notify());
+        let update_width = update::width(cx);
+        let update_width_changed = cx.observe(&update_width, |_, _, cx| cx.notify());
         Self {
             files,
             should_move: false,
@@ -78,6 +90,10 @@ impl Navbar {
             _files: subscription,
             _enhancements: enhancements_changed,
             _framings: framings_changed,
+            update,
+            update_width,
+            _update: update_changed,
+            _update_width: update_width_changed,
         }
     }
 }
@@ -89,6 +105,7 @@ impl Render for Navbar {
             self.renders += 1;
         }
         let current = self.files.read(cx).current().cloned();
+        let outdated = *self.update.read(cx) == UpdateCheck::Outdated;
         // The dimensions trigger's width as last laid out, which places the comparison under its centre.
         let trigger_width = window.use_keyed_state("navbar-dimensions-width", cx, |_, _| px(0.0));
         let theme = cx.theme();
@@ -165,6 +182,13 @@ impl Render for Navbar {
                     .text_color(app.foreground_faint)
                     .child(t!("navbar.version", version = opai::version()).to_string()),
             )
+            // "Update Available"'s place, `ml-1` after the version, kept only once the check has answered that a newer
+            // release is published. Empty: the shell lays the pulsing button over it (see `crate::update`).
+            .when(outdated, |this| {
+                this.child(
+                    div().debug_selector(|| "navbar-update-slot".into()).ml_1().w(*self.update_width.read(cx)).h_8(),
+                )
+            })
     }
 }
 
@@ -525,6 +549,78 @@ mod tests {
             let gap = value.left() - cell.right();
             assert!((gap - px(12.0)).abs() <= px(0.5), "a label is {gap:?} from its value, not 12px");
         }
+    }
+
+    fn answer(answer: crate::update::UpdateCheck, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| crate::update::set(answer, cx));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn update_available_is_drawn_only_once_a_newer_release_is_known(cx: &mut TestAppContext) {
+        use crate::update::UpdateCheck;
+
+        let (_, cx) = test_frame(cx);
+        assert!(cx.debug_bounds("navbar-update").is_none(), "drawn before the check answered");
+
+        answer(UpdateCheck::Current, cx);
+        assert!(cx.debug_bounds("navbar-update").is_none(), "drawn with no newer release");
+
+        answer(UpdateCheck::Outdated, cx);
+        let button = cx.debug_bounds("navbar-update").expect("not drawn with a newer release published");
+        // `size="sm"`: `h-8`. It sits after the version, `ml-1` clear of its `mr-2`, 12px from the strip's edge.
+        assert_eq!(button.size.height, px(32.0));
+        let about = cx.debug_bounds("navbar-about").unwrap();
+        assert!(button.left() > about.right(), "the button is not after the version");
+        assert!(
+            (button.right() - px(1280.0 - 12.0)).abs() <= px(0.5),
+            "the button is not at the strip's right edge"
+        );
+        // The shell lays the button exactly over the slot the navbar keeps for it, so nothing in the strip is under it.
+        let slot = cx.debug_bounds("navbar-update-slot").expect("the navbar kept no slot");
+        assert!(slot.size.width > px(0.0), "the slot was never given the button's width");
+        assert!((slot.left() - button.left()).abs() <= px(0.5), "the button is not over its slot");
+        assert!((slot.size.width - button.size.width).abs() <= px(0.5), "the slot is not as wide as the button");
+        assert!((slot.center().y - button.center().y).abs() <= px(0.5), "the button is not centred on its slot");
+
+        answer(UpdateCheck::Unknown, cx);
+        assert!(cx.debug_bounds("navbar-update").is_none());
+        assert!(cx.debug_bounds("navbar-update-slot").is_none());
+    }
+
+    #[gpui::test]
+    fn update_available_opens_the_releases_page(cx: &mut TestAppContext) {
+        let (_, cx) = test_frame(cx);
+        answer(crate::update::UpdateCheck::Outdated, cx);
+
+        let at = cx.debug_bounds("navbar-update").expect("drawn").center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+
+        assert_eq!(cx.opened_url().as_deref(), Some("https://github.com/vegidio/open-photo-ai/releases"));
+        assert!(cx.debug_bounds("navbar-update").is_some(), "the button went away when pressed");
+    }
+
+    /// `gui-shell`: a releases page the system would not open leaves the window as it was and the control shown, and the
+    /// failure is logged.
+    #[gpui::test]
+    fn a_releases_page_that_would_not_open_is_logged_and_the_button_stays(cx: &mut TestAppContext) {
+        let (_, cx) = test_frame(cx);
+        cx.update(|_, cx| crate::links::install_opener(|_| Err(std::io::Error::other("no handler for https")), cx));
+        answer(crate::update::UpdateCheck::Outdated, cx);
+        let before = cx.debug_bounds("navbar-update").expect("drawn");
+
+        let ((), logged) = crate::test_log::warnings_from(|| {
+            cx.simulate_click(before.center(), Default::default());
+            cx.run_until_parked();
+        });
+
+        assert!(
+            logged.iter().any(|line| line.contains("https://github.com/vegidio/open-photo-ai/releases")
+                && line.contains("no handler for https")),
+            "the failure was not logged: {logged:?}"
+        );
+        assert_eq!(cx.debug_bounds("navbar-update"), Some(before), "the button moved or went away");
     }
 
     #[test]

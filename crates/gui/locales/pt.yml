@@ -7,6 +7,7 @@
 navbar:
   about: "Sobre"
   version: "v%{version}"
+  updateAvailable: "Atualização disponível"
   dimensions:
     title: "Dimensões"
     original: "Original"

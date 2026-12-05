@@ -3,6 +3,7 @@
 navbar:
   about: "关于"
   version: "v%{version}"
+  updateAvailable: "有可用更新"
   dimensions:
     title: "尺寸"
     original: "原图"

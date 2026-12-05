@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use opai::SupportedProviders;
@@ -30,6 +31,7 @@ use crate::setup::state::Status;
 use crate::setup::{Setup, dialog};
 use crate::sidebar::{self, Sidebar};
 use crate::tensorrt;
+use crate::update::{UpdateButton, UpdateCheck};
 
 /// How long "Copied!" stays up: long enough to read, short enough not to sit over the row.
 const COPIED_FOR: Duration = Duration::from_millis(1600);
@@ -102,6 +104,11 @@ impl Modal {
 /// and reuses what the navbar, the canvas, the drawer and the sidebar drew last unless they were notified.
 pub struct Shell {
     navbar: Entity<Navbar>,
+    /// Whether a newer release is published, which decides whether [`UpdateButton`] is drawn.
+    update: Entity<UpdateCheck>,
+    /// "Update Available", drawn here over the navbar's slot for it rather than by the navbar, so its pulse never
+    /// redraws the cached navbar (see [`crate::update`]).
+    update_button: Entity<UpdateButton>,
     /// What the canvas draws behind everything on it, the one region drawn afresh every frame while it animates.
     background: Entity<CanvasBackground>,
     preview: Entity<Preview>,
@@ -149,6 +156,7 @@ pub struct Shell {
     _modal_layer: Subscription,
     /// Notes the window's placement as it changes, for the settings to record on quit.
     _placement: Subscription,
+    _update: Subscription,
 }
 
 /// The view the shell draws its dialog in. It holds nothing: what it draws is the shell's, and it is redrawn when the
@@ -210,6 +218,9 @@ impl Shell {
         let follow_layer = cx.observe_self(|this, cx| this.modal_layer.update(cx, |_, cx| cx.notify()));
 
         let navbar = cx.new(Navbar::new);
+        let update = crate::update::check(cx);
+        let update_changed = cx.observe(&update, |_, _, cx| cx.notify());
+        let update_button = cx.new(|cx| UpdateButton::new(cx));
         let open_settings =
             cx.subscribe_in(&navbar, window, |this, _, _: &OpenSettings, window, cx| this.open_settings(window, cx));
         let open_about =
@@ -221,6 +232,9 @@ impl Shell {
 
         Self {
             navbar,
+            update,
+            update_button,
+            _update: update_changed,
             background: cx.new(CanvasBackground::new),
             preview: cx.new(Preview::new),
             drawer: cx.new(Drawer::new),
@@ -514,6 +528,20 @@ impl Render for Shell {
                     )
                     .child(self.sidebar.clone().cached(sidebar::place())),
             )
+            // Over the navbar's right end, where the navbar keeps the slot it would sit in: `pr-3` from the edge and
+            // centred in the strip. Occluding, so a press on it is never also a press on the navbar behind it.
+            .when(*self.update.read(cx) == UpdateCheck::Outdated, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_3()
+                        .h(navbar::HEIGHT)
+                        .flex()
+                        .items_center()
+                        .child(div().occlude().child(self.update_button.clone())),
+                )
+            })
             .children(modal)
     }
 }
@@ -1513,6 +1541,34 @@ mod tests {
         let after = renders(cx);
         assert_eq!(after[0], before[0] + 3, "the background did not redraw on every frame");
         assert_eq!(after[1..], before[1..], "a frame of the particle field redrew the navbar, drawer or sidebar");
+    }
+
+    /// The "Update Available" pulse redraws the button, which is its own view, and never the cached navbar around it.
+    #[gpui::test]
+    fn the_update_pulse_does_not_redraw_the_navbar(cx: &mut TestAppContext) {
+        let (_, cx) = super::test_frame(cx);
+        cx.update(|_, cx| crate::update::set(crate::update::UpdateCheck::Outdated, cx));
+        cx.run_until_parked();
+        let navbar = cx.update(|window, cx| {
+            let root = gpui_kit::base::Root::read(window, cx).view().clone();
+            let shell = root.downcast::<Shell>().unwrap_or_else(|_| panic!("the root draws the shell"));
+            shell.read(cx).navbar.clone()
+        });
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let before = cx.update(|_, cx| navbar.read(cx).renders);
+
+        for _ in 0..3 {
+            cx.update(|window, cx| {
+                assert!(window.simulate_next_frame(cx) > 0, "the pulse asked for no frame");
+                window.draw(cx).clear(cx);
+            });
+        }
+
+        assert_eq!(cx.update(|_, cx| navbar.read(cx).renders), before, "a frame of the pulse redrew the navbar");
+        assert!(cx.debug_bounds("navbar-update").is_some(), "the cached navbar lost the button");
     }
 
     #[gpui::test]

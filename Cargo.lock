@@ -4443,6 +4443,7 @@ dependencies = [
  "icu_plurals",
  "image",
  "opai",
+ "open",
  "rfd",
  "rust-i18n",
  "rust-sak",

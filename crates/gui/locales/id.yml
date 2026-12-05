@@ -3,6 +3,7 @@
 navbar:
   about: "Tentang"
   version: "v%{version}"
+  updateAvailable: "Pembaruan Tersedia"
   dimensions:
     title: "Dimensi"
     original: "Asli"

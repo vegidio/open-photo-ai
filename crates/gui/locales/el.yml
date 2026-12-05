@@ -3,6 +3,7 @@
 navbar:
   about: "Σχετικά"
   version: "v%{version}"
+  updateAvailable: "Διαθέσιμη ενημέρωση"
   dimensions:
     title: "Διαστάσεις"
     original: "Αρχική"

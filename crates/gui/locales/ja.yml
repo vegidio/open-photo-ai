@@ -3,6 +3,7 @@
 navbar:
   about: "このアプリについて"
   version: "v%{version}"
+  updateAvailable: "アップデートあり"
   dimensions:
     title: "サイズ"
     original: "元画像"
