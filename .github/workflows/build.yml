@@ -50,11 +50,8 @@ jobs:
           sudo apt update
           sudo apt install -y build-essential pkg-config libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libvulkan-dev
 
-      # The frozen Tauri GUI is neither released nor edited any more, so it leaves the gate: testing it would need its
-      # frontend built first (`tauri::generate_context!` embeds its dist) and WebKitGTK installed. `just test` still
-      # covers it locally until it is deleted.
       - name: Run Rust tests
-        run: cargo test --workspace --exclude gui_tauri
+        run: cargo test --workspace
 
       # The test jobs run in parallel outside a matrix, so fail-fast doesn't reach them; cancel the run explicitly.
       - name: Cancel workflow on failure
@@ -149,8 +146,8 @@ jobs:
           '
           grep -n '^version = ' Cargo.toml
 
-      # The GPUI-Kit GUI, released under the `opai-gui_*` names the Tauri GUI used up to 26.11.0, so the install
-      # scripts and package managers upgrade existing installs in place.
+      # Released under the `opai-gui_*` names earlier releases used, so the install scripts and package managers
+      # upgrade existing installs in place.
       - name: Build and package the GUI
         run: just package gui ${{ matrix.arch }}
 
@@ -188,12 +185,10 @@ jobs:
           path: binaries
           merge-multiple: true
 
-      # The only use of gui_tauri left in CI: pnpm's version comes from its package.json's `packageManager`. When
-      # gui_tauri is deleted, pin `version:` here instead (or move the changelog tool), or this step fails.
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
-          package_json_file: crates/gui_tauri/package.json
+          version: 12.3.4
 
       - name: Set up Node
         uses: actions/setup-node@v4

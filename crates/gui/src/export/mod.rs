@@ -1,5 +1,5 @@
 //! The export dialog (design screens 16a to 16e): the picked photographs, queued in pipeline order, beside the
-//! settings that decide each file. `gui_tauri`'s `features/export/`, re-derived.
+//! settings that decide each file.
 //!
 //! - [`batch`]: the batch Save runs: its phase, each file's stage, what Abort stops, and each file's request.
 //! - [`choices`]: what the settings column remembers across launches.

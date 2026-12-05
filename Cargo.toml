@@ -2,12 +2,11 @@
 # A virtual manifest does not inherit the resolver from a member's edition, so it is set explicitly;
 # without it Cargo falls back to resolver 1 and warns.
 resolver = "3"
-members = ["crates/opai", "crates/imaging", "crates/cli", "crates/gui", "crates/gui_tauri", "crates/perf"]
+members = ["crates/opai", "crates/imaging", "crates/cli", "crates/gui", "crates/perf"]
 
 [workspace.package]
 # CalVer (YY.M.MICRO), continuing the Go app's scheme: it shipped 25.12.0, so this stays ahead and a
-# release can never go backwards. The single source of the version: crates/gui_tauri/tauri.conf.json omits
-# `version` so Tauri inherits it from here.
+# release can never go backwards. The single source of the version: every crate inherits it from here.
 version = "26.10.0"
 # Kept in sync with `edition` in rustfmt.toml.
 edition = "2024"
@@ -27,7 +26,7 @@ dbg_macro = "warn"
 
 # Development builds decode, resample and encode photographs at a usable speed.
 #
-# `tauri dev` builds with this profile, and at Cargo's default `opt-level = 0` the image pipeline is roughly 30x
+# `just run gui` builds with this profile, and at Cargo's default `opt-level = 0` the image pipeline is roughly 30x
 # slower than release: a 20-megapixel JPEG measured 4.35s to reach the drawer as a thumbnail and 6.23s to reach the
 # canvas, against 145ms and 234ms released. The Go application has no equivalent mode - `wails dev` compiles with the
 # normal Go optimizer - so without this a dev build of this application is compared against an optimized build of that
@@ -39,8 +38,7 @@ dbg_macro = "warn"
 # into `opai`, a workspace member, and compiled at whatever level the workspace is built at. Raising `profile.dev`
 # itself is what reaches it - 3.06s at 0, 401ms at 1, 300ms at 2.
 #
-# Measured cost: none worth naming. An incremental rebuild after touching `crates/gui_tauri` went 3.23s -> 2.45s, and
-# after touching `crates/opai` 7.38s -> 7.00s. What it does cost is one full rebuild of the dependency tree the first
+# Measured cost: none worth naming. An incremental rebuild after touching `crates/opai` went 7.38s -> 7.00s. What it does cost is one full rebuild of the dependency tree the first
 # time, and a debugger that steps less faithfully through this workspace's own crates.
 [profile.dev]
 opt-level = 2

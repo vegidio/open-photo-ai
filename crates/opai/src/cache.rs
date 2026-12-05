@@ -354,7 +354,7 @@ impl RunCache {
     /// **warned about**, as a failed read is and an absent key or an elapsed TTL is not.
     ///
     /// Blocks. Decoding a several-hundred-megabyte PNG is exactly the work that must not happen on the async runtime,
-    /// which in a Tauri process is the window's event loop.
+    /// which in the GUI also serves its interface.
     pub(crate) fn decode(bytes: &[u8]) -> Option<DynamicImage> {
         // Warned about because an entry that was found and will not read back means the work it stood for is being
         // paid for twice, and the entry went on occupying the store until its TTL elapsed. A plain absence costs one

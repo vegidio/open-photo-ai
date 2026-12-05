@@ -3,18 +3,6 @@
 **/*.rs.bk
 *.pdb
 
-# Tauri (gui_tauri)
-/crates/gui_tauri/gen/schemas/
-
-# Frontend
-node_modules/
-/crates/gui_tauri/dist/
-*.tsbuildinfo
-coverage/
-.vite/
-*.local
-.pnpm-debug.log*
-
 # Logs
 *.log
 

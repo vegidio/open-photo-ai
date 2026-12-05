@@ -70,8 +70,8 @@ pub trait Backend: 'static {
     /// The faces in the file at `path`, whose bytes are `identity`, framed as `crop` describes, found on `provider` by
     /// the detection a face recovery's run makes: the Select faces picker's own detection, asked for when its panel
     /// opens over an image whose faces are not known yet, and Autopilot's after a face-recovery suggestion. The faces'
-    /// boxes are in the framed photograph. It reports no progress and cannot be stopped, as in the reference: the
-    /// detector sees one fixed square whatever the photograph's size. The error is its reason, for the log.
+    /// boxes are in the framed photograph. It reports no progress and cannot be stopped: the detector sees one fixed
+    /// square whatever the photograph's size. The error is its reason, for the log.
     fn detect(
         &self,
         path: PathBuf,
@@ -345,7 +345,7 @@ pub struct Native {
 impl Backend for Native {
     fn pick(&self, title: SharedString, filter: SharedString, cx: &mut App) -> Task<Vec<PathBuf>> {
         let extensions = picker_extensions(&opai::image::input_extensions(), cfg!(target_os = "linux"));
-        // No parent window: the panel is a free-standing modal rather than a sheet, as `gui_tauri`'s is.
+        // No parent window: the panel is a free-standing modal rather than a sheet.
         let dialog = rfd::AsyncFileDialog::new().set_title(title.as_ref()).add_filter(filter.as_ref(), &extensions);
 
         // Awaited on GPUI's foreground executor: the panel must be opened on the main thread, which is this one.
@@ -508,7 +508,7 @@ impl Backend for Native {
 }
 
 /// One run, on the tokio runtime: the source read through the shared decoded cache, so the run reuses the decode the
-/// canvas already made, then `opai`'s chain with the reference's options.
+/// canvas already made, then `opai`'s chain at 8 bits, reporting progress.
 async fn run_chain(
     opai: opai::Opai,
     pipeline: Arc<Pipeline>,
@@ -542,7 +542,7 @@ async fn run_chain(
     outcome(result.map(|enhanced| (enhanced.picture, enhanced.faces, enhanced.tiles)), cancel.is_cancelled())
 }
 
-/// One export, on the tokio runtime: `gui_tauri`'s `export_with`, in its order.
+/// One export, on the tokio runtime, in this order:
 ///
 /// 1. A stop asked already reads nothing.
 /// 2. The source is read and framed through the shared decoded cache, as [`run_chain`] reads it.

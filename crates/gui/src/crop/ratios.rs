@@ -1,4 +1,4 @@
-//! The aspect-ratio grid's ten options: `gui_tauri`'s `features/crop/ratios.ts`, as data.
+//! The aspect-ratio grid's ten options, as data.
 //!
 //! The dialog marks an option by its key and the model holds the number; the two change together, only through the
 //! dialog's three ratio-touching paths (choosing, swapping and reset).
@@ -31,8 +31,8 @@ pub struct RatioOption {
     // lookup by inverting the number would miss for exactly the pairs it exists to serve.
     /// The key of this option's transpose, which is where the swap goes. Free and Square are their own.
     pub inverse: &'static str,
-    /// The proportions of the shape the grid draws in the option's well, in pixels at a scale of 1: the reference's
-    /// `box`, the design's own numbers sized by eye so ten shapes read as one row of controls.
+    /// The proportions of the shape the grid draws in the option's well, in pixels at a scale of 1: the design's own
+    /// numbers, sized by eye so ten shapes read as one row of controls.
     pub boxed: (f32, f32),
 }
 

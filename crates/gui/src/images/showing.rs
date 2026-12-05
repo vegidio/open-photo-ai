@@ -1,9 +1,9 @@
 //! A view's hold on the photograph it draws: it keeps what it shows until the next photograph can be painted, and then
 //! changes in one step.
 //!
-//! `gui_tauri`'s `useSettledFile`, re-derived for the canvas and the sidebar's miniature. The canvas sizes its plates from
-//! what it shows, never from the record that is now current, so the old photograph is never drawn to the new one's shape
-//! while the new one is being decoded.
+//! Used by the canvas and the sidebar's miniature. The canvas sizes its plates from what it shows, never from the
+//! record that is now current, so the old photograph is never drawn to the new one's shape while the new one is being
+//! decoded.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -56,7 +56,7 @@ impl Showing {
     /// until the result lands. The plate takes the framing's dimensions.
     ///
     /// - No record, or one with no identity or no dimensions (its bytes or its header could not be read), clears at
-    ///   once: the view is empty, with no stale photograph and no spinner, as `gui_tauri` draws it.
+    ///   once: the view is empty, with no stale photograph and no spinner.
     /// - A record already shown under this framing, at this bound or larger, asks for nothing, and drops anything else
     ///   in flight, so choosing one image and back while the other decodes draws the one chosen last. Another framing
     ///   is another rendition: the old one stays drawn until it lands, as on a change of zoom level.
@@ -167,8 +167,8 @@ impl Showing {
 }
 
 /// The largest size `image` can be drawn at inside `container`, at its own ratio. Enlarged to fill it when `enlarge`,
-/// as the canvas's plates are; never past its own size otherwise, as the miniature's `max-h-36 max-w-full` is. Zero for
-/// an empty container or image.
+/// as the canvas's plates are; never past its own size otherwise, as the miniature's (at most 144px tall and the
+/// sidebar's width) is. Zero for an empty container or image.
 pub fn fit_inside(container: (f32, f32), image: (u32, u32), enlarge: bool) -> (f32, f32) {
     let (width, height) = (image.0 as f32, image.1 as f32);
     if container.0 <= 0.0 || container.1 <= 0.0 || width <= 0.0 || height <= 0.0 {

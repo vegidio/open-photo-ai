@@ -1,4 +1,4 @@
-//! The root view: the window's four regions, as `gui_tauri`'s `App.tsx` arranges them.
+//! The root view: the window's four regions.
 //!
 //! The navbar over `main`, a row of the canvas region and the sidebar. The canvas region positions both the canvas,
 //! inset 48px from its bottom, and the drawer drawn over that inset, so the canvas keeps its size whatever the drawer
@@ -416,7 +416,7 @@ impl Shell {
                 self.dialog_focus.focus(window, cx);
             }
         } else if self.dialog_focus.contains_focused(window, cx) {
-            // Gone with the dialog, as Radix gives focus back when its dialog closes: a handle that is no longer drawn
+            // Focus goes with the dialog when it closes: a handle that is no longer drawn
             // keeps every key, Tab included, from reaching the window. Also when a control inside it had focus, as
             // an answer pressed from the keyboard does.
             window.blur(cx);
@@ -554,7 +554,7 @@ impl Render for Shell {
                     )
                     .child(self.sidebar.clone().cached(sidebar::place())),
             )
-            // Over the navbar's right end, where the navbar keeps the slot it would sit in: `pr-3` from the edge and
+            // Over the navbar's right end, where the navbar keeps the slot it would sit in: 12px from the edge and
             // centred in the strip. Occluding, so a press on it is never also a press on the navbar behind it.
             .when(*self.update.read(cx) == UpdateCheck::Outdated, |this| {
                 this.child(
@@ -881,8 +881,8 @@ mod tests {
     #[gpui::test]
     fn only_working_rows_have_a_track_and_the_hand_off_is_one_frame(cx: &mut TestAppContext) {
         let (shell, cx) = shell(cx);
-        // The design's 40px and 54px rows, as the browser lays `ComponentRow` out: `py-2.5`, the 13px name on the
-        // inherited 1.5 line (19.5px), the 14px slot while working, and the 1px `border-b`.
+        // The design's 40px and 54px rows: 10px vertical padding, the 13px name on a 1.5 line (19.5px), the 14px slot
+        // while working, and the 1px bottom border.
         let (resting, working) = (40.5, 54.5);
 
         replay(

@@ -28,7 +28,7 @@ pub const WAIT: Duration = Duration::from_millis(1500);
 /// Never an error: a check that cannot answer - no network, a rate limit, a tag that is not a version - is `false`,
 /// "no newer release known", and the reason goes to the log.
 pub fn start() -> JoinHandle<bool> {
-    // Under the run's span, as the GUI's command of the same name is under its window's.
+    // Under the run's span, named as the GUI's update check is.
     let span = tracing::info_span!(
         target: analytics::TARGET,
         "is_outdated",

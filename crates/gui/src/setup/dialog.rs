@@ -1,14 +1,12 @@
-//! Screen 02: the setup dialog while the application installs what this machine needs. `gui_tauri`'s
-//! `features/setup/` - `SetupDialog`, `SetupProgress`, `regions.tsx`, `OverallProgress`, `ComponentRow` and
-//! `surface.ts`.
+//! Screen 02: the setup dialog while the application installs what this machine needs.
 //!
 //! **On Kit's base `Dialog`, controlled by the status**, through [`crate::ui::modal`], which the TensorRT question is
 //! drawn on too. The shell draws it only while `status.shows_dialog()`, so it has no "is open" flag beside the status,
 //! and it cannot be dismissed, nor reached past by a click or a key.
 //!
-//! The regions are split as the reference splits them (header, overall, body, row, note, footer), and each takes what
-//! it draws. Screen 02b, the failure state (`SetupFailure.tsx`), swaps the header, the row outcomes and the footer, adds
-//! the reason line, and reuses the rest - so the two states cannot drift apart on widths or row heights.
+//! The dialog is split into regions (header, overall, body, row, note, footer), and each takes what it draws. Screen
+//! 02b, the failure state, swaps the header, the row outcomes and the footer, adds the reason line, and reuses the rest
+//! - so the two states cannot drift apart on widths or row heights.
 
 use std::rc::Rc;
 
@@ -26,30 +24,30 @@ use crate::i18n::t_plural_with;
 use crate::theme::{ActiveAppTheme, RADIUS_LG, TEXT_13};
 use crate::ui::{Button, ButtonVariant, Progress, modal, tooltip};
 
-/// `sm:max-w-[35rem]`.
+/// The card's width.
 pub const WIDTH: Pixels = px(560.0);
 
-/// What `leading-[normal]` comes to in Geist and Geist Mono, whose ascender and descender sum to 1.3em.
+/// What a normal line height comes to in Geist and Geist Mono, whose ascender and descender sum to 1.3em.
 const NORMAL: f32 = 1.3;
 
-/// Tailwind's preflight `line-height: 1.5`, which text with no `leading-*` of its own inherits.
+/// The line height of text that sets none of its own.
 const INHERITED: f32 = 1.5;
 
-/// The icon tile's `size-10`.
+/// The icon tile's size.
 const TILE: Pixels = px(40.0);
-/// The tile's `rounded-[10px]`.
+/// The tile's corner radius.
 const TILE_RADIUS: Pixels = px(10.0);
 
-/// A row icon's `size-3.75`.
+/// A row icon's size.
 const ROW_ICON: Pixels = px(15.0);
-/// The state column's `w-26`.
+/// The state column's width.
 const STATE_COLUMN: Pixels = px(104.0);
-/// The second-line slot's `h-3.5`.
+/// The second-line slot's height.
 const SLOT: Pixels = px(14.0);
-/// The slot's `pl-6.25`: the icon's 15px and the 10px gap after it, so its content lines up with the name.
+/// The slot's left padding: the icon's 15px and the 10px gap after it, so its content lines up with the name.
 const SLOT_INDENT: Pixels = px(25.0);
 
-/// The reason line's `h-3 leading-3`: the natural 12px for 11px text, so nothing is trimmed off the descenders.
+/// The reason line's height and line height: the natural 12px for 11px text, so nothing is trimmed off the descenders.
 const REASON_LINE: Pixels = px(12.0);
 /// How far a press may move and still be a click that copies rather than a drag that selects.
 const CLICK_SLOP: Pixels = px(2.0);
@@ -69,7 +67,7 @@ pub struct FailureActions {
     pub on_retry: OnRetry,
 }
 
-/// How a state is drawn: `ComponentRow.tsx`'s `PRESENTATION`.
+/// How a state is drawn.
 struct Presentation {
     icon: &'static str,
     accent: Hsla,
@@ -114,7 +112,7 @@ impl Presentation {
         }
     }
 
-    /// How a row is drawn once the attempt has failed: `SetupFailure.tsx`'s `OUTCOME`. Installed and never reached are
+    /// How a row is drawn once the attempt has failed. Installed and never reached are
     /// the progress state's own entries, so the two states cannot drift apart; only the stopped row is this state's.
     fn of_outcome(outcome: Outcome, cx: &App) -> Self {
         match outcome {
@@ -134,7 +132,7 @@ impl Presentation {
     }
 }
 
-/// What the header draws: `SetupHeader`'s props.
+/// What the header draws.
 struct HeaderContent {
     icon: &'static str,
     /// The tile's accent: its border at 28%, its fill at 12% and its icon at full strength.
@@ -289,7 +287,7 @@ fn reason(message: SharedString, actions: &FailureActions, cx: &App) -> AnyEleme
         .into_any_element()
 }
 
-/// "Copied!", centred above the reason line: `TooltipContent` on its top side with `sideOffset` 0.
+/// "Copied!", centred above the reason line, touching it.
 ///
 /// Drawn by the dialog rather than as a GPUI tooltip, which shows on hover - a claim made before anything was copied.
 /// Deferred, so the card's `overflow_hidden` does not clip it over the top row.
@@ -319,7 +317,7 @@ fn card(cx: &App) -> Div {
     modal::surface("setup", WIDTH, cx)
 }
 
-/// `SetupHeader`: the tinted tile, the title and the two sentences in a box held at two lines.
+/// The header: the tinted tile, the title and the two sentences in a box held at two lines.
 fn header(content: HeaderContent, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let description_size = TEXT_13;
@@ -352,7 +350,7 @@ fn header(content: HeaderContent, cx: &App) -> impl IntoElement {
                 .flex_1()
                 .min_w_0()
                 .gap_1p5()
-                // `tracking-[-0.01em]` has no GPUI equivalent: 0.16px a glyph at this size.
+                // A -0.01em letter spacing has no GPUI equivalent: 0.16px a glyph at this size.
                 .child(
                     div()
                         .text_base()
@@ -374,10 +372,10 @@ fn header(content: HeaderContent, cx: &App) -> impl IntoElement {
         )
 }
 
-/// `OverallProgress`: the count and the percentage on one baseline, over a `h-1.5` bar.
+/// The overall progress: the count and the percentage on one baseline, over a 6px bar.
 fn overall(rows: &[SetupRow], cx: &App) -> impl IntoElement {
     let theme = cx.theme();
-    // `toPercent`: the bar is drawn at the rounded figure the label shows.
+    // The bar is drawn at the rounded figure the label shows.
     let percent = (state::overall(rows) * 100.0).round();
     // `count` is every component, already-installed ones included, so the sentence pluralises on what the machine
     // needs and does not change between two launches.
@@ -402,8 +400,8 @@ fn overall(rows: &[SetupRow], cx: &App) -> impl IntoElement {
         .child(Progress::new("setup-overall-progress", percent / 100.0).height(px(6.0)))
 }
 
-/// `SetupBody`'s list: one row per plan entry, in a bordered `rounded-lg` box. Nothing for an empty plan. `row` draws
-/// the row at an index, in whichever state the dialog is in.
+/// The body's list: one row per plan entry, in a bordered box with large rounded corners. Nothing for an
+/// empty plan. `row` draws the row at an index, in whichever state the dialog is in.
 fn body<R: IntoElement>(rows: &[SetupRow], row: impl FnMut(usize) -> R, cx: &App) -> impl IntoElement {
     div().when(!rows.is_empty(), |this| {
         this.mx_6()
@@ -417,7 +415,7 @@ fn body<R: IntoElement>(rows: &[SetupRow], row: impl FnMut(usize) -> R, cx: &App
     })
 }
 
-/// `ComponentRow`: an icon, the name, the size and the state, drawn as `presentation` says, and the fixed 14px slot
+/// A component's row: an icon, the name, the size and the state, drawn as `presentation` says, and the fixed 14px slot
 /// under them when there is a `slot` child - the track while working, or the failure's reason.
 fn row(
     row: &SetupRow,
@@ -488,7 +486,7 @@ fn row(
         })
 }
 
-/// `SetupNote`: Info and one paragraph in a bordered box on `background`.
+/// The note: Info and one paragraph in a bordered box on `background`.
 fn note(text: String, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
 
@@ -554,7 +552,7 @@ fn footer(leading: Div, on_retry: Option<OnRetry>, cx: &App) -> impl IntoElement
         })
 }
 
-/// `text-xs leading-[normal]`, the dialog's small print.
+/// 12px text at the normal line height, the dialog's small print.
 trait SmallText: Styled + Sized {
     fn small_text(self) -> Self {
         self.text_xs().line_height(rems(0.75 * NORMAL))

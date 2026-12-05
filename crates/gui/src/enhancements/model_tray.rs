@@ -1,20 +1,19 @@
-//! The model tray of an enhancement's options (screens 11 and 13): `gui_tauri`'s
-//! `features/enhancements/ModelTray.tsx`.
+//! The model tray of an enhancement's options (screens 11 and 13).
 //!
 //! Every model the family publishes, at every precision it is published at, in catalogue order, as a two-column grid:
 //! a model published at two precisions contributes two consecutive options, so each model's HD and SD share a row. The
 //! model in use is drawn as chosen. Choosing another option switches the enhancement to it and keeps its amount;
-//! choosing the option already chosen writes nothing, which is the reference's ignored empty-string deselection.
+//! choosing the option already chosen writes nothing: an option cannot be deselected.
 //!
 //! The first option of each model carries a yellow ⓘ marker, and hovering the marker (not the whole option) shows the
 //! model's description in a tooltip to its left, at most 288px wide. A model the catalogues have no sentence for gets
-//! no marker, which is the reference's `defaultValue: ""`.
+//! no marker.
 //!
 //! **Which GPUI-Kit layer, and why.** Kit's styled `ToggleGroup` paints the chosen item in `accent` and lays its items
 //! out in a row, so the tray is Kit's base [`ToggleGroup`] of base [`Toggle`]s, styled here. The base group is an
-//! unstyled container that takes any children and any layout, so it lays the toggles out as a CSS grid directly, with
+//! unstyled container that takes any children and any layout, so it lays the toggles out as a grid directly, with
 //! no per-row wrappers. It brings no roving focus of its own, though: each base `Toggle` is a separate tab stop. So the
-//! tray adds Radix's roving behaviour itself: only the chosen option is a tab stop, the arrows move focus between the
+//! tray adds roving focus itself: only the chosen option is a tab stop, the arrows move focus between the
 //! options (wrapping at either end), and Space or Enter chooses the focused one, which the toggle already does.
 //! `SegmentedControl` is not reused: it draws fixed-width icon segments in a flex row.
 
@@ -39,17 +38,17 @@ use crate::ui::{focus_handle, focus_ring, keyboard_focused};
 /// The tray's key context, where the arrows move between its options.
 pub const CONTEXT: &str = "ModelTray";
 
-/// An option's `min-h-8.5`.
+/// An option's minimum height.
 const OPTION_MIN_HEIGHT: Pixels = px(34.0);
 
-/// The marker's `size-[13px]`, and its `top-[5px] left-[5px]`.
+/// The marker's size, and its inset from the option's top-left corner.
 const MARKER: Pixels = px(13.0);
 const MARKER_INSET: Pixels = px(5.0);
 
-/// The left padding of an option that carries a marker, `pl-[18px]`, which keeps its label clear of the marker.
+/// The left padding of an option that carries a marker, which keeps its label clear of the marker.
 const MARKER_PADDING: Pixels = px(18.0);
 
-/// The description's tooltip: `side="left" sideOffset={16} className="max-w-72"`.
+/// The description's tooltip: to the left, 16px away, at most 288px wide.
 const DESCRIPTION: HoverOptions = HoverOptions {
     placement: Placement::Left,
     offset: px(16.0),
@@ -58,8 +57,8 @@ const DESCRIPTION: HoverOptions = HoverOptions {
 };
 
 /// Where the description of `family`'s model `codename` lives in the catalogues: the family's name key with its
-/// `.name` replaced, `enhancements.upscale.models.kyoto`. `gui_tauri`'s `descriptionKey`, so the family's segment is
-/// spelled once, in [`ENHANCEMENTS`]. `None` for a family with no entry there.
+/// `.name` replaced, `enhancements.upscale.models.kyoto`, so the family's segment is spelled
+/// once, in [`ENHANCEMENTS`]. `None` for a family with no entry there.
 pub fn description_key(family: Family, codename: &str) -> Option<String> {
     let name = presented(family)?.name;
     Some(format!("{}.models.{codename}", name.strip_suffix(".name")?))

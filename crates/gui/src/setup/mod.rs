@@ -3,10 +3,8 @@
 //!
 //! `opai` calls its `on_plan` and `on_progress` callbacks on whichever tokio thread is doing the work. They send their
 //! reports into one channel, and a GPUI task on the [`Setup`] entity drains it in batches - everything already queued
-//! is applied together and redrawn once. One channel keeps the plan ahead of every progress report.
-//!
-//! This replaces `gui_tauri`'s IPC channel, its serialized wire types and its progress thinning: there is no boundary
-//! to cross, and a burst of reports is one redraw.
+//! is applied together and redrawn once. One channel keeps the plan ahead of every progress report, and a burst of
+//! reports is one redraw.
 
 pub mod dialog;
 #[cfg(test)]
@@ -131,7 +129,7 @@ pub enum Failure {
 }
 
 impl Failure {
-    /// How `error` is drawn: `gui_tauri`'s `Failure::of`. A variant this crate does not name is [`Failure::Other`].
+    /// How `error` is drawn. A variant this crate does not name is [`Failure::Other`].
     pub fn of(error: &InitError) -> Self {
         match error {
             // `HashMismatch` is a transfer failure rather than a verification one: an archive that arrived and hashed
@@ -194,8 +192,7 @@ enum Phase {
 /// The application's start-up: the plan's rows and the phase.
 ///
 /// The phase is also the single-flight guard: [`Setup::start`] does nothing while an attempt is in flight, while
-/// running or once ready. Everything here runs on the GPUI main thread, so there is no lock - `gui_tauri`'s async
-/// mutex guarded against React's double mount and webview reloads, which do not exist here.
+/// running or once ready. Everything here runs on the GPUI main thread, so there is no lock.
 #[derive(Default)]
 pub struct Setup {
     /// The plan's rows, in install order. Empty until the plan arrives, and replaced by each attempt's plan.

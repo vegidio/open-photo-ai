@@ -5,8 +5,8 @@ use super::*;
 /// The confirmation's width.
 pub(super) const CONFIRM_WIDTH: Pixels = px(440.0);
 
-/// 17f: the delete confirmation over the settings dialog, while it is up. For [`crate::settings::dialog::overlay`] to draw after
-/// the settings overlay, as a sibling of it.
+/// 17f: the delete confirmation over the settings dialog, while it is up. For [`crate::settings::dialog::overlay`] to
+/// draw after the settings overlay, as a sibling of it.
 pub fn confirmation(dialog: &Entity<SettingsDialog>, cx: &mut App) -> Option<AnyElement> {
     let page = dialog.read(cx).storage();
     let entry = page.asking.clone()?;

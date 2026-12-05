@@ -1,17 +1,15 @@
-//! `gui_tauri`'s `components/ui/radio-group.tsx` as the settings pages draw it (`RADIO_FILL` in `rows.tsx`), on Kit's
-//! base `RadioGroup` of base `Radio`s.
+//! A radio group as the settings pages draw it, on Kit's base `RadioGroup` of base `Radio`s.
 //!
 //! Kit's styled `Radio` was tried first: its circle is filled with `input` and ringed in `border`, and its label sits
-//! beside it at Kit's size, where the reference's is hollow, ringed in `foreground-faint` (`border` all but vanishes on
+//! beside it at Kit's size, where the design's is hollow, ringed in `foreground-faint` (`border` all but vanishes on
 //! the card), `primary` once chosen, and may carry a tile above it that is a second hit target. The primitives bring
 //! the roles, the checked state, focus and Space/Enter; the ring, the dot, the tile and the label are drawn here.
 //!
-//! The arrow keys move the choice between options, as Radix's group does; the base group leaves that to the
-//! application.
+//! The arrow keys move the choice between options; the base group leaves that to the application.
 //!
 //! Two layouts: the options in columns, each with an optional tile above it (the General page's backgrounds), or
 //! [`RadioGroup::cards`], each option a bordered card holding its radio, its name, an optional badge and a description
-//! (the Performance page's processors, `PerformancePage.tsx`'s `<label data-slot="processor-card">`). The roles, the
+//! (the Performance page's processors). The roles, the
 //! focus and the keyboard are the same in both.
 
 use std::rc::Rc;
@@ -24,9 +22,9 @@ use gpui_kit::*;
 use super::{focus_ring, item_focus_handles, keyboard_focused};
 use crate::theme::{ActiveAppTheme, RADIUS_LG, TEXT_13};
 
-/// The radio's `size-4`.
+/// The radio's side.
 const RADIO: Pixels = px(16.0);
-/// The indicator's `size-2`.
+/// The indicator's side.
 const DOT: Pixels = px(8.0);
 
 /// One option: its value, its label, and what else is drawn with it.
@@ -82,15 +80,15 @@ impl<T: Copy + PartialEq + 'static> RadioGroup<T> {
         self
     }
 
-    /// How many columns the options are laid out in, `grid-cols-<n>`. One unless set.
+    /// How many columns the options are laid out in. One unless set.
     pub fn columns(mut self, columns: u16) -> Self {
         self.columns = columns.max(1);
         self
     }
 
-    /// Lays the options out as a column of cards, `flex flex-col gap-2.5`, rather than in columns. Each card is
-    /// `items-start gap-3 rounded-lg border px-4 py-3.5`, in `primary` on a `primary/6` fill while chosen and in
-    /// `border` otherwise, and the whole card is the hit target.
+    /// Lays the options out as a column of cards 10px apart, rather than in columns. Each card has large rounding, a 1px
+    /// border, 16px by 14px padding and a 12px gap between its radio and its text, top-aligned; it is bordered in
+    /// `primary` on `primary` at 6% while chosen and in `border` otherwise, and the whole card is the hit target.
     pub fn cards(mut self) -> Self {
         self.cards = true;
         self
@@ -179,7 +177,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for RadioGroup<T> {
                 let radio = focus_ring(radio, ring, if checked { primary } else { faint }, window, cx);
 
                 if cards {
-                    // `text-sm` beside the badge, and the description at `text-xs leading-[1.55]`.
+                    // The name at 14px beside the badge, and the description at 12px on a 1.55 line.
                     let name = div()
                         .flex()
                         .items_center()
@@ -217,7 +215,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for RadioGroup<T> {
                         .py(px(14.0))
                         .cursor_pointer()
                         .when(!checked, |this| this.on_click(pick))
-                        // `mt-0.5`: the radio's middle on the name's.
+                        // 2px down: the radio's middle on the name's.
                         .child(div().flex_none().mt(px(2.0)).child(radio))
                         .child(div().flex().flex_col().min_w_0().gap_1().child(name).children(description))
                         .into_any_element();
@@ -385,7 +383,7 @@ mod tests {
         let description = cx.debug_bounds("cards-description-1").expect("the description is drawn");
         cx.simulate_click(description.center(), Modifiers::default());
         let card = cx.debug_bounds("cards-card-2").unwrap();
-        // The radio: `px-4` in, `py-3.5` and `mt-0.5` down, 16px across.
+        // The radio: 16px in, 14px and 2px down, past the 1px border, 16px across.
         cx.simulate_click(card.origin + gpui_kit::point(px(17.0 + 8.0), px(15.0 + 2.0 + 8.0)), Modifiers::default());
 
         assert_eq!(reported.take(), [2, 3]);

@@ -4,12 +4,12 @@
 //! its own state says the dialog is up, so it has no "is open" flag beside that state. How a dialog may be dismissed is
 //! the caller's [`Dismiss`]: one that must be answered cannot be, as Escape and a press on the backdrop are both turned
 //! off; a dismissible one routes Escape, and its title bar's close control, to the caller, and ignores a press on the
-//! backdrop, as `gui_tauri`'s Settings dialog does; and one that any way out answers, the Select faces dialog, routes a
-//! press on the backdrop to the same callback as Escape. The backdrop is `black/50` over the whole window, occluding
-//! the mouse (the navbar, so the window does not drag, as in `gui_tauri`, and the Autopilot switch included), and the
-//! dialog traps focus, so neither a click nor a key, Tab included, reaches anything behind it. The backdrop and the card
-//! keep Radix's 200ms fade in; the dialog adds no motion of its own. Kit's *styled* `Dialog` stays rejected: it is
-//! opened and closed imperatively and brings a surface the reference does not have.
+//! backdrop, as the Settings dialog does; and one that any way out answers, the Select faces dialog, routes a press on
+//! the backdrop to the same callback as Escape. The backdrop is black at 50% over the whole window, occluding the mouse
+//! (the navbar, so the window does not drag, and the Autopilot switch included), and the dialog traps focus, so neither
+//! a click nor a key, Tab included, reaches anything behind it. The backdrop and the card fade in over 200ms; the
+//! dialog adds no motion of its own. Kit's *styled* `Dialog` stays rejected: it is opened and closed imperatively and
+//! brings a surface the design does not have.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -24,13 +24,13 @@ use rust_i18n::t;
 use crate::assets::icon;
 use crate::theme::{ActiveAppTheme, RADIUS_MD, RADIUS_XL};
 
-/// Radix's `duration-200` on the overlay's and the card's `fade-in-0`.
+/// The backdrop's and the card's fade in.
 const FADE: Duration = Duration::from_millis(200);
 
-/// `DialogTitleBar`'s `h-12`.
+/// The title bar's height.
 pub const TITLE_BAR: Pixels = px(48.0);
 
-/// The close control's `size-7`.
+/// The close control's side.
 const CLOSE: Pixels = px(28.0);
 
 /// What a dismissal calls.
@@ -141,8 +141,8 @@ pub fn stacked(
         .into_any_element()
 }
 
-/// The card: `width` wide, `rounded-xl`, `border`, `bg-card`, no padding, `shadow-[0_24px_60px_rgb(0_0_0/0.7)]`. Its
-/// debug selector is `<name>-card`.
+/// The card: `width` wide, extra-large rounding, a 1px `border`, on `card`, no padding, and a shadow 24px down with a
+/// 60px blur in black at 70%. Its debug selector is `<name>-card`.
 pub fn surface(name: &'static str, width: Pixels, cx: &App) -> Div {
     div()
         .debug_selector(move || format!("{name}-card"))
@@ -158,8 +158,8 @@ pub fn surface(name: &'static str, width: Pixels, cx: &App) -> Div {
         .shadow(vec![BoxShadow::new(px(0.0), px(24.0), black().opacity(0.7)).blur_radius(px(60.0))])
 }
 
-/// `DialogTitleBar` with `showCloseButton={false}`: the 48px bar with the `font-semibold text-sm` title at `pl-5`, over
-/// a `border-b` rule, and no close box, for a dialog that has to be answered rather than dismissed.
+/// The title bar without a close control: the 48px bar with the 14px semibold title 20px in, over a 1px `border` rule,
+/// for a dialog that has to be answered rather than dismissed.
 pub fn title_bar(title: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .flex()
@@ -172,7 +172,7 @@ pub fn title_bar(title: impl Into<SharedString>, cx: &App) -> Div {
         .border_color(cx.theme().border)
         .pr(px(10.0))
         .pl_5()
-        // `text-sm`, at Tailwind's 20px line height.
+        // 14px on a 20px line.
         .child(
             DialogTitle::new()
                 .text_sm()
@@ -182,7 +182,7 @@ pub fn title_bar(title: impl Into<SharedString>, cx: &App) -> Div {
         )
 }
 
-/// `DialogTitleBar` with its close box: [`title_bar`] with a 28px ghost control on the right holding Lucide's `x` at
+/// The title bar with its close box: [`title_bar`] with a 28px ghost control on the right holding Lucide's `x` at
 /// 16px, `muted-foreground` turning `foreground` on `accent` under the pointer. `on_close` is what pressing it does,
 /// which for a dismissible dialog is what Escape does.
 pub fn closable_title_bar(

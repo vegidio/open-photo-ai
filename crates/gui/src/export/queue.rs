@@ -1,9 +1,8 @@
 //! The queue's rules: which photographs it holds and in what order, what each row says about the file it will write, and
 //! when one quality slider stands for the whole queue. GPUI-free, so each is tested on its own.
 //!
-//! `gui_tauri`'s `lib/export.ts` (`groupByChain`, `queueQualityFor`) and the arithmetic of `ExportRow.tsx`, re-derived.
-//! The naming rule is `opai::export::name_for`'s, asked in-process on every render: it is pure and cheap, so the
-//! reference's `useExportNames` (which re-asked Rust over IPC and held the last answer meanwhile) has nothing to port.
+//! The naming rule is `opai::export::name_for`'s, asked in-process on every render: it is pure and cheap, so nothing
+//! caches it.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,14 +25,14 @@ pub fn snapshot(files: &Files, enhancements: &Enhancements) -> Vec<PathBuf> {
 
 /// The families `list` runs, in the order it runs them: what groups photographs needing the same models.
 ///
-/// Keyed on the families rather than the models or their options, as the reference keys it: a key carrying options
-/// would split a group that runs the same models after a parameter change.
+/// Keyed on the families rather than the models or their options: a key carrying options would split a group that runs
+/// the same models after a parameter change.
 fn signature(list: &[Enhancement]) -> Vec<Family> {
     list.iter().map(|enhancement| enhancement.family).collect()
 }
 
 /// `paths`, grouped by `signature_of`: the groups in the order of their first member, and the members of each in the
-/// order given. The reference's `groupByChain`.
+/// order given.
 fn group_by_chain<'a, K: Eq + std::hash::Hash>(
     paths: impl IntoIterator<Item = &'a PathBuf>,
     signature_of: impl Fn(&Path) -> K,
@@ -82,9 +81,9 @@ pub fn describe(record: &ImageRecord, framed: Option<(u32, u32)>, list: &[Enhanc
     }
 }
 
-/// A file's size as the export queue draws it: kilobytes or megabytes, to two places, untranslated. The reference's
-/// `formatBytes`: binary units, as the file managers on two of the three platforms count them, so the size a row
-/// reports is the one the user finds beside the file. Not the Storage page's whole megabytes.
+/// A file's size as the export queue draws it: kilobytes or megabytes, to two places, untranslated, in binary units, as
+/// the file managers on two of the three platforms count them, so the size a row reports is the one the user finds
+/// beside the file. Not the Storage page's whole megabytes.
 pub fn format_size(bytes: u64) -> String {
     const KIB: f64 = 1024.0;
     let bytes = bytes as f64;
@@ -96,8 +95,8 @@ pub fn format_size(bytes: u64) -> String {
 }
 
 /// The one lossy format every queued file is written in, and its range, or `None` where there is none: the queue holds
-/// two formats (a mixed Preserve), a lossless one, or nothing. The reference's `queueQualityFor`: one slider cannot
-/// honestly stand for two formats, whose scales are not comparable.
+/// two formats (a mixed Preserve), a lossless one, or nothing. One slider cannot honestly stand for two formats, whose
+/// scales are not comparable.
 pub fn queue_quality(written: impl IntoIterator<Item = ExportFormat>) -> Option<(ExportFormat, QualityRange)> {
     let mut common: Option<(ExportFormat, QualityRange)> = None;
     for format in written {

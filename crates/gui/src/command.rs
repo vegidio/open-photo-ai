@@ -1,10 +1,9 @@
 //! The span every user action that starts `opai` work runs inside: the root of that action's trace.
 //!
-//! `gui_tauri` ran each IPC command inside a `gui::command` span that continued the webview's trace. Here there is no
-//! request to continue: the action is the root. Its span is named as the `gui_tauri` command was, so Tempo groups the
-//! two applications' actions alike, and `opai`'s unit spans, which take the current span as their parent, are beneath
-//! it. The span carries `outcome` (`finished`, `failed` or `stopped`) and, on a failure, `error`, and nothing else: no
-//! path, no file name, no other argument of the action.
+//! Each action runs inside a span under the `gui::command` target, and that span is the root of its trace. The target
+//! and the span names are fixed so the existing Tempo queries and dashboards keep working, and `opai`'s unit spans,
+//! which take the current span as their parent, are beneath it. The span carries `outcome` (`finished`, `failed` or
+//! `stopped`) and, on a failure, `error`, and nothing else: no path, no file name, no other argument of the action.
 //!
 //! `error` is a fixed reason, never the failure's own text: `opai`'s errors name the files they failed on ("failed to
 //! read /Users/…/a.jpg: …"), and a span may not carry a path. The full text stays in the log's records.
@@ -23,7 +22,7 @@ use tracing::{Instrument, Span};
 /// The target every action's span is opened under.
 pub const TARGET: &str = "gui::command";
 
-/// An action that starts `opai` work, named as `gui_tauri`'s command for it was.
+/// An action that starts `opai` work. Its span's name is fixed, so the Tempo dashboards keep working.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     /// Images chosen with the picker, described.
@@ -236,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn every_action_is_named_as_the_references_command_and_carries_nothing_else() {
+    fn every_action_has_its_fixed_span_name_and_carries_nothing_else() {
         let recording = Recording::start();
         for command in Command::ALL {
             drop(command.span());
@@ -265,8 +264,7 @@ mod tests {
     }
 
     /// Every action is started somewhere, through this module: nothing else stops a new call into `opai` from skipping
-    /// its span, so the call sites are read from the sources, as `gui_tauri`'s `every_registered_command_opens_its_span`
-    /// read its handler list.
+    /// its span, so the call sites are read from the sources.
     #[test]
     fn every_action_is_started_through_its_span() {
         let sources = [

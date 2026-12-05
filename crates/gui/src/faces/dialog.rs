@@ -1,5 +1,4 @@
-//! The Select faces dialog (screen 14b): `gui_tauri`'s `features/faces/SelectFacesDialog.tsx`, `FaceBoxes.tsx` and
-//! `useFaceSelection.ts`, re-derived.
+//! The Select faces dialog (screen 14b).
 //!
 //! The current photograph with one box over each face found in it, a chosen face's box `warning` yellow and a skipped
 //! one's `foreground-dim` grey, and an Apply that says how many faces the run will restore.
@@ -11,14 +10,13 @@
 //! when it opens, so a detection that lands while it is up does not reset what is being edited.
 //!
 //! **The photograph fits the window.** The card stands 32px from the window's top and bottom, centred, and the picture
-//! is the photograph's shape at whichever of the window's edges binds first: the reference's `pictureFit`, worked out in
-//! pixels from the viewport on every frame, where the reference writes it in viewport units. Its width is never less
-//! than the footer's own, which the reference takes as a `min-content` width; GPUI has none, so the footer's text is
-//! measured with the text system.
+//! is the photograph's shape at whichever of the window's edges binds first, worked out in
+//! pixels from the viewport on every frame. Its width is never less than the footer's own minimum content width;
+//! GPUI has no such width, so the footer's text is measured with the text system.
 //!
 //! **Which GPUI-Kit layer.** The surface is [`ui::modal`](crate::ui::modal), Kit's base `Dialog` controlled by the
 //! shell, dismissed by any press outside the card. Each box is Kit's base `Button`, which owns its focus, Enter and Space
-//! activation and its accessible name, and exposes Radix's `aria-pressed` through `aria_toggled`.
+//! activation and its accessible name, and exposes the pressed state through `aria_toggled`.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -43,7 +41,7 @@ use crate::ui::{Button, focus_handle, focus_ring, keyboard_focused, modal};
 /// desktop has, without decoding a large scan's full resolution into the atlas for a chooser.
 pub const FACES_DIALOG_BOUND: u32 = 2048;
 
-/// The card's `top-8 bottom-8`.
+/// The card's distance from the window's top and bottom.
 const INSET: Pixels = px(32.0);
 
 /// What the dialog's chrome takes out of the window's height: the 32px insets, the card's two 1px borders, the 48px title
@@ -56,18 +54,18 @@ const PICTURE_FRAME: f32 = 2.0 + 4.0;
 /// What the chrome takes out of the window's width: the 32px insets and the picture's frame.
 const HORIZONTAL_CHROME: f32 = 64.0 + PICTURE_FRAME;
 
-/// The footer's `h-13`.
+/// The footer's height.
 const FOOTER_HEIGHT: Pixels = px(52.0);
 
-/// The footer's `gap-4`, its `px-3`, and the Apply button's `px-3.5`.
+/// The footer's gap, its horizontal padding, and the Apply button's horizontal padding.
 const FOOTER_GAP: f32 = 16.0;
 const FOOTER_PADDING: f32 = 12.0;
 const APPLY_PADDING: f32 = 14.0;
 
-/// The hint's `text-xs`.
+/// The hint's text size.
 const HINT_SIZE: Pixels = px(12.0);
 
-/// The boxes' `border-[3px]` and `rounded`.
+/// The boxes' border width and corner radius.
 const BOX_BORDER: Pixels = px(3.0);
 const BOX_RADIUS: Pixels = px(4.0);
 
@@ -174,7 +172,7 @@ impl SelectFaces {
     }
 }
 
-/// The picture's `(width, height)` for a photograph of `size` in a window of `viewport`: the reference's `pictureFit`.
+/// The picture's `(width, height)` for a photograph of `size` in a window of `viewport`.
 /// Both edges are the same `min`, so whichever edge binds, binds in both, and the picture keeps the photograph's shape.
 pub fn picture_fit(viewport: Size<Pixels>, (width, height): (f32, f32)) -> Size<Pixels> {
     let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
@@ -197,8 +195,8 @@ fn text_width(text: &str, font_size: Pixels, weight: FontWeight, window: &Window
     f32::from(window.text_system().shape_line(text.to_string().into(), font_size, &[run], None).width)
 }
 
-/// The narrowest the card may be: its footer's own width, the hint and the Apply button side by side, rounded up. The
-/// reference's `min-w-min`, measured in the language being spoken.
+/// The narrowest the card may be: its footer's own width, the hint and the Apply button side by side, rounded up,
+/// measured in the language being spoken.
 fn footer_floor(hint: &str, apply: &str, window: &Window, cx: &App) -> Pixels {
     let hint = text_width(hint, HINT_SIZE, FontWeight::NORMAL, window, cx);
     let apply = text_width(apply, TEXT_13, FontWeight::SEMIBOLD, window, cx) + 2.0 * APPLY_PADDING;
@@ -238,7 +236,7 @@ pub fn overlay(dialog: &Entity<SelectFaces>, focus: &FocusHandle, window: &mut W
             .into_iter()
             .map(|(index, face, chosen)| face_box(dialog, index, face, chosen, (width, height), window, cx))
             .collect(),
-        // Nothing is drawn without a scale, the reference's own answer.
+        // Nothing is drawn without a scale.
         None => Vec::new(),
     };
 

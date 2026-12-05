@@ -20,7 +20,7 @@ pub(super) fn divider_value(divider: f32) -> f64 {
 ///
 /// The pane moves back by exactly as far as the box's left edge moves on, so the photograph stays where the original's
 /// is: moving the divider uncovers more or less of the enhanced image, and moves neither photograph. GPUI has no
-/// `clip-path`, which is how the reference does it.
+/// clip path to cut the pane with instead.
 pub(super) fn split_clip(inset: Bounds<Pixels>, divider: f32) -> (Bounds<Pixels>, Pixels) {
     let covered = inset.size.width * divider.clamp(0.0, 1.0);
     let clip =

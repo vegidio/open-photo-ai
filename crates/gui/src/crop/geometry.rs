@@ -2,17 +2,17 @@
 //! rectangle may be. GPUI-free, so each rule is a unit test; the element only maps pixels to it.
 //!
 //! Everything is in the photograph's own full-resolution pixels, in floating point (design D2): the whole photograph is
-//! exactly `0, 0, w, h`, and [`Model::crop`] is the one place the rectangle is rounded. `gui_tauri` keeps the widget's
-//! rendition pixels and converts at Apply with a factor, which is how a rectangle covering a whole 2560-wide rendition
-//! came out 7910 of a 7911-wide photograph.
+//! exactly `0, 0, w, h`, and [`Model::crop`] is the one place the rectangle is rounded. Keeping
+//! rendition pixels and converting at Apply with a factor would let a rectangle covering a whole 2560-wide rendition come
+//! out 7910 of a 7911-wide photograph.
 //!
-//! What a turn and a mirror do to the rectangle re-derives `advanced-cropper`'s `rotateImageAlgorithm` and
-//! `flipImageAlgorithm`, and the split of the turn into quarter turns and a fine rotation is the reference controller's
-//! `snapToStep` and `signedAngle`.
+//! A turn carries the rectangle's centre round the photograph's centre and keeps its size where it still fits
+//! (`Model::turn_rect`); a mirror reflects its centre in the unturned frame (`Model::flip`). The turn is held as
+//! quarter turns plus a fine rotation.
 
 use crate::images::crop::Crop;
 
-/// The reference's `MIN_CROP_SIZE`: the shortest either edge may be, in *rendition* pixels.
+/// The shortest either edge may be, in *rendition* pixels.
 const MIN_RENDITION_EDGE: f64 = 16.0;
 
 /// A quarter turn, in millidegrees.
@@ -117,7 +117,7 @@ impl Model {
     /// The model of a `photo`-sized photograph drawn from a rendition whose longest edge is `rendition_longest_edge`: the
     /// whole of it, unturned, unmirrored, free.
     ///
-    /// The minimum is the reference's 16 rendition pixels in the photograph's: `16 × factor`, the factor being how many
+    /// The minimum is 16 rendition pixels in the photograph's: `16 × factor`, the factor being how many
     /// of the photograph's pixels one of the rendition's is worth, at least 1. Exactly 16 under the bound.
     pub fn new(photo: (u32, u32), rendition_longest_edge: u32) -> Self {
         let longest = f64::from(photo.0.max(photo.1));
@@ -169,15 +169,15 @@ impl Model {
         i32::from(self.quarters) * QUARTER + self.fine_millidegrees
     }
 
-    /// The turn as it is recorded: the shortest signed turn, in (-180, 180] degrees. The reference's `signedAngle`,
-    /// which keeps the sign a user gave a fine rotation.
+    /// The turn as it is recorded: the shortest signed turn, in (-180, 180] degrees, which keeps the sign a
+    /// user gave a fine rotation.
     pub fn millidegrees(&self) -> i32 {
         let wrapped = self.total().rem_euclid(FULL_TURN);
         if wrapped > FULL_TURN / 2 { wrapped - FULL_TURN } else { wrapped }
     }
 
     /// The turned photograph's extent, which grows to hold its turned corners: `w·|cos t| + h·|sin t|` by
-    /// `w·|sin t| + h·|cos t|`, the formula `rust_sak::image::rotate` and the widget's `rotateSize` share.
+    /// `w·|sin t| + h·|cos t|`, the formula `rust_sak::image::rotate` uses too.
     pub fn extent(&self) -> (f64, f64) {
         let (sin, cos) = sin_cos(self.total());
         let (w, h) = (f64::from(self.photo.0), f64::from(self.photo.1));
@@ -248,7 +248,7 @@ impl Model {
     }
 
     /// The quarter turn: the turn snapped down to the quarter turn at or below it, plus one, with the fine rotation
-    /// zeroed. With 7° in force it lands on 90°, with -7° on 0°, as the reference's `snapToStep` does. Always changes.
+    /// zeroed. With 7° in force it lands on 90°, with -7° on 0°. Always changes.
     pub fn quarter_turn(&mut self) -> bool {
         let before = self.snapshot();
         let total = self.total();
@@ -274,8 +274,7 @@ impl Model {
     /// Locks the ratio to `ratio` (width over height), or releases it for `None`. Answers whether anything changed.
     ///
     /// Locking reshapes the rectangle to the largest rectangle of that ratio that fits the extent, centred where the
-    /// rectangle was, then moved inside: `gui-crop`'s rule, not the reference's fit-inside-the-rectangle. Releasing only
-    /// releases.
+    /// rectangle was, then moved inside (`gui-crop`'s rule). Releasing only releases.
     pub fn set_ratio(&mut self, ratio: Option<f64>) -> bool {
         let ratio = ratio.filter(|ratio| ratio.is_finite() && *ratio > 0.0);
         let before = self.snapshot();
@@ -289,13 +288,13 @@ impl Model {
         self.snapshot() != before
     }
 
-    /// Opens the model on a recorded framing: its mirrors, its turn and its rectangle, with the ratio free, as the
-    /// reference resets it on open. Answers whether anything changed.
+    /// Opens the model on a recorded framing: its mirrors, its turn and its rectangle, with the ratio free. Answers
+    /// whether anything changed.
     ///
-    /// The turn is split back into quarter turns and a fine rotation the reference's `splitAngle` way, truncating toward
-    /// zero: -45° stays a fine -45° rather than becoming three quarter turns and +45°, and 135° is one quarter turn and
-    /// +45°. [`Model::millidegrees`] then answers the recorded turn exactly, and the rectangle is the recorded integers,
-    /// so [`Model::crop`] of a seeded model nobody touched is the framing it was seeded with.
+    /// The turn is split back into quarter turns and a fine rotation, truncating toward zero: -45° stays a fine -45°
+    /// rather than becoming three quarter turns and +45°, and 135° is one quarter turn and +45°.
+    /// [`Model::millidegrees`] then answers the recorded turn exactly, and the rectangle is the recorded integers, so
+    /// [`Model::crop`] of a seeded model nobody touched is the framing it was seeded with.
     pub fn seed(&mut self, crop: Crop) -> bool {
         let before = self.clone();
         let (flip_horizontal, flip_vertical) = crop.flips();
@@ -306,7 +305,7 @@ impl Model {
             let wrapped = crop.millidegrees().rem_euclid(FULL_TURN);
             if wrapped > FULL_TURN / 2 { wrapped - FULL_TURN } else { wrapped }
         };
-        // Integer division truncates toward zero, which is `splitAngle`'s `Math.trunc`.
+        // Integer division truncates toward zero.
         let base = signed / QUARTER * QUARTER;
         self.quarters = (base.rem_euclid(FULL_TURN) / QUARTER) as u8;
         self.fine_millidegrees = signed - base;
@@ -408,8 +407,8 @@ impl Model {
     /// Moves `grip` of the rectangle `from` by `delta`, both in the photograph's pixels, keeping it inside `area` and
     /// the extent, and makes the result the rectangle. Answers whether it changed.
     ///
-    /// `area` is what the cropper shows of the photograph: the whole extent fitted, and less of it magnified, since the
-    /// widget confines the rectangle to the visible area rather than following it out of view. `from` is the rectangle
+    /// `area` is what the cropper shows of the photograph: the whole extent fitted, and less of it magnified: the
+    /// rectangle is confined to the visible area rather than following it out of view. `from` is the rectangle
     /// when the drag began and `delta` the pointer's whole travel since, rather than a step per event: a pointer that
     /// went past a limit and came back moves the rectangle again only once it is back where the rectangle stopped.
     ///
@@ -445,8 +444,7 @@ impl Model {
     ///
     /// - A corner follows whichever edge the pointer moved proportionally further and derives the other, about the
     ///   opposite corner.
-    /// - An edge drives its own dimension and derives the other, centred on the rectangle's centre line, as the widget's
-    ///   edge handles do under `aspectRatio`.
+    /// - An edge drives its own dimension and derives the other, centred on the rectangle's centre line.
     /// - The size is then held, keeping the ratio and the anchor, between the minimum and what fits the area. Where the
     ///   ratio cannot give the short edge the minimum, the short edge is held at it and the long edge derived.
     fn drag_locked(&self, grip: Grip, from: Rect, delta: (f64, f64), ratio: f64, area: Rect) -> Rect {
@@ -496,8 +494,7 @@ impl Model {
         Snapshot { extent: self.extent(), rect: self.rect, ratio: self.ratio }
     }
 
-    /// What a turn by `delta` millidegrees does to the rectangle, the extent having been `before` (the reference's
-    /// `rotateImageAlgorithm`):
+    /// What a turn by `delta` millidegrees does to the rectangle, the extent having been `before`:
     ///
     /// 1. its centre turns by `delta` about the photograph's centre, re-based into the new extent;
     /// 2. its size is kept, reduced only where it no longer fits the new extent, both edges together under a ratio;
@@ -520,7 +517,7 @@ impl Model {
         self.rect = self.inside(Rect::centred(centre, width, height));
     }
 
-    /// The reference's `flipImageAlgorithm`: the mirror toggles, and the rectangle's centre is reflected about the
+    /// A mirror: the mirror toggles, and the rectangle's centre is reflected about the
     /// photograph's centre in the *unturned* frame (turned back by the whole turn, reflected, turned forward). Its size
     /// is unchanged, so a second identical mirror returns it.
     fn flip(&mut self, horizontal: bool, vertical: bool) {
@@ -818,8 +815,8 @@ mod tests {
     #[test]
     fn a_quarter_turn_turns_the_rectangles_centre_and_keeps_its_size() {
         // The centre of the top-left 100x50 of an 800x400 photograph, (50, 25), is (375, 50) once turned clockwise into
-        // the 400x800 extent. The size is kept, as `rotateImageAlgorithm` keeps it, and the 25px its right edge overhangs
-        // the extent by is taken back by moving it inside.
+        // the 400x800 extent. The size is kept, and the 25px its right edge overhangs the extent by is taken back by
+        // moving it inside.
         let mut model = model(800, 400);
         model.rect = Rect::new(0.0, 0.0, 100.0, 50.0);
         model.quarter_turn();

@@ -1,5 +1,4 @@
-//! The export dialog (screens 17a to 17d): `gui_tauri`'s `ExportDialog.tsx`, `ExportQueue.tsx`, `ExportRow.tsx`,
-//! `ExportSettingsPanel.tsx` and `features/export/batch.ts`, re-derived.
+//! The export dialog (screens 17a to 17d): the queue, its rows, the settings column, and the batch Save runs.
 //!
 //! **Layout.** A 1120 × 672 card, capped 16px inside a smaller window: the title bar with the batch's summary and the
 //! close box, the 3px overall bar, then the queue on the left and the 340px settings column on the right.
@@ -57,40 +56,39 @@ use crate::theme::{ActiveAppTheme, RADIUS_LG, RADIUS_SM, TEXT_13};
 use crate::ui::tooltip::{self, Align, HoverOptions, Tone};
 use crate::ui::{Button, ButtonVariant, Input, Progress, Select, SelectItem, Slider, Switch, modal};
 
-/// The card's `w-280`.
+/// The card's width.
 const WIDTH: Pixels = px(1120.0);
-/// The card's `h-168`.
+/// The card's height.
 const HEIGHT: Pixels = px(672.0);
-/// How far inside the window a smaller window caps the card, on each side: `calc(100vw-2rem)`.
+/// How far inside the window a smaller window caps the card, on each side.
 const WINDOW_MARGIN: Pixels = px(16.0);
-/// The settings column's `w-85`.
+/// The settings column's width.
 const COLUMN: Pixels = px(340.0);
 /// The settings column's surface, the design's one between `background` and `card`, which has no token.
 const COLUMN_SURFACE: u32 = 0x141417;
-/// The upscaled dimensions' `text-zinc-200`, which has no token.
+/// The upscaled dimensions' light grey, which has no token.
 const ZINC_200: u32 = 0xe4e4e7;
-/// The thumbnail's `size-12`.
+/// The thumbnail's side.
 const THUMBNAIL: Pixels = px(48.0);
-/// What the thumbnail is rendered at: the reference's `ROW_THUMBNAIL_BOUND`, twice the 48px it is drawn at.
+/// What the thumbnail is rendered at: twice the 48px it is drawn at.
 pub const THUMBNAIL_BOUND: u32 = 96;
-/// The right column's `w-47.5`.
+/// The right column's width.
 const RIGHT_COLUMN: Pixels = px(190.0);
-/// The reveal control's `size-7`, drawn empty until a file is written.
+/// The reveal control's side, drawn empty until a file is written.
 const REVEAL: Pixels = px(28.0);
-/// The reveal control's folder: `size-4`.
+/// The reveal control's folder.
 const REVEAL_GLYPH: Pixels = px(16.0);
-/// The selects' height: the panel's `h-8` loses to the shadcn trigger's own `data-[size=default]:h-9`, so they are drawn
-/// 36px tall in the reference, while the boxes are 32px.
+/// The selects' height: 36px, while the boxes are 32px.
 const SELECT_HEIGHT: Pixels = px(36.0);
-/// The selects' `px-2.5`.
+/// The selects' horizontal padding.
 const FIELD_PADDING: Pixels = px(10.0);
-/// The format select's and the quality's `w-35`.
+/// The format select's and the quality's width.
 const FORMAT_WIDTH: Pixels = px(140.0);
-/// Inside a settings card: the column less its `p-4`, the card's border and its `p-3`.
+/// Inside a settings card: the column less its 16px padding, the card's border and its 12px padding.
 const CARD_INNER: Pixels = px(340.0 - 32.0 - 2.0 - 24.0);
-/// Tailwind's inherited `leading-normal` on 13px text.
+/// The line height of 13px text: 1.5 times it.
 const LINE_13: Pixels = px(19.5);
-/// `text-xs`'s line.
+/// The line height of 12px text.
 const LINE_XS: Pixels = px(16.0);
 /// The space around the arrow of every before → after pair in a row: dimensions, types and sizes.
 const PAIR_GAP: Pixels = px(6.0);
@@ -106,13 +104,12 @@ fn write_suffix(choices: &mut ExportChoices, text: String) {
     choices.suffix = text;
 }
 
-/// The red of the Failed pill's text: `text-red-400`, which has no token. Tailwind 4's oklch value, `gui_tauri`'s
-/// palette, in sRGB.
+/// The red of the Failed pill's text, which has no token, in sRGB.
 const RED_400: u32 = 0xff6467;
-/// The red of the Failed pill's fill, at 14%: `bg-red-500/14`, which has no token.
+/// The red of the Failed pill's fill, at 14%, which has no token.
 const RED_500: u32 = 0xfb2c36;
-/// The Failed pill's tooltip: `side="left" sideOffset={8}`, `w-75 bg-red-600 px-2.5 py-2 text-left text-white
-/// text-xs/[1.45]`, and controlled, so a press of the pill leaves it up.
+/// The Failed pill's tooltip: 8px to the pill's left, 300px wide, white 12px text at a 1.45 line height on the danger
+/// tone, left-aligned with 10px by 8px padding, and controlled, so a press of the pill leaves it up.
 const FAILED_TOOLTIP: HoverOptions = HoverOptions {
     placement: Placement::Left,
     offset: px(8.0),
@@ -582,9 +579,9 @@ pub fn overlay(dialog: &Entity<ExportDialog>, focus: &FocusHandle, window: &mut 
     modal::overlay("export", focus, Some(title), card, dismissal, cx)
 }
 
-/// `export_finished`, sent when it is dropped: however the batch ends, as `gui_tauri`'s `finally` sent it. Run to the
-/// end, stopped by an Abort or a failure, or dropped with its dialog's window, which cancels the batch's task where it
-/// waits and runs none of what follows the wait.
+/// `export_finished`, sent when it is dropped: however the batch ends. Run to the end, stopped by an Abort or a
+/// failure, or dropped with its dialog's window, which cancels the batch's task where it waits and runs none of what
+/// follows the wait.
 struct Finishing {
     file_count: usize,
     /// The written count last read from the batch: a file written after the dialog went away is not known here.
@@ -607,7 +604,7 @@ impl Drop for Finishing {
 }
 
 /// Runs the queue one file at a time, in queue order, until it ends: worked through, failed in part, or aborted.
-/// Whatever ends it, the batch is Ended and nothing is current afterwards. `gui_tauri`'s `runBatch`.
+/// Whatever ends it, the batch is Ended and nothing is current afterwards.
 ///
 /// `finishing` sends `export_finished` as it ends, whatever ended it: whether people wait for a batch or abort it.
 /// Failed files are not counted apart: each is already a record of its own.
@@ -658,13 +655,13 @@ fn update<R>(
 }
 
 /// Exports the queued `path`, moving its row through its stages, and answers whether the batch goes on.
-/// `gui_tauri`'s `exportOne`, in its order:
+/// In this order:
 ///
 /// 1. **The record.** None, or one whose bytes could not be read: Failed.
 /// 2. **The processor**, the canvas run's rule: none before setup is ready, Failed.
 /// 3. **Autopilot.** On, and the photograph never had a list: Analysing, joining an analysis in flight.
 /// 4. **Faces.** Its list holds a face recovery whose faces are not known at its framing: Analysing while they are
-///    found and recorded. The spec's rule rather than the reference's, which found them inside the chain.
+///    found and recorded, rather than inside the chain.
 /// 5. **The request**, built now from the live list, framing and choice.
 /// 6. **The export**, Enhancing from 0, its reports moving the row.
 ///
@@ -871,7 +868,7 @@ impl ExportDialog {
             .track_scroll(&self.queue_scroll)
             .overflow_y_scroll()
             // A scroll by hand leaves the list where it was put until the next run. The wheel covers touchpads; the
-            // list takes no keyboard focus, so the reference's scroll keys have nothing to port.
+            // list takes no keyboard focus, so no scroll keys reach it.
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, _| this.following = false))
             .flex()
             .flex_col()
@@ -1111,7 +1108,7 @@ impl ExportDialog {
         let save_to = card()
             .child(caption(t!("export.settings.location.title").to_string()))
             .child(location)
-            // A `<label>` in the reference: the words are part of the switch's hit area.
+            // The words are part of the switch's hit area.
             .child(
                 div()
                     .id("export-overwrite-row")
@@ -1332,7 +1329,7 @@ fn stage_pill(
     pill(index).bg(background).text_color(color).child(t!(key).to_string()).into_any_element()
 }
 
-/// What every stage's pill shares: `flex h-5 items-center rounded-full px-2 text-xs`.
+/// What every stage's pill shares: a 20px-tall rounded pill with 8px horizontal padding and 12px text.
 fn pill(index: usize) -> Stateful<Div> {
     div()
         .id(("export-stage", index))
@@ -1347,7 +1344,7 @@ fn pill(index: usize) -> Stateful<Div> {
         .line_height(LINE_XS)
 }
 
-/// The Warning pill of screen 16f: `warning` text on `warning` at 14%, with Lucide's `triangle-alert`. Hovering it
+/// The Warning pill of screen 16f: `warning` text on `warning` at 14%, with the `triangle-alert` icon. Hovering it
 /// shows `message`, what the enhancement list says about the first skipped enhancement, in a yellow tooltip to its
 /// left. Unlike the Failed pill, a click copies nothing.
 fn warning_pill(index: usize, message: &str, overlay: &Entity<TooltipOverlay>, cx: &App) -> AnyElement {
@@ -1361,12 +1358,11 @@ fn warning_pill(index: usize, message: &str, overlay: &Entity<TooltipOverlay>, c
     tooltip::hover_with(pill, message.to_string().into(), overlay, WARNING_TOOLTIP).into_any_element()
 }
 
-/// The Failed pill, `gui_tauri`'s `FailedPill`: red-500 at 14%, 24% under the pointer, with red-400 text and its icon.
+/// The Failed pill: [`RED_500`] at 14%, 24% under the pointer, with [`RED_400`] text and its icon.
 ///
 /// Hovering it shows [`batch::describe`]'s reason in a red tooltip to its left; clicking it copies that reason to the
 /// clipboard, and the tooltip then reads "Copied to the clipboard" until the pointer leaves. A second hover reads the
-/// reason again. The reference also opens it on keyboard focus, which the queue does not take here, so hover and click
-/// are the only routes.
+/// reason again. The queue takes no keyboard focus, so hover and click are the only routes.
 fn failed_pill(
     index: usize,
     failure: &Failure,
@@ -1417,9 +1413,9 @@ fn failed_pill(
     .into_any_element()
 }
 
-/// A Done row's reveal control, `gui_tauri`'s `RevealButton`: `size-7 rounded-md` on `secondary` with a
-/// `muted-foreground` folder, `input` and `foreground` under the pointer, named as the drawer's menu names the same
-/// act. Shows `path`, the file written, selected in the file manager, or the notice where it cannot.
+/// A Done row's reveal control: 28px, rounded, on `secondary` with a `muted-foreground` folder, `input` and
+/// `foreground` under the pointer, named as the drawer's menu names the same act. Shows `path`, the file written,
+/// selected in the file manager, or the notice where it cannot.
 fn reveal_button(
     index: usize,
     path: PathBuf,
@@ -1459,8 +1455,8 @@ fn reveal_button(
         )
 }
 
-/// What a format choice reads as in the format select: JPEG is `JPG`, as the reference and the design spell it, every
-/// other format its name in upper case, and Preserve its translation.
+/// What a format choice reads as in the format select: JPEG is `JPG`, as the design spells it, every other format its
+/// name in upper case, and Preserve its translation.
 fn format_label(choice: FormatChoice) -> String {
     match choice {
         FormatChoice::Preserve => t!("export.settings.format.preserve").to_string(),
@@ -2453,8 +2449,8 @@ mod tests {
 
     #[gpui::test]
     fn the_format_menu_flips_above_past_the_card_and_shows_the_checked_format(cx: &mut TestAppContext) {
-        // In the 720px window the nine formats do not fit below the trigger; the reference's Radix popper flips them
-        // above it, where they all fit, and the chosen WebP, the last, is in view with its check.
+        // In the 720px window the nine formats do not fit below the trigger, so the menu flips them above it, where
+        // they all fit, and the chosen WebP, the last, is in view with its check.
         let (_, cx) = frame(&["/p/a.jpg"], cx);
         cx.update(|_, cx| settings::update_export(cx, |choices| choices.format = ExportFormat::Webp.into()));
         open(cx);

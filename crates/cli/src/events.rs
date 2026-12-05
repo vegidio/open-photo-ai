@@ -1,11 +1,12 @@
-//! The command's usage events, under the names and parameter names the GUI's window sends them with.
+//! The command's usage events, under the names and parameter names the GUI records them with
+//! (`crates/gui/src/events.rs`).
 //!
-//! The window sends its events through Faro (`frontend/lib/events.ts`). This command has no window, so each one here is
-//! an `info` record under [`TARGET`], the event's name as its message and each parameter a field of the same name, and
-//! it reaches the collector as every other record does. Only the events a terminal run has an answer for are here; the
-//! window's own (a crop, the comparison view, a setting, the TensorRT question, the update notice) have no counterpart.
+//! Each one is an `info` record under [`TARGET`], the event's name as its message and each parameter a field of the same
+//! name, and it reaches the collector as every other record does. Only the events a terminal run has an answer for are
+//! here; the GUI's own (a crop, the comparison view, a setting, the TensorRT question, the update notice) have no
+//! counterpart.
 //!
-//! **A closed vocabulary**, as the window's: every value is a count, a duration, a yes-or-no, a spelling the GUI already
+//! **A closed vocabulary**, as the GUI's: every value is a count, a duration, a yes-or-no, a spelling the GUI already
 //! sends, or [`format_list`]'s output. Never a path, a name or an error's text.
 
 use std::path::Path;
@@ -16,10 +17,10 @@ use opai::export::{ExportFormat, FormatChoice};
 /// The target every event is recorded under.
 pub const TARGET: &str = "cli::event";
 
-/// `files_added`'s `source` for a run's inputs, beside the window's `browse`, `empty` and `drop`.
+/// `files_added`'s `source` for a run's inputs, beside the GUI's `browse`, `empty` and `drop`.
 const CLI_SOURCE: &str = "cli";
 
-/// Where an enhancement on an image came from: its flags, or `--autopilot`. The window's `manual` and `autopilot`.
+/// Where an enhancement on an image came from: its flags, or `--autopilot`. The GUI's `manual` and `autopilot`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     Manual,
@@ -63,7 +64,7 @@ pub fn export_started(file_count: usize, format: &str, processor: &str) {
     tracing::info!(target: TARGET, file_count, format, processor, "export_started");
 }
 
-/// The batch ending, run to the end or stopped. Milliseconds, as the window sends them.
+/// The batch ending, run to the end or stopped. Milliseconds, as the GUI records them.
 pub fn export_finished(file_count: usize, exported: usize, completed: bool, duration_ms: u128) {
     // Saturated rather than truncated: no batch runs for 584 million years, and a `u64` is what a field records as an
     // integer.
@@ -72,7 +73,7 @@ pub fn export_finished(file_count: usize, exported: usize, completed: bool, dura
     tracing::info!(target: TARGET, file_count, exported, completed, duration_ms, "export_finished");
 }
 
-/// The format a run writes, as the window's `export_started` names it: `preserve`, or the format's name.
+/// The format a run writes, as the GUI's `export_started` names it: `preserve`, or the format's name.
 pub fn format_name(choice: FormatChoice) -> String {
     choice.to_string()
 }
@@ -83,7 +84,7 @@ pub fn export_format_of(format: opai::ImageFormat) -> Option<ExportFormat> {
     ExportFormat::ALL.into_iter().find(|candidate| opai::ImageFormat::from(*candidate) == format)
 }
 
-/// The file types among `paths`: sorted, distinct, lowercase extensions joined by commas, as the window's `formatList`
+/// The file types among `paths`: sorted, distinct, lowercase extensions joined by commas, as the GUI's `files_added`
 /// summarises one import. Extensions only, never a file's name.
 pub fn format_list(paths: &[&Path]) -> String {
     let mut extensions: Vec<String> = paths
@@ -98,7 +99,7 @@ pub fn format_list(paths: &[&Path]) -> String {
     extensions.join(",")
 }
 
-/// `family` as the window's `Family` type and the library's serde spell it.
+/// `family` as the GUI's events and the library's serde spell it.
 fn family_name(family: Family) -> &'static str {
     match family {
         Family::Detection => "detection",
@@ -201,7 +202,7 @@ mod tests {
         .map(family_name)
         .into();
 
-        // `frontend/ipc/catalogue.ts`'s `Family`, in its order.
+        // The library's `Family`, in its declaration order.
         assert_eq!(
             names,
             [

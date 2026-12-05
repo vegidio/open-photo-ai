@@ -1,4 +1,4 @@
-//! The canvas: `gui_tauri`'s `features/preview/Preview.tsx`, `PreviewEmpty.tsx` and `PreviewImage.tsx`.
+//! The canvas: the empty invitation, and the open image in its comparison.
 //!
 //! Positioned over the canvas region with a 48px bottom inset, and the drawer is drawn over that inset rather than
 //! beside it, so the canvas keeps its size whatever the drawer does. With no image open it invites one; with one open
@@ -39,31 +39,31 @@ pub use background::CanvasBackground;
 use chip::progress_chip;
 use divider::{divider_after, divider_value, split_clip};
 
-/// The canvas's padding and the gap between its two panes: `p-0.5` and `gap-0.5`.
+/// The canvas's padding and the gap between its two panes.
 const INSET: Pixels = px(2.0);
 
-/// How thick the drop mark's shine is: `SHINE_WIDTH`.
+/// How thick the drop mark's shine is.
 const SHINE_WIDTH: Pixels = px(2.0);
 
-/// How long one sweep of the drop mark's shine takes, there and back: `SHINE_DURATION`.
+/// How long one sweep of the drop mark's shine takes, there and back.
 const SHINE_DURATION: Duration = Duration::from_secs(5);
 
 /// How far a pane's label rides above the pane's bottom edge, or above the drawer's body when it is unfolded.
 const LABEL_GAP: Pixels = px(10.0);
 
-/// Where the split's divider starts, as a fraction of the canvas: `DIVIDER_START`, 50%.
+/// Where the split's divider starts, as a fraction of the canvas: 50%.
 const DIVIDER_START: f32 = 0.5;
 
-/// How far an arrow key moves the divider: `DIVIDER_STEP`, 2% of the canvas.
+/// How far an arrow key moves the divider: 2% of the canvas.
 const DIVIDER_STEP: f32 = 0.02;
 
-/// The divider's line: `w-0.5`.
+/// The divider's line: 2px wide.
 const DIVIDER_WIDTH: Pixels = px(2.0);
 
-/// The divider's round handle: `size-8`, with a `border-2`.
+/// The divider's round handle: 32px across, with a 2px border.
 const HANDLE: Pixels = px(32.0);
 
-/// The handle's chevrons: `size-4`.
+/// The handle's chevrons: 16px.
 const HANDLE_ICON: Pixels = px(16.0);
 
 /// What a drag of the split's divider carries: nothing, since the canvas holds where the divider is. Its type is what
@@ -80,10 +80,10 @@ struct Pan {
     path: PathBuf,
     /// Where the press was, in the window.
     press: Point<Pixels>,
-    /// The view when it was pressed, which each move is measured from, as the reference measures from the press.
+    /// The view when it was pressed, which each move is measured from.
     from: View,
-    /// The view the last move asked for and not yet written: moves are written once a frame, as the reference coalesces
-    /// them to one store write per animation frame, since each write redraws both panes.
+    /// The view the last move asked for and not yet written: moves are written once a frame, since each write redraws
+    /// both panes.
     pending: Option<View>,
 }
 
@@ -119,8 +119,8 @@ impl Geometry {
     }
 }
 
-/// The three ways the canvas compares the current image, in the order the control offers them: `gui_tauri`'s
-/// `PREVIEW_MODES`. Stored in the settings file in the reference's own spellings, `"full"`, `"side"` and `"split"`.
+/// The three ways the canvas compares the current image, in the order the control offers them. Stored in the settings
+/// file, and carried by the analytics events, as `"full"`, `"side"` and `"split"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PreviewMode {
@@ -172,9 +172,9 @@ pub struct Preview {
     laid_out: Rc<Cell<Option<Layout>>>,
     /// Where the split's divider sits, as a fraction of the canvas from 0 at the left to 1 at the right.
     ///
-    /// The canvas's own state, as it is `PreviewImage`'s: it is not a property of a photograph, so a change of image or
-    /// of comparison leaves it where the user put it, and it is not a preference, so it is not remembered. It goes back
-    /// to the middle when the window empties, which is when the reference's component unmounts.
+    /// The canvas's own state: it is not a property of a photograph, so a change of image or of comparison leaves it
+    /// where the user put it, and it is not a preference, so it is not remembered. It goes back to the middle when the
+    /// window empties.
     divider: f32,
     /// The divider's place in the tab order.
     divider_focus: FocusHandle,
@@ -347,14 +347,13 @@ impl Preview {
         (width > 0.0 && height > 0.0).then(|| Geometry { path: shown.path.clone(), fitted: size(width, height), pane })
     }
 
-    /// Reports what is drawn into [`Views`]: the shown photograph's view as clamped to this pane, which the drawer zooms
-    /// from, and the part of it in view, for the sidebar's miniature to outline. Both panes are the same size in every
-    /// comparison, so one clamp and one viewport serve both, and the enhanced pane's is the one reported, as the
-    /// reference's is.
+    /// Reports what is drawn into [`Views`]: the shown photograph's view as clamped to this pane, which the drawer
+    /// zooms from, and the part of it in view, for the sidebar's miniature to outline. Both panes are the same size in
+    /// every comparison, so one clamp and one viewport serve both, and the enhanced pane's is the one reported.
     ///
-    /// The stored view is never rewritten here: a centre a smaller pane clamped comes back when the pane grows again, as
-    /// in the reference, where a resize writes nothing. Deferred, since it is found while drawing, and written only when
-    /// it changed, so the write it causes draws nothing new.
+    /// The stored view is never rewritten here: a centre a smaller pane clamped comes back when the pane grows again,
+    /// since a resize writes nothing. Deferred, since it is found while drawing, and written only when it changed, so
+    /// the write it causes draws nothing new.
     fn settle(&self, mode: PreviewMode, cx: &mut Context<Self>) {
         let published = self.geometry(mode).map(|geometry| {
             let drawn = geometry.view(self.views.read(cx));
@@ -484,8 +483,8 @@ impl Preview {
         }
     }
 
-    /// A press on the divider's line or handle: the divider jumps to the press at once, as the reference's
-    /// `onPointerDown` does, before any drag. Measured across the canvas, where the comparison is laid out.
+    /// A press on the divider's line or handle: the divider jumps to the press at once, before any drag. Measured
+    /// across the canvas, where the comparison is laid out.
     fn press_divider(&mut self, x: Pixels, cx: &mut Context<Self>) {
         self.point_divider(x, Bounds::new(self.origin, self.measured), cx);
     }
@@ -580,8 +579,8 @@ impl Render for Preview {
                     // Over the panes, from the moment a run is asked for until it ends.
                     .children(self.run.read(cx).indicator().filter(|_| has_image).map(progress_chip)),
             )
-            // The region that takes a drop, and the mark drawn on it while a drag is over it: `gui_tauri`'s shine, two
-            // colours sweeping around its border. On the region's own edge, so what is offered is what is taken.
+            // The region that takes a drop, and the mark drawn on it while a drag is over it: a shine, two colours
+            // sweeping around its border. On the region's own edge, so what is offered is what is taken.
             .child(
                 div()
                     .id("preview-drop-region")
@@ -608,15 +607,14 @@ impl Render for Preview {
 }
 
 impl Preview {
-    /// The current image in `mode`: `gui_tauri`'s one container, `p-0.5` with a `gap-0.5` between its panes.
+    /// The current image in `mode`: one container, with a 2px inset and a 2px gap between its panes.
     ///
     /// - Side by Side: the source on the left and the result on the right, as flex halves.
     /// - Full: the result alone, as the container's one flex child.
     /// - Split: the source as the one flex child, so it fills the inset box, and the result over that same box.
     ///
-    /// With nothing enhanced the result is the source, and both panes are labelled Original, as `gui_tauri` labels
-    /// them: a pane is named for what it draws. `preview.pane.enhanced` labels the right-hand pane once it draws an
-    /// enhancement's result.
+    /// With nothing enhanced the result is the source, and both panes are labelled Original: a pane is named for what
+    /// it draws. `preview.pane.enhanced` labels the right-hand pane once it draws an enhancement's result.
     ///
     /// Both panes draw the shown photograph at its one [`View`], so they are looked at together. A drag that starts on
     /// either pans it, and its moves and release are heard here, wherever the pointer goes.
@@ -679,14 +677,14 @@ impl Preview {
             .child(enhanced.absolute().top_0().left(offset).w(inset.size.width).h(inset.size.height))
     }
 
-    /// The split's divider: `gui_tauri`'s 2px `foreground` line at the divider's fraction of the canvas, over both
-    /// panes, with a 32px round handle on its middle, both taking a drag with the east-west resize cursor.
+    /// The split's divider: a 2px `foreground` line at the divider's fraction of the canvas, over both panes, with a
+    /// 32px round handle on its middle, both taking a drag with the east-west resize cursor.
     ///
     /// Application-drawn rather than Kit's base `Slider`: its track would have to span the canvas and would take every
     /// press on it, and the divider is the only thing on the canvas a drag moves. It keeps the base slider's
     /// accessibility instead: a slider named Divider from 0 to 100 in steps of 2, moved by Left and Right.
     ///
-    /// No focus ring: the reference's divider is `outline-hidden`, and the design draws none.
+    /// No focus ring: the design draws none.
     fn divider(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let focus = self.divider_focus.clone();
@@ -773,8 +771,8 @@ impl Preview {
     /// The plate is `fitted × scale`, at [`views::offset`] of the view clamped to the pane: centred at 1x, and with no
     /// edge inside the pane once magnified. Until a larger rendition arrives, the one shown is drawn at the new size.
     ///
-    /// The pane zooms on the wheel and the pinch, about the pointer, and a press on it starts a pan, with the reference's
-    /// `grab` and `grabbing` cursors.
+    /// The pane zooms on the wheel and the pinch, about the pointer, and a press on it starts a pan, with the open-hand
+    /// and closed-hand cursors.
     fn pane(
         &self,
         side: Side,
@@ -808,8 +806,8 @@ impl Preview {
             .min_w_0()
             .overflow_hidden()
             .cursor(cursor)
-            // Every event zooms by one step, whatever its size, as the reference's wheel does: a two-finger scroll on a
-            // trackpad magnifies too. Stopped here, so in Split the pane beneath does not zoom a second time.
+            // Every event zooms by one step, whatever its size: a two-finger scroll on a trackpad magnifies too.
+            // Stopped here, so in Split the pane beneath does not zoom a second time.
             .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
                 let delta = match event.delta {
                     ScrollDelta::Pixels(delta) => f32::from(delta.y),
@@ -828,7 +826,7 @@ impl Preview {
             )
             .on_drag(PanDrag, |_, _, _, cx| cx.new(|_| EmptyView))
             .children(plate)
-            // `rounded-full border border-border bg-background/80 px-2 py-0.5 text-[11px]`.
+            // The pane's label: a bordered pill on the background at 80%.
             .child(
                 div()
                     .debug_selector(move || format!("preview-label-{}", side.name()))
@@ -862,7 +860,6 @@ fn empty(cx: &App) -> impl IntoElement {
         .items_center()
         .justify_center()
         .size_full()
-        // `size-18`, at the stroke 1.25 the reference overrides the app's 1.5 with here.
         .child(Icon::default().path(icon::FOLDER_OPEN).size(px(72.0)).text_color(theme.primary))
         .child(
             div()
@@ -873,10 +870,9 @@ fn empty(cx: &App) -> impl IntoElement {
                 .items_center()
                 .gap(px(10.0))
                 .text_center()
-                // `text-[15px]/[1.5]`, on the two lines the catalogue breaks it into.
+                // On the two lines the catalogue breaks it into.
                 .child(div().text_size(px(15.0)).line_height(px(22.5)).child(t!("preview.empty.title").to_string()))
-                // `text-xs font-medium tracking-wider`. GPUI has no letter spacing, so the 0.05em tracking is not
-                // reproduced.
+                // GPUI has no letter spacing, so the design's 0.05em tracking is not reproduced.
                 .child(
                     div()
                         .text_xs()

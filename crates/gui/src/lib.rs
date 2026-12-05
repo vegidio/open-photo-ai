@@ -1,7 +1,6 @@
 //! The GPUI-Kit front end for Open Photo AI.
 //!
-//! One window with the navbar strip, on the dark theme, typeface and language the Tauri version (`gui_tauri`) draws.
-//! Screens are ported in later changes.
+//! One window, on the dark theme, in the Geist typeface and the user's language.
 
 mod about;
 mod analytics;
@@ -45,16 +44,16 @@ rust_i18n::i18n!("locales", fallback = "en");
 use assets::AppAssets;
 use gpui_kit::*;
 
-/// The window's title, as `tauri.conf.json` names it in `gui_tauri`.
+/// The window's title.
 const TITLE: &str = "Open Photo AI";
 
-/// The application's identifier, as `tauri.conf.json` names it in `gui_tauri`. On Linux it is the window's Wayland
+/// The application's identifier. On Linux it is the window's Wayland
 /// `app_id` and X11 `WM_CLASS`, and it must equal the `.desktop` file's stem and `StartupWMClass` in
 /// `packaging/linux/` so the desktop attaches the launcher's icon to the window. It is also the macOS bundle identifier
 /// in `packaging/macos/Info.plist`.
 const APP_ID: &str = "io.vinicius.opai";
 
-/// The window's default and minimum size, matching `tauri.conf.json` in `gui_tauri`.
+/// The window's default and minimum size.
 const WINDOW_SIZE: Size<Pixels> = size(px(1280.0), px(720.0));
 
 /// Starts the application and blocks until it quits.
@@ -105,8 +104,7 @@ pub fn run(prepared: Result<(), opai::InitError>) {
         app_menu::init(cx);
         images::init(cx);
 
-        // Kit leaves quitting to the application. One window, so closing it ends the application on every platform,
-        // as the Tauri version does.
+        // Kit leaves quitting to the application. One window, so closing it ends the application on every platform.
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -160,14 +158,12 @@ pub fn run(prepared: Result<(), opai::InitError>) {
 
 /// Where the window controls sit on macOS, measured from the window's top-left corner to the leftmost control's.
 ///
-/// Tauri's `trafficLightPosition` is `(9, 26)`, but Tauri and GPUI do not place the controls from the same reference
-/// point, so this value was set visually: the controls centred vertically in the 48px navbar, matching a screenshot of
-/// `gui_tauri` side by side.
+/// The value was set visually: the controls centred vertically in the 48px navbar.
 #[cfg(target_os = "macos")]
 const TRAFFIC_LIGHTS: Point<Pixels> = point(px(9.0), px(16.0));
 
 /// The title bar: on macOS, none of the system's own - it is transparent and untitled, and the window controls are drawn
-/// over the navbar. Elsewhere the system's decorations with the title, as `gui_tauri` keeps them.
+/// over the navbar. Elsewhere the system's decorations with the title.
 fn titlebar() -> TitlebarOptions {
     #[cfg(target_os = "macos")]
     return TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: Some(TRAFFIC_LIGHTS) };

@@ -113,7 +113,7 @@ pub struct UnknownFormat(pub String);
 /// The format a user picks for an export: one format for every file, or each source's own where it can be written.
 ///
 /// Spelled as one lowercase word — `preserve`, or an [`ExportFormat`]'s [`name`](ExportFormat::name) — by
-/// [`Display`](fmt::Display), [`FromStr`] and serde alike, so what a front end stores is what crosses its wire.
+/// [`Display`](fmt::Display), [`FromStr`] and serde alike, so what a front end stores is what it reads back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FormatChoice {
     /// The source's own format where one writes it back, and TIFF for the rest — camera RAW, and a file with no
@@ -168,7 +168,7 @@ impl<'de> Deserialize<'de> for FormatChoice {
 }
 
 /// What a lossy format's quality may be, and what it is written at where none is named.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QualityRange {
     /// The lowest quality accepted.
     pub min: u8,
@@ -183,8 +183,7 @@ pub struct QualityRange {
 }
 
 /// What one format can do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FormatCapability {
     /// The format.
     pub format: ExportFormat,
@@ -200,8 +199,7 @@ pub struct FormatCapability {
 
 /// Every format an export can be written in, what each can do, and what a Preserve export writes a source none of
 /// them can write back as itself.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportFormats {
     /// Every format, in the order a chooser offers them: alphabetical by name.
     pub formats: Vec<FormatCapability>,
@@ -272,19 +270,19 @@ mod tests {
     }
 
     #[test]
-    fn every_spelling_the_window_sends_is_read_as_its_format() {
+    fn every_stored_spelling_is_read_as_its_format() {
         let spelled = ["bmp", "gif", "jpeg", "png", "tiff", "avif", "heic", "webp"];
 
         for (spelling, format) in spelled.into_iter().zip(EVERY) {
             let read: ExportFormat = serde_json::from_value(serde_json::json!(spelling))
-                .unwrap_or_else(|error| panic!("`{spelling}` is how the window names a format: {error}"));
+                .unwrap_or_else(|error| panic!("`{spelling}` is how a format is stored: {error}"));
 
             assert_eq!(read, format);
         }
 
         assert!(
             serde_json::from_value::<ExportFormat>(serde_json::json!("heif")).is_err(),
-            "the window says heic"
+            "heic is the stored spelling"
         );
     }
 
@@ -366,8 +364,8 @@ mod tests {
 
     #[test]
     fn the_published_capabilities_agree_with_what_the_encoder_is_handed() {
-        // A format published as taking a quality is one whose encoder is handed it, and the reverse: the window hides
-        // the slider on exactly the formats that would ignore it.
+        // A format published as taking a quality is one whose encoder is handed it, and the reverse: the GUI hides the
+        // slider on exactly the formats that would ignore it.
         let published = capabilities();
 
         assert_eq!(
@@ -387,27 +385,6 @@ mod tests {
                 "{format:?}"
             );
         }
-    }
-
-    /// The whole wire shape, pinned: the window's format rules are read from exactly this.
-    #[test]
-    fn the_capabilities_cross_the_boundary_as_the_window_reads_them() {
-        let json = serde_json::to_value(capabilities()).expect("the capabilities serialize");
-
-        assert_eq!(json["fallback"], "tiff");
-        assert_eq!(
-            json["formats"][4],
-            serde_json::json!({
-                "format": "jpeg",
-                "extension": "jpg",
-                "preserves": ["jpg", "jpeg"],
-                "quality": { "min": 1, "max": 100, "default": 90 },
-            })
-        );
-        assert_eq!(
-            json["formats"][6],
-            serde_json::json!({ "format": "tiff", "extension": "tiff", "preserves": ["tiff", "tif"], "quality": null })
-        );
     }
 
     #[test]

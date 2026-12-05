@@ -1,5 +1,4 @@
-# Copied from crates/gui_tauri/frontend/i18n/locales/el.json, never retranslated: `{{x}}` became `%{x}` and
-# `<br/>` became `\n`. Plural suffixes are i18next's CLDR categories, resolved by `i18n::t_plural`.
+# Plural suffixes are CLDR plural categories, resolved by `i18n::t_plural`.
 navbar:
   about: "Σχετικά"
   version: "v%{version}"

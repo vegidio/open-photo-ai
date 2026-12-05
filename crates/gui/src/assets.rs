@@ -1,16 +1,15 @@
 //! The application's asset source: its own icons under [`PREFIX`] and images under [`IMAGE_PREFIX`], ahead of Kit's.
 //!
-//! `gui_tauri` draws every Lucide icon at stroke 1.5 (`LucideProvider strokeWidth={1.5}`), and the empty canvas's
-//! folder at 1.25. Kit ships Lucide at stroke 2, and GPUI rasterises an SVG with the stroke width written in the file, so
-//! the icons this application draws are vendored with the width changed (`assets/icons/`). They live under their own
-//! prefix rather than over Kit's paths, so Kit's own components keep drawing Kit's icons unchanged.
+//! The application draws every Lucide icon at stroke 1.5, and the empty canvas's folder at 1.25. Kit ships Lucide at
+//! stroke 2, and GPUI rasterises an SVG with the stroke width written in the file, so the icons this application draws
+//! are vendored with the width changed (`assets/icons/`). They live under their own prefix rather than over Kit's
+//! paths, so Kit's own components keep drawing Kit's icons unchanged.
 //!
-//! The three preview-mode icons are the paths of `gui_tauri`'s `components/icons/preview-modes.tsx` in Lucide's 24×24
-//! wrapper, which is what its `createLucideIcon` builds them into.
+//! The three preview-mode icons are the application's own paths, in Lucide's 24×24 wrapper.
 //!
-//! The images are `gui_tauri`'s, converted once where GPUI cannot decode the original: `logo_tensorrt.webp` is
-//! `gui_tauri`'s `logo_tensorrt.avif` (GPUI has no AVIF decoder) as a lossless WebP at the same 474×216, pixel for pixel
-//! what the AVIF decodes to. `app_icon.webp` is `gui_tauri`'s 907×907 `icon.avif` scaled to 288×288, twice the 144px
+//! The images were converted once where GPUI cannot decode the original: `logo_tensorrt.webp` is the AVIF logo
+//! (GPUI has no AVIF decoder) as a lossless WebP at the same 474×216, pixel for pixel what the AVIF decodes to.
+//! `app_icon.webp` is the 907×907 AVIF icon scaled to 288×288, twice the 144px
 //! the About dialog draws it at, as a lossy WebP at quality 92 with its alpha kept lossless: at that size it shows no
 //! visible difference from a lossless encoding, at a quarter of the bytes. The conversions were authoring steps, not
 //! build ones.
@@ -74,7 +73,7 @@ icons! {
     UPLOAD = "upload.svg";
     /// Lucide's `folder`, at stroke 1.5: the export queue's reveal control.
     FOLDER = "folder.svg";
-    /// Lucide's `folder-open`, at stroke 1.25: the empty canvas's, the one icon `gui_tauri` draws thinner.
+    /// Lucide's `folder-open`, at stroke 1.25: the empty canvas's, the one icon drawn thinner.
     FOLDER_OPEN = "folder-open.svg";
     /// The enhanced result alone.
     PREVIEW_FULL = "preview-full.svg";
@@ -101,7 +100,7 @@ icons! {
     TRIANGLE_ALERT_ROW = "triangle-alert-row.svg";
     /// Lucide's `rotate-ccw`, at stroke 1.75: the failure dialog's Try again.
     ROTATE_CCW = "rotate-ccw.svg";
-    /// Lucide's `ellipsis`, at stroke 2.75: the file options control `gui_tauri`'s `FileMenuTrigger` draws.
+    /// Lucide's `ellipsis`, at stroke 2.75: the file options control.
     ELLIPSIS = "ellipsis.svg";
     /// Lucide's `maximize-2`, at stroke 1.5: the head of the navbar's dimensions comparison.
     MAXIMIZE_2 = "maximize-2.svg";
@@ -109,8 +108,7 @@ icons! {
     CHEVRONS_LEFT_RIGHT = "chevrons-left-right.svg";
     /// Lucide's `sliders-horizontal`, at stroke 1.5: the General page's.
     SLIDERS_HORIZONTAL = "sliders-horizontal.svg";
-    /// Lucide's `x`, at stroke 1.75: a dialog's close control, which `gui_tauri`'s `DialogTitleBar` draws heavier than
-    /// the rest.
+    /// Lucide's `x`, at stroke 1.75: a dialog's close control, drawn heavier than the rest.
     X = "x.svg";
     /// Lucide's `chevron-down`, at stroke 1.5: a select's trigger.
     CHEVRON_DOWN = "chevron-down.svg";
@@ -121,8 +119,8 @@ icons! {
     CPU = "cpu.svg";
     /// Lucide's `sparkles`, at stroke 1.5: the Enhancements page's.
     SPARKLES = "sparkles.svg";
-    /// Lucide's `waves`, at stroke 1.5: Denoise's. `lucide-react`'s `Waves` is an alias of `waves-horizontal`, the
-    /// name Kit ships it under.
+    /// Lucide's `waves`, at stroke 1.5: Denoise's. `waves` is an alias of `waves-horizontal`, the name Kit ships it
+    /// under.
     WAVES = "waves-horizontal.svg";
     /// Lucide's `scan-face`, at stroke 1.5: Face Recovery's.
     SCAN_FACE = "scan-face.svg";
@@ -139,19 +137,19 @@ icons! {
     /// Lucide's `trash-2`, at stroke 1.5: a model row's delete control and the delete confirmation's icon. Kit does not
     /// ship it, so it is Lucide's own file at the application's stroke.
     TRASH_2 = "trash-2.svg";
-    /// The analysing row's ring, `gui_tauri`'s `size-5.5 rounded-full border-2`: a 22px circle stroked 2px inside its
+    /// The analysing row's ring: a 22px circle stroked 2px inside its
     /// box. GPUI paints one border colour per element and an SVG in one colour, so the ring is three files drawn over
     /// each other: this whole circle in `border`, and the two edges below, each in its own colour.
     ANALYSING_RING = "analysing-ring.svg";
-    /// The ring's top edge, `border-t-success-bright`: the quarter between the diagonals a CSS border's corners join on.
+    /// The ring's top edge, in `success-bright`: the quarter between the diagonals a box border's corners join on.
     ANALYSING_TOP = "analysing-top.svg";
-    /// The ring's right edge, `border-r-activity`: the next quarter clockwise.
+    /// The ring's right edge, in `activity`: the next quarter clockwise.
     ANALYSING_RIGHT = "analysing-right.svg";
     /// Lucide's `crop`, at stroke 1.5: the miniature's Crop/Rotate button.
     CROP = "crop.svg";
     /// Lucide's `rotate-cw`, at stroke 1.5: the Crop/Rotate dialog's quarter turn.
     ROTATE_CW = "rotate-cw.svg";
-    /// Lucide's `flip-horizontal`, at stroke 1.5: the dialog's left-to-right mirror. `lucide-react`'s `FlipHorizontal`
+    /// Lucide's `flip-horizontal`, at stroke 1.5: the dialog's left-to-right mirror. `flip-horizontal`
     /// is an alias of `square-centerline-dashed-horizontal`, the name Kit ships it under.
     FLIP_HORIZONTAL = "square-centerline-dashed-horizontal.svg";
     /// Lucide's `flip-vertical`, at stroke 1.5: the dialog's top-to-bottom mirror. An alias of

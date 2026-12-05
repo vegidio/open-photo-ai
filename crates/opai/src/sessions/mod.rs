@@ -503,8 +503,8 @@ impl<S: Send + 'static> Sessions<S> {
     /// # A stopped transfer is resumed for a request that arrives while it is stopping
     ///
     /// The loop is the whole of that, and it is what keeps "stop it when nobody wants it" from becoming "fail the
-    /// next request that does". A stop and a fresh request race by construction — the window's own cleanup and its
-    /// next request cross the boundary independently, and the one that displaced the run is exactly the one about to
+    /// next request that does". A stop and a fresh request race by construction — the GUI's own cleanup and its
+    /// next request arrive independently, and the one that displaced the run is exactly the one about to
     /// ask for the same model — so the attempt that stopped asks whether anyone has joined since, and resumes onto
     /// the partial for them if so. `Install::attempt` hands out the token as it stands *now*, which is the fresh one
     /// that request re-armed as it joined.
@@ -542,9 +542,8 @@ impl<S: Send + 'static> Sessions<S> {
 
     /// Runs one build off the asynchronous runtime.
     ///
-    /// Opening a graph is anything from a fifth of a second to several minutes of engine compilation, and in a Tauri
-    /// process the asynchronous runtime is shared with the window and the IPC plumbing — so this goes to a blocking
-    /// thread, as the archive expansion and the runtime load already do.
+    /// Opening a graph is anything from a fifth of a second to several minutes of engine compilation, and the
+    /// asynchronous runtime must not block — so this goes to a blocking thread, as the archive expansion and the runtime load already do.
     ///
     /// # Errors
     ///

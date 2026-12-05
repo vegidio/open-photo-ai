@@ -1,22 +1,18 @@
-//! The dotted surface: a 1px `surface-dot` dot every 48px over `background`. `gui_tauri`'s `DOTTED_SURFACE` in
-//! `lib/canvas.tsx`. The Settings page's sample of it draws the same dot at a 16px pitch, which reads as a grid in a
-//! 52px tile where 48px would show one row.
+//! The dotted surface: a 1px `surface-dot` dot every 48px over `background`. The Settings page's sample of it draws the
+//! same dot at a 16px pitch, which reads as a grid in a 52px tile where 48px would show one row.
 //!
-//! Shared rather than the canvas's, as the reference's is: the Crop/Rotate dialog draws the same surface whatever the
-//! canvas is set to.
+//! Shared rather than the canvas's own: the Crop/Rotate dialog draws the same surface whatever the canvas is set to.
 //!
-//! CSS draws it as `radial-gradient(var(--surface-dot) 1px, transparent 1px)` over a 48px tile, which puts a dot of 1px
-//! radius at the centre of every tile, measured from the element's origin. This paints the same dots as quads from the
-//! same origin, so the grid lines up with the reference's.
+//! A dot of 1px radius sits at the centre of every 48px tile, measured from the element's origin, painted as quads.
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 
 use crate::theme::ActiveAppTheme;
 
-/// The canvas's pitch: `bg-size-[3rem_3rem]`.
+/// The canvas's pitch.
 pub const CANVAS_PITCH: Pixels = px(48.0);
-/// The Settings tile's pitch: `bg-size-[16px_16px]`.
+/// The Settings tile's pitch.
 pub const SAMPLE_PITCH: Pixels = px(16.0);
 /// The gradient's 1px stop: the dot's radius.
 const RADIUS: f32 = 1.0;

@@ -1,12 +1,11 @@
-//! The sidebar's Add enhancement button and the menu it opens (screen 10): `gui_tauri`'s
-//! `features/enhancements/AddEnhancement.tsx`.
+//! The sidebar's Add enhancement button and the menu it opens (screen 10).
 //!
 //! The menu offers the seven enhancements in [`ENHANCEMENTS`] order. One the current image already carries stays in the
 //! menu, drawn unavailable, so the menu does not change shape under the pointer as a list is built up. Choosing an
 //! entry closes the menu, then adds the enhancement to the current image's list. It does not open its options.
 //!
 //! **Which GPUI-Kit layer, and why.** As `file_menu.rs` records: Kit's styled `PopupMenu` draws its items at its own
-//! `text-sm` and paddings, which this menu's 44px rows with 20px glyphs and 13px names do not use, and Kit's
+//! 14px text and paddings, which this menu's 44px rows with 20px glyphs and 13px names do not use, and Kit's
 //! `DropdownMenu` places its popover only by a corner of the trigger plus one offset, which cannot hang the menu to the
 //! *left* of a full-width button inside a padded panel *and* walk it down the button. So it is built one step down:
 //! Kit's base [`PopoverState`] owns the open state, focus capture and restoration, and Escape; Kit's [`Positioner`]
@@ -36,17 +35,16 @@ const ADD_MENU_GAP: Pixels = px(16.0);
 /// How far down the button the menu's top edge starts: `MENU_ALIGN`.
 const MENU_ALIGN: Pixels = px(20.0);
 
-/// The menu's `w-[230px]`.
+/// The menu's width.
 const MENU_WIDTH: Pixels = px(230.0);
 
-/// An item's `h-11`.
+/// An item's height.
 const ITEM_HEIGHT: Pixels = px(44.0);
 
-/// An item's glyph, `[&_svg]:size-5`.
+/// An item's glyph.
 const ITEM_GLYPH: Pixels = px(20.0);
 
-/// An entry already in the list: drawn at this opacity, and inert. `gui_tauri`'s `data-[disabled]:opacity-50`, which
-/// the running reference draws; the design artifact's 0.4 gives way to it.
+/// An entry already in the list: drawn at 50% opacity, and inert.
 const UNAVAILABLE_OPACITY: f32 = 0.5;
 
 /// The menu's key context, where the bindings [`init`] installs apply.
@@ -55,7 +53,7 @@ const CONTEXT: &str = "AddEnhancementMenu";
 /// How many entries the menu offers.
 const ITEMS: usize = ENHANCEMENTS.len();
 
-/// How far the menu sits from the button: the reference's `MENU_OFFSET`. The design puts it a gap clear of the
+/// How far the menu sits from the button. The design puts it a gap clear of the
 /// *sidebar*, and the button is inset by the sidebar's padding, so the distance from the button is the sum.
 fn menu_offset() -> Pixels {
     SIDEBAR_PADDING + ADD_MENU_GAP
@@ -261,9 +259,7 @@ impl RenderOnce for AddEnhancement {
                         move |_, window, cx| choose(&state, index, window, cx)
                     })
                 })
-                // The muted foreground, not the foreground the reference's `[&_svg]:text-foreground` asks for: shadcn's
-                // item rule `[&_svg:not([class*='text-'])]:text-muted-foreground` is the more specific selector, so it
-                // wins and the running `gui_tauri` draws the glyphs muted.
+                // The glyphs are drawn in the muted foreground, not the foreground.
                 .child(
                     Icon::default()
                         .path(enhancement.icon)

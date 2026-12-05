@@ -1,6 +1,4 @@
 //! Screen 17d, the Export page: one row per lossy export format, each a slider and a box its quality can be typed into.
-//! `gui_tauri`'s `features/settings/ExportPage.tsx` and the parts of `stores/settings.ts` it reads (`QualityChoices`,
-//! `clampQuality`, `repairQuality`).
 //!
 //! Also the preference the page edits, as [`Settings`] stores it: [`ExportQualities`]. No format vocabulary of this
 //! crate's own: which formats take a quality, their bounds and where each starts are [`opai::export::capabilities`]'s.
@@ -90,7 +88,7 @@ impl Serialize for ExportQualities {
 }
 
 /// The quality `format` is written at: the one chosen in `record`, else its published starting value, or `None` for a
-/// lossless format. What the page shows, and what the `gui-export` port writes with.
+/// lossless format. What the page shows, and what an export writes with.
 pub fn quality_for(record: &ExportQualities, format: ExportFormat) -> Option<u8> {
     let range = range(format)?;
     Some(record.get(format).unwrap_or(range.default))
@@ -99,7 +97,7 @@ pub fn quality_for(record: &ExportQualities, format: ExportFormat) -> Option<u8>
 /// The quality `stored` holds for a format taking `range`: a finite JSON number inside the bounds, rounded. Anything
 /// else - a string, `null`, zero or a value outside the bounds - is `None`.
 ///
-/// Out of bounds is dropped rather than clamped, as the reference's `repairQuality` does: a 4000 written by something
+/// Out of bounds is dropped rather than clamped: a 4000 written by something
 /// other than this application is no evidence the user wanted 100.
 fn stored_quality(stored: &serde_json::Value, range: QualityRange) -> Option<u8> {
     let value = stored.as_f64().filter(|value| value.is_finite())?;
@@ -129,8 +127,7 @@ pub(super) fn lenient_qualities<'de, D: Deserializer<'de>>(deserializer: D) -> R
 }
 
 /// What a typed quality commits as: rounded and brought inside `range`, or `None` for text that is not a number, which
-/// the box answers by going back to the value it held. The reference's `parseQuality`, over the shared
-/// [`parse_clamped`].
+/// the box answers by going back to the value it held. Over the shared [`parse_clamped`].
 pub fn parse_quality(text: &str, range: QualityRange) -> Option<u8> {
     parse_clamped(text, f64::from(range.min), f64::from(range.max)).map(|value| value as u8)
 }
@@ -144,7 +141,7 @@ struct QualityControl {
     focus: FocusHandle,
     /// The box, committed only on Enter or on leaving it, and only for text typed since its last commit: focusing a box
     /// and leaving it untouched records no choice, so a format the user never set keeps following its published
-    /// default. The reference commits the shown value there.
+    /// default.
     quality_box: CommittedBox,
 }
 
@@ -176,7 +173,7 @@ impl ExportControls {
 
             // The dialog is a cached view, which only what it observes redraws: the thumb moves as the slider changes.
             subscriptions.push(cx.observe(&slider, |_, _, cx| cx.notify()));
-            // A drag, or an arrow key, sets the quality as it goes, as the reference's `onValueChange` does.
+            // A drag, or an arrow key, sets the quality as it goes.
             subscriptions.push(cx.subscribe(&slider, move |dialog, _, event: &SliderEvent, cx| {
                 if let SliderEvent::Change(value) = event {
                     let quality = value.end().round().clamp(f32::from(range.min), f32::from(range.max)) as u8;
@@ -239,15 +236,15 @@ impl ExportControls {
     }
 }
 
-/// A row's `grid-cols-[72px_minmax(0,1fr)_56px]` fixed columns, as a flex row, which GPUI can lay out.
+/// A row's fixed columns, the name's and the box's, either side of the slider's, as a flex row.
 const NAME_COLUMN: Pixels = px(72.0);
 const BOX_COLUMN: Pixels = px(56.0);
-/// A row's `h-14`.
+/// A row's height.
 const ROW_HEIGHT: Pixels = px(56.0);
 
 /// What `format` is called: its catalogue name where one exists, which the four lossy formats all have, and its own
-/// spelling in capitals where none does, as the reference's `defaultValue: format.toUpperCase()` does, so a format a
-/// later `opai` publishes a quality for gets a readable row before a catalogue names it.
+/// spelling in capitals where none does, so a format a later `opai` publishes a quality for gets a readable row before
+/// a catalogue names it.
 fn format_name(format: ExportFormat) -> String {
     format_name_in(&rust_i18n::locale(), format.name())
 }

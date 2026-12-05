@@ -1,17 +1,16 @@
-//! `gui_tauri`'s `components/ui/checkbox.tsx`, on Kit's base `Checkbox` > `CheckboxIndicator`: `size-4 rounded-sm
-//! border-input`, filled `primary` with a tick when checked, and a dash on the bare box when indeterminate (Radix's
-//! `data-state` is then not `checked`). Kit's styled checkbox draws its own box; the primitive brings the role, the
-//! three states, focus and Space, and the sizes and colours are set here.
+//! The application's checkbox, on Kit's base `Checkbox` > `CheckboxIndicator`: a 16px box with small rounding and an
+//! `input` border, filled `primary` with a tick when checked, and a dash on the bare box when indeterminate. Kit's
+//! styled checkbox draws its own box; the primitive brings the role, the three states, focus and Space, and the sizes
+//! and colours are set here.
 //!
-//! The drawer's thumbnails draw it larger and over a photograph (`DrawerItem.tsx`: `size-[18px] border-white/70
-//! bg-background/55`): [`Checkbox::size`] and [`Checkbox::overlay`], the same primitive with the application's other
-//! size and colours rather than a second checkbox.
+//! The drawer's thumbnails draw it larger and over a photograph (18px, a border of white at 70% over `background` at
+//! 55%): [`Checkbox::size`] and [`Checkbox::overlay`], the same primitive with the application's other size and colours
+//! rather than a second checkbox.
 //!
-//! **With a label** ([`Checkbox::text`]) it is the reference's `<label htmlFor>` around its checkbox: the primitive's
-//! root is the whole row, so a press anywhere on the label operates it and the label names it, and the 16px box is an
-//! element inside, drawn from the known state, which carries the focus ring as the reference rings the Radix button
-//! rather than the `<label>`. The row's own layout is the caller's, through [`Styled`]. Without a label the root is the
-//! box, as before.
+//! **With a label** ([`Checkbox::text`]) the primitive's root is the whole row, so a press anywhere on the label
+//! operates it and the label names it, and the 16px box is an element inside, drawn from the known state, which carries
+//! the focus ring rather than the row. The row's own layout is the caller's, through [`Styled`]. Without a label the
+//! root is the box.
 
 use std::rc::Rc;
 
@@ -24,13 +23,13 @@ use super::{DISABLED_OPACITY, focus_handle, focus_ring, keyboard_focused};
 use crate::assets::icon;
 use crate::theme::RADIUS_SM;
 
-/// `size-4`.
+/// 16px.
 const BOX: Pixels = px(16.0);
-/// The indicator's `size-3.5`.
+/// The indicator's 14px.
 const INDICATOR: Pixels = px(14.0);
 
 /// What a change handler is handed: the value the checkbox asks to be set to - `false` from checked, `true` from
-/// either of the other two, as Radix reports it.
+/// either of the other two.
 type OnChange = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
@@ -63,7 +62,7 @@ impl Checkbox {
         }
     }
 
-    /// What the checkbox shows. `Unchecked` unless set; `Indeterminate` is Radix's some-but-not-all.
+    /// What the checkbox shows. `Unchecked` unless set; `Indeterminate` is some-but-not-all.
     pub fn state(mut self, state: CheckboxState) -> Self {
         self.state = state;
         self
@@ -99,14 +98,14 @@ impl Checkbox {
         self
     }
 
-    /// The box's side, when it is not the reference's `size-4`. The mark inside keeps its own size.
+    /// The box's side, when it is not 16px. The mark inside keeps its own size.
     pub fn size(mut self, size: Pixels) -> Self {
         self.size = size;
         self
     }
 
-    /// Drawn over a photograph rather than a surface: a `white/70` border, on `background/55` while not checked, so it
-    /// reads against whatever is behind it. Checked, it is filled `primary` as anywhere else.
+    /// Drawn over a photograph rather than a surface: a border of white at 70%, on `background` at 55% while not
+    /// checked, so it reads against whatever is behind it. Checked, it is filled `primary` as anywhere else.
     pub fn overlay(mut self, overlay: bool) -> Self {
         self.overlay = overlay;
         self
@@ -135,8 +134,7 @@ impl RenderOnce for Checkbox {
             }
             CheckboxState::Indeterminate => Some(Icon::default().path(icon::MINUS).text_color(theme.foreground)),
         };
-        // The overlay's border is the design's `white/70` in every state, as the reference's class replaces the
-        // border colour outright.
+        // The overlay's border is the design's white at 70% in every state, the checked one included.
         let border = match (self.overlay, state) {
             (true, _) => white().opacity(0.7),
             (false, CheckboxState::Checked) => theme.primary,
@@ -186,8 +184,7 @@ impl RenderOnce for Checkbox {
             .border_color(border)
             .when(self.overlay && !checked, |this| this.bg(theme.background.opacity(0.55)))
             .when(checked, |this| this.bg(theme.primary))
-            // The box keeps its own `disabled:opacity-50` inside the row's, as the reference's Radix button does
-            // inside its `has-[:disabled]:opacity-50` label.
+            // The box keeps its own 50% opacity inside the row's, so a disabled labelled box fades twice.
             .when(self.disabled, |this| this.opacity(DISABLED_OPACITY))
             .when_some(mark, |this, mark| this.child(mark));
         let mut checkbox =

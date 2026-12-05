@@ -1,7 +1,6 @@
-//! App-styled controls: each one looks like its namesake in `gui_tauri`'s `components/ui/`, the vendored shadcn/ui
-//! primitives, with the reference's variants and sizes.
+//! App-styled controls, with the design's variants and sizes.
 //!
-//! Each control is built on the first GPUI-Kit layer that can match the reference:
+//! Each control is built on the first GPUI-Kit layer that can draw it as the design does:
 //!
 //! - Kit's styled components, customised: the button (`component::Button`), the separator (`component::Separator`)
 //!   and the text box (`component::input::Input`).
@@ -9,15 +8,14 @@
 //!   (`base::Switch`), the checkbox (`base::Checkbox`), the progress bar (`base::Progress`), the segmented control
 //!   (`base::ToggleGroup` of `base::Toggle`), the slider (`base::Slider`), the select (`base::Select`) and the radio
 //!   group (`base::RadioGroup` of `base::Radio`). The primitive owns the role, the state, focus and the keyboard; the
-//!   sizes and colours are the reference's.
+//!   sizes and colours are set here.
 //! - Raw GPUI, where neither layer can draw it: the shine border (`ShineBorder`), a gradient travelling around a
 //!   rounded ring. Kit's styled components and base primitives draw a border in one colour, and GPUI's `drag_over`
 //!   can only swap that colour, so the ring is painted segment by segment. And the particle field (`Particles`), an
 //!   animated decorative surface neither layer has a primitive for.
 //!
 //! Each input takes `disabled` and a change handler, so a later slice only wires it to state. The switch, the checkbox
-//! and the segmented control are tab stops while enabled, and draw shadcn's focus ring when the focus came from the
-//! keyboard.
+//! and the segmented control are tab stops while enabled, and draw a focus ring when the focus came from the keyboard.
 
 mod button;
 mod checkbox;
@@ -56,8 +54,7 @@ use gpui_kit::{
     Window, div, px,
 };
 
-/// The reference's `<Separator orientation="vertical" className="data-[orientation=vertical]:h-<n>">`: a 1px `border`
-/// rule of the given height.
+/// A vertical separator: a 1px `border` rule of the given height.
 pub fn vertical_separator(height: Pixels, cx: &App) -> Separator {
     Separator::vertical().color(cx.theme().border).h(height)
 }
@@ -76,15 +73,14 @@ pub(crate) fn item_focus_handles(id: &ElementId, count: usize, window: &mut Wind
         .collect()
 }
 
-/// Whether `handle` has focus that came from the keyboard: CSS's `:focus-visible`, so a click never shows the ring.
+/// Whether `handle` has focus that came from the keyboard, so a click never shows the ring.
 pub(crate) fn keyboard_focused(handle: &FocusHandle, window: &Window) -> bool {
     handle.is_focused(window) && window.last_input_was_keyboard()
 }
 
-/// shadcn's `focus-visible:ring-[3px] focus-visible:ring-ring/50`, drawn while `focused`: Kit's own focus ring, which is
-/// that 3px band at half the `ring` colour. Kit also tints the border `ring`, which shadcn does only for the toggle,
-/// whose border is never drawn, so the control's own border colour is put back. Call it after the border and radius
-/// are set, which the ring is drawn from.
+/// The keyboard focus ring, drawn while `focused`: Kit's own focus ring, a 3px band in the `ring` colour at 50%. Kit
+/// also tints the border `ring`, which the design does not, so the control's own border colour is put back. Call it
+/// after the border and radius are set, which the ring is drawn from.
 pub(crate) fn focus_ring<E: Styled + ParentElement>(
     element: E,
     focused: bool,
@@ -95,17 +91,17 @@ pub(crate) fn focus_ring<E: Styled + ParentElement>(
     if focused { element.focus_ring_style(window, cx).border_color(border) } else { element }
 }
 
-/// `ring-<width>` in `color` under the shadow `element` already has, as CSS lays a ring beneath `shadow-sm` rather than
-/// replacing it. Call it after the element's shadow is set.
+/// A ring `width` wide in `color`, laid under the shadow `element` already has rather than replacing it. Call it after
+/// the element's shadow is set.
 fn ring_shadow<E: Styled>(mut element: E, width: Pixels, color: Hsla) -> E {
     let shadow = element.style().box_shadow.get_or_insert_default();
     shadow.insert(0, BoxShadow::new(px(0.0), px(0.0), color).spread_radius(width));
     element
 }
 
-/// A notice tinted as `gui_tauri`'s toasts are: `tint` at 12% over the popover for the card and 28% for its border, with
-/// the text in `text`. The message is drawn as content rather than `.message`, the same way (`text-sm`), under the
-/// debug selector `selector`, so a test can find the notice.
+/// A tinted notice: `tint` at 12% over the popover for the card and 28% for its border, with the text in `text`. The
+/// message is drawn as content rather than `.message`, at the same 14px, under the debug selector `selector`, so a test
+/// can find the notice.
 pub fn tinted_notice(
     kind: NotificationType,
     tint: Hsla,

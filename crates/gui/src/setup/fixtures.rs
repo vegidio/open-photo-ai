@@ -3,7 +3,7 @@
 use super::state::{RowState, SetupRow};
 use super::{ProgressRow, Report};
 
-/// `gui_tauri`'s `PLAN` fixture: the four components with the sizes its tests use.
+/// The test plan: four components with fixed sizes.
 pub fn plan_rows() -> Vec<SetupRow> {
     vec![
         SetupRow::queued("ONNX Runtime", 184_000_000),

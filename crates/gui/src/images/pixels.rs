@@ -1,7 +1,7 @@
 //! Turning a decoded photograph into what GPUI draws: reduced to the size it is shown at, 8-bit BGRA, one frame.
 //!
-//! Reduction lives in the front end, as `gui_tauri`'s `serve.rs` keeps it: fitting a picture to what draws it is a
-//! question about an interface, and `opai` deliberately exports no resize.
+//! Reduction lives in the front end: fitting a picture to what draws it is a question about an interface, and `opai`
+//! deliberately exports no resize.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -13,8 +13,8 @@ use image::{DynamicImage, Frame, RgbaImage};
 use super::crop::{Crop, frame};
 
 /// How much larger than the bound a large reduction is prefiltered to first, with the fast integer-averaging
-/// `thumbnail`, before Lanczos3 runs over it. `gui_tauri`'s measurement: about a third of the cost, a decibel short of a
-/// straight Lanczos3 pass.
+/// `thumbnail`, before Lanczos3 runs over it. Measured: about a third of the cost, a decibel short of a straight
+/// Lanczos3 pass.
 const PREFILTER_FACTOR: u32 = 3;
 
 /// The smallest bound the canvas asks for, so a tiny window does not reduce to a handful of pixels.
@@ -58,7 +58,7 @@ fn shrink(pixels: &DynamicImage, bound: u32) -> Cow<'_, DynamicImage> {
 /// The whole photograph is reduced first, by the factor that brings the framing's longest edge to the bound (never
 /// enlarged), and the small copy is framed with the rectangle scaled to match: a 60-megapixel photograph is never turned
 /// at full size to fill a 144px miniature. Rounding can leave the result a pixel over the bound, so it is bounded once
-/// more. `gui_tauri`'s order.
+/// more.
 pub fn reduce_framed(pixels: &DynamicImage, crop: Crop, bound: u32) -> RgbaImage {
     let longest = crop.width().max(crop.height());
     let factor = if bound == 0 || bound >= longest { 1.0 } else { f64::from(bound) / f64::from(longest) };

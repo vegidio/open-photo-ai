@@ -45,22 +45,6 @@ pub(crate) mod tests {
         assert!(!SupportedProviders::detect(false, true).tensorrt, "TensorRT runs on CUDA");
     }
 
-    /// What the report lands as on the other side of a process boundary.
-    #[test]
-    fn the_report_serializes_as_the_fields_a_front_end_reads() {
-        // The keys are what a front end's provider list is built from, and renaming one is a compile error nowhere: it
-        // is a select that goes empty. Asserted key by key rather than against a whole JSON literal, so a provider
-        // added later is one more key and this keeps passing when it arrives.
-        let json = serde_json::to_value(with_webgpu(machine_supporting(true, true, false)))
-            .expect("the report should serialize");
-
-        assert_eq!(json["cpu"], true);
-        assert_eq!(json["coreml"], true);
-        assert_eq!(json["cuda"], true);
-        assert_eq!(json["tensorrt"], false);
-        assert_eq!(json["webgpu"], true);
-    }
-
     #[test]
     fn neither_gpu_provider_is_claimed_before_its_library_is_installed() {
         // The report is honest about what is on disk, not about what hardware was seen — which is what makes it

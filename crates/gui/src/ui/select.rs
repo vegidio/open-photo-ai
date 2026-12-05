@@ -1,21 +1,20 @@
-//! `gui_tauri`'s `SettingsSelect` (`features/settings/rows.tsx` over `components/ui/select.tsx`), on Kit's base
-//! `Select`.
+//! The settings rows' select, on Kit's base `Select`.
 //!
 //! Kit's styled `Select` was tried first: its trigger and menu draw in `input` and `popover`, its sizes come from its own
-//! size scale, and its hover lifts the trigger, which are exactly the things the reference pins (a 180×34 well on
+//! size scale, and its hover lifts the trigger, which are exactly the things the design pins (a 180×34 well on
 //! `background` in every state, hover and open included, and a menu on the same `background`). The base primitive brings
 //! the combobox role, keyboard opening and dismissal, and the focus hand-off between the trigger and the menu; the
 //! trigger, the menu and the items are drawn here.
 //!
-//! The menu opens the way Radix's `item-aligned` content does: the chosen item laid over the trigger with its text on
-//! the trigger's, and the menu clamped into the window, scrolled so the chosen item stays over the trigger where
-//! clamping moved it. Kit's positioner has no such placement, so the menu is placed at a corner computed here. Radix's
-//! scroll arrows at the menu's ends are not drawn; the menu scrolls with the wheel and the keyboard.
+//! The menu opens item-aligned: the chosen item laid over the trigger with its text on the trigger's, and the menu
+//! clamped into the window, scrolled so the chosen item stays over the trigger where clamping moved it. Kit's
+//! positioner has no such placement, so the menu is placed at a corner computed here. No scroll arrows are drawn at the
+//! menu's ends; the menu scrolls with the wheel and the keyboard.
 //!
 //! Generic over its items, so the Enhancements page's per-family model choice can use it too.
 //!
 //! It can also show a value it does not offer ([`Select::shown`]): the export dialog's Save to shows the folder that was
-//! browsed while its menu offers only Original directory and Browse..., as the reference's hidden `SelectItem` does.
+//! browsed while its menu offers only Original directory and Browse....
 
 use std::rc::Rc;
 
@@ -29,28 +28,28 @@ use super::{DISABLED_OPACITY, focus_ring, keyboard_focused, popup};
 use crate::assets::icon;
 use crate::theme::{RADIUS_MD, RADIUS_SM, TEXT_13};
 
-/// The settings rows' control column: `h-[34px] w-[180px]`.
+/// The settings rows' control column: 180px wide.
 pub const WIDTH: Pixels = px(180.0);
-/// `h-[34px]`.
+/// The settings rows' control height: 34px.
 pub const HEIGHT: Pixels = px(34.0);
-/// The menu's `min-w-32`.
+/// The menu's least width.
 const MENU_MIN_WIDTH: Pixels = px(128.0);
-/// An item's height: `py-1.5` around `text-sm`'s 20px line.
+/// An item's height: 6px above and below a 14px font's 20px line.
 const ITEM_HEIGHT: Pixels = px(32.0);
-/// From the menu's outer edge to its first item: the 1px border and the viewport's `p-1`.
+/// From the menu's outer edge to its first item: the 1px border and the 4px padding inside it.
 const MENU_INSET: Pixels = px(5.0);
-/// The least room Radix keeps between the menu and the window's edge (`CONTENT_MARGIN`).
+/// The least room kept between the menu and the window's edge.
 const MENU_MARGIN: Pixels = px(10.0);
-/// The gap between the trigger and a menu opened below it: Radix's popper `translate-y-1`.
+/// The gap between the trigger and a menu opened below it.
 const POPPER_GAP: Pixels = px(4.0);
-/// A separator's `-mx-1 my-1 h-px`: the 1px rule and the 4px above and below it.
+/// A separator's height: the 1px rule and the 4px above and below it.
 const SEPARATOR_HEIGHT: Pixels = px(9.0);
 
 /// One choice: the value reported when it is chosen, the text drawn for it, and whether a rule is drawn above it.
 pub struct SelectItem<T> {
     pub value: T,
     pub label: SharedString,
-    /// Draws the reference's `SelectSeparator` above this item: a rule between groups. It is not an item: the pointer
+    /// Draws a separator above this item: a rule between groups. It is not an item: the pointer
     /// and the keyboard pass over it.
     pub separator_before: bool,
 }
@@ -100,7 +99,7 @@ struct State {
 /// Where an item-aligned menu goes: its top edge, its height, and how far it is scrolled, for items laid out as `rows`
 /// with the one at `chosen` laid over a trigger at `trigger` in a window `viewport` high.
 ///
-/// Radix's arithmetic: the chosen item's middle sits on the trigger's middle, the menu reaches as far above and below
+/// The chosen item's middle sits on the trigger's middle, the menu reaches as far above and below
 /// that line as its items need or the window allows (less [`MENU_MARGIN`]), and what is cut off above is scrolled past.
 /// Read off the rows' offsets rather than an item count, so a separator above the chosen item moves it down by exactly
 /// the separator's height.
@@ -119,10 +118,9 @@ fn menu_geometry(trigger: Bounds<Pixels>, rows: &Rows, chosen: usize, viewport: 
 /// Where a popper menu goes: its top edge, its height, and how far it is scrolled, for items laid out as `rows` with the
 /// one at `chosen` chosen, beside a trigger at `trigger` in a window `viewport` high.
 ///
-/// Radix's `position="popper"` with `side="bottom"`: [`POPPER_GAP`] under the trigger where the menu fits there. Where it
-/// does not, floating-ui's `flip` moves it [`POPPER_GAP`] above the trigger if it fits there, and otherwise to the side
-/// with more room; either way it is cut to the room left inside [`MENU_MARGIN`]. A menu that is cut is scrolled so the
-/// chosen item is in view, as Radix's focusing of the selected item scrolls it.
+/// [`POPPER_GAP`] under the trigger where the menu fits there. Where it does not, the menu flips to [`POPPER_GAP`] above
+/// the trigger if it fits there, and otherwise to the side with more room; either way it is cut to the room left inside
+/// [`MENU_MARGIN`]. A menu that is cut is scrolled so the chosen item is in view.
 fn popper_geometry(trigger: Bounds<Pixels>, rows: &Rows, chosen: usize, viewport: Pixels) -> (Pixels, Pixels, Pixels) {
     let content = rows.height + MENU_INSET * 2.0;
     let below = trigger.bottom() + POPPER_GAP;
@@ -148,7 +146,7 @@ pub struct Select<T: Copy + PartialEq + 'static> {
     shown: Option<SharedString>,
     label: Option<SharedString>,
     size: Size<Pixels>,
-    /// The trigger's padding either side: `px-3` unless set.
+    /// The trigger's padding either side: 12px unless set.
     padding_x: Pixels,
     /// The menu opens below the trigger, as wide as it, on `popover`, rather than item-aligned on `background`.
     popper: bool,
@@ -179,15 +177,14 @@ impl<T: Copy + PartialEq + 'static> Select<T> {
         self
     }
 
-    /// The trigger's padding either side, where it is not `px-3`: the export dialog's selects are `px-2.5`.
+    /// The trigger's padding either side, where it is not 12px: the export dialog's selects are 10px.
     pub fn padding_x(mut self, padding: Pixels) -> Self {
         self.padding_x = padding;
         self
     }
 
-    /// Opens the menu below the trigger, as Radix's `position="popper"` content does: [`POPPER_GAP`] under it, at
-    /// least as wide as it, on shadcn's `popover`. The export dialog's selects open this way; the settings rows' open
-    /// item-aligned.
+    /// Opens the menu below the trigger: [`POPPER_GAP`] under it, at least as wide as it, on `popover`. The export
+    /// dialog's selects open this way; the settings rows' open item-aligned.
     pub fn popper(mut self) -> Self {
         self.popper = true;
         self
@@ -207,8 +204,8 @@ impl<T: Copy + PartialEq + 'static> Select<T> {
         self
     }
 
-    /// The trigger's accessible name: a Radix trigger announces its value and nothing else, so without one every select
-    /// on a page would sound alike.
+    /// The trigger's accessible name: a trigger otherwise announces its value and nothing else, so without one every
+    /// select on a page would sound alike.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
         self
@@ -359,7 +356,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    // Clipped, as the reference's `line-clamp-1` value is: a long folder runs under the chevron's gap.
+                    // Clipped to one line: a long folder runs under the chevron's gap.
                     .children(current.clone()),
             )
             .child(Icon::default().path(icon::CHEVRON_DOWN).size(px(16.0)).text_color(foreground.opacity(0.5)))
@@ -370,7 +367,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
             let items = self.items.into_iter().enumerate().flat_map(|(index, item)| {
                 let is_highlighted = index == highlighted;
                 let is_chosen = Some(item.value) == selected;
-                // The reference's `SelectSeparator`: `-mx-1 my-1 h-px bg-border`, out to the menu's padding.
+                // A separator: a 1px `border` rule with 4px above and below, out over the menu's padding.
                 let separator = item.separator_before.then(|| popup::separator(cx).into_any_element());
                 let item = div()
                     .id((self.id.clone(), format!("item-{index}")))
@@ -471,7 +468,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
                         });
                     }
                 })
-                // A press anywhere else closes the menu, as Radix's does. A press on the trigger is left to the
+                // A press anywhere else closes the menu. A press on the trigger is left to the
                 // trigger's own toggle, or the two would close and reopen it.
                 .on_mouse_down_out({
                     let state = state.clone();
@@ -483,8 +480,8 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
                 })
                 .children(items);
 
-            // The left edges line up, and so do the item's text and the trigger's: the trigger's 1px border and `px-3`
-            // against the menu's border, `p-1` and the item's `pl-2`.
+            // The left edges line up, and so do the item's text and the trigger's: the trigger's 1px border and 12px
+            // padding against the menu's 1px border, 4px padding and the item's 8px left padding.
             deferred(
                 Positioner::corner(Anchor::TopLeft, point(trigger_bounds.left(), menu_top))
                     .margin(MENU_MARGIN)
@@ -561,7 +558,7 @@ mod tests {
         for item in ["select-item-0", "select-item-1", "select-item-2"] {
             assert!(cx.debug_bounds(item).is_some(), "{item} is not listed");
         }
-        // Item-aligned, as Radix places it: the chosen item over the trigger, the left edges together.
+        // Item-aligned: the chosen item over the trigger, the left edges together.
         let (menu, trigger) = (cx.debug_bounds("select-menu").unwrap(), cx.debug_bounds("select-trigger").unwrap());
         let chosen = cx.debug_bounds("select-item-0").unwrap();
         assert_eq!(menu.left(), trigger.left(), "the menu is not aligned with the trigger");

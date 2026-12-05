@@ -1,14 +1,12 @@
-//! The current image's enhancement list in the sidebar (screen 15): `gui_tauri`'s
-//! `features/enhancements/EnhancementList.tsx` and `EnhancementRow.tsx`.
+//! The current image's enhancement list in the sidebar (screen 15).
 //!
 //! One row per enhancement, in apply order: its glyph, its name, and an italic line saying what it will do. A row's
-//! remove control is revealed while the pointer is over the row or the control holds keyboard focus, which is the
-//! reference's `group-hover:opacity-100 focus-visible:opacity-100`: hover alone keeps a list reading as a list rather
-//! than as a column of buttons, and focus is how the keyboard reaches it.
+//! remove control is revealed while the pointer is over the row or the control holds keyboard focus: hover alone
+//! keeps a list reading as a list rather than as a column of buttons, and focus is how the keyboard reaches it.
 //!
-//! **The row is the trigger for its options** (`OptionsPanel`, [`options`](super::options)): a click, or Enter or Space
-//! with the row focused, opens the panel anchored to it, and while it is open the row keeps the `secondary` background,
-//! as it does on hover. The row is a focus stop ahead of its ✕, and the ✕ is revealed while either holds keyboard focus.
+//! **The row is the trigger for its options** ([`options`](super::options)): a click, or Enter or Space with the row
+//! focused, opens the panel anchored to it, and while it is open the row keeps the `secondary` background, as it does
+//! on hover. The row is a focus stop ahead of its ✕, and the ✕ is revealed while either holds keyboard focus.
 //!
 //! **A skipped enhancement** (screen 06b, [`skipped`](super::skipped)) is drawn in the warning state: the row tinted
 //! yellow, its glyph and its line yellow, the line reading "*{model}* skipped", and a yellow `triangle-alert` at its right
@@ -37,19 +35,19 @@ use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::tooltip::{self, Align, HoverOptions};
 use crate::ui::{Button, ButtonSize, ButtonVariant, keyboard_focused, popup};
 
-/// A row's `min-h-13`.
+/// A row's minimum height.
 const ROW_MIN_HEIGHT: Pixels = px(52.0);
 
-/// A row's glyph, `size-5`.
+/// A row's glyph.
 const ROW_GLYPH: Pixels = px(20.0);
 
-/// The remove control's `size-6.5`.
+/// The remove control's size.
 const REMOVE_SIZE: Pixels = px(26.0);
 
-/// The remove control's glyph, `size-4`.
+/// The remove control's glyph.
 const REMOVE_GLYPH: Pixels = px(16.0);
 
-/// The remove control's inset from the row's right edge, `right-2`.
+/// The remove control's inset from the row's right edge.
 const REMOVE_RIGHT: Pixels = px(8.0);
 
 /// The warning icon of a skipped row, screen 06b's 16px `triangle-alert`.
@@ -65,8 +63,8 @@ const WARNING_GAP: Pixels = px(4.0);
 const WARNING_TINT: f32 = 0.07;
 
 /// The skipped row's tooltip (screen 06b): below the icon, ending past it with its arrow on the icon, 264px wide, in
-/// the application's inverted tone, `px-2.5 py-2 text-xs/[1.45]`. Its top sits 8px under the icon, which is Kit's
-/// arrow box (10px) less 2.
+/// the application's inverted tone, padded 10px by 8px, its 12px text at a 1.45 line height. Its top sits 8px under
+/// the icon, which is Kit's arrow box (10px) less 2.
 pub(crate) const WARNING_TOOLTIP: HoverOptions = HoverOptions {
     placement: Placement::Bottom,
     offset: px(-2.0),
@@ -235,7 +233,7 @@ impl RenderOnce for EnhancementRow {
                             .child(
                                 div()
                                     .debug_selector(move || format!("enhancement-info-{index}"))
-                                    // `text-xs`, at Tailwind's 16px line height rather than GPUI's default.
+                                    // 12px text, at a 16px line height rather than GPUI's default.
                                     .text_xs()
                                     .line_height(px(16.0))
                                     .italic()
@@ -355,8 +353,7 @@ fn warning_icon(
 
 /// The row's remove control, in the `(rest, hover, foreground)` colours given: takes the `family` enhancement off the image at
 /// `path`. It rests in the row's own hovered colour, so on a hovered row only its glyph shows, and takes the lighter
-/// `hover` only while the pointer is on it: revealing the control is not inviting a press (`gui-enhance`). This inverts
-/// `gui_tauri`, whose ✕ is lighter at rest and darker under the pointer, on purpose. The colours are this button's own
+/// `hover` only while the pointer is on it: revealing the control is not inviting a press (`gui-enhance`). The colours are this button's own
 /// refinements, so no other secondary button changes.
 fn remove_button(
     key: &str,
@@ -504,7 +501,8 @@ mod tests {
         let (denoise, upscale) = (row(Family::Denoise, cx).unwrap(), row(Family::Upscale, cx).unwrap());
         assert!(denoise.bottom() <= upscale.top(), "the rows are not in apply order");
         assert!(row(Family::Sharpen, cx).is_none(), "another image's row is drawn");
-        // The two lines (19.5 + 1 + 16) and `py-2` fill `min-h-13` to half a pixel past, and the 1px rule is under it.
+        // The two lines (19.5 + 1 + 16) and 8px of padding above and below fill the 52px minimum to half a pixel past,
+        // and the 1px rule is under it.
         let height = denoise.size.height;
         assert!(height == gpui_kit::px(53.5), "a row is {height:?} high");
         let add_button = cx.debug_bounds("add-enhancement").unwrap();

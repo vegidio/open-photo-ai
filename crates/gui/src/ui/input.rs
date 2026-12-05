@@ -1,25 +1,25 @@
-//! `gui_tauri`'s `components/ui/input.tsx` as the Settings dialog's Export page draws it: a single-line box, `h-8 px-1
-//! rounded-md`, an `input` border over a `background` well, centred `text-[13px]` mono, and shadcn's `focus-visible:
-//! border-ring ring-[3px] ring-ring/50`.
+//! A text box as the Settings dialog's Export page draws it: a single-line box, 32px tall with 4px padding either side
+//! and medium rounding, an `input` border over a `background` well, centred 13px mono text, and, under keyboard focus,
+//! a `ring` border with a 3px band of `ring` at 50% around it.
 //!
 //! **Kit's styled `Input` (`gpui_kit::component::input::Input`), customised.** It applies the caller's `Styled`
 //! refinements after its own defaults, so the well, the border, the radius, the padding and the font are set here, and
-//! it honours a refined text alignment, so the text centres. Its focus ring is shadcn's `ring-[3px] ring/50` with the
-//! border tinted `ring`, which is the reference's. So the base `InputBase` was not needed.
+//! it honours a refined text alignment, so the text centres. Its own focus ring is that 3px band at 50% with the border
+//! tinted `ring`, as the design draws it. So the base `InputBase` was not needed.
 //!
 //! The text lives in an `InputState` the caller owns, so it survives renders, and the caller hears of it through the
-//! state's `InputEvent`s: `Change` per keystroke, `PressEnter` and `Blur`. Anything can be typed, as in the reference's
-//! `type="text"` box: no filter is set, so a caller that wants a number repairs the text when it commits.
+//! state's `InputEvent`s: `Change` per keystroke, `PressEnter` and `Blur`. Anything can be typed: no filter is set, so a
+//! caller that wants a number repairs the text when it commits.
 //!
 //! **Disabled** ([`Input::disabled`]) is Kit's own input's disabled state: the box takes no focus, a press on it is
-//! stopped, and typing reaches nothing. The well and the text are drawn at shadcn's `disabled:opacity-50` here, since
-//! the well set below replaces Kit's disabled fill. The Storage page's days box is disabled while auto-delete is off.
+//! stopped, and typing reaches nothing. The well and the text are drawn at 50% opacity here, since the well set below
+//! replaces Kit's disabled fill. The Storage page's days box is disabled while auto-delete is off.
 //!
 //! **A text field** ([`Input::field`]) is the export dialog's affix boxes: the same well and height, with the text in the
-//! interface's face, left-aligned at `px-2.5`, as the reference's `h-8 bg-background px-2.5 text-[13px]` boxes are.
+//! interface's face at 13px, left-aligned with 10px padding.
 //!
-//! **Escape is left to an enclosing dialog**, as the reference leaves it: Kit's input clears its text on Escape only when
-//! `clean_on_escape` is set, which it is not here, and otherwise lets the key go on to the dialog, which cancels.
+//! **Escape is left to an enclosing dialog**: Kit's input clears its text on Escape only when `clean_on_escape` is set,
+//! which it is not here, and otherwise lets the key go on to the dialog, which cancels.
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::input::{Input as KitInput, InputState};
@@ -27,7 +27,7 @@ use gpui_kit::*;
 
 use crate::theme::{RADIUS_MD, TEXT_13};
 
-/// `h-8`.
+/// 32px.
 const HEIGHT: Pixels = px(32.0);
 
 #[derive(IntoElement)]
@@ -37,7 +37,7 @@ pub struct Input {
     label: Option<SharedString>,
     disabled: bool,
     height: Pixels,
-    /// Left-aligned text in the interface's face at `px-2.5`, rather than centred mono at `px-1`.
+    /// Left-aligned text in the interface's face with 10px padding, rather than centred mono with 4px.
     field: bool,
 }
 
@@ -53,19 +53,19 @@ impl Input {
         self
     }
 
-    /// The box's height, where it is not the Export boxes' `h-8`: the Storage page's days box is 30px.
+    /// The box's height, where it is not the Export boxes' 32px: the Storage page's days box is 30px.
     pub fn height(mut self, height: Pixels) -> Self {
         self.height = height;
         self
     }
 
-    /// Draws the box as a text field: the text left-aligned in the interface's face, at `px-2.5`.
+    /// Draws the box as a text field: the text left-aligned in the interface's face, with 10px padding.
     pub fn field(mut self) -> Self {
         self.field = true;
         self
     }
 
-    /// The name announced for the box: the reference's `aria-label`.
+    /// The name announced for the box.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
         self

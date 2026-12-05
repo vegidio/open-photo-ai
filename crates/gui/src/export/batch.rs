@@ -1,9 +1,7 @@
 //! The export batch: where it is, the stage each queued file is at, what Abort would stop, and the request each file
 //! is exported with. GPUI-free, so the counting rules the title and the bars draw from are tested on their own.
 //!
-//! `gui_tauri`'s `stores/exportBatch.ts` (phases, rows, `batchSummary`, `overallFraction`, `abort`) and the request
-//! half of `features/export/batch.ts`'s `exportOne`, re-derived. The reference kept these in a global store because the
-//! title, the bars, the rows and the footer were separate components; here they are all drawn from the one
+//! The title, the bars, the rows and the footer are all drawn from the one
 //! [`ExportDialog`](super::dialog::ExportDialog), which owns its [`Batch`].
 
 use std::path::{Path, PathBuf};
@@ -30,8 +28,7 @@ pub enum Phase {
     Ended,
 }
 
-/// Why a file was not exported: the causes the reference's `describeExportError` tells apart, which [`describe`]
-/// composes the Failed pill's text from.
+/// Why a file was not exported: the causes [`describe`] tells apart and composes the Failed pill's text from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
     /// The photograph's bytes could not be read, it was closed, or it was rewritten since it was opened.
@@ -60,12 +57,12 @@ impl Failure {
     }
 }
 
-/// What a Failed row says: the tooltip draws it and a click copies it. `gui_tauri`'s `describeExportError`.
+/// What a Failed row says: the tooltip draws it and a click copies it.
 ///
 /// A translated sentence, then the untranslated detail where there is one: the operating system's or the library's own
 /// text, a diagnostic to be copied into a bug report, which nobody could search for translated. A write names the file
 /// and the folder of the destination asked for. [`Failure::NotReady`] is this window's own mistake rather than the
-/// user's, and carries its kind, spelled as the reference's, for the report.
+/// user's, and carries its kind, `notReady`, for the report.
 ///
 /// Composed each time it is drawn rather than once when the row fails, so a language changed while the dialog is up
 /// re-words it; the click composes it the same way, so what is copied is what the bubble shows.
@@ -86,8 +83,7 @@ pub fn describe(failure: &Failure) -> String {
     }
 }
 
-/// `sentence`, followed by a space and `detail` where there is one. An empty detail is none, as the reference's
-/// `followedBy` reads it.
+/// `sentence`, followed by a space and `detail` where there is one. An empty detail is none.
 fn followed_by(sentence: String, detail: Option<&str>) -> String {
     match detail {
         Some(detail) if !detail.is_empty() => format!("{sentence} {detail}"),
@@ -144,7 +140,7 @@ pub struct Current {
 
 impl Drop for Current {
     /// A file the batch lets go of is stopped, whatever the reason: finished, aborted, or the dialog dropped with the
-    /// batch running, as the reference's unmount does.
+    /// batch running.
     fn drop(&mut self) {
         if let Some(cancel) = &self.cancel {
             cancel.cancel();
@@ -525,7 +521,7 @@ mod tests {
     }
 
     #[test]
-    fn unreadable_and_not_ready_read_as_the_reference_spells_them() {
+    fn unreadable_reads_alone_and_not_ready_names_its_kind() {
         assert_eq!(describe(&Failure::Unreadable), "Couldn't read this image.");
         assert_eq!(describe(&Failure::NotReady), "Couldn't enhance this image. notReady");
     }

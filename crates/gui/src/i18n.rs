@@ -1,20 +1,20 @@
 //! The GUI's language: which catalogue is shown, and the plural selection `rust-i18n` does not have.
 //!
 //! The catalogues are `locales/<lang>.yml`, loaded by the `i18n!` call in the crate root, and the locale is
-//! `rust-i18n`'s process-wide one, which Kit shares - one [`gpui_kit::component::set_locale`] switches both. Keys keep
-//! `gui_tauri`'s dotted paths so the two can be compared line by line.
+//! `rust-i18n`'s process-wide one, which Kit shares - one [`gpui_kit::component::set_locale`] switches both. Keys are
+//! dotted paths grouped by the part of the interface that shows them.
 
 use icu_locale_core::{LanguageIdentifier, Locale};
 use icu_plurals::{PluralCategory, PluralRules};
 
-/// The languages the application ships, as base language tags sorted by tag - `gui_tauri`'s `LANGUAGE_TAGS`. Every
+/// The languages the application ships, as base language tags sorted by tag. Every
 /// regional variant of a language shares one catalogue: `pt` serves pt-BR and pt-PT, `zh` serves every Chinese.
 pub const LANGUAGES: [&str; 14] = ["de", "el", "en", "es", "fr", "hi", "id", "it", "ja", "nl", "pt", "ru", "sv", "zh"];
 
 /// The language everything falls back to: the one catalogue every other is translated from.
 pub const DEFAULT_LANGUAGE: &str = "en";
 
-/// Each shipped language's name for itself, `gui_tauri`'s `LANGUAGE_NAMES`, in [`LANGUAGES`]' order.
+/// Each shipped language's name for itself, in [`LANGUAGES`]' order.
 ///
 /// Deliberately not in the catalogues: someone who cannot read the language the interface is in must still recognise
 /// their own, which a list translated into the active language would prevent.
@@ -124,13 +124,13 @@ pub fn detect(preferred: impl IntoIterator<Item = impl AsRef<str>>) -> &'static 
 
 /// Parses a system language tag. A POSIX locale name is read as the tag it spells: its codeset or modifier
 /// (`de_DE.UTF-8`, `ca_ES@valencia`) is dropped and its `_` read as BCP 47's `-`, which ICU4X does not accept in
-/// its place. `gui_tauri` splits on both for the same reason.
+/// its place.
 fn parse(tag: &str) -> Option<LanguageIdentifier> {
     let tag = tag.split(['.', '@']).next().unwrap_or(tag).replace('_', "-");
     LanguageIdentifier::try_from_str(&tag).ok()
 }
 
-/// The CLDR cardinal category's name, as i18next spells it in a key's plural suffix.
+/// The CLDR cardinal category's name, as a key's plural suffix spells it.
 fn suffix(category: PluralCategory) -> &'static str {
     match category {
         PluralCategory::Zero => "zero",
@@ -169,15 +169,14 @@ fn category(language: &str, count: usize) -> PluralCategory {
 
 /// The plural form of `key` for `count`, in the current language, with `%{count}` replaced by `count`.
 ///
-/// What i18next does with `t(key, { count })`: the current language's CLDR cardinal category of `count` picks the
-/// key's suffix, so `sidebar.exportImage` at 21 is `sidebar.exportImage_one` in Russian and `_other` in English. A
-/// category the catalogue has no form for falls back to `<key>_other`. The catalogue suffixes are `gui_tauri`'s,
-/// unchanged.
+/// The current language's CLDR cardinal category of `count` picks the key's suffix, so `sidebar.exportImage` at 21 is
+/// `sidebar.exportImage_one` in Russian and `_other` in English. A category the catalogue has no form for falls back to
+/// `<key>_other`.
 pub fn t_plural(key: &str, count: usize) -> String {
     t_plural_with(key, count, &[])
 }
 
-/// [`t_plural`] with further `%{name}` placeholders replaced by `args`, as i18next's `t(key, { count, ...args })`.
+/// [`t_plural`] with further `%{name}` placeholders replaced by `args`.
 pub fn t_plural_with(key: &str, count: usize, args: &[(&str, &str)]) -> String {
     t_plural_with_in(&rust_i18n::locale(), key, count, args)
 }
@@ -253,7 +252,7 @@ mod tests {
         }
     }
 
-    /// The plural suffixes i18next uses, which mark a key as one form of a plural.
+    /// The CLDR plural suffixes, which mark a key as one form of a plural.
     const SUFFIXES: [&str; 6] = ["zero", "one", "two", "few", "many", "other"];
 
     /// Splits `sidebar.exportImage_one` into `("sidebar.exportImage", "one")`; `None` for a key that is not a form.
@@ -290,11 +289,31 @@ mod tests {
         assert_eq!(files, LANGUAGES);
     }
 
-    /// The Crop/Rotate dialog's strings (`gui-crop-3`) say in every language what `gui_tauri`'s catalogue says, which is
-    /// read here and never edited.
+    /// Each of `keys` is in every language's catalogue, not empty, and carries the same `%{name}` placeholders as `en`.
+    fn assert_in_every_locale(keys: &[&str]) {
+        let en = catalogue(DEFAULT_LANGUAGE);
+        let mut problems = Vec::new();
+
+        for language in LANGUAGES {
+            let ours = catalogue(language);
+            for key in keys {
+                match (ours.get(*key), en.get(*key)) {
+                    (Some(text), Some(english)) if !text.trim().is_empty() => {
+                        if placeholders(text) != placeholders(english) {
+                            problems.push(format!("{language}: {key} has other placeholders than en: {text}"));
+                        }
+                    }
+                    (text, _) => problems.push(format!("{language}: {key} is {text:?}")),
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    /// The Crop/Rotate dialog's strings (`gui-crop-3`) are in every language.
     #[test]
     fn the_crop_strings_are_in_every_locale() {
-        const KEYS: [&str; 15] = [
+        assert_in_every_locale(&[
             "crop.title",
             "crop.aspectRatio",
             "crop.zoomHint",
@@ -310,59 +329,21 @@ mod tests {
             "common.apply",
             "common.reset",
             "navbar.dimensions.title",
-        ];
-        let reference_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gui_tauri/frontend/i18n/locales");
-        let mut problems = Vec::new();
-
-        for language in LANGUAGES {
-            let ours = catalogue(language);
-            let path = reference_dir.join(format!("{language}.json"));
-            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
-            let mut theirs = Catalogue::new();
-            flatten("", &value, &mut theirs);
-
-            for key in KEYS {
-                match (ours.get(key), theirs.get(key)) {
-                    (Some(ours), Some(theirs)) if ours == theirs => {}
-                    (ours, theirs) => problems.push(format!("{language}: {key} is {ours:?}, gui_tauri has {theirs:?}")),
-                }
-            }
-        }
-        assert!(problems.is_empty(), "{}", problems.join("\n"));
+        ]);
     }
 
-    /// The export results' strings (`gui-export-3`) say in every language what `gui_tauri`'s catalogue says, its
-    /// `{{x}}` read as `%{x}`, and the write failure names its file and folder in `en`, `de` and `ja`.
+    /// The export results' strings (`gui-export-3`) are in every language, and the write failure names its file and
+    /// folder in `en`, `de` and `ja`.
     #[test]
     fn the_export_result_strings_are_in_every_locale_and_interpolate() {
-        const KEYS: [&str; 6] = [
+        assert_in_every_locale(&[
             "export.queue.writeFailed",
             "export.queue.enhanceFailed",
             "export.queue.unreadable",
             "export.queue.analysisFailed",
             "export.queue.copied",
             "errors.revealFailed",
-        ];
-        let reference_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gui_tauri/frontend/i18n/locales");
-        let mut problems = Vec::new();
-
-        for language in LANGUAGES {
-            let ours = catalogue(language);
-            let path = reference_dir.join(format!("{language}.json"));
-            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
-            let mut theirs = Catalogue::new();
-            flatten("", &value, &mut theirs);
-
-            for key in KEYS {
-                let converted = theirs.get(key).map(|text| text.replace("{{", "%{").replace("}}", "}"));
-                if ours.get(key) != converted.as_ref() {
-                    problems.push(format!("{language}: {key} is {:?}, gui_tauri has {converted:?}", ours.get(key)));
-                }
-            }
-        }
-        assert!(problems.is_empty(), "{}", problems.join("\n"));
+        ]);
 
         for language in ["en", "de", "ja"] {
             let written =
@@ -374,30 +355,10 @@ mod tests {
         }
     }
 
-    /// The About dialog's strings say in every language what `gui_tauri`'s catalogue says, its `{{version}}` read as
-    /// `%{version}`, and the version line names its version in `en` and `de`.
+    /// The About dialog's strings are in every language, and the version line names its version.
     #[test]
     fn the_about_dialog_strings_are_in_every_locale_and_interpolate() {
-        const KEYS: [&str; 2] = ["navbar.about_dialog.version", "navbar.about_dialog.iconAlt"];
-        let reference_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gui_tauri/frontend/i18n/locales");
-        let mut problems = Vec::new();
-
-        for language in LANGUAGES {
-            let ours = catalogue(language);
-            let path = reference_dir.join(format!("{language}.json"));
-            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
-            let mut theirs = Catalogue::new();
-            flatten("", &value, &mut theirs);
-
-            for key in KEYS {
-                let converted = theirs.get(key).map(|text| text.replace("{{", "%{").replace("}}", "}"));
-                if converted.is_none() || ours.get(key) != converted.as_ref() {
-                    problems.push(format!("{language}: {key} is {:?}, gui_tauri has {converted:?}", ours.get(key)));
-                }
-            }
-        }
-        assert!(problems.is_empty(), "{}", problems.join("\n"));
+        assert_in_every_locale(&["navbar.about_dialog.version", "navbar.about_dialog.iconAlt"]);
 
         assert_eq!(t!("navbar.about_dialog.version", locale = "en", version = "1.2.3"), "Version 1.2.3");
         assert_eq!(t!("navbar.about_dialog.version", locale = "de", version = "1.2.3"), "Version 1.2.3");
@@ -436,8 +397,7 @@ mod tests {
             }
 
             // Every string carries the placeholders `en`'s does. A plural form is compared with `en`'s `_other`, less
-            // `%{count}`, which a form for one may leave unsaid ("The file \"a.txt\" is not supported."), as i18next
-            // allows.
+            // `%{count}`, which a form for one may leave unsaid ("The file \"a.txt\" is not supported.").
             for (key, text) in &catalogue {
                 let reference = match plural_form(key) {
                     Some((base, _)) => en.get(&format!("{base}_other")),
@@ -494,7 +454,7 @@ mod tests {
                     problems.push(format!("{language}: {key} has an unbalanced tag: {text}"));
                 }
             }
-            // The emphasis `gui_tauri` draws: one bold clause in the second paragraph, Settings and the AI processor
+            // The design's emphasis: one bold clause in the second paragraph, Settings and the AI processor
             // in the footnote.
             for (key, bold, underlined) in [("dialogs.tensorRT.optimization", 1, 0), ("dialogs.tensorRT.footer", 1, 1)]
             {
@@ -502,7 +462,7 @@ mod tests {
                 let (_, runs) = crate::ui::rich::parse(text, None);
                 let count = |f: fn(&gpui_kit::HighlightStyle) -> bool| runs.iter().filter(|(_, s)| f(s)).count();
                 if count(|s| s.font_weight.is_some()) != bold || count(|s| s.underline.is_some()) != underlined {
-                    problems.push(format!("{language}: {key} does not carry the reference's emphasis: {text}"));
+                    problems.push(format!("{language}: {key} does not carry the design's emphasis: {text}"));
                 }
             }
         }
@@ -525,7 +485,7 @@ mod tests {
                     continue;
                 };
                 if text.contains("{{") || text.contains("}}") {
-                    problems.push(format!("{language}: {key} keeps an i18next placeholder: {text}"));
+                    problems.push(format!("{language}: {key} keeps a double-brace placeholder: {text}"));
                 }
             }
         }
@@ -570,7 +530,7 @@ mod tests {
                     continue;
                 };
                 if text.contains("{{") || text.contains("}}") || text.contains("<br") {
-                    problems.push(format!("{language}: {key} keeps i18next markup: {text}"));
+                    problems.push(format!("{language}: {key} keeps double-brace or <br> markup: {text}"));
                 }
             }
         }
@@ -637,7 +597,7 @@ mod tests {
                     continue;
                 };
                 if text.contains("{{") || text.contains("}}") {
-                    problems.push(format!("{language}: {key} keeps an i18next placeholder: {text}"));
+                    problems.push(format!("{language}: {key} keeps a double-brace placeholder: {text}"));
                 }
             }
             let shortcut = catalogue.get("enhancements.scale.shortcut").map(String::as_str).unwrap_or("");
@@ -677,7 +637,7 @@ mod tests {
                     continue;
                 };
                 if text.contains("{{") || text.contains("}}") {
-                    problems.push(format!("{language}: {key} keeps an i18next placeholder: {text}"));
+                    problems.push(format!("{language}: {key} keeps a double-brace placeholder: {text}"));
                 }
             }
             let downloading = catalogue.get("preview.progress.downloading").map(String::as_str).unwrap_or("");
@@ -739,7 +699,7 @@ mod tests {
     }
 
     #[test]
-    fn locales_interpolate_and_break_lines_as_gui_tauri_does() {
+    fn locales_interpolate_and_break_lines() {
         assert_eq!(t!("navbar.version", locale = "en", version = "26.10.0"), "v26.10.0");
         assert_eq!(t!("preview.empty.title", locale = "en"), "Drag and drop images\nto start editing them");
     }
@@ -753,8 +713,8 @@ mod tests {
     }
 
     #[test]
-    fn plurals_match_what_i18next_produces() {
-        // i18next's output for `t("sidebar.exportImage", { count })` in each language, from `gui_tauri`'s catalogues.
+    fn plurals_pick_each_languages_cldr_form() {
+        // `sidebar.exportImage` at each count, in languages with different CLDR cardinal rules.
         let ru_one = "Экспортировать изображение";
         let ru_many = "Экспортировать изображения";
         let cases = [

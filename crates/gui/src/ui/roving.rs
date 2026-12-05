@@ -1,4 +1,4 @@
-//! Radix's roving focus over a row of options: one tab stop, and the arrows moving focus between the options, wrapping
+//! Roving focus over a row of options: one tab stop, and the arrows moving focus between the options, wrapping
 //! at either end, without choosing. The model tray and the Scale shortcuts rove this way; the radio group moves its
 //! choice with the same step.
 

@@ -1,5 +1,4 @@
-//! An upscale's Scale control (screen 11): `gui_tauri`'s `features/enhancements/ScaleControl.tsx` and the scale half of
-//! `UpscaleOptions.tsx`.
+//! An upscale's Scale control (screen 11).
 //!
 //! A typed multiplier with an `x` unit, a Max shortcut, and the 1x / 2x / 4x shortcuts beside a Custom marker. Its
 //! bounds are the selected model's own published `scale` range, read from the catalogue, so this crate holds no
@@ -7,7 +6,7 @@
 //!
 //! **The field holds text, the entry holds the value.** `1.` and an empty field are states of the field that no scale
 //! corresponds to, so the text lives in a [`ScaleField`] the row keeps, beside its popover, while the value lives on the
-//! list. What a keystroke does is `ScaleControl.onType`'s:
+//! list. What a keystroke does:
 //!
 //! - an empty field, a trailing `.`, or a value below the minimum is held, and nothing is written: each is a prefix of
 //!   the value being typed, and rewriting the field under it would make `1.5` (or, in a range starting above 1, `12`)
@@ -25,13 +24,13 @@
 //! where the text is not a number. A value that did not change writes nothing, so tabbing through costs no run.
 //!
 //! When the entry changes from elsewhere (a shortcut, Max), the field is reseeded from it unless it has focus: the
-//! [`ScaleField`] observes the list, which is the reference's `useEffect([value])`, so drawing the panel writes nothing.
+//! [`ScaleField`] observes the list, so drawing the panel writes nothing.
 //!
 //! **Which GPUI-Kit layer.** The field is Kit's styled `Input`, with its suffix slot holding the unit; Max is the
 //! application's secondary `Button`; the shortcuts are Kit's base `ToggleGroup` of base `Toggle`s, styled here as the
 //! model tray's are, since Kit's styled group paints the chosen item in `accent`. The base group brings no roving focus,
 //! so the shortcuts take the tray's: the chosen one is the group's only tab stop, the arrows move focus between them
-//! (wrapping at either end), and Space or Enter chooses the focused one, as in the reference's Radix `ToggleGroup`.
+//! (wrapping at either end), and Space or Enter chooses the focused one.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -58,19 +57,18 @@ pub const CONTEXT: &str = "ScaleShortcuts";
 /// The multipliers offered as shortcuts, in the order the design draws them.
 const SHORTCUTS: [f64; 3] = [1.0, 2.0, 4.0];
 
-/// The field's and Max's `h-8.5`.
+/// The field's and Max's height.
 const FIELD_HEIGHT: Pixels = px(34.0);
 
-/// A shortcut's `h-7.5`.
+/// A shortcut's height.
 const SHORTCUT_HEIGHT: Pixels = px(30.0);
 
-/// The field's `px-2.5`.
+/// The field's horizontal padding.
 const FIELD_PADDING: Pixels = px(10.0);
 
-/// Where the field and Max start before sharing the row's free space equally. Both are `flex-1`, and CSS takes that
-/// zero basis from the content box, so each one starts from its own padding and border: the field's `px-2.5` and 1px
-/// border, Max's `px-4`. GPUI takes the basis from the border box, so the starting widths are given here. The running
-/// `gui_tauri` draws them 126 and 136 wide in its 296px panel, and these reproduce that.
+/// Where the field and Max start before sharing the row's free space equally: each from its own padding and border,
+/// the field's 10px a side and 1px border, Max's 16px a side. GPUI takes a flex basis from the border box, so the
+/// starting widths are given here. In the 296px panel they come out 126 and 136 wide.
 const FIELD_BASIS: Pixels = px(22.0);
 const MAX_BASIS: Pixels = px(32.0);
 
@@ -100,7 +98,7 @@ impl ScaleField {
     }
 
     /// The entry changed from elsewhere (a shortcut, Max, or the list written from anywhere): the field shows its
-    /// value again, unless the user is typing in it. The reference's `useEffect([value])`.
+    /// value again, unless the user is typing in it.
     fn follow(&self, window: &mut Window, cx: &mut App) {
         let Some(scale) = self.current(cx).and_then(scale_of) else { return };
         let shown = scale_text(scale);
@@ -369,7 +367,7 @@ fn shortcut_toggle(
             let write = write.clone();
             this.on_change(move |_, _, _, cx| write(shortcut, cx))
         })
-        // 1:1:1:2, `flex-1` and Custom's `flex-2`.
+        // 1:1:1:2: each shortcut grows by 1 and Custom by 2.
         .flex_1()
         .when(shortcut.is_none(), |mut this| {
             this.style().flex_grow = Some(2.0);
@@ -486,7 +484,7 @@ mod tests {
         assert_eq!(chosen(cx), 1);
         let (field, max) = (field(cx), bounds("scale-max", cx));
         assert_eq!(field.size.height, px(34.0));
-        // `gui_tauri`'s split of the row: 126 and 136 in the 296px panel.
+        // The row's split: 126 and 136 in the 296px panel.
         assert!((field.size.width - px(126.0)).abs() <= px(0.5), "the field is {field:?}");
         assert!((max.size.width - px(136.0)).abs() <= px(0.5), "Max is {max:?}");
         let shortcuts: Vec<_> = (0..4).map(|index| shortcut(index, cx)).collect();

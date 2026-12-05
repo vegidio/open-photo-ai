@@ -68,7 +68,7 @@ pub fn measure_outset<S: 'static>(
     .bottom(-outset)
 }
 
-/// A menu's rule between groups, shadcn's `-mx-1 my-1 h-px bg-border`: out to the menu's `p-1` padding.
+/// A menu's rule between groups: a 1px `border` line with 4px above and below, out over the menu's 4px padding.
 pub fn separator(cx: &App) -> Div {
     div().flex_none().h(px(1.0)).my_1().mx(-px(4.0)).bg(cx.theme().border)
 }
@@ -106,7 +106,8 @@ pub fn hover_highlight<S: 'static>(
 }
 
 /// A popover's surface, `id`, holding the focus of `popover` in the key `context`: Escape and a press anywhere outside
-/// it dismiss it, a press on its trigger included, and it is drawn as shadcn's popover is, at `radius`.
+/// it dismiss it, a press on its trigger included. It is drawn on `popover` with a 1px `border` and a medium shadow, at
+/// `radius`.
 pub fn surface(
     id: impl Into<ElementId>,
     popover: &Entity<PopoverState>,
@@ -138,8 +139,8 @@ pub fn surface(
 }
 
 /// `surface` placed to the left of `trigger`, `offset` clear of it, its top edge `walk_down` down the trigger: Kit's
-/// positioner has no cross-axis offset of its own, so the trigger's bounds are walked down instead. Radix's collision
-/// padding is 0: the popover may reach the window's edge, and no further.
+/// positioner has no cross-axis offset of its own, so the trigger's bounds are walked down instead. It keeps no margin
+/// from the window's edge: the popover may reach it, and no further.
 pub fn beside_left(trigger: Bounds<Pixels>, walk_down: Pixels, offset: Pixels, surface: impl IntoElement) -> Deferred {
     let anchor = Bounds { origin: point(trigger.origin.x, trigger.origin.y + walk_down), size: trigger.size };
     deferred(

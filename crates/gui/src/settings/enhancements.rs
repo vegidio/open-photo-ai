@@ -1,6 +1,5 @@
 //! Screen 17c, the Enhancements page: one table, one row per enhancement in apply order, each with the model it starts
-//! with and whether Autopilot may suggest it. `gui_tauri`'s `features/settings/EnhancementsPage.tsx` and the parts of
-//! `lib/enhancements.ts` and `stores/settings.ts` it reads.
+//! with and whether Autopilot may suggest it.
 //!
 //! Also the two preferences the page edits, as [`Settings`] stores them: [`ModelChoices`] and [`AutopilotExcluded`].
 //! No model vocabulary of this crate's own: every name, codename, precision and order comes from [`opai::catalogue`]
@@ -40,7 +39,7 @@ impl ModelChoice {
         Self { codename: variant.codename, precision }
     }
 
-    /// How the file spells it, `<codename>_<precision>`, as `gui_tauri` does: `stockholm_fp32`.
+    /// How the file spells it, `<codename>_<precision>`: `stockholm_fp32`.
     fn spelling(self) -> String {
         format!("{}_{}", self.codename, self.precision.as_str())
     }
@@ -136,7 +135,7 @@ pub fn default_model(family: Family) -> Option<ModelChoice> {
 }
 
 /// The model `family` starts with: the one chosen in `choices`, or [`default_model`]. What the page shows, and what
-/// the add-enhancement port reads.
+/// a newly added enhancement starts with.
 pub fn resolved(choices: &ModelChoices, family: Family) -> Option<ModelChoice> {
     choices.get(family).or_else(|| default_model(family))
 }
@@ -209,15 +208,15 @@ pub(super) fn lenient_excluded<'de, D: Deserializer<'de>>(deserializer: D) -> Re
     Ok(excluded)
 }
 
-/// One enhancement as this application presents it: its icon and its name. `gui_tauri`'s `ENHANCEMENTS`, which the
-/// sidebar's add menu will read too.
+/// One enhancement as this application presents it: its icon and its name. The sidebar's add menu,
+/// the enhancement rows and the progress chip read it too.
 pub struct Enhancement {
     pub family: Family,
     /// The 16px icon, as an asset path.
     pub icon: &'static str,
     /// The catalogue key of its name.
     pub name: &'static str,
-    /// The catalogue key of its short name, the progress chip's label: `gui_tauri`'s `shortNameKey`.
+    /// The catalogue key of its short name, the progress chip's label.
     pub short_name: &'static str,
 }
 
@@ -274,22 +273,22 @@ pub fn presented(family: Family) -> Option<&'static Enhancement> {
 }
 
 /// How an option's quality is named: by the tier its position has a name for, or by the precision's own spelling
-/// where it has none. `gui_tauri`'s `ModelQuality`.
+/// where it has none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Quality {
     /// The catalogue key of a tier: `models.quality.hd` or `models.quality.md` ("SD"; the key and the text differ on
-    /// purpose, as in the reference).
+    /// purpose).
     Tier(&'static str),
     /// A third precision or later, which no tier names: shown as the library spells it, `int8`.
     Precision(Precision),
 }
 
-/// The tiers a chooser has a name for, in the order the catalogue publishes precisions. `gui_tauri`'s `TIERS`.
+/// The tiers a chooser has a name for, in the order the catalogue publishes precisions.
 const TIERS: [&str; 2] = ["models.quality.hd", "models.quality.md"];
 
 /// The quality of `variant`'s precision at `index`, or `None` where it is published at one precision and a tier would
-/// tell it apart from nothing. Read by position, `qualityAt`: the first is HD and the second SD, which gives Osaka's
-/// `[Fp16, Int8]` HD and SD as the reference's override does.
+/// tell it apart from nothing. Read by position: the first is HD and the second SD, which gives Osaka's
+/// `[Fp16, Int8]` HD and SD.
 fn quality_at(variant: &VariantEntry, index: usize) -> Option<Quality> {
     if variant.precisions.len() < 2 {
         return None;
@@ -346,17 +345,17 @@ pub fn model_options(family: Family) -> Vec<ModelOption> {
         .collect()
 }
 
-/// `minmax(0,1fr) 180px 72px`'s fixed columns.
+/// The model and Autopilot columns' fixed widths; the name takes the rest.
 const MODEL_COLUMN: Pixels = px(180.0);
 const AUTOPILOT_COLUMN: Pixels = px(72.0);
-/// The header's `h-9` and a row's `h-12.5`.
+/// The header's height and a row's.
 const HEADER_HEIGHT: Pixels = px(36.0);
 const ROW_HEIGHT: Pixels = px(50.0);
-/// The select's `h-8 w-full`, in its 180px column.
+/// The select's size: the full width of its 180px column, 32px high.
 const SELECT_SIZE: Size<Pixels> = size(MODEL_COLUMN, px(32.0));
 
-/// The table's three columns, shared by the header and every row so they cannot fall out of line: `COLUMNS`, `grid
-/// grid-cols-[minmax(0,1fr)_180px_72px] items-center gap-4 px-4`, as a flex row, which GPUI can lay out.
+/// The table's three columns, shared by the header and every row so they cannot fall out of line, as a flex
+/// row with a 16px gap and 16px horizontal padding.
 fn columns(height: Pixels, name: impl IntoElement, model: impl IntoElement, autopilot: impl IntoElement) -> Div {
     div()
         .flex()
@@ -432,7 +431,7 @@ fn row(
         .size(SELECT_SIZE)
         .on_change({
             let dialog = dialog.clone();
-            // Stored as chosen, the default included, as the reference stores whatever the user picked.
+            // Stored as chosen, the default included: whatever the user picked is kept.
             move |choice, _, cx| {
                 let choice = *choice;
                 edit(&dialog, cx, |draft| draft.models.set(family, Some(choice)));

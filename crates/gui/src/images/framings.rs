@@ -1,6 +1,5 @@
 //! Each open image's framing, kept in memory beside [`Files`] as [`Views`](super::views::Views) and
-//! [`Faces`](crate::faces::Faces) are, and forgotten when the image closes, by any route. Nothing is persisted, as in
-//! `gui_tauri`.
+//! [`Faces`](crate::faces::Faces) are, and forgotten when the image closes, by any route. Nothing is persisted.
 //!
 //! Not a field of [`ImageRecord`]: the record describes the *file*, and the drawer's strip keeps drawing the file
 //! uncropped. Every observer of [`Files`] would also be woken by a framing change.

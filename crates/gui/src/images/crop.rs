@@ -1,12 +1,10 @@
-//! What a framing is, and what it does to a photograph's pixels and to its identity: `gui_tauri`'s `images/crop.rs`,
-//! re-derived without the IPC.
+//! What a framing is, and what it does to a photograph's pixels and to its identity.
 //!
 //! A framing is the flip, the turn and the rectangle a user drags in the Crop/Rotate dialog. [`frame`] is the one place
 //! one is applied to pixels: directly for a rendition, and through [`cropped`] for what a run, a detection and an
 //! analysis are given. [`identity_of`] is the one place a framed picture is named, whether or not its pixels exist yet.
 //!
-//! The reference's `opai://` six-field encoding, its serde `Wire` shape and its "a crop that cannot be parsed is
-//! refused" path existed because a framing crossed a webview. Here a framing is a Rust value from end to end.
+//! A framing is a Rust value from end to end: it is never encoded to text or parsed back.
 
 // Why this is in `gui` and not in `opai`: a framing exists because a window let someone drag one, in the coordinate
 // space one widget defines, which is also what fixes the flip-flip-rotate-cut order below. `cli` has no framing, so
@@ -27,7 +25,7 @@ const MILLIDEGREES_PER_DEGREE: f64 = 1_000.0;
 /// The framing a user applied to one photograph: two flips, a turn, and the rectangle to cut.
 ///
 /// The turn is an integer count of millidegrees, positive clockwise, and the rectangle is in the *turned* photograph's
-/// coordinate space at the file's full resolution, which is what the cropper reports.
+/// coordinate space at the file's full resolution, which is what the Crop/Rotate dialog reports.
 // An integer count of millidegrees, not a float of degrees: a crop is part of three keys (a `Rendition`, a run's
 // `Wanted` and the derived identity), and `f64` is neither `Eq` nor `Hash`, because `NaN != NaN` and `0.0 == -0.0`
 // while their bit patterns differ. `Crop::rotation_degrees` is the one place it becomes a float.

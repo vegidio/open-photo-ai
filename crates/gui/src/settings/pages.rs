@@ -1,7 +1,7 @@
 //! The settings surface's pages: one table read by the nav, the page header and Reset to defaults, so the three cannot
-//! disagree about which page a preference is on. `gui_tauri`'s `features/settings/pages.ts`.
+//! disagree about which page a preference is on.
 //!
-//! A later slice adds a page by adding a row here and a body in [`super::dialog`]; the nav draws whatever the table
+//! A new page is added by adding a row here and a body in [`super::dialog`]; the nav draws whatever the table
 //! holds.
 
 use super::Settings;

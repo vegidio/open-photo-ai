@@ -1,16 +1,14 @@
-//! A drifting field of particles, drawn behind whatever is placed over it: `gui_tauri`'s `components/ui/particles.tsx`,
-//! MagicUI's `Particles` with the reference's three changes from upstream.
+//! A drifting field of particles, drawn behind whatever is placed over it.
 //!
-//! 1. **No mouse attraction.** Upstream leans every particle towards the cursor; the reference removed it, and with it
-//!    the translation it drove, which is zero at every frame once the pointer is gone.
-//! 2. **Its own bounds, not the window's.** A change of the field's size respawns the whole field, as the reference's
-//!    `ResizeObserver` does, so a field stretched to a new box never bunches up along the edge that moved.
+//! Each particle spawns somewhere in the box with a drift and a target opacity of its own, moves by its drift every
+//! frame (`speed` is in pixels per *frame*), fades as it nears the edge, and is replaced once it has left the box.
+//!
+//! 1. **No mouse attraction.** The particles take no notice of the cursor.
+//! 2. **Its own bounds, not the window's.** A change of the field's size respawns the whole field, so a field stretched
+//!    to a new box never bunches up along the edge that moved.
 //! 3. **It animates only while the window is active.** Stopping leaves the last frame painted, so the field is still
 //!    drawn while the window is away; the particles live in the element's state, so nothing reshuffles when it
 //!    resumes.
-//!
-//! Everything else is upstream's: the spawn, the per-particle `targetAlpha`, the fade as a particle nears the edge,
-//! the respawn once it has left the box, and `speed` in pixels per *frame*.
 //!
 //! **Raw GPUI**: neither Kit's styled components nor its base primitives have a particle, canvas-animation or
 //! decorative-surface primitive, so this is GPUI's `canvas` painting each particle as a circular `paint_quad`. It is
@@ -47,7 +45,7 @@ impl Random {
         Self(nanos ^ 0x9e37_79b9_7f4a_7c15)
     }
 
-    /// A number in `[0, 1)`: `Math.random()`.
+    /// A number in `[0, 1)`.
     fn next(&mut self) -> f32 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
@@ -75,7 +73,7 @@ impl Field {
         Self { width: 0.0, height: 0.0, quantity, size, speed, circles: Vec::new(), random }
     }
 
-    /// A particle somewhere in the box, at a drift and a target opacity of its own: upstream's `circleParams`.
+    /// A particle somewhere in the box, at a drift and a target opacity of its own.
     fn spawn(&mut self) -> Circle {
         let random = &mut self.random;
         Circle {
@@ -144,7 +142,7 @@ pub struct Particles {
 }
 
 impl Particles {
-    /// Upstream's defaults: 100 white particles at size 0.4 drifting at 0.1.
+    /// 100 white particles at size 0.4 drifting at 0.1.
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self { id: id.into(), quantity: 100, size: 0.4, color: white(), speed: 0.1 }
     }
@@ -266,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn a_spawned_particle_matches_upstreams_ranges() {
+    fn a_spawned_particle_falls_within_the_spawn_ranges() {
         let mut field = Field::new(500, 0.4, 0.2, Random(42));
         field.fit(300.0, 200.0);
 

@@ -1,7 +1,7 @@
 //! Whether a newer release of the application is published, which the navbar answers with an "Update Available"
-//! button. `gui_tauri`'s `src/update.rs` (the check) and the button in `features/navbar/Navbar.tsx`.
+//! button.
 //!
-//! Here rather than in `opai`: only this front end asks. `cli` never checks, and neither did the Go/Wails reference's.
+//! Here rather than in `opai`: only this front end asks. `cli` never checks, and neither did the Go/Wails app.
 //!
 //! **Once per launch.** [`start`] is called from the launch path, not when the navbar mounts, so "once" holds by
 //! construction rather than by the navbar never being rebuilt, and a test can set the answer without a request of
@@ -12,9 +12,9 @@
 //! that drew it every frame, and GPUI redraws every view above a redrawn one too. Inside
 //! [`Navbar`](crate::navbar::Navbar), even as a view of its own, it would redraw the navbar every frame, which the
 //! navbar's place as a cached view in the shell exists to prevent. So [`UpdateButton`] is the shell's child, laid over
-//! the navbar's right end, and the navbar keeps an empty slot as wide as the button in the row where the reference draws
-//! it. The button reports its width to [`width`], which the navbar reads, so the navbar is redrawn only when the width
-//! changes: when the button first lays out, and when the language changes.
+//! the navbar's right end, and the navbar keeps an empty slot as wide as the button in its row. The button reports its
+//! width to [`width`], which the navbar reads, so the navbar is redrawn only when the width changes: when the button
+//! first lays out, and when the language changes.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -147,11 +147,11 @@ fn answered(result: Result<bool, impl std::fmt::Display>) -> bool {
     })
 }
 
-/// One pulse: Tailwind's `animate-pulse`, `2s cubic-bezier(0.4, 0, 0.6, 1) infinite`.
+/// One pulse: 2s, eased by `cubic-bezier(0.4, 0, 0.6, 1)`, repeating.
 const PULSE: Duration = Duration::from_secs(2);
 
-/// The opacity `progress` (0 to 1) through one pulse draws at: Tailwind's `pulse` keyframes, `50% { opacity: .5 }`,
-/// with the easing applied to each half as CSS applies a timing function between keyframes.
+/// The opacity `progress` (0 to 1) through one pulse draws at: full at either end and 50% halfway, with the easing
+/// applied to each half separately.
 fn pulse_opacity(progress: f32, ease: &impl Fn(f32) -> f32) -> f32 {
     if progress < 0.5 {
         1.0 - 0.5 * ease(progress * 2.0)
@@ -160,9 +160,9 @@ fn pulse_opacity(progress: f32, ease: &impl Fn(f32) -> f32) -> f32 {
     }
 }
 
-/// The navbar's "Update Available" button: `<Button size="sm" className="ml-1 animate-pulse">`, the default variant.
-/// Pressing it opens the project's releases page and leaves it up, as the reference's does. The `ml-1` is the navbar's
-/// slot's: the shell sets this button over that slot.
+/// The navbar's "Update Available" button: a small, pulsing button in the default variant. Pressing it opens the
+/// project's releases page and leaves it up. Its 4px left margin is the navbar's slot's: the shell sets this button over
+/// that slot.
 pub struct UpdateButton {
     width: Entity<Pixels>,
 }
@@ -320,7 +320,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pulse_follows_tailwinds_keyframes() {
+    fn the_pulse_dims_to_half_and_back_on_its_curve() {
         let ease = cubic_bezier(0.4, 0.0, 0.6, 1.0);
         let at = |progress: f32| pulse_opacity(progress, &ease);
 

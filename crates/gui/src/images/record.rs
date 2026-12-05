@@ -1,4 +1,4 @@
-//! What a file becomes when the user names it: `gui_tauri`'s `ImageRecord` and `describe_and_admit`, re-derived.
+//! What a file becomes when the user names it: an [`ImageRecord`], described and admitted.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -81,9 +81,9 @@ pub fn extension_of(path: &Path) -> String {
 /// Describes every path, on as many threads as there are CPUs (never more than files), and orders the records by path.
 /// Blocking.
 ///
-/// A worker per CPU pulling from one queue rather than a thread per file, as `gui_tauri` learned: each describe holds a
-/// file open, and a thread per file ran past macOS's 256-descriptor default on a large folder. Ordered by path rather
-/// than by completion, so the same selection lists the same way twice.
+/// A worker per CPU pulling from one queue rather than a thread per file: each describe holds a file open, and a thread
+/// per file ran past macOS's 256-descriptor default on a large folder. Ordered by path rather than by completion, so
+/// the same selection lists the same way twice.
 ///
 /// Each worker runs inside the span current where this is called, the `open_images` or `describe_images` action's, so
 /// the library's work for every file is beneath it: a span does not follow work onto another thread by itself.

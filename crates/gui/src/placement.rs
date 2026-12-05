@@ -1,7 +1,7 @@
 //! Where the window opens, and what is recorded of where it was.
 //!
-//! New in this application: `gui_tauri` opened centred every time. The record is written once per quit, by the
-//! settings' quit hook (see [`settings::note_window`]); what to open at is [`opening_bounds`], a pure function.
+//! The record is written once per quit, by the settings' quit hook (see [`settings::note_window`]); what to open at is
+//! [`opening_bounds`], a pure function.
 //!
 //! **Wayland** lets no client read or set its window's global position: GPUI reports an origin of (0, 0) there and
 //! ignores the one given. Size and maximised state still come back; the position is the compositor's.

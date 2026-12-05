@@ -1,9 +1,8 @@
 //! The reductions already made, so one request is decoded and reduced once.
 //!
-//! `gui_tauri`'s `renditions.rs` reasoning, holding decoded pixels rather than encoded bytes: GPUI draws a
-//! `RenderImage` directly, so there is nothing to encode. `rust-sak`'s `memo` was considered and does not fit: it
-//! serialises values and keys them by time to live, so every hit would copy megabytes back out, and it has no byte
-//! budget.
+//! It holds decoded pixels rather than encoded bytes: GPUI draws a `RenderImage` directly, so there is nothing to
+//! encode. `rust-sak`'s `memo` was considered and does not fit: it serialises values and keys them by time to live, so
+//! every hit would copy megabytes back out, and it has no byte budget.
 
 use std::sync::Arc;
 

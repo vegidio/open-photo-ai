@@ -1,10 +1,10 @@
-//! The web pages this application links to, and how a user is sent to one. `gui_tauri`'s `src/links.rs`.
+//! The web pages this application links to, and how a user is sent to one.
 //!
 //! A closed set: the About dialog and the navbar's "Update Available" name *which* page they want as a [`Link`], never
 //! an address, so nothing can ask the window to open an arbitrary one.
 //!
 //! **Opened by the system's own opener, not GPUI's `open_url`.** GPUI's reports nothing back - on macOS it drops
-//! `NSWorkspace`'s answer - so a page the system would not open could not be logged, as the reference logs it. The
+//! `NSWorkspace`'s answer - so a page the system would not open could not be logged. The
 //! application installs [`open::that`] at launch ([`install`]), and a refusal is logged naming the address. It runs on a
 //! background thread, because it waits for the system's opener to answer. Where none is installed - GPUI's test platform
 //! - the page goes to `open_url`, which that platform records.
@@ -55,7 +55,7 @@ impl Link {
     /// The About dialog's links, in the order it draws them, left to right. [`Link::Releases`] is not one of them.
     pub const ABOUT: [Self; 2] = [Self::Repository, Self::Website];
 
-    /// The address the link opens: `gui_tauri`'s `Link::url`.
+    /// The address the link opens.
     pub const fn url(self) -> &'static str {
         match self {
             Self::Repository => repository!(),

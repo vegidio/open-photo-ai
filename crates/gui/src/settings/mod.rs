@@ -1,15 +1,15 @@
 //! The GUI's own preferences, in `gui-settings.json` in the application's configuration directory.
 //!
-//! `gui_tauri` kept these in the webview's `localStorage`, which has no GPUI equivalent. They are GUI preferences - the
-//! CLI takes `--autopilot` per invocation and stores nothing - so the file is this crate's, not `opai`'s. Autopilot, the
-//! processor, the canvas's comparison, the language, whether the window reopens where it was, the canvas's background,
-//! the analytics choice, each enhancement's default model, the Autopilot exclusions, each lossy export format's quality,
-//! and whether and after how many days unused models are deleted are stored: every field of the Settings dialog.
+//! They are GUI preferences - the CLI takes `--autopilot` per invocation and stores nothing - so the file is this
+//! crate's, not `opai`'s. Autopilot, the processor, the canvas's comparison, the language, whether the window reopens
+//! where it was, the canvas's background, the analytics choice, each enhancement's default model, the Autopilot
+//! exclusions, each lossy export format's quality, and whether and after how many days unused models are deleted are
+//! stored: every field of the Settings dialog.
 //!
 //! The Settings dialog edits a draft of these ([`dialog`]), which reaches this store only through [`update`] on Save.
 //!
 //! The file also records whether the TensorRT question was answered. That record is not a preference: it sits beside
-//! [`Settings`] in [`Stored`] rather than inside it, so what a future Settings dialog drafts and resets cannot clear it.
+//! [`Settings`] in [`Stored`] rather than inside it, so what the Settings dialog drafts and resets cannot clear it.
 //! Both live in one file, so the answer and the record are one atomic write and a restart never finds one without the
 //! other. The window's placement at the last quit is recorded the same way, beside [`Settings`] (see [`window`]).
 //!
@@ -90,23 +90,23 @@ pub struct Settings {
     #[serde(deserialize_with = "lenient_analytics")]
     pub analytics: bool,
     /// The model each enhancement starts with, where the user chose one; a family never chosen reads as
-    /// [`enhancements::default_model`]. Read through [`enhancements::resolved`]. Nothing reads it yet: the
-    /// add-enhancement port does.
+    /// [`enhancements::default_model`]. Read through [`enhancements::resolved`] when an enhancement is added, by hand
+    /// or by Autopilot.
     #[serde(
         deserialize_with = "enhancements::lenient_models",
         skip_serializing_if = "ModelChoices::is_empty"
     )]
     pub models: ModelChoices,
-    /// The enhancements the user switched Autopilot off for; every one is allowed unless switched off here. Nothing
-    /// reads it yet: the port of the Autopilot analysis does.
+    /// The enhancements the user switched Autopilot off for; every one is allowed unless switched off here. Read by
+    /// [`crate::autopilot`], which does not suggest an excluded one.
     #[serde(
         deserialize_with = "enhancements::lenient_excluded",
         skip_serializing_if = "AutopilotExcluded::is_empty"
     )]
     pub autopilot_excluded: AutopilotExcluded,
     /// The quality each lossy export format is written at, where the user chose one; a format never chosen reads as
-    /// its published starting value. Read through [`export::quality_for`]. Nothing reads it yet: the `gui-export` port
-    /// does.
+    /// its published starting value. Read through [`export::quality_for`] by the export dialog, which
+    /// seeds its quality draft from it.
     #[serde(
         deserialize_with = "export::lenient_qualities",
         skip_serializing_if = "ExportQualities::is_empty"
@@ -142,7 +142,8 @@ impl Default for Settings {
     }
 }
 
-/// What the canvas draws behind the image, `gui_tauri`'s `BACKGROUNDS`, stored lowercase as it spells them.
+/// What the canvas draws behind the image, stored lowercase: the spelling the settings file and the analytics events
+/// carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Background {
@@ -204,7 +205,7 @@ fn lenient_asked<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::
     lenient_or(deserializer, false, "TensorRT record")
 }
 
-/// Reads the stored analytics choice, answering anything but a boolean with on and a warning, as `gui_tauri` does.
+/// Reads the stored analytics choice, answering anything but a boolean with on and a warning.
 fn lenient_analytics<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
     lenient_or(deserializer, true, "analytics choice")
 }
@@ -612,7 +613,7 @@ mod tests {
     }
 
     #[test]
-    fn each_comparison_is_written_and_read_in_the_references_spelling() {
+    fn each_comparison_is_written_and_read_in_the_stored_spelling() {
         let dir = temp_dir();
 
         for (mode, spelling) in
@@ -755,7 +756,7 @@ mod tests {
     }
 
     #[test]
-    fn each_background_and_analytics_choice_is_written_in_the_references_spelling() {
+    fn each_background_and_analytics_choice_is_written_in_the_stored_spelling() {
         let dir = temp_dir();
 
         for (background, spelling) in [(Background::Particles, "particles"), (Background::Dotted, "dotted")] {

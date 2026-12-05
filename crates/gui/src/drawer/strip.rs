@@ -1,9 +1,8 @@
-//! The drawer's body: the strip of open images, `gui_tauri`'s `DrawerBody.tsx` and `DrawerItem.tsx`.
+//! The drawer's body: the strip of open images.
 //!
 //! One square thumbnail per open file, in the order opened, scrolling sideways. Windowed with Kit's `h_virtual_list`:
 //! only the thumbnails at or near the visible part are laid out, and only those ask for pixels, so several hundred open
-//! files cost what the dozen in view cost. The reference's spacers, `loading="lazy"` and per-item selectors are the
-//! webview's way to the same end and are not ported.
+//! files cost what the dozen in view cost.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -25,26 +24,25 @@ use crate::images::{Files, ImageRecord, Rendition};
 use crate::theme::{ActiveAppTheme, RADIUS_LG};
 use crate::ui::Checkbox;
 
-/// The longest edge a thumbnail asks for: `THUMBNAIL_BOUND`. It covers a 104px square's cover-crop at 2x for every
-/// common aspect ratio.
+/// The longest edge a thumbnail asks for. It covers a 104px square's cover-crop at 2x for every common aspect ratio.
 pub const THUMBNAIL_BOUND: u32 = 384;
 
-/// The strip's `px-4`.
+/// The strip's horizontal padding.
 const PADDING_X: Pixels = px(16.0);
 
-/// The strip's `py-3`.
+/// The strip's vertical padding.
 const PADDING_Y: Pixels = px(12.0);
 
-/// The gap between thumbnails: `gap-4`.
+/// The gap between thumbnails.
 const GAP: Pixels = px(16.0);
 
-/// The design's outline around the current thumbnail: `outline-3`.
+/// The design's outline around the current thumbnail.
 const OUTLINE: Pixels = px(3.0);
 
-/// The name bar's `h-[22px]`.
+/// The name bar's height.
 const NAME_BAR: Pixels = px(22.0);
 
-/// The overlaid checkbox's `size-[18px]`.
+/// The overlaid checkbox's size.
 const CHECKBOX: Pixels = px(18.0);
 
 /// How many thumbnails either side of the laid-out ones keep their pixels. Further out they are let go, so the strip
@@ -62,8 +60,8 @@ enum Thumb {
 /// What the strip remembers between frames.
 pub struct Strip {
     scroll: VirtualListScrollHandle,
-    /// A thumbnail's side: the height inside the strip's padding, as last laid out. A scrollbar that takes space shrinks
-    /// it there, as the reference's `ResizeObserver` does; Kit's overlays on every platform, so it is 104px.
+    /// A thumbnail's side: the height inside the strip's padding, as last laid out. A scrollbar that takes space would
+    /// shrink it; Kit's overlays on every platform, so it is 104px.
     side: Pixels,
     /// The side the strip's measuring element last reported, shared with it so a frame that lays the strip out the
     /// same as the last schedules no update.
@@ -161,7 +159,8 @@ impl Strip {
 }
 
 impl Drawer {
-    /// The strip: `bg-secondary px-4 py-3 gap-4`, 128px tall, with Kit's horizontal scrollbar over it.
+    /// The strip: on `secondary`, with 16px by 12px padding and 16px gaps, 128px tall, with Kit's horizontal scrollbar
+    /// over it.
     pub(super) fn strip(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let count = self.files.read(cx).records().len();
         if count == 0 {
@@ -179,7 +178,7 @@ impl Drawer {
             .h(DRAWER_HEIGHT)
             .bg(cx.theme().secondary)
             // A thumbnail's menu is placed from where its trigger was laid out, so scrolling the strip from under it
-            // closes it, as Radix closes a menu when an ancestor of its trigger scrolls.
+            // closes it.
             .on_scroll(|_, window, cx| file_menu::dismiss_drawer_menu(window, cx))
             .child(
                 h_virtual_list(cx.entity(), "drawer-strip-list", sizes, |this: &mut Self, range, window, cx| {
@@ -297,7 +296,7 @@ impl Drawer {
 
     /// One open image: a button covering the square and holding the photograph, the outline when it is current, the
     /// name bar with the file options control, and the checkbox that picks it. The checkbox and the bar are the button's
-    /// siblings, not its children, as in the reference.
+    /// siblings, not its children.
     fn thumbnail(
         &mut self,
         index: usize,
@@ -356,7 +355,7 @@ impl Drawer {
             // GPUI has no outline: a border 3px outside the square, so it costs the square no space. Its corners follow
             // the square's, out by the outline's width, as a CSS outline's do. Kit's list masks to its padded bounds,
             // and the padding is wider than the outline, so nothing clips it. The keyboard's focus uses the same shape
-            // in `ring`, where the webview draws its own focus outline.
+            // in `ring`.
             .children(outline.map(|color| {
                 div()
                     .when(current, |this| this.debug_selector(|| "drawer-item-outline".into()))
@@ -393,8 +392,7 @@ impl Drawer {
                             .truncate()
                             .child(name.clone()),
                     )
-                    // Takes its own presses, as the reference's `pointer-events-auto` trigger does, so opening the menu
-                    // does not choose the image.
+                    // Takes its own presses, so opening the menu does not choose the image.
                     .child(
                         div()
                             .debug_selector(move || format!("drawer-item-{index}-options"))
@@ -717,7 +715,7 @@ mod tests {
         }
         assert_eq!(focused(cx), Some(first), "Tab never reached the first thumbnail");
 
-        // Its file options control and its checkbox, in the reference's order, and then the next thumbnail.
+        // Its file options control and its checkbox, in that order, and then the next thumbnail.
         for stop in ["file options control", "checkbox"] {
             crate::ui::test_tab(cx);
             let between = focused(cx);

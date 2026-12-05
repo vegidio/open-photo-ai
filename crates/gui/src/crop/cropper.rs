@@ -6,7 +6,7 @@
 //! `div` that takes the wheel and the pinch, as the preview's canvas does. The element only maps pixels to the
 //! [`Model`]; every rule about where the rectangle may be is the model's.
 //!
-//! **Layout** (`gui_tauri`'s `p-1.5` and `ClippedBackground`):
+//! **Layout**:
 //!
 //! | Region | What it is |
 //! |--------|------------|
@@ -43,48 +43,46 @@ use crate::images::backend::{self, Keep};
 use crate::images::crop::Crop;
 use crate::images::{ImageRecord, Rendition};
 
-/// The longest edge of the rendition the cropper turns: the reference's `CROP_DIALOG_BOUND`, which covers the pane at
+/// The longest edge of the rendition the cropper turns, which covers the pane at
 /// 2x on wide windows and is what a 60-megapixel photograph reduces to.
 pub const CROPPER_BOUND: u32 = 3072;
 
-/// The ring inside the pane that keeps the handles whole: the reference's `p-1.5`.
+/// The ring inside the pane that keeps the handles whole: 6px on every side.
 pub const HANDLE_RING: f32 = 6.0;
 
 /// A handle's drawn square.
 const HANDLE: f32 = 10.0;
 
-/// A handle's hit square, wider than its drawing, as the widget's handler wrapper is.
+/// A handle's hit square, wider than its drawing.
 const HANDLE_HIT: f32 = 20.0;
 
 /// How far either side of an edge's line the edge takes the pointer.
 const EDGE_BAND: f32 = 6.0;
 
-/// How long a mirror, a quarter turn, a reset or a ratio takes to draw: `react-advanced-cropper`'s default transition.
+/// How long a mirror, a quarter turn, a reset or a ratio takes to draw.
 pub const MOTION: Duration = Duration::from_millis(350);
 
-/// How much one wheel or pinch event magnifies, as a ratio of the current scale: `CROP_ZOOM_WHEEL_RATIO`.
+/// How much one wheel or pinch event magnifies, as a ratio of the current scale.
 const ZOOM_RATIO: f64 = 0.025;
 
-// The stencil's colours, read from `react-advanced-cropper` 0.20.1's own stylesheet (`dist/style.css`), which
-// `gui_tauri` imports unmodified: `.advanced-cropper { color: white }` is what `currentColor` resolves to below it.
-/// `.advanced-cropper-simple-line`: `rgba(255, 255, 255, 0.3)`.
+// The stencil's colours, all white at some opacity.
+/// The rectangle's outline: white at 30%.
 fn line_colour() -> Hsla {
     white().opacity(0.3)
 }
 
-/// `.advanced-cropper-simple-line--hover`: `white`.
+/// The outline of the edge under the pointer: white.
 fn hover_line_colour() -> Hsla {
     white()
 }
 
-/// `.advanced-cropper-stencil-grid`: `rgba(255, 255, 255, 0.4)`, the colour of its cells' `currentColor` borders.
-/// Each line is two cells' borders laid over each other, so on screen it composites to `1 - 0.6²` = 0.64 (measured
-/// side by side with `gui_tauri`, gui-crop-3 task 5.1).
+/// The thirds grid: white at 40% per cell border. Each line is two cells' borders laid over each other, so on screen
+/// it composites to `1 - 0.6²` = 0.64 (gui-crop-3 task 5.1).
 fn grid_colour() -> Hsla {
     white().opacity(1.0 - 0.6 * 0.6)
 }
 
-/// `.advanced-cropper-simple-handler`: `background: currentColor`, white.
+/// The handles' fill: white.
 fn handle_colour() -> Hsla {
     white()
 }
@@ -188,9 +186,9 @@ impl Layout {
 /// The zoom a request asks for, held so the view stays usable and the rectangle stays reachable.
 ///
 /// - The scale goes no lower than fitted, and no higher than the scale at which the visible area is the rectangle's
-///   size on one axis: the widget's restriction that the visible area may not be smaller than the coordinates.
+///   size on one axis, so the visible area is never smaller than the rectangle.
 /// - On an axis where the magnified extent overflows the boundary, the extent keeps covering the boundary, and the
-///   rectangle stays inside the visible area, since the widget confines it there. Elsewhere the extent is centred.
+///   rectangle stays inside the visible area, since a drag is confined there. Elsewhere the extent is centred.
 fn clamp_zoom(zoom: Zoom, extent: (f64, f64), boundary: Size<Pixels>, fit: f64, rect: Rect) -> Zoom {
     let boundary = (f64::from(f32::from(boundary.width)), f64::from(f32::from(boundary.height)));
     if fit <= 0.0 || !zoom.scale.is_finite() {
@@ -227,7 +225,7 @@ pub enum Target {
 
 /// The cursor for a grip, `dragging` or only hovered.
 ///
-/// GPUI has no `move` cursor, so the body takes the closest it has: a parity gap for the side-by-side.
+/// GPUI has no `move` cursor, so the body takes the closest it has.
 pub fn cursor_for(target: Option<Target>, dragging: bool) -> CursorStyle {
     let Some(Target::Grip(grip)) = target else { return CursorStyle::Arrow };
     match (grip.horizontal, grip.vertical) {
@@ -585,7 +583,7 @@ impl Cropper {
     }
 
     fn press(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        // `gui_tauri`'s `disabled: transitions.active`: nothing is taken hold of while the pose moves.
+        // Nothing is taken hold of while the pose moves.
         if self.moving {
             return;
         }
@@ -716,7 +714,7 @@ impl Render for Cropper {
             .debug_selector(|| "cropper".into())
             .relative()
             .size_full()
-            // Every event is one step, whatever its size, as the widget's wheel is. Up magnifies.
+            // Every event is one step, whatever its size. Up magnifies.
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 let delta = match event.delta {
                     ScrollDelta::Pixels(delta) => f32::from(delta.y),
@@ -804,7 +802,7 @@ fn paint(frame: &Frame, pane: Bounds<Pixels>, hitbox: &Hitbox, window: &mut Wind
     }
     let layout = Layout::new(pane, frame.extent, frame.zoom);
 
-    // Clipped to the boundary, not the pane: `ClippedBackground`.
+    // Clipped to the boundary, not the pane.
     if let Some(picture) = &frame.picture
         && let Some(placed) = picture_bounds(picture, frame.pose, frame.extent, &layout)
     {
@@ -845,8 +843,8 @@ fn paint_stencil(on_screen: Bounds<Pixels>, lit: Option<Grip>, window: &mut Wind
     let vertical = |x: Pixels| Bounds::new(point(x, top), size(one, height));
     let horizontal = |y: Pixels| Bounds::new(point(left, y), size(width, one));
 
-    // The thirds grid first, so the outline sits over its ends. Each line is centred on its third, as the widget's
-    // cell borders are, rather than starting at it.
+    // The thirds grid first, so the outline sits over its ends. Each line is centred on its third rather than
+    // starting at it.
     let half = px(0.5);
     for third in [1.0 / 3.0, 2.0 / 3.0] {
         window.paint_quad(fill(vertical(left + width * third - half), grid_colour()));

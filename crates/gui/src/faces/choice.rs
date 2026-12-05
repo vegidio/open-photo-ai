@@ -1,5 +1,4 @@
-//! Which of an image's faces a face recovery restores: `gui_tauri`'s `FaceChoice` (`src/faces.rs`) and the rules of
-//! `lib/faces.ts`, re-derived for one process.
+//! Which of an image's faces a face recovery restores.
 //!
 //! **Exceptions to the default, not a list of faces.** The default is `opai`'s own [`Face::restorable`]: a face small
 //! enough for a recovery to add detail is restored, and a larger one is left alone. The choice records only where the
@@ -7,8 +6,7 @@
 //! user made of it.
 //!
 //! **Keyed by the face's bounding box.** [`Face::new`] quantizes every coordinate to a hundredth of a pixel, so a
-//! re-detection of the same pixels gives equal keys. The reference spells the box as a string only to cross the
-//! webview; nothing crosses here, so the key is `opai`'s [`Rect`] itself.
+//! re-detection of the same pixels gives equal keys, and the key is `opai`'s [`Rect`] itself.
 
 use std::collections::HashSet;
 
@@ -37,7 +35,7 @@ impl FaceChoice {
     }
 
     /// The choice to hold once the faces `shown` were answered in the picker with `off`, the boxes of the ones left
-    /// unchosen: `lib/faces.ts`'s `choiceAfter`.
+    /// unchosen.
     ///
     /// Only exceptions to the default are recorded: a face turned off although restorable goes in `skipped`, one
     /// turned on although not goes in `restored`, and a face left as its default goes nowhere. A face not `shown` keeps

@@ -1,4 +1,4 @@
-//! What every settings page is built from: `gui_tauri`'s `features/settings/rows.tsx`.
+//! What every settings page is built from: the cards, rows and controls the pages share.
 //!
 //! One frame rather than one per control, so a row's padding, label size and description cannot drift between pages.
 
@@ -23,8 +23,8 @@ pub fn edit(dialog: &WeakEntity<SettingsDialog>, cx: &mut App, edit: impl FnOnce
     let _ = dialog.update(cx, |dialog, cx| dialog.edit(edit, cx));
 }
 
-/// `SettingsCard`: a bordered group of rows, `rounded-lg`, with a `border` rule between each child, so a row never
-/// draws its own.
+/// A bordered group of rows, at the large radius, with a `border` rule between each child, so a row never draws its
+/// own.
 pub fn card(children: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
     let border = cx.theme().border;
     let mut card = div().flex().flex_col().rounded(RADIUS_LG).border_1().border_color(border);
@@ -39,7 +39,7 @@ pub fn card(children: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
     card
 }
 
-/// `SettingsRow`'s label over its description: the 14px label and the 12px `foreground-dim` line saying what it means.
+/// A [`row`]'s label over its description: the 14px label and the 12px `foreground-dim` line saying what it means.
 pub fn heading(label: impl IntoElement, description: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .flex()
@@ -65,7 +65,8 @@ pub fn switch(id: impl Into<ElementId>, cx: &App) -> Switch {
     Switch::new(id).thumb_color(cx.theme().foreground)
 }
 
-/// `SettingsRow`: `px-4 py-3.5` with `gap-6`, the [`heading`] on the left and the control on the right.
+/// A row, padded 16px horizontally and 14px vertically with a 24px gap, the [`heading`] on the left and the control on
+/// the right.
 pub fn row(
     label: impl IntoElement,
     description: impl Into<SharedString>,
@@ -112,7 +113,7 @@ pub fn parse_clamped(text: &str, min: f64, max: f64) -> Option<f64> {
     Some(value.round().clamp(min, max))
 }
 
-/// Raises an error notice: `gui_tauri`'s error tint, the destructive colour at 12% over the popover for the card and 28%
+/// Raises an error notice in the error tint: the destructive colour at 12% over the popover for the card and 28%
 /// for its border, with the text in `destructive-bright`. `selector` names the notice's text for tests.
 pub fn notify_failure(selector: &'static str, message: String, window: &mut Window, cx: &mut App) {
     let (danger, text) = (cx.theme().danger, cx.app_theme().destructive_bright);

@@ -1,15 +1,13 @@
-//! Screen 20: the About dialog, what this application is, which build is running and who made it. `gui_tauri`'s
-//! `features/navbar/AboutDialog.tsx`.
+//! Screen 20: the About dialog, what this application is, which build is running and who made it.
 //!
 //! Drawn by the shell while the user has it open (see `app::Modal`), so it has no "is open" flag of its own, and it holds
-//! no state: a render function is enough. Its close control, Escape and a press on the backdrop all dismiss it, as
-//! Radix's `onOpenChange` does in the reference.
+//! no state: a render function is enough. Its close control, Escape and a press on the backdrop all dismiss it.
 //!
 //! The version and the copyright line are selectable, because they are what a user copies into a bug report. Nothing
 //! else here is, as nothing else in the window is.
 //!
 //! The links are Kit's base `Link`, not its styled one: the styled link is always underlined, dims on hover rather than
-//! turning `link-hover`, and takes no keyboard focus, where the reference's is underlined only under the pointer and is
+//! turning `link-hover`, and takes no keyboard focus, where this dialog's is underlined only under the pointer and is
 //! a focusable control with a ring. Which address a link opens is fixed by [`Link`](crate::links::Link), a closed set, so
 //! nothing can ask the dialog to open an arbitrary one; the dialog stays open and unchanged whether the browser opens it
 //! or not.
@@ -25,29 +23,29 @@ use crate::links::{Link, open};
 use crate::theme::{RADIUS_SM, TEXT_13};
 use crate::ui::modal::{self, OnDismiss};
 
-/// `w-96`.
+/// The card's width.
 pub const WIDTH: Pixels = px(384.0);
 
-/// The icon's `size-36`.
+/// The icon's side.
 const ICON: Pixels = px(144.0);
 
-/// `text-xl`, at Tailwind's 28px line height.
+/// The name's 20px type, on a 28px line.
 const NAME_SIZE: Pixels = px(20.0);
 const NAME_LINE: Pixels = px(28.0);
 
-/// `text-[13px]` at the 1.5 line height the reference inherits from the page.
+/// 13px type at a 1.5 line height.
 const LINE_13: Pixels = px(19.5);
 
-/// The rule between the links: `h-3 w-px`.
+/// The rule between the links: 12px tall, 1px wide.
 const RULE_HEIGHT: Pixels = px(12.0);
 
-/// The reference's `focus-visible:ring-2`.
+/// The ring round a link that has keyboard focus.
 const FOCUS_RING: Pixels = px(2.0);
 
-/// `gui_tauri`'s `APP_COPYRIGHT`. Not translated, as the reference does not translate it.
+/// The copyright line. Not translated, by design.
 pub const COPYRIGHT: &str = "© 2025—2026, Vinicius Egidio";
 
-/// What a link reads: `gui_tauri`'s `APP_LINKS`, not translated. Only [`Link::ABOUT`]'s links are drawn here.
+/// What a link reads, not translated. Only [`Link::ABOUT`]'s links are drawn here.
 fn label(link: Link) -> &'static str {
     match link {
         Link::Repository => "Github",
@@ -143,11 +141,11 @@ fn card(title: SharedString, on_close: OnDismiss, cx: &App) -> Div {
         )
 }
 
-/// One of the two selectable lines: `select-text text-[13px] text-muted-foreground`, under the debug selector `id`.
+/// One of the two selectable lines, 13px in the given colour, under the debug selector `id`.
 ///
 /// Kit's base `SelectableText`, not its styled `TextView`: the styled view lays its text out as a Markdown paragraph,
-/// and copies it with the paragraph's line break after it, so a version pasted into a bug report would carry a newline
-/// the reference's `<span>` never copies. Its base `TextView` is the same engine. `SelectableText` is one plain run, which
+/// and copies it with the paragraph's line break after it, so a version pasted into a bug report would carry a trailing
+/// newline. Its base `TextView` is the same engine. `SelectableText` is one plain run, which
 /// copies exactly the line.
 fn selectable_line(id: &'static str, text: String, color: Hsla) -> Div {
     div()
@@ -158,10 +156,10 @@ fn selectable_line(id: &'static str, text: String, color: Hsla) -> Div {
         .child(SelectableText::new(id, text))
 }
 
-/// A link drawn as the reference's: 13px in `link`, turning `link-hover` and underlined under the pointer, with the
+/// A link: 13px in `link`, turning `link-hover` and underlined under the pointer, with the
 /// `ring` band round it while it has focus from the keyboard. Pressing it opens its page and leaves the dialog up.
 ///
-/// Enter opens it too, as it does the reference's `<button>`. Kit's base `Dialog` binds Enter to its own `Confirm` in
+/// Enter opens it too, as it would a button. Kit's base `Dialog` binds Enter to its own `Confirm` in
 /// the dialog's key context, and GPUI dispatches a key binding before any element's key handling, so the link's own
 /// Enter activation never sees it. The link answers `Confirm` itself instead: an action bubbles from the focused
 /// element, so the link takes it before the dialog does, and only while it has focus.
@@ -244,7 +242,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn every_part_of_the_card_is_drawn_where_the_reference_puts_it(cx: &mut TestAppContext) {
+    fn every_part_of_the_card_is_drawn_centred_at_its_size(cx: &mut TestAppContext) {
         let (_, cx) = test_frame(cx);
         press("navbar-about", cx);
 
@@ -355,7 +353,7 @@ mod tests {
     }
 
     /// Tab reaches the close control and then each link in order, and Space or Enter follows the one with focus, as
-    /// either does the reference's `<button>`.
+    /// either does a button.
     #[gpui::test]
     fn a_link_opens_from_the_keyboard(cx: &mut TestAppContext) {
         for key in ["space", "enter"] {
@@ -417,7 +415,7 @@ mod tests {
     }
 
     #[test]
-    fn the_links_open_the_reference_addresses_under_its_labels() {
+    fn the_links_open_their_addresses_under_their_labels() {
         assert_eq!(Link::Repository.url(), "https://github.com/vegidio/open-photo-ai");
         assert_eq!(label(Link::Repository), "Github");
         assert_eq!(Link::Website.url(), "https://vinicius.io");
@@ -426,7 +424,7 @@ mod tests {
     }
 
     #[test]
-    fn the_copyright_line_is_the_reference_one() {
+    fn the_copyright_line_names_the_author_and_years() {
         assert_eq!(COPYRIGHT, "© 2025—2026, Vinicius Egidio");
     }
 }

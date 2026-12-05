@@ -1,6 +1,5 @@
-//! Autopilot's analysis of the photograph the user is looking at: `gui_tauri`'s `hooks/useAutopilot.ts` (`analyse` and
-//! the trigger), `stores/autopilot.ts` (the analyses in flight and the decline) and `EnhancementList.tsx`'s
-//! `AnalysingRow`, re-derived for one process.
+//! Autopilot's analysis of the photograph the user is looking at: the trigger, the analyses in flight, the decline, and
+//! the analysing row drawn while one runs.
 //!
 //! - **What starts an analysis** is decided in one place, as [`Run`](crate::enhancements::run::Run) decides a run:
 //!   [`Autopilot`] observes the window's [`Files`], its [`Enhancements`](crate::enhancements::Enhancements), the
@@ -10,12 +9,12 @@
 //!   one's [`CancellationToken`] rather than a name, and a generation number tells an answer from a stopped analysis
 //!   from the newer one asked after it.
 //! - **Only two things stop one**: its photograph closing, by any route, and Autopilot being switched off. Nothing is
-//!   stopped as a side effect of re-evaluating, which is the bug the reference records: writing the list, or moving
-//!   off, stopped the analysis and left its row up for good.
+//!   stopped as a side effect of re-evaluating: if writing the list, or moving off, stopped the analysis, its row would
+//!   be left up for good.
 //! - **What an answer becomes**: the entries the add menu would build, added in one update to the photograph they
 //!   were made for, then the faces a face-recovery suggestion found, recorded for its row. A failure is announced as an
 //!   [`AutopilotEvent`] for the shell to raise as a notice; a stop says nothing.
-//! - **An export joins, it does not re-ask** ([`Autopilot::analyse_for_export`], the reference's `awaitAnalysis`): an
+//! - **An export joins, it does not re-ask** ([`Autopilot::analyse_for_export`]): an
 //!   analysis in flight for the file is waited for, and otherwise a *quiet* one is started, whose failure is the
 //!   export row's to report rather than a notice's. Abort stops it through [`Autopilot::stop`].
 
@@ -51,7 +50,7 @@ struct InFlight {
     /// Awaits the answer. `None` once it is being applied.
     landing: Option<Task<()>>,
     /// Asked for an export rather than by the trigger: a failure emits no notice and declines nothing, since the export
-    /// row reports it. The reference's `notify: false`.
+    /// row reports it.
     quiet: bool,
     /// The exports waiting on this analysis, each told how it ended. One dropped untold (the photograph closed, or
     /// Autopilot switched off) closes the channel, which the waiter reads from the photograph's list.
@@ -259,7 +258,7 @@ impl Autopilot {
         self.analysing.insert(path, flight);
     }
 
-    /// An analysis of the photograph at `path` for an export, `gui_tauri`'s `awaitAnalysis`.
+    /// An analysis of the photograph at `path` for an export.
     ///
     /// - **One already in flight** for it, usually the canvas trigger's, is waited for rather than asked again. It
     ///   answers [`Analysed::Added`] where the photograph has a list once it ends, and a failure without a cause
@@ -491,10 +490,10 @@ pub fn is_analysing(path: &Path, cx: &App) -> bool {
     autopilot(cx).read(cx).is_analysing(path)
 }
 
-/// How long the ring takes to turn once: `animate-spin`'s 1s, linear.
+/// How long the ring takes to turn once: 1s, linear.
 const TURN: Duration = Duration::from_secs(1);
 
-/// The ring's `size-5.5`.
+/// The ring's diameter.
 const RING: Pixels = px(22.0);
 
 /// The row drawn in place of the current photograph's list while it is being analysed, design screen 04's: a spinning

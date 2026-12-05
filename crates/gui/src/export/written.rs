@@ -1,5 +1,4 @@
-//! The files this session's exports wrote, and showing one of them in the file manager. `gui_tauri`'s
-//! `src/export/written.rs`, re-derived.
+//! The files this session's exports wrote, and showing one of them in the file manager.
 //!
 //! Its own record rather than [`Files`](crate::images::Files)'s: an export's output is not an open image, and admitting
 //! it there would make it one. Nothing is ever removed, and the record is a GPUI global, so a file written by an earlier

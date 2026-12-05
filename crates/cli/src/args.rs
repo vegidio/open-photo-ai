@@ -404,7 +404,7 @@ where
 /// the format it names.
 ///
 /// The aliases are this command's: the library's [`FormatChoice`] reads the one spelling the GUI stores, and widening it
-/// would make the GUI's wire accept words its window never sends.
+/// would make the GUI's settings file accept words the GUI never writes.
 fn parse_format(text: &str) -> Result<FormatChoice, String> {
     let word = text.trim().to_lowercase();
 

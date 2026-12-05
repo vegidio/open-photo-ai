@@ -1,43 +1,40 @@
-//! The amount control of a light adjustment, a colour balance, a denoise and a sharpen (screens 11b and 12):
-//! `gui_tauri`'s `features/enhancements/IntensityControl.tsx` and the amount half of `IntensityOptions.tsx`.
+//! The amount control of a light adjustment, a colour balance, a denoise and a sharpen (screens 11b and 12).
 //!
 //! A typed whole percentage beside the label, over a slider on the same value, with the parameter's neutral value
 //! marked beneath the track. **It knows nothing about any one family**: the label and the mark follow the kind of amount
 //! the entry carries ([`Kind`]), and the bounds are the selected model's own published range, times a hundred, so this
 //! crate holds no numbers of its own. The conversion between `opai`'s unit values and the control's percent happens
-//! here, both ways, as `IntensityOptions` does it: shown through [`percent`], the info line's rounding, and written
+//! here, both ways: shown through [`percent`], the info line's rounding, and written
 //! through [`Enhancement::with_amount`].
 //!
-//! **The field holds text, the entry holds the value.** What a keystroke does is `IntensityControl.onType`'s:
+//! **The field holds text, the entry holds the value.** What a keystroke does:
 //!
 //! - an empty field or a bare `-` is held, and nothing is written: both are keystrokes on the way to a number, and the
 //!   second is the only way to reach a negative one;
-//! - text that starts as a whole number is read as `parseInt` reads it (`12abc` is 12, `1.5` is 1), brought inside the
-//!   range, written, and shown: the field is rewritten to that number, which only drops what `parseInt` dropped;
+//! - text that starts as a whole number is read up to its first non-digit (`12abc` is 12, `1.5` is 1), brought inside
+//!   the range, written, and shown: the field is rewritten to that number, which only drops what the reading dropped;
 //! - anything else is ignored.
 //!
 //! A value that did not change writes nothing, so re-typing the carried value starts no run. Leaving the field shows the
-//! carried value again, which is how an emptied field is restored. Enter does nothing, as in the reference.
+//! carried value again, which is how an emptied field is restored. Enter does nothing.
 //!
-//! **A typed value is written once typing pauses**, [`TYPING_PAUSE`] after the last keystroke, which is this crate's
-//! departure from the reference: `gui_tauri` writes at every keystroke, so typing `25` runs the chain at 2% and then at
-//! 25%, and the first run is thrown away. The field still shows each keystroke's value at once; only the write waits.
+//! **A typed value is written once typing pauses**, [`TYPING_PAUSE`] after the last keystroke, rather than at
+//! every keystroke, which would run the chain at 2% and then at 25% for a typed `25` and throw the first run away. The field still shows each keystroke's value at once; only the write waits.
 //! Leaving the field writes a waiting value at once, and a keystroke that leaves no number in the field (emptied, a
 //! bare `-`) or a drag of the slider drops it. The slider is not delayed: it already writes once per gesture.
 //!
 //! **The slider writes when it is released**, not at each step of a drag: every write re-runs the chain, and a run
 //! superseded mid-flight is a model call thrown away. The position it is dragged through is shown in the field. Kit
-//! emits its `Release` after every arrow step, so each key press is a complete gesture and writes, as Radix's
-//! `onValueCommit` does. An arrow step lands on the 5% grid counted from the minimum, as Radix's does: from a typed 23,
-//! the right arrow gives 30, not 28.
+//! emits its `Release` after every arrow step, so each key press is a complete gesture and writes. An arrow
+//! step lands on the 5% grid counted from the minimum: from a typed 23, the right arrow gives 30, not 28.
 //!
 //! When the entry changes from elsewhere (the slider's write, a model change that re-clamped it), the field shows the
-//! new value, the thumb moves to it, and any drag is forgotten: the [`IntensityField`] observes the list, which is the
-//! reference's `useEffect([value])`, so drawing the panel writes nothing.
+//! new value, the thumb moves to it, and any drag is forgotten: the [`IntensityField`] observes the list, so drawing the
+//! panel writes nothing.
 //!
 //! **Which GPUI-Kit layer.** The field is Kit's styled `Input`, with its suffix slot holding the `%`, as the Scale
-//! field's holds its `x`; the slider is [`crate::ui::Slider`], Kit's base `Slider` styled as the reference's, drawn on
-//! the `input` track with no range fill.
+//! field's holds its `x`; the slider is [`crate::ui::Slider`], Kit's base `Slider` restyled, drawn on the
+//! `input` track with no range fill.
 
 use std::path::PathBuf;
 
@@ -53,34 +50,34 @@ use super::{Enhancement, enhancements};
 use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::Slider;
 
-/// How far one step of the slider moves, in percent: the reference's `STEP`.
+/// How far one step of the slider moves, in percent.
 const STEP: f32 = 5.0;
 
 /// How long typing must pause before a typed value is written.
 pub(crate) const TYPING_PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
 
-/// The field's `h-8`.
+/// The field's height.
 const FIELD_HEIGHT: Pixels = px(32.0);
 
-/// The field's `px-2`.
+/// The field's horizontal padding.
 const FIELD_PADDING: Pixels = px(8.0);
 
-/// The slider's height, its thumb's `size-4`, and half of it, the thumb's travel is the track's width less the thumb.
+/// The slider's height, its thumb's 16px, and half of it: the thumb's travel is the track's width less the thumb.
 const THUMB_HALF: Pixels = px(8.0);
 
-/// The slider box's height: the track's `h-1.5`. Radix places its thumb absolutely, so the root is only as tall as the
-/// track, and the 16px thumb overhangs it by 5px above and below. [`Slider`] lays out the thumb's full height, so it is
+/// The slider box's height: the track's 6px. The thumb is placed absolutely, so the box is only as tall as the track,
+/// and the 16px thumb overhangs it by 5px above and below. [`Slider`] lays out the thumb's full height, so it is
 /// drawn that much above the box.
 const SLIDER_BOX: Pixels = px(6.0);
 const THUMB_OVERHANG: Pixels = px(5.0);
 
-/// How far below the slider the mark stands: `top-[calc(100%+8px)]`.
+/// How far below the slider the mark stands.
 const MARK_GAP: Pixels = px(8.0);
 
-/// The slider box's `mb-[23px]`, which leaves the mark its room.
+/// The slider box's bottom margin, which leaves the mark its room.
 const MARK_ROOM: Pixels = px(23.0);
 
-/// The mark's `text-[10px]`, at the 1.5 line height it inherits.
+/// The mark's text size, at a 1.5 line height.
 const MARK_TEXT: Pixels = px(10.0);
 const MARK_LINE: Pixels = px(15.0);
 
@@ -88,8 +85,8 @@ const MARK_LINE: Pixels = px(15.0);
 /// parent, so the text gets a box of its own, centred on the mark's position.
 const MARK_BOX: Pixels = px(40.0);
 
-/// What the control says about the kind of amount an entry carries: the reference's choice of label ("the label
-/// follows the type") and the neutral value marked beneath the track.
+/// What the control says about the kind of amount an entry carries: the label, which follows the type, and the neutral
+/// value marked beneath the track.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Kind {
     /// The label's string key.
@@ -136,8 +133,8 @@ fn range_in_percent(enhancement: Enhancement) -> Option<(f64, f64)> {
     enhancement.amount_range().map(|(min, max)| (min * 100.0, max * 100.0))
 }
 
-/// The leading whole number of `text`, as JavaScript's `parseInt(text, 10)` reads it: an optional sign, then at least
-/// one digit, and whatever follows them ignored. A number too long for an `i64` saturates, which any range clamps.
+/// The leading whole number of `text`, in base 10: an optional sign, then at least one digit, and whatever follows
+/// them ignored. A number too long for an `i64` saturates, which any range clamps.
 fn leading_integer(text: &str) -> Option<i64> {
     let (negative, rest) = match text.as_bytes().first() {
         Some(b'-') => (true, &text[1..]),
@@ -256,7 +253,7 @@ impl IntensityField {
         }
     }
 
-    /// The entry changed on the list, from here or from elsewhere: the reference's `useEffect([value])`. A changed
+    /// The entry changed on the list, from here or from elsewhere. A changed
     /// amount is shown in the field and on the thumb, and ends a drag; a model whose range differs from the one the
     /// slider was built over gets a slider over its own.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -287,7 +284,7 @@ impl IntensityField {
     }
 
     /// Writes `typed` percent, brought inside the range, and shows what was written. A value that did not change writes
-    /// nothing. The reference's `write`.
+    /// nothing.
     fn write(&mut self, typed: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.pending = None;
         let Some((edited, written, current)) = self.bounded(typed, cx) else { return };
@@ -299,8 +296,7 @@ impl IntensityField {
         }
     }
 
-    /// A keystroke: `IntensityControl.onType`, its write held until typing pauses. The field shows the value brought
-    /// inside the range at once, as the reference's does.
+    /// A keystroke, its write held until typing pauses. The field shows the value brought inside the range at once.
     fn typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = leading_integer(&self.text(cx));
         // An emptied field, a bare `-` or a non-number: the number that was waiting is no longer in the field.
@@ -404,8 +400,7 @@ impl RenderOnce for IntensityControl {
         let faint = cx.app_theme().foreground_faint;
 
         let field = super::amount_input(
-            // No focus ring and no focused border: the reference's bare `outline-hidden` input, inside its bordered
-            // label, draws neither.
+            // No focus ring and no focused border: the bordered box around the input draws neither.
             KitInput::new(&input)
                 .id("enhancement-intensity-input")
                 .aria_label(label.clone())
@@ -418,8 +413,8 @@ impl RenderOnce for IntensityControl {
         .w_full();
 
         // Where the mark stands under the thumb at the mark's value: the thumb's centre travels the track less its own
-        // width, so it is at `fraction × (W − 16) + 8`. The reference's `markLeft`, restated: a box inset by the thumb's
-        // half at either end, and a zero-width anchor at `fraction` of it, with the text centred in a box on it.
+        // width, so it is at `fraction × (W − 16) + 8`: a box inset by the thumb's half at either end,
+        // and a zero-width anchor at `fraction` of it, with the text centred in a box on it.
         // A range the catalogue published as a single value has no position along it: the mark sits in the middle.
         let fraction = mark_fraction(kind.mark as f32, min, max);
         let mark = bounded.then(|| {
@@ -521,7 +516,7 @@ mod tests {
     use crate::images::backend::scripted::Scripted;
 
     #[test]
-    fn the_leading_integer_is_read_as_parse_int_reads_it() {
+    fn the_leading_integer_is_a_sign_and_the_digits_before_anything_else() {
         assert_eq!(leading_integer("25"), Some(25));
         assert_eq!(leading_integer("-30"), Some(-30));
         assert_eq!(leading_integer("+5"), Some(5));
@@ -583,8 +578,8 @@ mod tests {
         cx.run_until_parked();
     }
 
-    /// Focuses the field and empties it in one keystroke. Backspacing would write each shorter number on the way, as
-    /// the reference's field does.
+    /// Focuses the field and empties it in one keystroke. Backspacing would write each shorter number on the
+    /// way.
     fn empty_field(cx: &mut VisualTestContext) {
         select_field(cx);
         cx.simulate_keystrokes("backspace");
@@ -764,7 +759,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_separator_is_dropped_as_parse_int_drops_it(cx: &mut TestAppContext) {
+    fn a_separator_and_what_follows_it_are_dropped(cx: &mut TestAppContext) {
         let (_, cx) = opened(Family::Denoise, cx);
         empty_field(cx);
         type_text("1.", cx);
@@ -984,7 +979,7 @@ mod tests {
         crate::ui::test_press("right", cx);
         cx.run_until_parked();
 
-        assert_eq!(amount(Family::LightAdjustment, cx), 0.3, "Radix snaps 23 + 5 to 30");
+        assert_eq!(amount(Family::LightAdjustment, cx), 0.3, "steps snap 23 + 5 to 30");
     }
 
     #[gpui::test]
