@@ -188,11 +188,11 @@ All enhancements available here come from open-source AI models that were adapte
 
 ## 💣 Troubleshooting
 
-### "App Is Blocked/From an Unidentified Developer..." (Windows & macOS only)
+### "App Is Damaged/Blocked..." (Windows & macOS only)
 
 For a couple of years now, Microsoft and Apple have required developers to join their "Developer Program" to gain the pretentious status of an _identified developer_ 😛.
 
-Translating to non-BS language, this means that if you’re not registered with them (i.e., paying the fee), you can’t freely distribute Windows or macOS software. On Windows, SmartScreen may block the app from running. On macOS, the app is signed ad hoc rather than with a paid Developer ID, so a downloaded copy shows a warning that it comes from an unidentified developer and can’t be opened. (The install scripts already clear this for you.)
+Translating to non-BS language, this means that if you’re not registered with them (i.e., paying the fee), you can’t freely distribute Windows or macOS software. Apps from unidentified developers will display a message saying the app is damaged or blocked and can’t be opened.
 
 To bypass this, open the Terminal and run one of the commands below (depending on your operating system), replacing `<path-to-app>` with the correct path to where you’ve installed the app:
 
@@ -235,14 +235,6 @@ To build this project, you will need the following dependencies installed in you
 
 - [Rust](https://rust-lang.org/tools/install)
 - [Just](https://just.systems/man/en/installation.html)
-
-The GUI needs nothing else on macOS and Windows. On Linux it needs the development packages for Vulkan, Wayland, xkbcommon and fontconfig, plus two cargo subcommands that make its `.deb` and `.rpm`:
-
-```bash
-# Ubuntu/Debian
-sudo apt install build-essential pkg-config libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libvulkan-dev
-cargo install --locked cargo-deb cargo-generate-rpm
-```
 
 ### Compiling
 

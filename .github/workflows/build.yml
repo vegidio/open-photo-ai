@@ -69,8 +69,11 @@ jobs:
       # One broken platform cancels the others; a partial set of binaries can't be released anyway.
       fail-fast: true
       matrix:
+        # The Linux runners are pinned to 24.04: a binary needs the glibc it was linked against, so the runner's Ubuntu
+        # sets the oldest distro the .deb and .rpm install on. `ubuntu-latest` (26.04, glibc 2.43) would exclude Ubuntu
+        # 24.04, Fedora 40 and Debian 13, which the README supports.
         include:
-          - runner: ubuntu-latest
+          - runner: ubuntu-24.04
             arch: x64
           - runner: ubuntu-24.04-arm
             arch: arm64
@@ -163,7 +166,6 @@ jobs:
             build/opai-gui_*.deb
             build/opai-gui_*.rpm
             build/opai-cli_*.zip
-            !build/opai-gui_tauri_*
           if-no-files-found: error
 
   # Only a tag publishes; a dry run stops after the builds.
