@@ -321,6 +321,8 @@ export:
   title: "निर्यात"
   settings:
     title: "निर्यात सेटिंग्स"
+    abort: "रोकें"
+    exportAgain: "फिर से निर्यात करें"
     filename:
       title: "फ़ाइल नाम"
       prefix: "उपसर्ग"
@@ -341,6 +343,17 @@ export:
     title: "कतार (%{count})"
     pipelineOrder: "पाइपलाइन क्रम में"
     queued: "कतार में"
+    analysing: "विश्लेषण"
+    enhancing: "सुधार"
+    writing: "लिखा जा रहा है"
+    done: "पूर्ण"
+    failed: "विफल"
   summary:
     ready_one: "%{count} फ़ाइल तैयार · अभी तक कुछ नहीं लिखा गया"
     ready_other: "%{count} फ़ाइलें तैयार · अभी तक कुछ नहीं लिखा गया"
+    running_one: "%{count} में से %{written} लिखी गईं · %{remaining} शेष"
+    running_other: "%{count} में से %{written} लिखी गईं · %{remaining} शेष"
+    ended_one: "%{count} में से %{written} लिखी गईं"
+    ended_other: "%{count} में से %{written} लिखी गईं"
+    endedFailed_one: "%{count} में से %{written} लिखी गईं, %{failed} विफल"
+    endedFailed_other: "%{count} में से %{written} लिखी गईं, %{failed} विफल"

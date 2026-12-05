@@ -321,6 +321,8 @@ export:
   title: "Exportera"
   settings:
     title: "Exportinställningar"
+    abort: "Avbryt"
+    exportAgain: "Exportera igen"
     filename:
       title: "Filnamn"
       prefix: "Prefix"
@@ -341,6 +343,17 @@ export:
     title: "Kö (%{count})"
     pipelineOrder: "i pipelineordning"
     queued: "I kö"
+    analysing: "Analyserar"
+    enhancing: "Förbättrar"
+    writing: "Skriver"
+    done: "Klar"
+    failed: "Misslyckades"
   summary:
     ready_one: "%{count} fil klar · inget skrivet än"
     ready_other: "%{count} filer klara · inget skrivet än"
+    running_one: "%{written} av %{count} skrivna · %{remaining} kvar"
+    running_other: "%{written} av %{count} skrivna · %{remaining} kvar"
+    ended_one: "%{written} av %{count} skrivna"
+    ended_other: "%{written} av %{count} skrivna"
+    endedFailed_one: "%{written} av %{count} skrivna, %{failed} misslyckades"
+    endedFailed_other: "%{written} av %{count} skrivna, %{failed} misslyckades"

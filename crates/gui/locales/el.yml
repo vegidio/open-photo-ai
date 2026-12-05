@@ -321,6 +321,8 @@ export:
   title: "Εξαγωγή"
   settings:
     title: "Ρυθμίσεις εξαγωγής"
+    abort: "Διακοπή"
+    exportAgain: "Νέα εξαγωγή"
     filename:
       title: "Όνομα αρχείου"
       prefix: "Πρόθεμα"
@@ -341,6 +343,17 @@ export:
     title: "Ουρά (%{count})"
     pipelineOrder: "με σειρά επεξεργασίας"
     queued: "Σε αναμονή"
+    analysing: "Ανάλυση"
+    enhancing: "Βελτίωση"
+    writing: "Εγγραφή"
+    done: "Ολοκληρώθηκε"
+    failed: "Απέτυχε"
   summary:
     ready_one: "%{count} αρχείο έτοιμο · δεν έχει γραφτεί τίποτα ακόμη"
     ready_other: "%{count} αρχεία έτοιμα · δεν έχει γραφτεί τίποτα ακόμη"
+    running_one: "%{written} από %{count} γράφτηκαν · απομένουν %{remaining}"
+    running_other: "%{written} από %{count} γράφτηκαν · απομένουν %{remaining}"
+    ended_one: "%{written} από %{count} γράφτηκαν"
+    ended_other: "%{written} από %{count} γράφτηκαν"
+    endedFailed_one: "%{written} από %{count} γράφτηκαν, %{failed} απέτυχαν"
+    endedFailed_other: "%{written} από %{count} γράφτηκαν, %{failed} απέτυχαν"

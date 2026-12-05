@@ -321,6 +321,8 @@ export:
   title: "Exporteren"
   settings:
     title: "Exportinstellingen"
+    abort: "Afbreken"
+    exportAgain: "Opnieuw exporteren"
     filename:
       title: "Bestandsnaam"
       prefix: "Voorvoegsel"
@@ -341,6 +343,17 @@ export:
     title: "Wachtrij (%{count})"
     pipelineOrder: "in pijplijnvolgorde"
     queued: "In wachtrij"
+    analysing: "Analyseren"
+    enhancing: "Verbeteren"
+    writing: "Schrijven"
+    done: "Klaar"
+    failed: "Mislukt"
   summary:
     ready_one: "%{count} bestand klaar · nog niets geschreven"
     ready_other: "%{count} bestanden klaar · nog niets geschreven"
+    running_one: "%{written} van %{count} geschreven · nog %{remaining}"
+    running_other: "%{written} van %{count} geschreven · nog %{remaining}"
+    ended_one: "%{written} van %{count} geschreven"
+    ended_other: "%{written} van %{count} geschreven"
+    endedFailed_one: "%{written} van %{count} geschreven, %{failed} mislukt"
+    endedFailed_other: "%{written} van %{count} geschreven, %{failed} mislukt"

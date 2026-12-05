@@ -1,12 +1,14 @@
 //! The export dialog (design screens 17a and 17b): the picked photographs, queued in pipeline order, beside the
 //! settings that decide each file. `gui_tauri`'s `features/export/`, re-derived.
 //!
+//! - [`batch`]: the batch Save runs: its phase, each file's stage, what Abort stops, and each file's request.
 //! - [`choices`]: what the settings column remembers across launches.
 //! - [`queue`]: the queue's snapshot and grouping, what each row describes, and when one quality stands for the queue.
 //! - [`dialog`]: the dialog the shell draws over the frame.
 //!
 //! Every rule about a file's name, format and quality is `opai::export`'s, asked in-process; nothing is restated here.
 
+pub mod batch;
 pub mod choices;
 pub mod dialog;
 pub mod queue;

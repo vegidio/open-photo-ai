@@ -15,6 +15,9 @@
 //! - **What an answer becomes**: the entries the add menu would build, added in one update to the photograph they
 //!   were made for, then the faces a face-recovery suggestion found, recorded for its row. A failure is announced as an
 //!   [`AutopilotEvent`] for the shell to raise as a notice; a stop says nothing.
+//! - **An export joins, it does not re-ask** ([`Autopilot::analyse_for_export`], the reference's `awaitAnalysis`): an
+//!   analysis in flight for the file is waited for, and otherwise a *quiet* one is started, whose failure is the
+//!   export row's to report rather than a notice's. Abort stops it through [`Autopilot::stop`].
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -46,6 +49,21 @@ struct InFlight {
     cancel: CancellationToken,
     /// Awaits the answer. `None` once it is being applied.
     landing: Option<Task<()>>,
+    /// Asked for an export rather than by the trigger: a failure emits no notice and declines nothing, since the export
+    /// row reports it. The reference's `notify: false`.
+    quiet: bool,
+    /// The exports waiting on this analysis, each told how it ended. One dropped untold (the photograph closed, or
+    /// Autopilot switched off) closes the channel, which the waiter reads from the photograph's list.
+    waiters: Vec<async_channel::Sender<Analysed>>,
+}
+
+impl InFlight {
+    /// Tells every export waiting on this analysis that it ended as `analysed`.
+    fn settle(&mut self, analysed: &Analysed) {
+        for waiter in self.waiters.drain(..) {
+            let _ = waiter.try_send(analysed.clone());
+        }
+    }
 }
 
 impl Drop for InFlight {
@@ -60,6 +78,18 @@ impl Drop for InFlight {
 pub enum AutopilotEvent {
     /// The analysis failed, and the photograph's list is as it was.
     Failed,
+}
+
+/// How an analysis an export waited on ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Analysed {
+    /// The photograph has a list now.
+    Added,
+    /// It was stopped: by Abort, through [`Autopilot::stop`].
+    Stopped,
+    /// It gave no list: `opai`'s reason where the export's own analysis failed, and none for one it joined, whose own
+    /// asker reported it already.
+    Failed(Option<String>),
 }
 
 /// The window's Autopilot: the analyses in flight, and the one photograph not to ask about again yet.
@@ -138,13 +168,17 @@ impl Autopilot {
             .map(|(path, flight)| (path.clone(), flight.identity.clone()))
             .collect();
         for (path, identity) in reframed {
-            let Some(flight) = self.analysing.remove(&path) else { continue };
-            let provider = flight.provider;
+            let Some(mut flight) = self.analysing.remove(&path) else { continue };
+            let (provider, quiet, waiters) = (flight.provider, flight.quiet, std::mem::take(&mut flight.waiters));
             drop(flight);
             tracing::debug!(path = %path.display(), "the framing changed during an analysis; it is asked again");
             if settings.autopilot {
                 let crop = framings::get(&path, cx);
-                self.analyse(path, identity, crop, provider, &settings, cx);
+                self.analyse(path.clone(), identity, crop, provider, &settings, quiet, cx);
+                // The exports waiting on it wait on the new one.
+                if let Some(flight) = self.analysing.get_mut(&path) {
+                    flight.waiters = waiters;
+                }
             }
             changed = true;
         }
@@ -169,7 +203,7 @@ impl Autopilot {
             && self.declined.as_ref() != Some(&record.path)
         {
             let crop = framings::get(&record.path, cx);
-            self.analyse(record.path, identity, crop, provider, &settings, cx);
+            self.analyse(record.path, identity, crop, provider, &settings, false, cx);
             changed = true;
         }
 
@@ -179,7 +213,8 @@ impl Autopilot {
     }
 
     /// Asks for an analysis of the photograph at `path`, framed as `crop` describes, among the families the user allows
-    /// Autopilot as the switches stand now, under a new generation.
+    /// Autopilot as the switches stand now, under a new generation. `quiet` for one an export asked for.
+    #[allow(clippy::too_many_arguments, reason = "the parts of one request, each read by the caller")]
     fn analyse(
         &mut self,
         path: PathBuf,
@@ -187,6 +222,7 @@ impl Autopilot {
         crop: Option<Crop>,
         provider: ExecutionProvider,
         settings: &Settings,
+        quiet: bool,
         cx: &mut Context<Self>,
     ) {
         self.generation += 1;
@@ -208,9 +244,76 @@ impl Autopilot {
                 let _ = this.update(cx, |this, cx| this.land(path, generation, answer, cx));
             })
         };
-        tracing::debug!(path = %path.display(), generation, "an Autopilot analysis was asked for");
-        self.analysing
-            .insert(path, InFlight { generation, identity, crop, provider, cancel, landing: Some(landing) });
+        tracing::debug!(path = %path.display(), generation, quiet, "an Autopilot analysis was asked for");
+        let flight = InFlight {
+            generation,
+            identity,
+            crop,
+            provider,
+            cancel,
+            landing: Some(landing),
+            quiet,
+            waiters: Vec::new(),
+        };
+        self.analysing.insert(path, flight);
+    }
+
+    /// An analysis of the photograph at `path` for an export, `gui_tauri`'s `awaitAnalysis`.
+    ///
+    /// - **One already in flight** for it, usually the canvas trigger's, is waited for rather than asked again. It
+    ///   answers [`Analysed::Added`] where the photograph has a list once it ends, and a failure without a cause
+    ///   otherwise: whoever asked it reported its own.
+    /// - **Otherwise a quiet one is started**, registered like any other, so the trigger sees it and does not ask a
+    ///   second time for the current photograph. Its failure emits no notice and declines nothing.
+    ///
+    /// Either answers [`Analysed::Stopped`] once [`Self::stop`] stops it.
+    pub fn analyse_for_export(&mut self, path: &Path, cx: &mut Context<Self>) -> Task<Analysed> {
+        let (sender, receiver) = async_channel::bounded(1);
+        let joined = match self.analysing.get_mut(path) {
+            Some(flight) => {
+                flight.waiters.push(sender);
+                true
+            }
+            None => {
+                let settings = settings::get(cx);
+                let Some(provider) = self.provider(&settings) else {
+                    return Task::ready(Analysed::Failed(Some("the application is not ready to run models".into())));
+                };
+                let record = files::files(cx).read(cx).record(path).cloned();
+                let Some(identity) = record.and_then(|record| record.identity) else {
+                    return Task::ready(Analysed::Failed(None));
+                };
+                let crop = framings::get(path, cx);
+                self.analyse(path.to_path_buf(), identity, crop, provider, &settings, true, cx);
+                if let Some(flight) = self.analysing.get_mut(path) {
+                    flight.waiters.push(sender);
+                }
+                cx.notify();
+                false
+            }
+        };
+
+        let path = path.to_path_buf();
+        cx.spawn(async move |_, cx| match receiver.recv().await.ok() {
+            Some(Analysed::Stopped) => Analysed::Stopped,
+            Some(analysed) if !joined => analysed,
+            // Joined, or dropped untold: the list is what tells.
+            _ => {
+                let added = cx.update(|cx| enhancements::enhancements(cx).read(cx).has_list(&path));
+                if added { Analysed::Added } else { Analysed::Failed(None) }
+            }
+        })
+    }
+
+    /// Stops the analysis in flight for the photograph at `path`, whoever asked it: Abort's stop. The exports waiting
+    /// on it are told it stopped. The trigger asks again on its next pass where the photograph still has no list.
+    pub fn stop(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if let Some(mut flight) = self.analysing.remove(path) {
+            tracing::debug!(path = %path.display(), "an analysis was stopped for an export");
+            flight.settle(&Analysed::Stopped);
+            drop(flight);
+            cx.notify();
+        }
     }
 
     /// Applies the answer of the analysis of `generation` for `path`, if it is still the one in flight there. Anything
@@ -230,6 +333,12 @@ impl Autopilot {
             return;
         }
 
+        let quiet = self.analysing[&path].quiet;
+        let analysed = match &answer {
+            Ok(_) => Analysed::Added,
+            Err(SuggestError::Stopped) => Analysed::Stopped,
+            Err(SuggestError::Failed(reason)) => Analysed::Failed(Some(reason.clone())),
+        };
         match answer {
             Ok(Suggestions { suggested, incomplete }) => {
                 // Not the user's to hear: the signals that were read are still applied.
@@ -249,22 +358,28 @@ impl Autopilot {
                     // to nobody, but declined below like a failure, so it is not asked again in a loop.
                     SuggestError::Stopped => tracing::debug!(path = %path.display(), "an analysis was stopped"),
                     SuggestError::Failed(reason) => {
-                        tracing::error!(path = %path.display(), %reason, "the Autopilot analysis failed");
-                        cx.emit(AutopilotEvent::Failed);
+                        tracing::error!(path = %path.display(), %reason, quiet, "the Autopilot analysis failed");
+                        // An export's own analysis: its row says so, not a notice.
+                        if !quiet {
+                            cx.emit(AutopilotEvent::Failed);
+                        }
                     }
                 }
-                // Only the current photograph: one the user moved off is asked about again when they come back.
-                if files::files(cx).read(cx).current().is_some_and(|record| record.path == path) {
+                // Only the current photograph: one the user moved off is asked about again when they come back. An
+                // export's own analysis declines nothing.
+                if !quiet && files::files(cx).read(cx).current().is_some_and(|record| record.path == path) {
                     self.declined = Some(path.clone());
                 }
             }
         }
 
-        if let Some(mut flight) = self.analysing.remove(&path)
-            && let Some(landing) = flight.landing.take()
-        {
-            // This task is the one applying the answer: let it finish rather than drop it from inside itself.
-            landing.detach();
+        if let Some(mut flight) = self.analysing.remove(&path) {
+            // After the list is written, so a waiter reading it finds it.
+            flight.settle(&analysed);
+            if let Some(landing) = flight.landing.take() {
+                // This task is the one applying the answer: let it finish rather than drop it from inside itself.
+                landing.detach();
+            }
         }
         cx.notify();
     }
@@ -952,6 +1067,79 @@ mod tests {
         assert_eq!(list(A, cx), None);
         assert!(!analysing(A, cx));
         assert_eq!(scripted.suggest_count(), 1, "a stop the window did not ask for was retried in a loop");
+    }
+
+    // ── For an export ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    fn for_export(path: &str, cx: &mut TestAppContext) -> gpui_kit::Task<super::Analysed> {
+        let task =
+            cx.update(|cx| autopilot(cx).update(cx, |autopilot, cx| autopilot.analyse_for_export(Path::new(path), cx)));
+        cx.run_until_parked();
+        task
+    }
+
+    fn outcome(task: gpui_kit::Task<super::Analysed>, cx: &mut TestAppContext) -> super::Analysed {
+        cx.run_until_parked();
+        cx.foreground_executor().block_test(task)
+    }
+
+    #[gpui::test]
+    fn an_export_joins_the_triggers_analysis_without_asking_again_and_hears_added(cx: &mut TestAppContext) {
+        let scripted = opened(&[A], cx);
+        assert_eq!(scripted.suggest_count(), 1);
+
+        let joined = for_export(A, cx);
+        assert_eq!(scripted.suggest_count(), 1, "an analysis in flight was asked again");
+
+        answer(&scripted, suggests([Suggestion::Denoise]), cx);
+        assert_eq!(outcome(joined, cx), super::Analysed::Added);
+        assert_eq!(families(A, cx), [Family::Denoise]);
+    }
+
+    #[gpui::test]
+    fn an_exports_own_analysis_that_fails_answers_its_reason_says_nothing_and_declines_nothing(
+        cx: &mut TestAppContext,
+    ) {
+        let scripted = opened(&[A, B], cx);
+        let (events, _subscription) = events(cx);
+
+        let own = for_export(B, cx);
+        assert_eq!(asked_paths(&scripted), [A, B], "the export's analysis was not asked for");
+        assert!(analysing(B, cx), "the export's analysis is not registered for the trigger to see");
+        answer(&scripted, Err(SuggestError::Failed("unreadable".into())), cx);
+
+        assert_eq!(outcome(own, cx), super::Analysed::Failed(Some("unreadable".into())));
+        assert!(events.borrow().is_empty(), "a quiet failure was announced");
+        select(B, cx);
+        assert_eq!(asked_paths(&scripted), [A, B, B], "a quiet failure declined the photograph");
+    }
+
+    #[gpui::test]
+    fn stop_stops_the_exports_analysis_and_it_hears_stopped(cx: &mut TestAppContext) {
+        let scripted = opened(&[A, B], cx);
+        let own = for_export(B, cx);
+
+        cx.update(|cx| autopilot(cx).update(cx, |autopilot, cx| autopilot.stop(Path::new(B), cx)));
+
+        assert_eq!(outcome(own, cx), super::Analysed::Stopped);
+        assert_eq!(cancelled(&scripted), [false, true], "the analysis was not the one stopped");
+        assert!(!analysing(B, cx));
+        assert_eq!(list(B, cx), None);
+    }
+
+    #[gpui::test]
+    fn stopping_a_joined_analysis_answers_stopped_and_the_trigger_asks_again(cx: &mut TestAppContext) {
+        let scripted = opened(&[A], cx);
+        let joined = for_export(A, cx);
+
+        cx.update(|cx| autopilot(cx).update(cx, |autopilot, cx| autopilot.stop(Path::new(A), cx)));
+        cx.run_until_parked();
+
+        assert_eq!(outcome(joined, cx), super::Analysed::Stopped);
+        assert!(cancelled(&scripted)[0]);
+        // Nothing re-evaluates the trigger until something it follows changes.
+        update_files(cx, |_| {});
+        assert_eq!(asked_paths(&scripted), [A, A], "the trigger did not ask again for the photograph with no list");
     }
 
     // ── Framing ─────────────────────────────────────────────────────────────────────────────────────────────────────

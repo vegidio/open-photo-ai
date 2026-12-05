@@ -1,9 +1,9 @@
 # Copied from crates/gui_tauri/frontend/i18n/locales/pt.json, never retranslated: `{{x}}` became `%{x}` and
 # `<br/>` became `\n`. Plural suffixes are i18next's CLDR categories, resolved by `i18n::t_plural`.
 # `sidebar.exportImage_many`, `setup.installed_many`, `toasts.unsupportedFiles_many`, `enhancements.faces_many`,
-# `enhancements.faces_partial_many`, `faces.apply_many` and `export.summary.ready_many` are not in pt.json: CLDR
-# gives pt a `many` category (exact millions) the i18next catalogue lacks, so each carries this file's own `_other`
-# text, as fr and it already do.
+# `enhancements.faces_partial_many`, `faces.apply_many` and `export.summary.{ready,running,ended,endedFailed}_many`
+# are not in pt.json: CLDR gives pt a `many` category (exact millions) the i18next catalogue lacks, so each carries
+# this file's own `_other` text, as fr and it already do.
 navbar:
   about: "Sobre"
   version: "v%{version}"
@@ -334,6 +334,8 @@ export:
   title: "Exportar"
   settings:
     title: "Configurações de exportação"
+    abort: "Interromper"
+    exportAgain: "Exportar novamente"
     filename:
       title: "Nome do arquivo"
       prefix: "Prefixo"
@@ -354,7 +356,21 @@ export:
     title: "Fila (%{count})"
     pipelineOrder: "na ordem de processamento"
     queued: "Na fila"
+    analysing: "Analisando"
+    enhancing: "Melhorando"
+    writing: "Gravando"
+    done: "Concluído"
+    failed: "Falhou"
   summary:
     ready_many: "%{count} arquivos prontos · nada gravado ainda"
     ready_one: "%{count} arquivo pronto · nada gravado ainda"
     ready_other: "%{count} arquivos prontos · nada gravado ainda"
+    running_one: "%{written} de %{count} gravados · faltam %{remaining}"
+    running_many: "%{written} de %{count} gravados · faltam %{remaining}"
+    running_other: "%{written} de %{count} gravados · faltam %{remaining}"
+    ended_one: "%{written} de %{count} gravados"
+    ended_many: "%{written} de %{count} gravados"
+    ended_other: "%{written} de %{count} gravados"
+    endedFailed_one: "%{written} de %{count} gravados, %{failed} com falha"
+    endedFailed_many: "%{written} de %{count} gravados, %{failed} com falha"
+    endedFailed_other: "%{written} de %{count} gravados, %{failed} com falha"

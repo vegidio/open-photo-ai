@@ -321,6 +321,8 @@ export:
   title: "Exportieren"
   settings:
     title: "Exporteinstellungen"
+    abort: "Abbrechen"
+    exportAgain: "Erneut exportieren"
     filename:
       title: "Dateiname"
       prefix: "Präfix"
@@ -341,6 +343,17 @@ export:
     title: "Warteschlange (%{count})"
     pipelineOrder: "in Pipeline-Reihenfolge"
     queued: "Wartend"
+    analysing: "Analyse"
+    enhancing: "Verbessern"
+    writing: "Schreiben"
+    done: "Fertig"
+    failed: "Fehlgeschlagen"
   summary:
     ready_one: "%{count} Datei bereit · noch nichts geschrieben"
     ready_other: "%{count} Dateien bereit · noch nichts geschrieben"
+    running_one: "%{written} von %{count} geschrieben · %{remaining} verbleibend"
+    running_other: "%{written} von %{count} geschrieben · %{remaining} verbleibend"
+    ended_one: "%{written} von %{count} geschrieben"
+    ended_other: "%{written} von %{count} geschrieben"
+    endedFailed_one: "%{written} von %{count} geschrieben, %{failed} fehlgeschlagen"
+    endedFailed_other: "%{written} von %{count} geschrieben, %{failed} fehlgeschlagen"

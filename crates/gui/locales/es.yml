@@ -1,9 +1,9 @@
 # Copied from crates/gui_tauri/frontend/i18n/locales/es.json, never retranslated: `{{x}}` became `%{x}` and
 # `<br/>` became `\n`. Plural suffixes are i18next's CLDR categories, resolved by `i18n::t_plural`.
 # `sidebar.exportImage_many`, `setup.installed_many`, `toasts.unsupportedFiles_many`, `enhancements.faces_many`,
-# `enhancements.faces_partial_many`, `faces.apply_many` and `export.summary.ready_many` are not in es.json: CLDR
-# gives es a `many` category (exact millions) the i18next catalogue lacks, so each carries this file's own `_other`
-# text, as fr and it already do.
+# `enhancements.faces_partial_many`, `faces.apply_many` and `export.summary.{ready,running,ended,endedFailed}_many`
+# are not in es.json: CLDR gives es a `many` category (exact millions) the i18next catalogue lacks, so each carries
+# this file's own `_other` text, as fr and it already do.
 navbar:
   about: "Acerca de"
   version: "v%{version}"
@@ -334,6 +334,8 @@ export:
   title: "Exportar"
   settings:
     title: "Ajustes de exportación"
+    abort: "Detener"
+    exportAgain: "Exportar de nuevo"
     filename:
       title: "Nombre del archivo"
       prefix: "Prefijo"
@@ -354,7 +356,21 @@ export:
     title: "Cola (%{count})"
     pipelineOrder: "en orden de procesamiento"
     queued: "En cola"
+    analysing: "Analizando"
+    enhancing: "Mejorando"
+    writing: "Guardando"
+    done: "Listo"
+    failed: "Error"
   summary:
     ready_many: "%{count} archivos listos · aún no se ha guardado nada"
     ready_one: "%{count} archivo listo · aún no se ha guardado nada"
     ready_other: "%{count} archivos listos · aún no se ha guardado nada"
+    running_one: "%{written} de %{count} guardados · quedan %{remaining}"
+    running_many: "%{written} de %{count} guardados · quedan %{remaining}"
+    running_other: "%{written} de %{count} guardados · quedan %{remaining}"
+    ended_one: "%{written} de %{count} guardados"
+    ended_many: "%{written} de %{count} guardados"
+    ended_other: "%{written} de %{count} guardados"
+    endedFailed_one: "%{written} de %{count} guardados, %{failed} con error"
+    endedFailed_many: "%{written} de %{count} guardados, %{failed} con error"
+    endedFailed_other: "%{written} de %{count} guardados, %{failed} con error"

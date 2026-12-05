@@ -12,21 +12,29 @@ use async_channel::{Receiver, Sender};
 use opai::{Family, InferenceProgress, OnInference, Stage};
 use rust_i18n::t;
 
-/// The sending half: what `opai` reports into. Cheap to clone, `Send + Sync`.
+/// The sending half: what `opai` reports into. Cheap to clone, `Send + Sync` for a `Send` report.
+///
+/// Generic over the report, so an export's own [`ExportProgress`](crate::images::backend::ExportProgress) crosses
+/// through the same latest-wins slot and wake as a canvas run's [`InferenceProgress`].
 #[derive(Clone)]
-pub struct Mailbox {
-    slot: Arc<Mutex<Option<InferenceProgress>>>,
+pub struct Mailbox<T = InferenceProgress> {
+    slot: Arc<Mutex<Option<T>>>,
     wake: Sender<()>,
 }
 
 /// The receiving half: what the run's drain waits on and takes from.
-pub struct Inbox {
-    slot: Arc<Mutex<Option<InferenceProgress>>>,
+pub struct Inbox<T = InferenceProgress> {
+    slot: Arc<Mutex<Option<T>>>,
     wake: Receiver<()>,
 }
 
-/// A fresh mailbox and the inbox it delivers to.
+/// A fresh mailbox for a canvas run's reports and the inbox it delivers to.
 pub fn mailbox() -> (Mailbox, Inbox) {
+    mailbox_of()
+}
+
+/// A fresh mailbox for reports of type `T` and the inbox it delivers to.
+pub fn mailbox_of<T>() -> (Mailbox<T>, Inbox<T>) {
     let slot = Arc::new(Mutex::new(None));
     // One ring at most: a report that finds a ring already pending has nothing to add, since the slot it overwrote is
     // what the pending ring will take.
@@ -34,15 +42,17 @@ pub fn mailbox() -> (Mailbox, Inbox) {
     (Mailbox { slot: slot.clone(), wake }, Inbox { slot, wake: woken })
 }
 
-impl Mailbox {
+impl<T: Clone> Mailbox<T> {
     /// Keeps `report` as the latest, replacing whatever was not taken yet, and rings the inbox unless a ring is pending.
-    pub fn post(&self, report: &InferenceProgress) {
+    pub fn post(&self, report: &T) {
         *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(report.clone());
         // Full: a ring is already pending. Closed: the run's drain is gone, because the run was displaced, and the
         // report reaches nothing, as it should.
         let _ = self.wake.try_send(());
     }
+}
 
+impl Mailbox {
     /// This mailbox as `opai`'s progress callback.
     pub fn callback(&self) -> OnInference {
         let mailbox = self.clone();
@@ -50,14 +60,14 @@ impl Mailbox {
     }
 }
 
-impl Inbox {
+impl<T> Inbox<T> {
     /// Waits for a ring. `false` once every [`Mailbox`] is gone and nothing is pending: the run is over.
     pub async fn wait(&self) -> bool {
         self.wake.recv().await.is_ok()
     }
 
     /// The latest report not yet taken, if any.
-    pub fn take(&self) -> Option<InferenceProgress> {
+    pub fn take(&self) -> Option<T> {
         self.slot.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 
@@ -168,6 +178,19 @@ pub(crate) mod tests {
         assert_eq!(taken.chain_fraction, 4999.0 / 5000.0, "an earlier report was kept");
         assert!(!inbox.try_wait(), "more than one wake was pending");
         assert!(inbox.take().is_none(), "the slot was not emptied");
+    }
+
+    #[test]
+    fn an_export_s_writing_posted_after_its_last_enhancing_is_the_latest() {
+        use crate::images::backend::ExportProgress;
+
+        let (mailbox, inbox) = super::mailbox_of::<ExportProgress>();
+        mailbox.post(&ExportProgress::Enhancing(0.4));
+        mailbox.post(&ExportProgress::Writing);
+
+        assert!(inbox.try_wait());
+        assert_eq!(inbox.take(), Some(ExportProgress::Writing));
+        assert!(inbox.take().is_none());
     }
 
     #[test]

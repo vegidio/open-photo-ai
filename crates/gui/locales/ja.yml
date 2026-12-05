@@ -312,6 +312,8 @@ export:
   title: "書き出し"
   settings:
     title: "書き出し設定"
+    abort: "中止"
+    exportAgain: "再度書き出す"
     filename:
       title: "ファイル名"
       prefix: "接頭辞"
@@ -332,5 +334,13 @@ export:
     title: "キュー (%{count})"
     pipelineOrder: "パイプライン順"
     queued: "待機中"
+    analysing: "分析中"
+    enhancing: "補正中"
+    writing: "書き込み中"
+    done: "完了"
+    failed: "失敗"
   summary:
     ready_other: "%{count} 個のファイルが準備完了 · まだ何も書き込まれていません"
+    running_other: "%{count} 個中 %{written} 個を書き込み済み · 残り %{remaining} 個"
+    ended_other: "%{count} 個中 %{written} 個を書き込み済み"
+    endedFailed_other: "%{count} 個中 %{written} 個を書き込み済み、%{failed} 個が失敗"
