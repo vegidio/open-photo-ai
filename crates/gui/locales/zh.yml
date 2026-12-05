@@ -8,6 +8,9 @@ navbar:
     original: "原图"
     cropped: "裁剪后"
     output: "输出"
+  about_dialog:
+    iconAlt: "应用图标"
+    version: "版本 %{version}"
 settings:
   title: "设置"
   reset: "恢复默认设置"

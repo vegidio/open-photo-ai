@@ -8,6 +8,9 @@ navbar:
     original: "Origineel"
     cropped: "Bijgesneden"
     output: "Uitvoer"
+  about_dialog:
+    iconAlt: "App-pictogram"
+    version: "Versie %{version}"
 settings:
   title: "Instellingen"
   reset: "Standaardwaarden herstellen"

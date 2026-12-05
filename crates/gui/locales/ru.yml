@@ -8,6 +8,9 @@ navbar:
     original: "Оригинал"
     cropped: "Обрезка"
     output: "Результат"
+  about_dialog:
+    iconAlt: "Значок приложения"
+    version: "Версия %{version}"
 settings:
   title: "Настройки"
   reset: "Сбросить к значениям по умолчанию"

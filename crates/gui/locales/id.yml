@@ -8,6 +8,9 @@ navbar:
     original: "Asli"
     cropped: "Terpotong"
     output: "Keluaran"
+  about_dialog:
+    iconAlt: "Ikon Aplikasi"
+    version: "Versi %{version}"
 settings:
   title: "Pengaturan"
   reset: "Kembalikan ke bawaan"

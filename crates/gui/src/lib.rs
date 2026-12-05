@@ -3,6 +3,7 @@
 //! One window with the navbar strip, on the dark theme, typeface and language the Tauri version (`gui_tauri`) draws.
 //! Screens are ported in later changes.
 
+mod about;
 mod app;
 #[cfg(target_os = "macos")]
 mod app_menu;

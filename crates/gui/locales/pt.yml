@@ -12,6 +12,9 @@ navbar:
     original: "Original"
     cropped: "Recortada"
     output: "Saída"
+  about_dialog:
+    iconAlt: "Ícone do aplicativo"
+    version: "Versão %{version}"
 settings:
   title: "Configurações"
   reset: "Restaurar padrões"

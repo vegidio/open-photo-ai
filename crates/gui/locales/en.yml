@@ -8,6 +8,9 @@ navbar:
     original: "Original"
     cropped: "Cropped"
     output: "Output"
+  about_dialog:
+    iconAlt: "App Icon"
+    version: "Version %{version}"
 settings:
   title: "Settings"
   reset: "Reset to defaults"

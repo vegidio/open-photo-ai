@@ -43,6 +43,11 @@ pub struct OpenSettings;
 
 impl EventEmitter<OpenSettings> for Navbar {}
 
+/// What the About button asks of the shell, which owns the dialogs.
+pub struct OpenAbout;
+
+impl EventEmitter<OpenAbout> for Navbar {}
+
 /// The navbar, which remembers whether a press on it may still become a window move.
 pub struct Navbar {
     files: Entity<Files>,
@@ -131,8 +136,7 @@ impl Render for Navbar {
                 let crop = framings::get(&file.path, cx);
                 dimensions(file, crop, scale, &trigger_width, cx)
             }))
-            // Kit's button prevents the default on press, so pressing one never starts a window move. About is inert
-            // until its dialog lands.
+            // Kit's button prevents the default on press, so pressing one never starts a window move.
             .child(
                 div().debug_selector(|| "navbar-settings".into()).child(
                     Button::new("navbar-settings")
@@ -143,10 +147,13 @@ impl Render for Navbar {
                 ),
             )
             .child(
-                Button::new("navbar-about")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .label(t!("navbar.about").to_string()),
+                div().debug_selector(|| "navbar-about".into()).child(
+                    Button::new("navbar-about")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .label(t!("navbar.about").to_string())
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenAbout))),
+                ),
             )
             // `mr-2 font-mono text-xs text-foreground-faint`.
             .child(

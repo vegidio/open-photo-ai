@@ -8,6 +8,9 @@ navbar:
     original: "मूल"
     cropped: "क्रॉप किया गया"
     output: "आउटपुट"
+  about_dialog:
+    iconAlt: "ऐप आइकन"
+    version: "संस्करण %{version}"
 settings:
   title: "सेटिंग्स"
   reset: "डिफ़ॉल्ट पर रीसेट करें"
