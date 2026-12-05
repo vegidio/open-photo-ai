@@ -17,7 +17,7 @@
 //!   a frame. A failure is announced as a [`RunEvent`] for the shell to raise as a notice; a stop says nothing.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::rc::Rc;
 
 use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, Global, Subscription, Task};
 use opai::{CancellationToken, ExecutionProvider, Family, Picture, SupportedProviders, TileCount};
@@ -31,10 +31,6 @@ use crate::images::{Files, files, framings};
 use crate::settings;
 use crate::settings::performance;
 use crate::setup::Setup;
-
-/// How long the progress drain waits after drawing a report before it takes the next: one frame, so a tiled run's
-/// thousands of reports cost at most one redraw a frame.
-const FRAME: Duration = Duration::from_millis(16);
 
 /// The run the window wants: the current image's chain on the saved processor. Two equal values are the same run.
 #[derive(Debug, Clone, PartialEq)]
@@ -108,7 +104,7 @@ pub struct Run {
     flight: Option<Flight>,
     /// The run that last ended, landed or not: wanting it again starts nothing.
     settled: Option<Wanted>,
-    held: Option<Held>,
+    held: Option<Rc<Held>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -122,7 +118,13 @@ impl Run {
 
     /// The result on hold, if any.
     pub fn held(&self) -> Option<&Held> {
-        self.held.as_ref()
+        self.held.as_deref()
+    }
+
+    /// The result on hold, if any, as a handle a caller can keep while it updates other entities: a reference count,
+    /// not a copy of its lists.
+    pub fn held_shared(&self) -> Option<Rc<Held>> {
+        self.held.clone()
     }
 
     /// The processor a run starts on now: the saved one, as the Settings page shows it against what this machine
@@ -210,15 +212,8 @@ impl Run {
             let outcome = running.await;
             let _ = this.update(cx, |this, cx| this.land(generation, outcome, cx));
         });
-        let drain = cx.spawn(async move |this, cx| {
-            while inbox.wait().await {
-                let Some(report) = inbox.take() else { continue };
-                let indicator = Indicator::of(&report);
-                if this.update(cx, |this, cx| this.report(generation, indicator, cx)).is_err() {
-                    return;
-                }
-                cx.background_executor().timer(FRAME).await;
-            }
+        let drain = super::progress::drain(inbox, cx, move |this: &mut Self, report, cx| {
+            this.report(generation, Indicator::of(&report), cx);
         });
 
         tracing::debug!(path = %wanted.path.display(), generation, "an enhancement run was started");
@@ -273,21 +268,21 @@ impl Run {
                 if self.held.as_ref().is_some_and(|held| held.picture.identity() != picture.identity()) {
                     self.release(cx);
                 }
-                self.held = Some(Held {
+                self.held = Some(Rc::new(Held {
                     path: path.clone(),
                     source_identity: flight.wanted.identity.clone(),
                     crop: flight.wanted.crop,
                     picture,
                     operations: flight.wanted.operations.clone(),
                     tiles,
-                });
+                }));
                 if faces_failed {
-                    tracing::warn!(path = %path.display(), "the faces could not be detected; none was restored");
+                    tracing::warn!(target: opai::logging::LOCAL_TARGET, path = %path.display(), "the faces could not be detected; none was restored");
                     cx.emit(RunEvent::FacesFailed);
                 }
             }
             RunOutcome::Failed(reason) => {
-                tracing::error!(path = %path.display(), %reason, "the enhancements could not be run");
+                tracing::error!(target: opai::logging::LOCAL_TARGET, path = %path.display(), %reason, "the enhancements could not be run");
                 cx.emit(RunEvent::Failed);
             }
             RunOutcome::Stopped => tracing::debug!(path = %path.display(), "an enhancement run was stopped"),
@@ -816,14 +811,14 @@ mod tests {
         scripted.report_last(&report(Family::Upscale, opai::Stage::Running, 0.75));
         cx.run_until_parked();
         assert_eq!(indicator(cx).map(|indicator| indicator.fraction), Some(0.25), "a report was drawn mid-frame");
-        cx.executor().advance_clock(super::FRAME);
+        cx.executor().advance_clock(super::super::progress::FRAME);
         cx.run_until_parked();
         assert_eq!(indicator(cx).map(|indicator| indicator.fraction), Some(0.75));
 
         let displaced = scripted.state().runs.borrow()[0].reports.clone();
         add(A, Family::Denoise, cx);
         displaced.post(&report(Family::Upscale, opai::Stage::Running, 0.9));
-        cx.executor().advance_clock(super::FRAME);
+        cx.executor().advance_clock(super::super::progress::FRAME);
         cx.run_until_parked();
         assert_eq!(indicator(cx), Some(Indicator::WAITING), "a displaced run's report reached the chip");
     }

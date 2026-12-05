@@ -24,6 +24,12 @@ pub fn init(cx: &mut App) {
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
 
+    relabel(cx);
+}
+
+/// Sets the menu bar again in the UI language now in force: called by [`init`], and when the language changes, since
+/// AppKit keeps the titles it was given.
+pub fn relabel(cx: &mut App) {
     cx.set_menus([
         // AppKit titles the first menu with the application's name, whatever it is given.
         Menu::new(crate::TITLE).items([MenuItem::action(t!("appMenu.quit").to_string(), Quit)]),

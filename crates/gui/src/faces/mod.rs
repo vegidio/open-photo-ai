@@ -265,7 +265,7 @@ pub fn detect_unknown(path: &Path, cx: &mut App) {
             match answer {
                 Ok(found) => record(&path, &identity, found.iter().copied().collect(), cx),
                 Err(reason) => {
-                    tracing::warn!(path = %path.display(), %reason, "the faces could not be detected for the picker");
+                    tracing::warn!(target: opai::logging::LOCAL_TARGET, path = %path.display(), %reason, "the faces could not be detected for the picker");
                 }
             }
         });

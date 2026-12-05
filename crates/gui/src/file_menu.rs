@@ -174,7 +174,12 @@ impl MenuState {
 
 /// The file options control for `record` and the menu it opens, placed per `anchor`.
 pub fn file_menu(id: impl Into<ElementId>, record: &ImageRecord, anchor: MenuAnchor) -> FileMenu {
-    FileMenu { id: id.into(), path: record.path.clone(), name: record.name(), anchor, color: None }
+    file_menu_at(id, record.path.clone(), record.name(), anchor)
+}
+
+/// [`file_menu`] for the image at `path`, shown as `name`, where the caller holds those rather than its record.
+pub fn file_menu_at(id: impl Into<ElementId>, path: PathBuf, name: String, anchor: MenuAnchor) -> FileMenu {
+    FileMenu { id: id.into(), path, name, anchor, color: None }
 }
 
 /// See [`file_menu`].

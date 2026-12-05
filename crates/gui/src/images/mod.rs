@@ -56,9 +56,10 @@ pub fn test_admit(records: Vec<ImageRecord>, cx: &mut gpui_kit::VisualTestContex
     cx.run_until_parked();
 }
 
-/// Installs the window's empty [`Files`] and the [`Views`](views::Views) and [`Enhancements`](crate::enhancements::Enhancements) beside it, the folded drawer's state that follows it, the native
-/// [`Backend`](backend::Backend), and the notices' place above the folded drawer.
-pub fn init(cx: &mut gpui_kit::App) {
+/// The window's state, the same in the application and in a region's test: its empty [`Files`], the framings, the
+/// [`Views`](views::Views), the [`Enhancements`](crate::enhancements::Enhancements), the faces, the run, Autopilot, the
+/// folded drawer's state and the crop dialog's. One list, so a global added for the application is in every test too.
+fn init_state(cx: &mut gpui_kit::App) {
     files::init(cx);
     framings::init(cx);
     views::init(cx);
@@ -68,23 +69,21 @@ pub fn init(cx: &mut gpui_kit::App) {
     crate::autopilot::init(cx);
     crate::drawer::state::init(cx);
     crate::crop::init(cx);
+}
+
+/// Installs the window's state ([`init_state`]), the native [`Backend`](backend::Backend), and the notices' place above
+/// the folded drawer.
+pub fn init(cx: &mut gpui_kit::App) {
+    init_state(cx);
     backend::install(std::rc::Rc::new(backend::Native::default()), cx);
     opening::place_notices(false, cx);
 }
 
-/// What a GPUI test of a region needs: the window's empty [`Files`], its [`Views`](views::Views) and [`Enhancements`](crate::enhancements::Enhancements), the folded drawer's state, a scripted
-/// [`Backend`](backend::Backend) it controls, and the notices placed.
+/// What a GPUI test of a region needs: the window's state ([`init_state`]), the notices placed, and a scripted
+/// [`Backend`](backend::Backend) it controls.
 #[cfg(test)]
 pub fn test_init(cx: &mut gpui_kit::App) -> backend::scripted::Scripted {
-    files::init(cx);
-    framings::init(cx);
-    views::init(cx);
-    crate::enhancements::init(cx);
-    crate::faces::init(cx);
-    crate::enhancements::run::init(cx);
-    crate::autopilot::init(cx);
-    crate::drawer::state::init(cx);
-    crate::crop::init(cx);
+    init_state(cx);
     opening::place_notices(false, cx);
     backend::scripted::Scripted::install(cx)
 }

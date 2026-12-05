@@ -7,10 +7,10 @@ use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Level, Metadata, Subscriber};
 
-/// Held by every test that reads warnings through [`warnings_from`], for the reason `settings`' `LOAD_WARNING` gives:
+/// Held by every test that counts or reads warnings, here through [`warnings_from`] and in `settings`' own tests:
 /// tracing caches per call site whether anyone listens, so a test on another thread can make a warning skip this one's
-/// subscriber.
-static WARNING: Mutex<()> = Mutex::new(());
+/// subscriber. One lock for all of them, since a warning one module's test reaches can be the one another's counts.
+pub static WARNING: Mutex<()> = Mutex::new(());
 
 /// The `warn` messages emitted while it is the default subscriber.
 #[derive(Default, Clone)]

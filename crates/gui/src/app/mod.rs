@@ -1,0 +1,668 @@
+//! The root view: the window's four regions.
+//!
+//! The navbar over `main`, a row of the canvas region and the sidebar. The canvas region positions both the canvas,
+//! inset 48px from its bottom, and the drawer drawn over that inset, so the canvas keeps its size whatever the drawer
+//! does. All four regions are present whatever is loaded: what they contain changes, where each one sits does not.
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui_kit::component::ActiveTheme;
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+use opai::SupportedProviders;
+use rust_i18n::t;
+
+use crate::autopilot::{self, AutopilotEvent};
+use crate::crop::OpenCrop;
+use crate::crop::dialog::CropDialog;
+use crate::drawer::{self, Drawer};
+use crate::enhancements::run::{self, RunEvent};
+use crate::export::OpenExport;
+use crate::export::dialog::ExportDialog;
+use crate::faces::OpenPicker;
+use crate::faces::dialog::SelectFaces;
+use crate::navbar::{self, Navbar, OpenAbout, OpenSettings};
+use crate::preview::{CanvasBackground, Preview};
+use crate::settings;
+use crate::settings::dialog::{Closed, SettingsDialog};
+use crate::setup::state::Status;
+use crate::setup::{Setup, dialog};
+use crate::sidebar::{self, Sidebar};
+use crate::tensorrt;
+use crate::update::{UpdateButton, UpdateCheck};
+
+/// How long "Copied!" stays up: long enough to read, short enough not to sit over the row.
+const COPIED_FOR: Duration = Duration::from_millis(1600);
+
+/// The dialog drawn over the frame. At most one is up, and which one is derived, never held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Modal {
+    /// Screen 02 or 02b, while the application installs what it needs or after an attempt failed.
+    Setup,
+    /// Screen 03: the once-only TensorRT question.
+    TensorRt,
+    /// Screen 17: the Settings dialog, while the user has it open.
+    Settings,
+    /// Screen 14b: the Select faces dialog, while the user has it open.
+    Faces,
+    /// Screen 19: the Crop/Rotate dialog, while the user has it open.
+    Crop,
+    /// Screens 17a and 17b: the export dialog, while the user has it open.
+    Export,
+    /// Screen 20: the About dialog, while the user has it open.
+    About,
+}
+
+impl Modal {
+    /// Which dialog is up, from the setup's status, what the ready application offers and whether the TensorRT
+    /// question was answered.
+    ///
+    /// The setup dialog while installing or failed. The TensorRT question only once ready, on a machine that offers
+    /// TensorRT, until it is answered. So a failed setup never asks, a retry that succeeds asks as a first attempt would,
+    /// and the two are never up together. The Settings dialog next, while it is open and neither of the others is up,
+    /// then whichever dialog the user `opened`: Settings, Select faces, Crop/Rotate, export or About. Those never
+    /// meet: each refuses to open over another dialog, so the shell holds at most one ([`Opened`]).
+    fn of(
+        status: Status,
+        providers: Option<&SupportedProviders>,
+        tensorrt_asked: bool,
+        opened: Option<Self>,
+    ) -> Option<Self> {
+        if status.shows_dialog() {
+            return Some(Self::Setup);
+        }
+        let offers_tensorrt = providers.is_some_and(|providers| providers.tensorrt);
+        if status == Status::Ready && offers_tensorrt && !tensorrt_asked {
+            return Some(Self::TensorRt);
+        }
+        opened
+    }
+}
+
+/// The dialog the user opened, while it is open: at most one, since each refuses to open over another. Each holds its
+/// own state and is dropped when it closes.
+enum Opened {
+    /// Settings, which holds its draft.
+    Settings { dialog: Entity<SettingsDialog>, _held: Subscription },
+    /// Select faces, which holds its working copy.
+    Faces { dialog: Entity<SelectFaces>, _held: [Subscription; 2] },
+    /// Crop/Rotate, which holds its cropper.
+    Crop { dialog: Entity<CropDialog>, _held: [Subscription; 2] },
+    /// Export, which holds its queue and its quality draft.
+    Export { dialog: Entity<ExportDialog>, _held: [Subscription; 2] },
+    /// About, which holds no state of its own.
+    About,
+}
+
+impl Opened {
+    /// The dialog it draws.
+    fn modal(&self) -> Modal {
+        match self {
+            Self::Settings { .. } => Modal::Settings,
+            Self::Faces { .. } => Modal::Faces,
+            Self::Crop { .. } => Modal::Crop,
+            Self::Export { .. } => Modal::Export,
+            Self::About => Modal::About,
+        }
+    }
+}
+
+/// The window's content.
+///
+/// Each region is its own view, drawn as a cached view: the shell redraws every frame while the particle field animates,
+/// and reuses what the navbar, the canvas, the drawer and the sidebar drew last unless they were notified.
+pub struct Shell {
+    navbar: Entity<Navbar>,
+    /// Whether a newer release is published, which decides whether [`UpdateButton`] is drawn.
+    update: Entity<UpdateCheck>,
+    /// "Update Available", drawn here over the navbar's slot for it rather than by the navbar, so its pulse never
+    /// redraws the cached navbar (see [`crate::update`]).
+    update_button: Entity<UpdateButton>,
+    /// What the canvas draws behind everything on it, the one region drawn afresh every frame while it animates.
+    background: Entity<CanvasBackground>,
+    preview: Entity<Preview>,
+    drawer: Entity<Drawer>,
+    sidebar: Entity<Sidebar>,
+    /// The application's start-up, which this view starts and draws the setup dialog for.
+    setup: Entity<Setup>,
+    /// Whichever dialog is up, drawn as a cached view: the shell redraws every frame while the particle field animates,
+    /// and a dialog rebuilt each time (the Select faces dialog shapes its footer's text to size itself) would cost that
+    /// work at the display's refresh rate. Notified whenever the shell is, which is whenever a dialog's state changes.
+    modal_layer: Entity<ModalLayer>,
+    /// Held by whichever dialog is up, so no key reaches anything behind it.
+    dialog_focus: FocusHandle,
+    /// The timer that takes the failure dialog's "Copied!" down, while it is up. View state, not setup state: dropping
+    /// it cancels the timer, which is what Try again does.
+    copied: Option<Task<()>>,
+    /// The dialog the user opened, while it is open.
+    opened: Option<Opened>,
+    /// Whether `app_ready` was sent: once per launch, at the first success of setup.
+    announced_ready: bool,
+    /// The navbar's Settings button.
+    _open_settings: Subscription,
+    /// The navbar's About button.
+    _open_about: Subscription,
+    _setup: Subscription,
+    /// Answering the TensorRT question is a settings change, which takes its dialog down.
+    _settings: Subscription,
+    /// What an enhancement run that ended has to tell the user.
+    _run: Subscription,
+    /// What an Autopilot analysis that failed has to tell the user.
+    _autopilot: Subscription,
+    /// A face recovery's Select faces button.
+    _open_faces: Subscription,
+    /// The miniature's Crop/Rotate button.
+    _open_crop: Subscription,
+    /// The sidebar's Export button.
+    _open_export: Subscription,
+    /// Passes the shell's notifications on to [`Self::modal_layer`].
+    _modal_layer: Subscription,
+    /// Notes the window's placement as it changes, for the settings to record on quit.
+    _placement: Subscription,
+    _update: Subscription,
+}
+
+/// The view the shell draws its dialog in. It holds nothing: what it draws is the shell's, and it is redrawn when the
+/// shell is notified, or when a view inside it is.
+struct ModalLayer {
+    shell: WeakEntity<Shell>,
+    #[cfg(test)]
+    renders: usize,
+}
+
+impl Render for ModalLayer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
+        let modal = self
+            .shell
+            .upgrade()
+            .and_then(|shell| shell.update(cx, |shell, cx| shell.modal_overlay(window, cx)));
+        div().size_full().children(modal)
+    }
+}
+
+impl Shell {
+    /// The shell, which starts the application: `Opai::initialize` begins as soon as the window exists, with no prompt.
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let setup = cx.new(|_| Setup::default());
+        let subscription = cx.observe_in(&setup, window, |this, _, window, cx| {
+            this.announce_ready(window, cx);
+            this.follow_modal(window, cx);
+        });
+        let settings = settings::observe_in(window, cx, |this, window, cx| this.follow_modal(window, cx));
+        // Runs start once setup is ready, on the processors it found.
+        run::follow_setup(&setup, cx);
+        let run_events = cx.subscribe_in(&run::run(cx), window, |_, _, event: &RunEvent, window, cx| {
+            announce(*event, window, cx);
+        });
+        // Photographs are analysed once setup is ready, as runs start.
+        autopilot::follow_setup(&setup, cx);
+        let autopilot_events =
+            cx.subscribe_in(&autopilot::autopilot(cx), window, |_, _, event: &AutopilotEvent, window, cx| {
+                announce_autopilot(*event, window, cx);
+            });
+        setup.update(cx, |setup, cx| setup.start(cx));
+
+        let open_faces =
+            cx.subscribe_in(&crate::faces::faces(cx), window, |this, _, event: &OpenPicker, window, cx| {
+                this.open_faces(&event.0, window, cx);
+            });
+
+        let open_crop = cx.subscribe_in(&crate::crop::requests(cx), window, |this, _, event: &OpenCrop, window, cx| {
+            this.open_crop(&event.0, window, cx);
+        });
+
+        let shell = cx.weak_entity();
+        let modal_layer = cx.new(|_| ModalLayer {
+            shell,
+            #[cfg(test)]
+            renders: 0,
+        });
+        let follow_layer = cx.observe_self(|this, cx| this.modal_layer.update(cx, |_, cx| cx.notify()));
+
+        let navbar = cx.new(Navbar::new);
+        let update = crate::update::check(cx);
+        let update_changed = cx.observe(&update, |_, _, cx| cx.notify());
+        let update_button = cx.new(|cx| UpdateButton::new(cx));
+        let open_settings =
+            cx.subscribe_in(&navbar, window, |this, _, _: &OpenSettings, window, cx| this.open_settings(window, cx));
+        let open_about =
+            cx.subscribe_in(&navbar, window, |this, _, _: &OpenAbout, window, cx| this.open_about(window, cx));
+
+        let sidebar = cx.new(|cx| Sidebar::new(window, cx));
+        let open_export =
+            cx.subscribe_in(&sidebar, window, |this, _, _: &OpenExport, window, cx| this.open_export(window, cx));
+
+        Self {
+            navbar,
+            update,
+            update_button,
+            _update: update_changed,
+            background: cx.new(CanvasBackground::new),
+            preview: cx.new(Preview::new),
+            drawer: cx.new(Drawer::new),
+            sidebar,
+            setup,
+            modal_layer,
+            dialog_focus: cx.focus_handle(),
+            copied: None,
+            opened: None,
+            announced_ready: false,
+            _open_settings: open_settings,
+            _open_about: open_about,
+            _setup: subscription,
+            _settings: settings,
+            _run: run_events,
+            _autopilot: autopilot_events,
+            _open_faces: open_faces,
+            _open_crop: open_crop,
+            _open_export: open_export,
+            _modal_layer: follow_layer,
+            _placement: crate::placement::track(window, cx),
+        }
+    }
+
+    /// The dialog that is up, if any.
+    fn modal(&self, cx: &App) -> Option<Modal> {
+        let setup = self.setup.read(cx);
+        Modal::of(
+            setup.status(),
+            setup.providers(),
+            settings::tensorrt_asked(cx),
+            self.opened.as_ref().map(Opened::modal),
+        )
+    }
+
+    /// Takes the user-opened dialog down when `dialog` says it closed with `E`.
+    fn close_on<D: EventEmitter<E>, E: 'static>(
+        dialog: &Entity<D>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe_in(dialog, window, |this, _, _: &E, window, cx| {
+            this.opened = None;
+            this.follow_modal(window, cx);
+        })
+    }
+
+    /// Opens the Select faces dialog over the image at `path`, its working copy seeded from the stored choice. Not over
+    /// another dialog, and not for an image with no faces to choose among.
+    fn open_faces(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
+        let found = crate::faces::faces(cx).read(cx).counts(path).map_or(0, |(found, _)| found);
+        if self.modal(cx).is_some() || found == 0 {
+            return;
+        }
+        let dialog = cx.new(|cx| SelectFaces::new(path, cx));
+        let subscriptions = [
+            Self::close_on::<_, crate::faces::dialog::Closed>(&dialog, window, cx),
+            // A toggle, or the photograph landing, redraws the dialog, which is drawn here.
+            cx.observe(&dialog, |_, _, cx| cx.notify()),
+        ];
+        self.opened = Some(Opened::Faces { dialog, _held: subscriptions });
+        self.follow_modal(window, cx);
+    }
+
+    /// Opens the Crop/Rotate dialog over the image at `path`, on the framing recorded for it. Not over another dialog,
+    /// and not for an image that is not open or whose dimensions could not be read: there is nothing to frame against.
+    fn open_crop(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
+        let record = crate::images::files::files(cx).read(cx).record(path).cloned();
+        let Some(record) = record.filter(|record| record.dimensions.is_some()) else { return };
+        if self.modal(cx).is_some() {
+            return;
+        }
+        let framing = crate::images::framings::get(path, cx);
+        let focus = self.dialog_focus.clone();
+        let dialog = cx.new(|cx| CropDialog::new(&record, framing, focus, window, cx));
+        let subscriptions = [
+            Self::close_on::<_, crate::crop::dialog::Closed>(&dialog, window, cx),
+            // The image closed behind the dialog, from the menu bar a dialog does not block: the dialog goes without
+            // writing, rather than staying up over a photograph that no longer exists.
+            cx.observe_in(&crate::images::files::files(cx), window, |this, files, window, cx| {
+                let closed = matches!(
+                    &this.opened,
+                    Some(Opened::Crop { dialog, .. }) if files.read(cx).record(dialog.read(cx).path()).is_none()
+                );
+                if closed {
+                    this.opened = None;
+                    this.follow_modal(window, cx);
+                }
+            }),
+        ];
+        self.opened = Some(Opened::Crop { dialog, _held: subscriptions });
+        self.follow_modal(window, cx);
+    }
+
+    /// Opens the export dialog over the photographs picked now. Not over another dialog, and not with nothing picked, for
+    /// which the button is unavailable.
+    fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal(cx).is_some() || crate::images::files::files(cx).read(cx).picked_count() == 0 {
+            return;
+        }
+        let dialog = cx.new(|cx| ExportDialog::new(window, cx));
+        let subscriptions = [
+            Self::close_on::<_, crate::export::dialog::Closed>(&dialog, window, cx),
+            // A row landing its thumbnail, or a choice changing, redraws the dialog, which is drawn here.
+            cx.observe(&dialog, |_, _, cx| cx.notify()),
+        ];
+        self.opened = Some(Opened::Export { dialog, _held: subscriptions });
+        self.follow_modal(window, cx);
+    }
+
+    /// Opens the Settings dialog with a fresh draft, on its first page. Not over another dialog: those have to be
+    /// answered first.
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal(cx).is_some() {
+            return;
+        }
+        // Setup has reported by now: the dialog cannot open before it is idle.
+        let providers = self.setup.read(cx).providers().copied();
+        let dialog = cx.new(|cx| SettingsDialog::new(providers, window, cx));
+        let closed = Self::close_on::<_, Closed>(&dialog, window, cx);
+        self.opened = Some(Opened::Settings { dialog, _held: closed });
+        self.follow_modal(window, cx);
+    }
+
+    /// Opens the About dialog, with or without an image open. Not over another dialog.
+    fn open_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal(cx).is_some() {
+            return;
+        }
+        self.opened = Some(Opened::About);
+        self.follow_modal(window, cx);
+    }
+
+    /// Closes the About dialog: its close control, Escape and a press on the backdrop. Nothing else changes.
+    fn close_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.opened, Some(Opened::About)) {
+            self.opened = None;
+        }
+        self.follow_modal(window, cx);
+    }
+
+    /// Sends `app_ready` the first time setup is ready: what this launch runs with, counting every user rather than
+    /// those who changed something, and the window's size.
+    fn announce_ready(&mut self, window: &Window, cx: &App) {
+        if self.announced_ready || self.setup.read(cx).status() != Status::Ready {
+            return;
+        }
+        self.announced_ready = true;
+
+        let settings = settings::get(cx);
+        let size = window.viewport_size();
+        crate::events::app_ready(
+            settings.processor,
+            settings.language.unwrap_or_else(crate::i18n::Language::detected),
+            settings.background,
+            settings.autopilot,
+            f32::from(size.width).round() as u32,
+            f32::from(size.height).round() as u32,
+        );
+    }
+
+    /// Moves focus with the dialogs, which have no "is open" flag of their own: into whichever is up, and out when the
+    /// last goes.
+    fn follow_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal(cx).is_some() {
+            // Not taken back from a control inside the dialog that already has it.
+            if !self.dialog_focus.contains_focused(window, cx) {
+                self.dialog_focus.focus(window, cx);
+            }
+        } else if self.dialog_focus.contains_focused(window, cx) {
+            // Focus goes with the dialog when it closes: a handle that is no longer drawn
+            // keeps every key, Tab included, from reaching the window. Also when a control inside it had focus, as
+            // an answer pressed from the keyboard does.
+            window.blur(cx);
+        }
+        cx.notify();
+    }
+
+    /// Writes the whole failure message to the clipboard and holds "Copied!" up for [`COPIED_FOR`]. A second copy
+    /// restarts the timer.
+    fn copy(&mut self, message: SharedString, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(message.to_string()));
+        self.copied = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                this.copied = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Try again: the bubble goes with the failure state, and the setup begins a new attempt.
+    fn retry(&mut self, cx: &mut Context<Self>) {
+        self.copied = None;
+        self.setup.update(cx, |setup, cx| setup.start(cx));
+        cx.notify();
+    }
+
+    /// What the failure state's reason line and Try again call back into.
+    fn failure_actions(&self, cx: &mut Context<Self>) -> dialog::FailureActions {
+        let shell = cx.entity().downgrade();
+        let retry = shell.clone();
+        dialog::FailureActions {
+            copied: self.copied.is_some(),
+            on_copy: Rc::new(move |message, _, cx| {
+                let _ = shell.update(cx, |shell, cx| shell.copy(message, cx));
+            }),
+            on_retry: Rc::new(move |_, cx| {
+                let _ = retry.update(cx, |shell, cx| shell.retry(cx));
+            }),
+        }
+    }
+}
+
+/// Raises the notice for a run that ended with something to say, in the window's language as it is now: an error notice
+/// for a run that failed, and another for a face detection that failed inside a run that still landed. A stopped run says
+/// nothing and never gets here.
+fn announce(event: RunEvent, window: &mut Window, cx: &mut App) {
+    let (selector, message) = match event {
+        RunEvent::Failed => ("enhance-failed-notice", t!("errors.enhanceFailed")),
+        RunEvent::FacesFailed => ("face-detect-failed-notice", t!("errors.faceDetectFailed")),
+    };
+    settings::notify_failure(selector, message.to_string(), window, cx);
+}
+
+/// Raises the notice for an analysis that failed, as [`announce`] does for a run: one that does not interrupt, in the
+/// window's language as it is now. A stopped analysis says nothing and never gets here.
+fn announce_autopilot(event: AutopilotEvent, window: &mut Window, cx: &mut App) {
+    match event {
+        AutopilotEvent::Failed => {
+            settings::notify_failure("autopilot-failed-notice", t!("errors.autopilotFailed").to_string(), window, cx);
+        }
+    }
+}
+
+impl Shell {
+    /// The dialog that is up, over its backdrop, for [`ModalLayer`] to draw.
+    fn modal_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.modal(cx).map(|modal| match modal {
+            Modal::Setup => {
+                let actions = self.failure_actions(cx);
+                let setup = self.setup.clone();
+                cx.update_entity(&setup, |setup, cx| dialog::overlay(setup, &self.dialog_focus, actions, cx))
+            }
+            Modal::TensorRt => tensorrt::overlay(&self.dialog_focus, cx),
+            // The rest are the dialog the user opened, which is what `modal` derived them from.
+            Modal::Settings | Modal::Faces | Modal::Crop | Modal::Export | Modal::About => match &self.opened {
+                Some(Opened::Settings { dialog, .. }) => settings::dialog::overlay(dialog, &self.dialog_focus, cx),
+                Some(Opened::Faces { dialog, .. }) => {
+                    crate::faces::dialog::overlay(dialog, &self.dialog_focus, window, cx)
+                }
+                Some(Opened::Crop { dialog, .. }) => {
+                    crate::crop::dialog::overlay(dialog, &self.dialog_focus, window, cx)
+                }
+                Some(Opened::Export { dialog, .. }) => {
+                    crate::export::dialog::overlay(dialog, &self.dialog_focus, window, cx)
+                }
+                Some(Opened::About) => {
+                    let shell = cx.entity().downgrade();
+                    let close: crate::ui::modal::OnDismiss = Rc::new(move |window, cx| {
+                        let _ = shell.update(cx, |shell, cx| shell.close_about(window, cx));
+                    });
+                    crate::about::overlay(&self.dialog_focus, close, cx)
+                }
+                None => div().into_any_element(),
+            },
+        })
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Last, so it is drawn over everything, the navbar included.
+        let modal = self
+            .modal(cx)
+            .map(|_| self.modal_layer.clone().cached(StyleRefinement::default().absolute().inset_0()));
+        let theme = cx.theme();
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .child(self.navbar.clone().cached(navbar::place()))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    // The positioning context for both the inset canvas and the drawer over it.
+                    .child(
+                        div()
+                            .debug_selector(|| "canvas-region".into())
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .child(self.background.clone())
+                            .child(self.preview.clone().cached(crate::preview::place()))
+                            .child(self.drawer.clone().cached(drawer::place())),
+                    )
+                    .child(self.sidebar.clone().cached(sidebar::place())),
+            )
+            // Over the navbar's right end, where the navbar keeps the slot it would sit in: 12px from the edge and
+            // centred in the strip. Occluding, so a press on it is never also a press on the navbar behind it.
+            .when(*self.update.read(cx) == UpdateCheck::Outdated, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_3()
+                        .h(navbar::HEIGHT)
+                        .flex()
+                        .items_center()
+                        .child(div().occlude().child(self.update_button.clone())),
+                )
+            })
+            .children(modal)
+    }
+}
+
+/// A window drawing the shell inside Kit's `Root` (which notices are drawn by), at the window's default size, and the
+/// shell. The globals the shell reads must be installed first.
+#[cfg(test)]
+fn test_root_shell(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
+    use std::cell::RefCell;
+
+    let shell = Rc::new(RefCell::new(None));
+    let (_, cx) = cx.add_window_view({
+        let shell = shell.clone();
+        move |window, cx| {
+            let view = cx.new(|cx| Shell::new(window, cx));
+            *shell.borrow_mut() = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        }
+    });
+    cx.simulate_resize(size(px(1280.0), px(720.0)));
+    let shell = shell.take().expect("the shell is built");
+    (shell, cx)
+}
+
+/// The whole window as it is once set up, for a GPUI test of what it draws with images open: the shell inside Kit's
+/// `Root` (which notices are drawn by) at the window's default size, setup ready on a machine with no TensorRT so no
+/// dialog is up, and a scripted backend the test controls.
+#[cfg(test)]
+pub(crate) fn test_frame(
+    cx: &mut TestAppContext,
+) -> (crate::images::backend::scripted::Scripted, &mut VisualTestContext) {
+    cx.update(|cx| {
+        crate::ui::test_init(cx);
+        settings::init_in(cx, None);
+    });
+    let scripted = cx.update(crate::images::test_init);
+    let (shell, cx) = test_root_shell(cx);
+    let setup = cx.update(|_, cx| shell.read(cx).setup.clone());
+    cx.update(|_, cx| {
+        setup.update(cx, |setup, cx| {
+            setup.ready(SupportedProviders::detect(false, false));
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    (scripted, cx)
+}
+
+/// The canvas of the window [`test_frame`] opened, for a test that reads or sets its own state.
+#[cfg(test)]
+pub(crate) fn test_preview(cx: &mut VisualTestContext) -> Entity<Preview> {
+    cx.update(|window, cx| {
+        let shell = gpui_kit::base::Root::read(window, cx).view().clone();
+        let shell = shell.downcast::<Shell>().unwrap_or_else(|_| panic!("the root draws the shell"));
+        shell.read(cx).preview.clone()
+    })
+}
+
+#[cfg(test)]
+impl Shell {
+    /// The Settings dialog, while it is open.
+    fn settings_dialog(&self) -> Option<&Entity<SettingsDialog>> {
+        match &self.opened {
+            Some(Opened::Settings { dialog, .. }) => Some(dialog),
+            _ => None,
+        }
+    }
+}
+
+/// The export dialog open in the window [`test_frame`] opened, if any.
+#[cfg(test)]
+pub(crate) fn test_export_dialog(cx: &mut VisualTestContext) -> Option<Entity<ExportDialog>> {
+    cx.update(|window, cx| {
+        let shell = gpui_kit::base::Root::read(window, cx).view().clone();
+        let shell = shell.downcast::<Shell>().unwrap_or_else(|_| panic!("the root draws the shell"));
+        match &shell.read(cx).opened {
+            Some(Opened::Export { dialog, .. }) => Some(dialog.clone()),
+            _ => None,
+        }
+    })
+}
+
+/// The Crop/Rotate dialog open in the window [`test_frame`] opened, if any.
+#[cfg(test)]
+pub(crate) fn test_crop_dialog(cx: &mut VisualTestContext) -> Option<Entity<CropDialog>> {
+    cx.update(|window, cx| {
+        let shell = gpui_kit::base::Root::read(window, cx).view().clone();
+        let shell = shell.downcast::<Shell>().unwrap_or_else(|_| panic!("the root draws the shell"));
+        match &shell.read(cx).opened {
+            Some(Opened::Crop { dialog, .. }) => Some(dialog.clone()),
+            _ => None,
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod autopilot_tests;
+
+#[cfg(test)]
+mod crop_tests;

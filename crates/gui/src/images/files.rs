@@ -33,18 +33,26 @@ impl Files {
     /// photograph is then ready to act on it, while files arriving later never revise a selection the user made.
     ///
     /// Answers whether anything changed.
+    #[cfg(test)]
     pub fn admit(&mut self, batch: Vec<ImageRecord>) -> bool {
+        !self.admit_paths(batch).is_empty()
+    }
+
+    /// [`Self::admit`], answering the paths it actually added, in order: what a batch that raced another opening of
+    /// the same files really brought in.
+    pub fn admit_paths(&mut self, batch: Vec<ImageRecord>) -> Vec<PathBuf> {
         let mut seen: HashSet<PathBuf> = self.records.iter().map(|record| record.path.clone()).collect();
         let added: Vec<ImageRecord> = batch.into_iter().filter(|record| seen.insert(record.path.clone())).collect();
 
-        let Some(first) = added.first() else { return false };
+        let Some(first) = added.first() else { return Vec::new() };
 
         if self.records.is_empty() {
             self.picked = HashSet::from([first.path.clone()]);
         }
         self.current = self.records.len();
+        let paths = added.iter().map(|record| record.path.clone()).collect();
         self.records.extend(added);
-        true
+        paths
     }
 
     /// `paths` less those already open and those repeated, in the order given: what a batch could add, so a file
@@ -56,8 +64,19 @@ impl Files {
     }
 
     /// Makes the record at `index` current. Changes nothing else; an index past the end is ignored.
+    #[cfg(test)]
     pub fn set_current(&mut self, index: usize) {
         if index < self.records.len() {
+            self.current = index;
+        }
+    }
+
+    /// Makes the open image at `path` current. A path that is not open is ignored.
+    ///
+    /// What a control drawn for one image asks for: an index captured when the control was drawn names another image
+    /// once one before it closes, while the path still names the same.
+    pub fn set_current_path(&mut self, path: &Path) {
+        if let Some(index) = self.records.iter().position(|record| record.path == path) {
             self.current = index;
         }
     }
@@ -229,6 +248,32 @@ pub(crate) mod tests {
         assert_eq!(current(&files), Some("/a.jpg"));
         assert!(files.is_picked(Path::new("/a.jpg")));
         assert_eq!(files.picked_count(), 1);
+    }
+
+    #[test]
+    fn choosing_by_path_follows_the_image_whatever_closed_before_it() {
+        let mut files = Files::default();
+        files.admit(vec![record("/a.jpg", 4, 3), record("/b.jpg", 4, 3), record("/c.jpg", 4, 3)]);
+
+        files.set_current_path(Path::new("/c.jpg"));
+        assert_eq!(current(&files), Some("/c.jpg"));
+
+        files.set_current_path(Path::new("/gone.jpg"));
+        assert_eq!(current(&files), Some("/c.jpg"), "a path not open changed the current image");
+    }
+
+    #[test]
+    fn a_batch_answers_only_the_paths_it_added() {
+        let mut files = Files::default();
+        files.admit(vec![record("/a.jpg", 4, 3)]);
+
+        let added = files.admit_paths(vec![record("/a.jpg", 4, 3), record("/b.jpg", 4, 3), record("/b.jpg", 4, 3)]);
+
+        assert_eq!(added, [PathBuf::from("/b.jpg")]);
+        assert!(
+            files.admit_paths(vec![record("/b.jpg", 4, 3)]).is_empty(),
+            "a batch already open added something"
+        );
     }
 
     #[test]

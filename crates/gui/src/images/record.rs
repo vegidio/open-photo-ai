@@ -107,7 +107,7 @@ pub fn describe_all(paths: Vec<PathBuf>) -> Vec<ImageRecord> {
                         // Caught per file: a decoder panicking on one malformed header would otherwise take every
                         // record this worker had already finished down with it.
                         let record = std::panic::catch_unwind(|| ImageRecord::describe(&path)).unwrap_or_else(|_| {
-                            tracing::error!(path = %path.display(), "describing the file panicked");
+                            tracing::error!(target: opai::logging::LOCAL_TARGET, path = %path.display(), "describing the file panicked");
                             ImageRecord::unreadable(&path)
                         });
                         done.push(record);

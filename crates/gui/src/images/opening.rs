@@ -81,16 +81,19 @@ fn open(paths: Vec<PathBuf>, source: Source, cx: &mut App) {
 
     cx.spawn(async move |cx| {
         let records = describing.await;
-        if !records.is_empty() {
-            let admitted: Vec<PathBuf> = records.iter().map(|record| record.path.clone()).collect();
-            events::files_added(&admitted, source);
-        }
         cx.update(|cx| {
-            files::files(cx).update(cx, |files, cx| {
-                if files.admit(records) {
+            // Only what was added is reported: two openings of the same files racing through the describe are both
+            // read, but the second admits nothing and so adds nothing to `files_added`.
+            let added = files::files(cx).update(cx, |files, cx| {
+                let added = files.admit_paths(records);
+                if !added.is_empty() {
                     cx.notify();
                 }
+                added
             });
+            if !added.is_empty() {
+                events::files_added(&added, source);
+            }
         });
     })
     .detach();

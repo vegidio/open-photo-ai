@@ -67,6 +67,7 @@ use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields, FormattedFi
 use tracing_subscriber::layer::{Filter, Layer, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
 
+use super::LOCAL_TARGET;
 use crate::telemetry::{EXPORT_TARGET, unit};
 
 /// What is recorded when nothing in the environment says otherwise.
@@ -92,11 +93,12 @@ pub(super) fn filter() -> EnvFilter {
 
 /// What is sent to the collector, whatever the environment asks the file for.
 ///
-/// The file's own default, plus `off` for the records telemetry writes about its own export failures: sending those
-/// would queue a record about the queue failing onto the queue that is failing. Never read from `RUST_LOG`, which is
+/// The file's own default, plus `off` for the records telemetry writes about its own export failures (sending those
+/// would queue a record about the queue failing onto the queue that is failing) and for records addressed to the file
+/// alone ([`LOCAL_TARGET`]), such as those naming a user's path. Never read from `RUST_LOG`, which is
 /// for one user chasing a problem in their own file and must not decide how much every installation sends.
 fn grafana_directives() -> String {
-    format!("{DEFAULT_DIRECTIVES},{EXPORT_TARGET}=off")
+    format!("{DEFAULT_DIRECTIVES},{EXPORT_TARGET}=off,{LOCAL_TARGET}=off")
 }
 
 /// The subscriber the sink is installed as: a registry carrying two layers, each under its own filter.
@@ -729,6 +731,25 @@ mod tests {
         });
 
         assert_eq!(sent, ["INFO opai::telemetry telemetry started"]);
+    }
+
+    #[test]
+    fn the_collector_never_takes_a_record_addressed_to_the_file_alone() {
+        let sent = sent(DEFAULT_DIRECTIVES, || {
+            tracing::warn!(target: LOCAL_TARGET, path = "/Users/someone/Pictures/a.jpg", "could not read");
+            tracing::warn!(target: "gui", "a warning without a path");
+        });
+
+        assert_eq!(sent, ["WARN gui a warning without a path"]);
+    }
+
+    #[test]
+    fn a_record_addressed_to_the_file_alone_is_still_written_to_it() {
+        let log = rendered(CLI, DEFAULT_DIRECTIVES, || {
+            tracing::warn!(target: LOCAL_TARGET, path = "/p/a.jpg", "could not read");
+        });
+
+        assert!(log.contains("could not read"), "{log}");
     }
 
     #[test]

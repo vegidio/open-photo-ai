@@ -316,18 +316,12 @@ impl Preview {
         // The held result, while it was made from the current photograph as it is now. Asked for at its own
         // dimensions, so a 4x upscale is zoomed into at its real detail.
         let held = record.as_ref().and_then(|record| {
-            self.run
-                .read(cx)
-                .held()
-                .filter(|held| {
-                    held.path == record.path
-                        && record.identity.as_ref() == Some(&held.source_identity)
-                        && held.crop == crop
-                })
-                .cloned()
+            self.run.read(cx).held_shared().filter(|held| {
+                held.path == record.path && record.identity.as_ref() == Some(&held.source_identity) && held.crop == crop
+            })
         });
         let bound = held.as_ref().map_or(0, |held| pixels::ladder_bound(device, scale, held.picture.dimensions()));
-        self.result.follow_result(held.as_ref(), bound, |this: &mut Self| &mut this.result, cx);
+        self.result.follow_result(held.as_deref(), bound, |this: &mut Self| &mut this.result, cx);
     }
 
     /// The enhanced pane's label: named for what it draws, so Enhanced only while it draws a result.

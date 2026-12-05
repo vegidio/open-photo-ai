@@ -18,9 +18,9 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 use super::{DRAWER_HEIGHT, Drawer};
-use crate::file_menu::{self, MenuAnchor, file_menu};
+use crate::file_menu::{self, MenuAnchor, file_menu_at};
 use crate::images::backend::{self, Keep};
-use crate::images::{Files, ImageRecord, Rendition};
+use crate::images::{Files, ImageRecord, Rendition, file_name_lossy};
 use crate::theme::{ActiveAppTheme, RADIUS_LG};
 use crate::ui::Checkbox;
 
@@ -158,6 +158,17 @@ impl Strip {
     }
 }
 
+/// What one laid-out thumbnail draws, taken from its record.
+struct Shown {
+    /// Its place in the open files.
+    index: usize,
+    path: PathBuf,
+    /// The thumbnail's pixels, once they have landed.
+    image: Option<Arc<RenderImage>>,
+    current: bool,
+    picked: bool,
+}
+
 impl Drawer {
     /// The strip: on `secondary`, with 16px by 12px padding and 16px gaps, 128px tall, with Kit's horizontal scrollbar
     /// over it.
@@ -228,24 +239,25 @@ impl Drawer {
             });
         }
 
+        // Only what a thumbnail draws is taken out of the records, which stay borrowed from `files` otherwise.
         let files = self.files.read(cx);
-        let current = files.current().map(|record| record.path.clone());
-        let records: Vec<(usize, ImageRecord, bool)> = files
+        let current = files.current().map(|record| record.path.as_path());
+        let shown: Vec<Shown> = files
             .records()
             .get(range.clone())
             .unwrap_or_default()
             .iter()
             .zip(range)
-            .map(|(record, index)| (index, record.clone(), files.is_picked(&record.path)))
+            .map(|(record, index)| Shown {
+                index,
+                path: record.path.clone(),
+                image: self.strip.image(record),
+                current: current == Some(record.path.as_path()),
+                picked: files.is_picked(&record.path),
+            })
             .collect();
 
-        records
-            .into_iter()
-            .map(|(index, record, picked)| {
-                let is_current = current.as_ref() == Some(&record.path);
-                self.thumbnail(index, &record, is_current, picked, window, cx).into_any_element()
-            })
-            .collect()
+        shown.into_iter().map(|shown| self.thumbnail(shown, window, cx).into_any_element()).collect()
     }
 
     /// Asks for the pixels of every laid-out thumbnail that has none. Drops what is pending for any that is no longer
@@ -297,18 +309,9 @@ impl Drawer {
     /// One open image: a button covering the square and holding the photograph, the outline when it is current, the
     /// name bar with the file options control, and the checkbox that picks it. The checkbox and the bar are the button's
     /// siblings, not its children.
-    fn thumbnail(
-        &mut self,
-        index: usize,
-        record: &ImageRecord,
-        current: bool,
-        picked: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let name = record.name();
-        let path = record.path.clone();
-        let image = self.strip.image(record);
+    fn thumbnail(&mut self, shown: Shown, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let Shown { index, path, image, current, picked } = shown;
+        let name = file_name_lossy(&path);
         let focus = self.strip.focus.entry(path.clone()).or_insert_with(|| cx.focus_handle()).clone();
         let ring = crate::ui::keyboard_focused(&focus, window);
         let (choose, pick) = (self.files.clone(), self.files.clone());
@@ -337,11 +340,16 @@ impl Drawer {
                     .rounded(RADIUS_LG)
                     .overflow_hidden()
                     .bg(app.surface_thumbnail)
-                    .on_click(move |_, _, cx| {
-                        choose.update(cx, |files, cx| {
-                            files.set_current(index);
-                            cx.notify();
-                        });
+                    .on_click({
+                        // By path, not by the index this thumbnail was drawn at: an image closed before it since would
+                        // make that index another image's.
+                        let path = path.clone();
+                        move |_, _, cx| {
+                            choose.update(cx, |files, cx| {
+                                files.set_current_path(&path);
+                                cx.notify();
+                            });
+                        }
                     })
                     // Drawn whole, never cropped: the strip answers which photographs are open.
                     .children(image.map(|image| {
@@ -398,7 +406,10 @@ impl Drawer {
                             .debug_selector(move || format!("drawer-item-{index}-options"))
                             .flex_none()
                             .block_mouse_except_scroll()
-                            .child(file_menu("drawer-item-options", record, MenuAnchor::Thumbnail).color(bar_text)),
+                            .child(
+                                file_menu_at("drawer-item-options", path.clone(), name.clone(), MenuAnchor::Thumbnail)
+                                    .color(bar_text),
+                            ),
                     ),
             )
             // Over the button, and taking its own presses, so picking a file does not also choose it.

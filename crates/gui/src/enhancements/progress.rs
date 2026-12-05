@@ -60,6 +60,28 @@ impl Mailbox {
     }
 }
 
+/// How often a drain hands the latest report on: once a frame at 60 Hz, which is as often as anything drawn from it
+/// can change.
+pub const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
+
+/// Hands the reports arriving in `inbox` to `apply` on `this`, the latest one at most once a [`FRAME`], until every
+/// [`Mailbox`] is gone or `this` is.
+pub fn drain<E: 'static, T: 'static>(
+    inbox: Inbox<T>,
+    cx: &mut gpui_kit::Context<E>,
+    mut apply: impl FnMut(&mut E, T, &mut gpui_kit::Context<E>) + 'static,
+) -> gpui_kit::Task<()> {
+    cx.spawn(async move |this, cx| {
+        while inbox.wait().await {
+            let Some(report) = inbox.take() else { continue };
+            if this.update(cx, |this, cx| apply(this, report, cx)).is_err() {
+                return;
+            }
+            cx.background_executor().timer(FRAME).await;
+        }
+    })
+}
+
 impl<T> Inbox<T> {
     /// Waits for a ring. `false` once every [`Mailbox`] is gone and nothing is pending: the run is over.
     pub async fn wait(&self) -> bool {

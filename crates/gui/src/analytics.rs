@@ -15,7 +15,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use gpui_kit::{App, AppContext};
+use gpui_kit::{App, AppContext, Global};
 use opai::telemetry::{Sending, TelemetryError};
 
 use crate::events;
@@ -49,13 +49,35 @@ fn begin_with(opted_out: &AtomicBool, enabled: bool, start: impl FnOnce() -> Res
 ///
 /// - **Off:** telemetry is stopped first, off the main thread (it sends what it holds and can wait one export timeout),
 ///   and only then is `apply` run and the opt-out recorded, so neither reaches the collector. No `settings_saved` is
-///   sent: whatever else the Save changed is part of an opt-out.
+///   sent: whatever else the Save changed is part of an opt-out. Until the stop returns, the Save is **pending**
+///   ([`settle_pending`]): quitting or opening Settings again applies it at once rather than lose it or draft over it.
 /// - **Otherwise:** `settings_saved` names what changed, if anything did, then `apply` runs. Turning it on while
 ///   telemetry is not running records that it takes effect at the next launch.
 ///
 /// Opens no span: a span would be one more thing about an opt-out that could leave the process.
 pub fn saved(before: Settings, after: Settings, cx: &mut App, apply: impl FnOnce(&mut App) + 'static) {
     saved_with(&OPTED_OUT, before, after, cx, apply, opai::telemetry::stop);
+}
+
+/// What an opt-out Save runs once telemetry has stopped: the opt-out recorded and the settings put in force.
+type ApplyOptOut = Box<dyn FnOnce(&mut App)>;
+
+/// An opt-out Save waiting for telemetry to stop: what [`saved`] runs once it has.
+#[derive(Default)]
+struct PendingOptOut(Option<ApplyOptOut>);
+
+impl Global for PendingOptOut {}
+
+/// Applies an opt-out Save still waiting for telemetry to stop, if there is one; nothing otherwise.
+///
+/// Called where waiting would lose or contradict it: on quit, before the settings' last write, and when Settings
+/// opens, before its draft is copied from the settings in force. Both follow a person's action, by which time the
+/// stop has closed telemetry's gates (its first step) and only the sending of what was already held remains.
+pub fn settle_pending(cx: &mut App) {
+    let pending = cx.try_global::<PendingOptOut>().is_some().then(|| cx.global_mut::<PendingOptOut>().0.take());
+    if let Some(Some(apply)) = pending {
+        apply(cx);
+    }
 }
 
 /// [`saved`], against an opt-out flag and a stop the test owns.
@@ -68,12 +90,15 @@ fn saved_with(
     stop: impl FnOnce() + Send + 'static,
 ) {
     if before.analytics && !after.analytics {
+        cx.set_global(PendingOptOut(Some(Box::new(move |cx: &mut App| {
+            opted_out.store(true, Ordering::SeqCst);
+            apply(cx);
+            tracing::info!("analytics was turned off; nothing more is sent this session");
+        }))));
         let stopping = cx.background_spawn(async move { stop() });
         cx.spawn(async move |cx| {
             stopping.await;
-            opted_out.store(true, Ordering::SeqCst);
-            cx.update(apply);
-            tracing::info!("analytics was turned off; nothing more is sent this session");
+            cx.update(settle_pending);
         })
         .detach();
 
@@ -283,6 +308,35 @@ mod tests {
         let seen = recording.recorded();
         assert!(seen.events.is_empty(), "{:#?}", seen.events);
         assert!(seen.spans.is_empty(), "{:#?}", seen.spans);
+    }
+
+    #[gpui_kit::test]
+    fn an_opt_out_still_waiting_for_the_stop_is_applied_when_settled(cx: &mut TestAppContext) {
+        let opted_out = flag(false);
+        let applied = Rc::new(Cell::new(0));
+        let (release, released) = std::sync::mpsc::channel::<()>();
+
+        cx.update(|cx| {
+            let applied = applied.clone();
+            saved_with(
+                opted_out,
+                with(true, |_| {}),
+                with(false, |_| {}),
+                cx,
+                move |_| applied.set(applied.get() + 1),
+                move || {
+                    let _ = released.recv();
+                },
+            );
+            // Quit, or Settings opened again, before the stop returned.
+            settle_pending(cx);
+        });
+        assert_eq!(applied.get(), 1, "the pending Save was not applied when settled");
+        assert!(opted_out.load(Ordering::SeqCst));
+
+        release.send(()).unwrap();
+        cx.run_until_parked();
+        assert_eq!(applied.get(), 1, "the Save was applied twice");
     }
 
     // ── On quit ──

@@ -294,6 +294,10 @@ mod tests {
         let event = only(|| files_refused(&paths(&["a.MOV", "b.pdf"])), "files_refused");
         assert_eq!(fields(&event), BTreeMap::from([("count", "2"), ("formats", "mov,pdf")]));
 
+        // What follows the last dot of a file this application cannot open is text the user wrote, never sent as is.
+        let event = only(|| files_refused(&paths(&["Passport.JaneDoe", "notes.2024-taxes"])), "files_refused");
+        assert_eq!(fields(&event), BTreeMap::from([("count", "2"), ("formats", "other")]));
+
         let event = only(|| enhancement_added(Family::FaceRecovery, EnhancementSource::Autopilot), "enhancement_added");
         assert_eq!(fields(&event), BTreeMap::from([("family", "face_recovery"), ("source", "autopilot")]));
 

@@ -245,7 +245,8 @@ pub fn show_logs_at(
             reveal(&path, cx);
             return;
         }
-        Ok(path) => format!("the log file {} does not exist", path.display()),
+        // Not the path itself: it names the user, and this record reaches the collector.
+        Ok(_) => "the log file does not exist".to_owned(),
         Err(reason) => format!("the log file's location could not be determined: {reason}"),
     };
 

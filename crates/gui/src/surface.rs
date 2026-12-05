@@ -41,8 +41,13 @@ pub fn dotted(pitch: Pixels, cx: &App) -> impl IntoElement {
 /// the tile's centre, for each tile whose dot is at least partly inside.
 fn dot_centres(size: Size<Pixels>, tile: f32) -> impl Iterator<Item = (f32, f32)> {
     let (width, height) = (f32::from(size.width), f32::from(size.height));
-    let along =
-        move |extent: f32| (0..).map(move |n| n as f32 * tile + tile / 2.0).take_while(move |c| c - RADIUS < extent);
+    // A pitch that is not positive would never pass the extent: no dots rather than an endless walk.
+    let along = move |extent: f32| {
+        (0..)
+            .take_while(move |_| tile > 0.0)
+            .map(move |n| n as f32 * tile + tile / 2.0)
+            .take_while(move |c| c - RADIUS < extent)
+    };
 
     along(height).flat_map(move |y| along(width).map(move |x| (x, y)))
 }
@@ -52,6 +57,13 @@ mod tests {
     use gpui_kit::{px, size};
 
     use super::dot_centres;
+
+    #[test]
+    fn a_pitch_that_is_not_positive_draws_no_dots() {
+        for pitch in [0.0, -48.0, f32::NAN] {
+            assert_eq!(dot_centres(size(px(100.0), px(100.0)), pitch).count(), 0, "pitch {pitch}");
+        }
+    }
 
     #[test]
     fn a_hundred_pixel_square_has_four_dots_at_the_tile_centres() {

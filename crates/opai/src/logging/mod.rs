@@ -90,6 +90,12 @@ const LOGS_DIR: &str = "logs";
 /// It does **not** follow [`APP_NAME`](crate::APP_NAME): the directory above it is the application's, this is fixed.
 const LOG_FILE: &str = "opai.log";
 
+/// The target of a record that stays on this machine: written to the log file, never sent to the collector.
+///
+/// For a record that names something of the user's, such as a file's path, which the file needs to be useful and the
+/// collector must not receive: `tracing::warn!(target: opai::logging::LOCAL_TARGET, path = %path.display(), ...)`.
+pub const LOCAL_TARGET: &str = "local";
+
 /// Whether this process has installed a sink.
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 

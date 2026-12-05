@@ -66,13 +66,36 @@ pub fn name_for(source: &Path, naming: &Naming) -> Named {
     };
 
     // `file_stem` removes only the last extension, so `2026.09.24 beach.jpg` keeps its other dots.
-    let mut name = OsString::from(&naming.prefix);
+    let mut name = OsString::from(file_name_part(&naming.prefix));
     name.push(source.file_stem().unwrap_or_default());
-    name.push(&naming.suffix);
+    name.push(file_name_part(&naming.suffix));
     name.push(".");
     name.push(&extension);
 
     Named { name, format, extension }
+}
+
+/// `affix` with what cannot be part of one file name taken out: path separators of either platform, control
+/// characters and the characters Windows refuses in a name (`<>:"|?*`).
+///
+/// An affix is typed text. Kept whole, `../` would write into the parent folder, and `/` or `C:\\` would make the name
+/// absolute, which [`Path::join`] then puts in place of the folder chosen. The same characters are refused on every
+/// platform, so a name chosen on one is the name written on another.
+///
+/// ```
+/// use std::path::Path;
+///
+/// use opai::export::{ExportFormat, Naming, destination_for};
+///
+/// let naming = Naming { prefix: "../".into(), suffix: "-v/2".into(), format: ExportFormat::Png.into() };
+///
+/// assert_eq!(destination_for(Path::new("/photos/beach.jpg"), &naming, None).0, Path::new("/photos/..beach-v2.png"));
+/// ```
+fn file_name_part(affix: &str) -> String {
+    affix
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+        .collect()
 }
 
 /// The path the export of `source` asks to write, and what it is exported as: [`name_for`] inside `folder`, or inside
@@ -92,8 +115,10 @@ pub fn name_for(source: &Path, naming: &Naming) -> Named {
 pub fn destination_for(source: &Path, naming: &Naming, folder: Option<&Path>) -> (PathBuf, Named) {
     let named = name_for(source, naming);
     let folder = folder.or_else(|| source.parent()).unwrap_or(Path::new(""));
+    let destination = folder.join(&named.name);
+    debug_assert_eq!(destination.parent(), Some(folder), "an export name left the folder it was asked into");
 
-    (folder.join(&named.name), named)
+    (destination, named)
 }
 
 #[cfg(test)]
@@ -240,5 +265,23 @@ mod tests {
 
         assert_eq!(named.name.as_bytes(), b"new-\xffbeach.png");
         assert_eq!(destination.as_os_str().as_bytes(), b"/photos/new-\xffbeach.png");
+    }
+
+    #[test]
+    fn an_affix_cannot_leave_the_folder_or_make_the_name_absolute() {
+        let folder = Path::new("/out");
+        for (prefix, suffix, name) in [
+            ("../", "", "..beach.png"),
+            ("/", "", "beach.png"),
+            ("C:\\", "", "Cbeach.png"),
+            ("a/b-", "", "ab-beach.png"),
+            ("", "/../x", "beach..x.png"),
+            ("<new>", "|?*\"\t", "newbeach.png"),
+        ] {
+            let naming = naming(prefix, suffix, chosen(ExportFormat::Png));
+            let (destination, _) = destination_for(Path::new("/p/beach.jpg"), &naming, Some(folder));
+
+            assert_eq!(destination, folder.join(name), "prefix {prefix:?}, suffix {suffix:?}");
+        }
     }
 }
