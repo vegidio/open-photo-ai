@@ -263,6 +263,7 @@ dialogs:
     footer: "Wat je nu ook kiest, je kunt je keuze altijd aanpassen in het dialoogvenster <b>Instellingen</b>, onder <u>AI-processor</u>."
   native:
     selectImage: "Afbeelding selecteren"
+    selectDirectory: "Map selecteren"
     imagesFilter: "Afbeeldingen"
   deleteModel:
     title: "%{model} verwijderen?"
@@ -316,3 +317,30 @@ crop:
   flipHorizontal: "Horizontaal spiegelen"
   flipVertical: "Verticaal spiegelen"
   swap: "Breedte en hoogte wisselen"
+export:
+  title: "Exporteren"
+  settings:
+    title: "Exportinstellingen"
+    filename:
+      title: "Bestandsnaam"
+      prefix: "Voorvoegsel"
+      suffix: "Achtervoegsel"
+      allowOverwrite: "Overschrijven toestaan?"
+      sameLocationOverwrite: "Als locatie en extensie hetzelfde zijn, wordt je originele bestand overschreven. Dit kan niet ongedaan worden gemaakt."
+      sameLocationRename: "Als locatie en extensie hetzelfde zijn, krijgen nieuwe bestanden een nummer in plaats van het origineel te overschrijven."
+    format:
+      title: "Formaat"
+      preserve: "Behouden"
+    quality:
+      title: "Kwaliteit"
+    location:
+      title: "Opslaan in"
+      original: "Oorspronkelijke map"
+      browse: "Bladeren..."
+  queue:
+    title: "Wachtrij (%{count})"
+    pipelineOrder: "in pijplijnvolgorde"
+    queued: "In wachtrij"
+  summary:
+    ready_one: "%{count} bestand klaar · nog niets geschreven"
+    ready_other: "%{count} bestanden klaar · nog niets geschreven"

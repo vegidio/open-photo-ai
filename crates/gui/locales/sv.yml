@@ -263,6 +263,7 @@ dialogs:
     footer: "Oavsett vad du väljer nu kan du ändra ditt val när som helst i dialogrutan <b>Inställningar</b>, under <u>AI-processor</u>."
   native:
     selectImage: "Välj bild"
+    selectDirectory: "Välj mapp"
     imagesFilter: "Bilder"
   deleteModel:
     title: "Ta bort %{model}?"
@@ -316,3 +317,30 @@ crop:
   flipHorizontal: "Vänd vågrätt"
   flipVertical: "Vänd lodrätt"
   swap: "Byt bredd och höjd"
+export:
+  title: "Exportera"
+  settings:
+    title: "Exportinställningar"
+    filename:
+      title: "Filnamn"
+      prefix: "Prefix"
+      suffix: "Suffix"
+      allowOverwrite: "Tillåt överskrivning?"
+      sameLocationOverwrite: "Om plats och filändelse är desamma skrivs originalfilen över. Detta kan inte ångras."
+      sameLocationRename: "Om plats och filändelse är desamma får nya filer ett nummer i stället för att originalet skrivs över."
+    format:
+      title: "Format"
+      preserve: "Behåll"
+    quality:
+      title: "Kvalitet"
+    location:
+      title: "Spara till"
+      original: "Originalmapp"
+      browse: "Bläddra..."
+  queue:
+    title: "Kö (%{count})"
+    pipelineOrder: "i pipelineordning"
+    queued: "I kö"
+  summary:
+    ready_one: "%{count} fil klar · inget skrivet än"
+    ready_other: "%{count} filer klara · inget skrivet än"

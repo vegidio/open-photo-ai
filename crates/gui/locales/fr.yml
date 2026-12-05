@@ -270,6 +270,7 @@ dialogs:
     footer: "Quel que soit votre choix maintenant, vous pourrez le modifier à tout moment dans la fenêtre <b>Paramètres</b>, sous <u>Processeur IA</u>."
   native:
     selectImage: "Sélectionner une image"
+    selectDirectory: "Sélectionner un dossier"
     imagesFilter: "Images"
   deleteModel:
     title: "Supprimer %{model} ?"
@@ -325,3 +326,31 @@ crop:
   flipHorizontal: "Retourner horizontalement"
   flipVertical: "Retourner verticalement"
   swap: "Permuter largeur et hauteur"
+export:
+  title: "Exporter"
+  settings:
+    title: "Paramètres d'export"
+    filename:
+      title: "Nom du fichier"
+      prefix: "Préfixe"
+      suffix: "Suffixe"
+      allowOverwrite: "Autoriser l'écrasement ?"
+      sameLocationOverwrite: "Si l'emplacement et l'extension sont identiques, votre fichier d'origine sera écrasé. Cette action est irréversible."
+      sameLocationRename: "Si l'emplacement et l'extension sont identiques, un numéro est ajouté aux nouveaux fichiers au lieu d'écraser l'original."
+    format:
+      title: "Format"
+      preserve: "Conserver"
+    quality:
+      title: "Qualité"
+    location:
+      title: "Enregistrer dans"
+      original: "Dossier d'origine"
+      browse: "Parcourir..."
+  queue:
+    title: "File d'attente (%{count})"
+    pipelineOrder: "dans l'ordre de traitement"
+    queued: "En attente"
+  summary:
+    ready_many: "%{count} fichiers prêts · rien n'est encore écrit"
+    ready_one: "%{count} fichier prêt · rien n'est encore écrit"
+    ready_other: "%{count} fichiers prêts · rien n'est encore écrit"

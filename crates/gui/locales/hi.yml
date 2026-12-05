@@ -263,6 +263,7 @@ dialogs:
     footer: "आप अभी जो भी चुनें, अपना निर्णय कभी भी <b>सेटिंग्स</b> डायलॉग में <u>AI प्रोसेसर</u> के अंतर्गत बदल सकते हैं।"
   native:
     selectImage: "छवि चुनें"
+    selectDirectory: "डायरेक्टरी चुनें"
     imagesFilter: "छवियाँ"
   deleteModel:
     title: "%{model} हटाएँ?"
@@ -316,3 +317,30 @@ crop:
   flipHorizontal: "क्षैतिज रूप से पलटें"
   flipVertical: "लंबवत रूप से पलटें"
   swap: "चौड़ाई और ऊँचाई बदलें"
+export:
+  title: "निर्यात"
+  settings:
+    title: "निर्यात सेटिंग्स"
+    filename:
+      title: "फ़ाइल नाम"
+      prefix: "उपसर्ग"
+      suffix: "प्रत्यय"
+      allowOverwrite: "अधिलेखित करने की अनुमति दें?"
+      sameLocationOverwrite: "यदि स्थान और एक्सटेंशन समान हों, तो आपकी मूल फ़ाइल अधिलेखित हो जाएगी। इसे वापस नहीं किया जा सकता।"
+      sameLocationRename: "यदि स्थान और एक्सटेंशन समान हों, तो मूल फ़ाइल को बदलने के बजाय नई फ़ाइलों में संख्या जोड़ी जाएगी।"
+    format:
+      title: "फ़ॉर्मेट"
+      preserve: "बनाए रखें"
+    quality:
+      title: "गुणवत्ता"
+    location:
+      title: "यहाँ सहेजें"
+      original: "मूल डायरेक्टरी"
+      browse: "ब्राउज़ करें..."
+  queue:
+    title: "कतार (%{count})"
+    pipelineOrder: "पाइपलाइन क्रम में"
+    queued: "कतार में"
+  summary:
+    ready_one: "%{count} फ़ाइल तैयार · अभी तक कुछ नहीं लिखा गया"
+    ready_other: "%{count} फ़ाइलें तैयार · अभी तक कुछ नहीं लिखा गया"

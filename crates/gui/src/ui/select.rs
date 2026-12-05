@@ -13,6 +13,9 @@
 //! scroll arrows at the menu's ends are not drawn; the menu scrolls with the wheel and the keyboard.
 //!
 //! Generic over its items, so the Enhancements page's per-family model choice can use it too.
+//!
+//! It can also show a value it does not offer ([`Select::shown`]): the export dialog's Save to shows the folder that was
+//! browsed while its menu offers only Original directory and Browse..., as the reference's hidden `SelectItem` does.
 
 use std::rc::Rc;
 
@@ -38,6 +41,8 @@ const ITEM_HEIGHT: Pixels = px(32.0);
 const MENU_INSET: Pixels = px(5.0);
 /// The least room Radix keeps between the menu and the window's edge (`CONTENT_MARGIN`).
 const MENU_MARGIN: Pixels = px(10.0);
+/// The gap between the trigger and a menu opened below it: Radix's popper `translate-y-1`.
+const POPPER_GAP: Pixels = px(4.0);
 /// A separator's `-mx-1 my-1 h-px`: the 1px rule and the 4px above and below it.
 const SEPARATOR_HEIGHT: Pixels = px(9.0);
 
@@ -111,13 +116,28 @@ fn menu_geometry(trigger: Bounds<Pixels>, rows: &Rows, chosen: usize, viewport: 
     (middle - above, above + below, needed_above - above)
 }
 
+/// Where a menu opened below its trigger goes: its top edge and its height, for items laid out as `rows` under a trigger
+/// at `trigger` in a window `viewport` high. Radix's `position="popper"`: [`POPPER_GAP`] under the trigger, cut to the
+/// room left above [`MENU_MARGIN`], and never scrolled to a chosen item.
+fn popper_geometry(trigger: Bounds<Pixels>, rows: &Rows, viewport: Pixels) -> (Pixels, Pixels) {
+    let top = trigger.bottom() + POPPER_GAP;
+    let height = (rows.height + MENU_INSET * 2.0).min(viewport - MENU_MARGIN - top).max(px(0.0));
+    (top, height)
+}
+
 #[derive(IntoElement)]
 pub struct Select<T: Copy + PartialEq + 'static> {
     id: ElementId,
     items: Vec<SelectItem<T>>,
     selected: Option<T>,
+    /// What the trigger shows in place of the chosen item's label, which no item then stands for.
+    shown: Option<SharedString>,
     label: Option<SharedString>,
     size: Size<Pixels>,
+    /// The trigger's padding either side: `px-3` unless set.
+    padding_x: Pixels,
+    /// The menu opens below the trigger, as wide as it, on `popover`, rather than item-aligned on `background`.
+    popper: bool,
     disabled: bool,
     on_change: Option<OnChange<T>>,
 }
@@ -128,8 +148,11 @@ impl<T: Copy + PartialEq + 'static> Select<T> {
             id: id.into(),
             items,
             selected: None,
+            shown: None,
             label: None,
             size: size(WIDTH, HEIGHT),
+            padding_x: px(12.0),
+            popper: false,
             disabled: false,
             on_change: None,
         }
@@ -142,9 +165,31 @@ impl<T: Copy + PartialEq + 'static> Select<T> {
         self
     }
 
+    /// The trigger's padding either side, where it is not `px-3`: the export dialog's selects are `px-2.5`.
+    pub fn padding_x(mut self, padding: Pixels) -> Self {
+        self.padding_x = padding;
+        self
+    }
+
+    /// Opens the menu below the trigger, as Radix's `position="popper"` content does: [`POPPER_GAP`] under it, at
+    /// least as wide as it, on shadcn's `popover`. The export dialog's selects open this way; the settings rows' open
+    /// item-aligned.
+    pub fn popper(mut self) -> Self {
+        self.popper = true;
+        self
+    }
+
     /// The chosen value, which the trigger shows.
     pub fn selected(mut self, selected: Option<T>) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// A value the trigger shows that is not one of the items: with it set, the trigger draws `shown` rather than the
+    /// chosen item's label, and no item in the menu is checked. The menu is unchanged. `None` leaves the select as it
+    /// is.
+    pub fn shown(mut self, shown: Option<impl Into<SharedString>>) -> Self {
+        self.shown = shown.map(Into::into);
         self
     }
 
@@ -208,10 +253,17 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
         };
         let open = open && !self.disabled;
         let count = self.items.len();
-        let chosen = self.items.iter().position(|item| Some(item.value) == self.selected).unwrap_or(0);
+        // While a value outside the items is shown, none of them is the chosen one.
+        let selected = if self.shown.is_some() { None } else { self.selected };
+        let chosen = self.items.iter().position(|item| Some(item.value) == selected).unwrap_or(0);
         let rows = Rows::new(self.items.iter().map(|item| item.separator_before));
-        let (menu_top, menu_height, menu_offset) =
-            menu_geometry(trigger_bounds, &rows, chosen, window.viewport_size().height);
+        let viewport = window.viewport_size().height;
+        let (menu_top, menu_height, menu_offset) = if self.popper {
+            let (top, height) = popper_geometry(trigger_bounds, &rows, viewport);
+            (top, height, px(0.0))
+        } else {
+            menu_geometry(trigger_bounds, &rows, chosen, viewport)
+        };
         // Each item's place among the menu's children, which the separators are too: what scrolling to it asks for.
         let children: Rc<Vec<usize>> = Rc::new(
             self.items
@@ -229,11 +281,15 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
             menu_scroll.set_offset(point(px(0.0), -menu_offset));
             state.update(cx, |state, _| state.align_scroll = false);
         }
-        let current = self.items.iter().find(|item| Some(item.value) == self.selected).map(|item| item.label.clone());
+        let current = self
+            .shown
+            .clone()
+            .or_else(|| self.items.iter().find(|item| Some(item.value) == selected).map(|item| item.label.clone()));
         let values: Rc<Vec<T>> = Rc::new(self.items.iter().map(|item| item.value).collect());
         let ring = keyboard_focused(&trigger_focus, window);
         let theme = cx.theme();
         let (background, input, border, accent) = (theme.background, theme.input, theme.border, theme.accent);
+        let menu_background = if self.popper { theme.popover } else { background };
         let foreground = theme.foreground;
 
         // Chooses the item at `index`, closes the menu and gives focus back to the trigger.
@@ -264,7 +320,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
             .gap_2()
             .w(self.size.width)
             .h(self.size.height)
-            .px_3()
+            .px(self.padding_x)
             .rounded(RADIUS_MD)
             .border_1()
             .border_color(input)
@@ -283,7 +339,18 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
                     }
                 })
             })
-            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().children(current.clone()))
+            .child(
+                div()
+                    .debug_selector({
+                        let id = self.id.clone();
+                        move || format!("{id}-value")
+                    })
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    // Clipped, as the reference's `line-clamp-1` value is: a long folder runs under the chevron's gap.
+                    .children(current.clone()),
+            )
             .child(Icon::default().path(icon::CHEVRON_DOWN).size(px(16.0)).text_color(foreground.opacity(0.5)))
             // Measures the trigger, which the menu is placed under: the whole of it, its 1px border included.
             .child(popup::measure_outset(state.clone(), |state| &mut state.trigger, px(1.0)));
@@ -291,7 +358,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
         let menu = open.then(|| {
             let items = self.items.into_iter().enumerate().flat_map(|(index, item)| {
                 let is_highlighted = index == highlighted;
-                let is_chosen = Some(item.value) == self.selected;
+                let is_chosen = Some(item.value) == selected;
                 // The reference's `SelectSeparator`: `-mx-1 my-1 h-px bg-border`, out to the menu's padding.
                 let separator = item.separator_before.then(|| popup::separator(cx).into_any_element());
                 let item = div()
@@ -331,6 +398,10 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
                     .when(is_chosen, |this| {
                         this.child(
                             div()
+                                .debug_selector({
+                                    let id = self.id.clone();
+                                    move || format!("{id}-check")
+                                })
                                 .absolute()
                                 .right_2()
                                 .flex()
@@ -361,7 +432,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
                 .rounded(RADIUS_MD)
                 .border_1()
                 .border_color(border)
-                .bg(background)
+                .bg(menu_background)
                 .text_color(foreground)
                 .shadow_md()
                 .on_action({
@@ -544,6 +615,34 @@ mod tests {
         assert!(reported.take().is_empty());
     }
 
+    #[gpui::test]
+    fn a_shown_value_is_drawn_in_the_trigger_and_checks_no_item(cx: &mut TestAppContext) {
+        let shown = |shown: Option<&'static str>, cx: &mut TestAppContext| {
+            let (_, cx) = crate::ui::test_harness(cx, move |reported: Reported<u8>| {
+                let item =
+                    |value: u8, label: &'static str| SelectItem { value, label: label.into(), separator_before: false };
+                div().pl(px(40.0)).pt(px(100.0)).child(
+                    Select::new("select", vec![item(1, "One"), item(2, "Two")])
+                        .selected(Some(1))
+                        .shown(shown)
+                        .label("Where")
+                        .on_change(move |value, _, _| reported.borrow_mut().push(*value)),
+                )
+            });
+            open(cx);
+            assert!(cx.debug_bounds("select-value").is_some(), "the trigger draws no value");
+            (cx.debug_bounds("select-check").is_some(), cx.debug_bounds("select-item-2").is_some())
+        };
+
+        let (checked, third) = shown(None, cx);
+        assert!(checked, "the chosen item is not checked");
+        assert!(!third);
+
+        let (checked, third) = shown(Some("/Volumes/Exports/2026"), cx);
+        assert!(!checked, "an item is checked while a value outside them is shown");
+        assert!(!third, "the shown value was offered in the menu");
+    }
+
     #[test]
     fn a_menu_that_fits_puts_the_chosen_item_over_the_trigger_unscrolled() {
         let trigger = Bounds::new(point(px(100.0), px(400.0)), size(px(180.0), px(34.0)));
@@ -571,6 +670,16 @@ mod tests {
         let (top, height, _) = menu_geometry(trigger, &Rows::new([false; 40]), 0, px(400.0));
 
         assert_eq!((top, height), (px(96.0), px(21.0 + 273.0)));
+    }
+
+    #[test]
+    fn a_popper_menu_opens_below_the_trigger_and_is_cut_to_the_window() {
+        let trigger = Bounds::new(point(px(100.0), px(400.0)), size(px(140.0), px(36.0)));
+        let (top, height) = super::popper_geometry(trigger, &Rows::new([false; 9]), px(720.0));
+        assert_eq!((top, height), (px(440.0), px(270.0)));
+
+        let (_, height) = super::popper_geometry(trigger, &Rows::new([false; 20]), px(720.0));
+        assert_eq!(height, px(720.0 - 10.0 - 440.0));
     }
 
     #[test]

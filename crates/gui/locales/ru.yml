@@ -277,6 +277,7 @@ dialogs:
     footer: "Независимо от того, что вы выберете сейчас, вы можете изменить своё решение в любой момент в диалоге <b>Настройки</b>, в разделе <u>ИИ-процессор</u>."
   native:
     selectImage: "Выберите изображение"
+    selectDirectory: "Выберите папку"
     imagesFilter: "Изображения"
   deleteModel:
     title: "Удалить %{model}?"
@@ -334,3 +335,32 @@ crop:
   flipHorizontal: "Отразить по горизонтали"
   flipVertical: "Отразить по вертикали"
   swap: "Поменять ширину и высоту"
+export:
+  title: "Экспорт"
+  settings:
+    title: "Настройки экспорта"
+    filename:
+      title: "Имя файла"
+      prefix: "Префикс"
+      suffix: "Суффикс"
+      allowOverwrite: "Разрешить перезапись?"
+      sameLocationOverwrite: "Если папка и расширение совпадают, исходный файл будет перезаписан. Отменить это нельзя."
+      sameLocationRename: "Если папка и расширение совпадают, к новым файлам добавляется номер вместо перезаписи оригинала."
+    format:
+      title: "Формат"
+      preserve: "Как в оригинале"
+    quality:
+      title: "Качество"
+    location:
+      title: "Сохранить в"
+      original: "Исходная папка"
+      browse: "Обзор..."
+  queue:
+    title: "Очередь (%{count})"
+    pipelineOrder: "в порядке обработки"
+    queued: "В очереди"
+  summary:
+    ready_few: "%{count} файла готовы · ещё ничего не записано"
+    ready_many: "%{count} файлов готовы · ещё ничего не записано"
+    ready_one: "%{count} файл готов · ещё ничего не записано"
+    ready_other: "%{count} файла готовы · ещё ничего не записано"

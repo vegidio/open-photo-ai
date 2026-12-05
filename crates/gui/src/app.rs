@@ -18,6 +18,8 @@ use crate::crop::OpenCrop;
 use crate::crop::dialog::CropDialog;
 use crate::drawer::{self, Drawer};
 use crate::enhancements::run::{self, RunEvent};
+use crate::export::OpenExport;
+use crate::export::dialog::ExportDialog;
 use crate::faces::OpenPicker;
 use crate::faces::dialog::SelectFaces;
 use crate::navbar::{self, Navbar, OpenSettings};
@@ -45,6 +47,8 @@ enum Modal {
     Faces,
     /// Screen 19: the Crop/Rotate dialog, while the user has it open.
     Crop,
+    /// Screens 17a and 17b: the export dialog, while the user has it open.
+    Export,
 }
 
 impl Modal {
@@ -54,8 +58,8 @@ impl Modal {
     /// The setup dialog while installing or failed. The TensorRT question only once ready, on a machine that offers
     /// TensorRT, until it is answered. So a failed setup never asks, a retry that succeeds asks as a first attempt would,
     /// and the two are never up together. The Settings dialog next, while it is open and neither of the others is up,
-    /// then the Select faces dialog, and the Crop/Rotate dialog last. The last three never meet: each refuses to open over
-    /// another dialog.
+    /// then the Select faces dialog, the Crop/Rotate dialog and the export dialog last. The last four never meet: each
+    /// refuses to open over another dialog.
     fn of(
         status: Status,
         providers: Option<&SupportedProviders>,
@@ -63,6 +67,7 @@ impl Modal {
         settings_open: bool,
         faces_open: bool,
         crop_open: bool,
+        export_open: bool,
     ) -> Option<Self> {
         if status.shows_dialog() {
             return Some(Self::Setup);
@@ -77,7 +82,10 @@ impl Modal {
         if faces_open {
             return Some(Self::Faces);
         }
-        crop_open.then_some(Self::Crop)
+        if crop_open {
+            return Some(Self::Crop);
+        }
+        export_open.then_some(Self::Export)
     }
 }
 
@@ -109,6 +117,8 @@ pub struct Shell {
     faces: Option<(Entity<SelectFaces>, [Subscription; 2])>,
     /// The Crop/Rotate dialog while it is open, which holds its cropper; dropped when it closes.
     crop: Option<(Entity<CropDialog>, [Subscription; 2])>,
+    /// The export dialog while it is open, which holds its queue and its quality draft; dropped when it closes.
+    export: Option<(Entity<ExportDialog>, [Subscription; 2])>,
     /// The navbar's Settings button.
     _open_settings: Subscription,
     _setup: Subscription,
@@ -122,6 +132,8 @@ pub struct Shell {
     _open_faces: Subscription,
     /// The miniature's Crop/Rotate button.
     _open_crop: Subscription,
+    /// The sidebar's Export button.
+    _open_export: Subscription,
     /// Passes the shell's notifications on to [`Self::modal_layer`].
     _modal_layer: Subscription,
 }
@@ -188,12 +200,16 @@ impl Shell {
         let open_settings =
             cx.subscribe_in(&navbar, window, |this, _, _: &OpenSettings, window, cx| this.open_settings(window, cx));
 
+        let sidebar = cx.new(|cx| Sidebar::new(window, cx));
+        let open_export =
+            cx.subscribe_in(&sidebar, window, |this, _, _: &OpenExport, window, cx| this.open_export(window, cx));
+
         Self {
             navbar,
             background: cx.new(CanvasBackground::new),
             preview: cx.new(Preview::new),
             drawer: cx.new(Drawer::new),
-            sidebar: cx.new(|cx| Sidebar::new(window, cx)),
+            sidebar,
             setup,
             modal_layer,
             dialog_focus: cx.focus_handle(),
@@ -201,6 +217,7 @@ impl Shell {
             settings: None,
             faces: None,
             crop: None,
+            export: None,
             _open_settings: open_settings,
             _setup: subscription,
             _settings: settings,
@@ -208,6 +225,7 @@ impl Shell {
             _autopilot: autopilot_events,
             _open_faces: open_faces,
             _open_crop: open_crop,
+            _open_export: open_export,
             _modal_layer: follow_layer,
         }
     }
@@ -222,6 +240,7 @@ impl Shell {
             self.settings.is_some(),
             self.faces.is_some(),
             self.crop.is_some(),
+            self.export.is_some(),
         )
     }
 
@@ -275,6 +294,25 @@ impl Shell {
             }),
         ];
         self.crop = Some((dialog, subscriptions));
+        self.follow_modal(window, cx);
+    }
+
+    /// Opens the export dialog over the photographs picked now. Not over another dialog, and not with nothing picked, for
+    /// which the button is unavailable.
+    fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal(cx).is_some() || crate::images::files::files(cx).read(cx).picked_count() == 0 {
+            return;
+        }
+        let dialog = cx.new(|cx| ExportDialog::new(window, cx));
+        let subscriptions = [
+            cx.subscribe_in(&dialog, window, |this, _, _: &crate::export::dialog::Closed, window, cx| {
+                this.export = None;
+                this.follow_modal(window, cx);
+            }),
+            // A row landing its thumbnail, or a choice changing, redraws the dialog, which is drawn here.
+            cx.observe(&dialog, |_, _, cx| cx.notify()),
+        ];
+        self.export = Some((dialog, subscriptions));
         self.follow_modal(window, cx);
     }
 
@@ -392,6 +430,10 @@ impl Shell {
                 Some((dialog, _)) => crate::crop::dialog::overlay(dialog, &self.dialog_focus, window, cx),
                 None => div().into_any_element(),
             },
+            Modal::Export => match &self.export {
+                Some((dialog, _)) => crate::export::dialog::overlay(dialog, &self.dialog_focus, window, cx),
+                None => div().into_any_element(),
+            },
         })
     }
 }
@@ -486,6 +528,16 @@ pub(crate) fn test_preview(cx: &mut VisualTestContext) -> Entity<Preview> {
         let shell = gpui_kit::base::Root::read(window, cx).view().clone();
         let shell = shell.downcast::<Shell>().unwrap_or_else(|_| panic!("the root draws the shell"));
         shell.read(cx).preview.clone()
+    })
+}
+
+/// The export dialog open in the window [`test_frame`] opened, if any.
+#[cfg(test)]
+pub(crate) fn test_export_dialog(cx: &mut VisualTestContext) -> Option<Entity<ExportDialog>> {
+    cx.update(|window, cx| {
+        let shell = gpui_kit::base::Root::read(window, cx).view().clone();
+        let shell = shell.downcast::<Shell>().unwrap_or_else(|_| panic!("the root draws the shell"));
+        shell.read(cx).export.as_ref().map(|(dialog, _)| dialog.clone())
     })
 }
 
@@ -958,41 +1010,47 @@ mod tests {
                 // Installing or failed: the setup dialog, whatever else is true.
                 for settings_open in [false, true] {
                     assert_eq!(
-                        Modal::of(Status::Running, providers, asked, settings_open, false, false),
+                        Modal::of(Status::Running, providers, asked, settings_open, false, false, false),
                         Some(Modal::Setup)
                     );
                     assert_eq!(
-                        Modal::of(Status::Failed, providers, asked, settings_open, false, false),
+                        Modal::of(Status::Failed, providers, asked, settings_open, false, false, false),
                         Some(Modal::Setup)
                     );
                 }
                 // Before anything has reported work: nothing but Settings, if it is open.
-                assert_eq!(Modal::of(Status::Idle, providers, asked, false, false, false), None);
-                assert_eq!(Modal::of(Status::Idle, providers, asked, true, false, false), Some(Modal::Settings));
+                assert_eq!(Modal::of(Status::Idle, providers, asked, false, false, false, false), None);
+                assert_eq!(Modal::of(Status::Idle, providers, asked, true, false, false, false), Some(Modal::Settings));
             }
         }
 
         // Ready: the question only where TensorRT is offered and it has not been answered, over Settings.
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false, false, false), Some(Modal::TensorRt));
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, true, false, false), Some(Modal::TensorRt));
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, false, false, false), None);
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, true, false, false), Some(Modal::Settings));
-        assert_eq!(Modal::of(Status::Ready, Some(&cuda_only), false, false, false, false), None);
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, false), None);
-        assert_eq!(Modal::of(Status::Ready, None, false, false, false, false), None);
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false, false, false, false), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, true, false, false, false), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, false, false, false, false), None);
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), true, true, false, false, false), Some(Modal::Settings));
+        assert_eq!(Modal::of(Status::Ready, Some(&cuda_only), false, false, false, false, false), None);
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, false, false), None);
+        assert_eq!(Modal::of(Status::Ready, None, false, false, false, false, false), None);
 
         // The Select faces dialog last: setup, the TensorRT question and Settings all take precedence.
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, true, false), Some(Modal::Faces));
-        assert_eq!(Modal::of(Status::Running, Some(&none), false, false, true, false), Some(Modal::Setup));
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false, true, false), Some(Modal::TensorRt));
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, true, true, false), Some(Modal::Settings));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, true, false, false), Some(Modal::Faces));
+        assert_eq!(Modal::of(Status::Running, Some(&none), false, false, true, false, false), Some(Modal::Setup));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false, true, false, false), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, true, true, false, false), Some(Modal::Settings));
 
         // The Crop/Rotate dialog after every other.
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, true), Some(Modal::Crop));
-        assert_eq!(Modal::of(Status::Running, Some(&none), false, false, false, true), Some(Modal::Setup));
-        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false, false, true), Some(Modal::TensorRt));
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, true, false, true), Some(Modal::Settings));
-        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, true, true), Some(Modal::Faces));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, true, false), Some(Modal::Crop));
+        assert_eq!(Modal::of(Status::Running, Some(&none), false, false, false, true, false), Some(Modal::Setup));
+        assert_eq!(Modal::of(Status::Ready, Some(&rtx()), false, false, false, true, false), Some(Modal::TensorRt));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, true, false, true, false), Some(Modal::Settings));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, true, true, false), Some(Modal::Faces));
+
+        // The export dialog after every other.
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, false, true), Some(Modal::Export));
+        assert_eq!(Modal::of(Status::Running, Some(&none), false, false, false, false, true), Some(Modal::Setup));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, true, false, false, true), Some(Modal::Settings));
+        assert_eq!(Modal::of(Status::Ready, Some(&none), false, false, false, true, true), Some(Modal::Crop));
     }
 
     #[gpui::test]

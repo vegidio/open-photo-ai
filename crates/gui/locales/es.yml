@@ -1,8 +1,9 @@
 # Copied from crates/gui_tauri/frontend/i18n/locales/es.json, never retranslated: `{{x}}` became `%{x}` and
 # `<br/>` became `\n`. Plural suffixes are i18next's CLDR categories, resolved by `i18n::t_plural`.
 # `sidebar.exportImage_many`, `setup.installed_many`, `toasts.unsupportedFiles_many`, `enhancements.faces_many`,
-# `enhancements.faces_partial_many` and `faces.apply_many` are not in es.json: CLDR gives es a `many` category (exact
-# millions) the i18next catalogue lacks, so each carries this file's own `_other` text, as fr and it already do.
+# `enhancements.faces_partial_many`, `faces.apply_many` and `export.summary.ready_many` are not in es.json: CLDR
+# gives es a `many` category (exact millions) the i18next catalogue lacks, so each carries this file's own `_other`
+# text, as fr and it already do.
 navbar:
   about: "Acerca de"
   version: "v%{version}"
@@ -273,6 +274,7 @@ dialogs:
     footer: "Independientemente de lo que elijas ahora, puedes cambiar tu decisión en cualquier momento en el diálogo <b>Ajustes</b>, en <u>Procesador de IA</u>."
   native:
     selectImage: "Seleccionar imagen"
+    selectDirectory: "Seleccionar carpeta"
     imagesFilter: "Imágenes"
   deleteModel:
     title: "¿Eliminar %{model}?"
@@ -328,3 +330,31 @@ crop:
   flipHorizontal: "Voltear horizontalmente"
   flipVertical: "Voltear verticalmente"
   swap: "Intercambiar ancho y alto"
+export:
+  title: "Exportar"
+  settings:
+    title: "Ajustes de exportación"
+    filename:
+      title: "Nombre del archivo"
+      prefix: "Prefijo"
+      suffix: "Sufijo"
+      allowOverwrite: "¿Permitir sobrescribir?"
+      sameLocationOverwrite: "Si la ubicación y la extensión son las mismas, tu archivo original será sobrescrito. Esto no se puede deshacer."
+      sameLocationRename: "Si la ubicación y la extensión son las mismas, los archivos nuevos llevarán un número en vez de sobrescribir el original."
+    format:
+      title: "Formato"
+      preserve: "Conservar"
+    quality:
+      title: "Calidad"
+    location:
+      title: "Guardar en"
+      original: "Carpeta original"
+      browse: "Examinar..."
+  queue:
+    title: "Cola (%{count})"
+    pipelineOrder: "en orden de procesamiento"
+    queued: "En cola"
+  summary:
+    ready_many: "%{count} archivos listos · aún no se ha guardado nada"
+    ready_one: "%{count} archivo listo · aún no se ha guardado nada"
+    ready_other: "%{count} archivos listos · aún no se ha guardado nada"

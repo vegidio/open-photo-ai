@@ -33,6 +33,18 @@ pub use renditions::Rendition;
 #[cfg(test)]
 pub(crate) use files::tests::record as test_record;
 
+/// `width x height`, as `gui_tauri`'s `formatDimensions` spells it: the navbar's dimensions and the export queue's.
+pub fn format_dimensions((width, height): (u32, u32)) -> String {
+    format!("{width} x {height}")
+}
+
+/// The size `dimensions` comes out at once its list enlarges it by `scale`: each edge rounded, as `gui_tauri` rounds
+/// it.
+pub fn output_dimensions((width, height): (u32, u32), scale: f64) -> (u32, u32) {
+    let enlarge = |edge: u32| (f64::from(edge) * scale).round() as u32;
+    (enlarge(width), enlarge(height))
+}
+
 /// Admits `records` straight into the window's [`Files`], as a finished describe would, and draws the frame.
 #[cfg(test)]
 pub fn test_admit(records: Vec<ImageRecord>, cx: &mut gpui_kit::VisualTestContext) {

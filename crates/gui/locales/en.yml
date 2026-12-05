@@ -263,6 +263,7 @@ dialogs:
     footer: "Regardless of what you choose now, you can update your choice at any time in the <b>Settings</b> dialog, under <u>AI processor</u>."
   native:
     selectImage: "Select Image"
+    selectDirectory: "Select Directory"
     imagesFilter: "Images"
   deleteModel:
     title: "Delete %{model}?"
@@ -316,3 +317,30 @@ crop:
   flipHorizontal: "Flip horizontally"
   flipVertical: "Flip vertically"
   swap: "Swap width and height"
+export:
+  title: "Export"
+  settings:
+    title: "Export Settings"
+    filename:
+      title: "Filename"
+      prefix: "Prefix"
+      suffix: "Suffix"
+      allowOverwrite: "Allow overwriting?"
+      sameLocationOverwrite: "If the location and extension are the same, your original file will be overwritten. This cannot be undone."
+      sameLocationRename: "If the location and extension are the same, new files get a number instead of overwriting the original."
+    format:
+      title: "Format"
+      preserve: "Preserve"
+    quality:
+      title: "Quality"
+    location:
+      title: "Save to"
+      original: "Original directory"
+      browse: "Browse..."
+  queue:
+    title: "Queue (%{count})"
+    pipelineOrder: "in pipeline order"
+    queued: "Queued"
+  summary:
+    ready_one: "%{count} file ready · nothing written yet"
+    ready_other: "%{count} files ready · nothing written yet"

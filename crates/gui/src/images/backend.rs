@@ -31,6 +31,10 @@ pub trait Backend: 'static {
     /// opens under the name `filter`. A dismissal and a picker that failed to open are both an empty answer.
     fn pick(&self, title: SharedString, filter: SharedString, cx: &mut App) -> Task<Vec<PathBuf>>;
 
+    /// Asks the user for a folder with the platform's picker, titled `title`: where the export dialog writes. A
+    /// dismissal and a picker that failed to open are both `None`.
+    fn pick_folder(&self, title: SharedString, cx: &mut App) -> Task<Option<PathBuf>>;
+
     /// Describes `paths` off the main thread, ordered by path.
     fn describe(&self, paths: Vec<PathBuf>, cx: &mut App) -> Task<Vec<ImageRecord>>;
 
@@ -236,6 +240,13 @@ impl Backend for Native {
                 .map(|file| file.path().to_path_buf())
                 .collect()
         })
+    }
+
+    fn pick_folder(&self, title: SharedString, cx: &mut App) -> Task<Option<PathBuf>> {
+        // As `pick`: free-standing, and opened from the main thread.
+        let dialog = rfd::AsyncFileDialog::new().set_title(title.as_ref());
+        cx.foreground_executor()
+            .spawn(async move { dialog.pick_folder().await.map(|folder| folder.path().to_path_buf()) })
     }
 
     fn describe(&self, paths: Vec<PathBuf>, cx: &mut App) -> Task<Vec<ImageRecord>> {
@@ -756,6 +767,10 @@ pub(crate) mod scripted {
         pub picked: RefCell<Vec<PathBuf>>,
         /// The titles and filter names the picker was opened with.
         pub opened: RefCell<Vec<(SharedString, SharedString)>>,
+        /// What the next folder pick answers. `None` is a dismissal.
+        pub folder: RefCell<Option<PathBuf>>,
+        /// The titles the folder picker was opened with.
+        pub folders_opened: RefCell<Vec<SharedString>>,
         /// The record each path describes to. A path with none is described with nothing known.
         pub records: RefCell<HashMap<PathBuf, ImageRecord>>,
         /// Every batch described, in order.
@@ -796,6 +811,11 @@ pub(crate) mod scripted {
         /// Makes the next pick answer `paths`.
         pub fn pick_next(&self, paths: impl IntoIterator<Item = impl Into<PathBuf>>) {
             *self.0.picked.borrow_mut() = paths.into_iter().map(Into::into).collect();
+        }
+
+        /// Makes the next folder pick answer `folder`, or a dismissal for `None`.
+        pub fn pick_folder_next(&self, folder: Option<impl Into<PathBuf>>) {
+            *self.0.folder.borrow_mut() = folder.map(Into::into);
         }
 
         pub fn state(&self) -> &State {
@@ -875,6 +895,11 @@ pub(crate) mod scripted {
         fn pick(&self, title: SharedString, filter: SharedString, _: &mut App) -> Task<Vec<PathBuf>> {
             self.0.opened.borrow_mut().push((title, filter));
             Task::ready(std::mem::take(&mut *self.0.picked.borrow_mut()))
+        }
+
+        fn pick_folder(&self, title: SharedString, _: &mut App) -> Task<Option<PathBuf>> {
+            self.0.folders_opened.borrow_mut().push(title);
+            Task::ready(self.0.folder.borrow_mut().take())
         }
 
         fn describe(&self, paths: Vec<PathBuf>, _: &mut App) -> Task<Vec<ImageRecord>> {
@@ -1123,6 +1148,18 @@ mod tests {
             panic!("the denoise did not land: {landed:?}")
         };
         assert_eq!(picture.dimensions(), source.dimensions());
+    }
+
+    #[gpui_kit::test]
+    fn the_scripted_folder_picker_answers_what_was_queued_and_then_a_dismissal(cx: &mut gpui_kit::TestAppContext) {
+        let scripted = cx.update(super::scripted::Scripted::install);
+        scripted.pick_folder_next(Some("/exports"));
+
+        let picked = cx.update(|cx| super::backend(cx).pick_folder("Select Directory".into(), cx));
+        assert_eq!(cx.foreground_executor().block_test(picked), Some(std::path::PathBuf::from("/exports")));
+        let dismissed = cx.update(|cx| super::backend(cx).pick_folder("Select Directory".into(), cx));
+        assert_eq!(cx.foreground_executor().block_test(dismissed), None);
+        assert_eq!(scripted.state().folders_opened.borrow().len(), 2);
     }
 
     #[gpui_kit::test]

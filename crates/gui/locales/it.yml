@@ -270,6 +270,7 @@ dialogs:
     footer: "Qualunque cosa tu scelga ora, potrai cambiare la tua scelta in qualsiasi momento nella finestra <b>Impostazioni</b>, alla voce <u>Processore IA</u>."
   native:
     selectImage: "Seleziona immagine"
+    selectDirectory: "Seleziona cartella"
     imagesFilter: "Immagini"
   deleteModel:
     title: "Eliminare %{model}?"
@@ -325,3 +326,31 @@ crop:
   flipHorizontal: "Rifletti orizzontalmente"
   flipVertical: "Rifletti verticalmente"
   swap: "Scambia larghezza e altezza"
+export:
+  title: "Esporta"
+  settings:
+    title: "Impostazioni di esportazione"
+    filename:
+      title: "Nome file"
+      prefix: "Prefisso"
+      suffix: "Suffisso"
+      allowOverwrite: "Consentire la sovrascrittura?"
+      sameLocationOverwrite: "Se la posizione e l'estensione sono le stesse, il file originale verrà sovrascritto. L'operazione non può essere annullata."
+      sameLocationRename: "Se la posizione e l'estensione sono le stesse, i nuovi file ricevono un numero invece di sovrascrivere l'originale."
+    format:
+      title: "Formato"
+      preserve: "Mantieni"
+    quality:
+      title: "Qualità"
+    location:
+      title: "Salva in"
+      original: "Cartella originale"
+      browse: "Sfoglia..."
+  queue:
+    title: "Coda (%{count})"
+    pipelineOrder: "in ordine di elaborazione"
+    queued: "In coda"
+  summary:
+    ready_many: "%{count} file pronti · ancora nulla di scritto"
+    ready_one: "%{count} file pronto · ancora nulla di scritto"
+    ready_other: "%{count} file pronti · ancora nulla di scritto"

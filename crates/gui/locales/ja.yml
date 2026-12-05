@@ -256,6 +256,7 @@ dialogs:
     footer: "ここでどちらを選んでも、<b>設定</b>ダイアログの <u>AI プロセッサ</u> でいつでも変更できます。"
   native:
     selectImage: "画像を選択"
+    selectDirectory: "フォルダを選択"
     imagesFilter: "画像"
   deleteModel:
     title: "%{model} を削除しますか？"
@@ -307,3 +308,29 @@ crop:
   flipHorizontal: "左右反転"
   flipVertical: "上下反転"
   swap: "幅と高さを入れ替える"
+export:
+  title: "書き出し"
+  settings:
+    title: "書き出し設定"
+    filename:
+      title: "ファイル名"
+      prefix: "接頭辞"
+      suffix: "接尾辞"
+      allowOverwrite: "上書きを許可しますか？"
+      sameLocationOverwrite: "保存場所と拡張子が同じ場合、元のファイルが上書きされます。この操作は取り消せません。"
+      sameLocationRename: "保存場所と拡張子が同じ場合、元のファイルを上書きせず新しいファイル名に番号を追加します。"
+    format:
+      title: "形式"
+      preserve: "元のまま"
+    quality:
+      title: "画質"
+    location:
+      title: "保存先"
+      original: "元のフォルダ"
+      browse: "参照..."
+  queue:
+    title: "キュー (%{count})"
+    pipelineOrder: "パイプライン順"
+    queued: "待機中"
+  summary:
+    ready_other: "%{count} 個のファイルが準備完了 · まだ何も書き込まれていません"
