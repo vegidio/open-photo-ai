@@ -107,14 +107,14 @@ opai night.jpg --dn gothenburg --dn-str 200 --la --la-bias -20 -o night-clean.jp
 
 ## 💻 System Requirements
 
-|          | Windows                             | Linux                                  | macOS                               |
-|----------|-------------------------------------|----------------------------------------|-------------------------------------|
-| **OS**   | Windows 10+                         | Ubuntu 24.04, Fedora 40, Debian 13     | macOS 12+, Apple Silicon only       |
-| **RAM**  | 8 GB (16 GB recommended)            | 8 GB (16 GB recommended)               | 8 GB (16 GB recommended)            |
-| **GPU**  | Optional, any DirectX 12 GPU        | Optional, any GPU with a Vulkan driver | Built-in (CoreML/Metal)             |
-| **Disk** | 5 GB (25 GB to install every model) | 5 GB (25 GB to install every model)    | 3 GB (20 GB to install every model) |
+|          | Windows                             | Linux                                                       | macOS                               |
+|----------|-------------------------------------|-------------------------------------------------------------|-------------------------------------|
+| **OS**   | Windows 10+                         | Ubuntu 24.04, Fedora 40, Debian 13                          | macOS 15+, Apple Silicon only       |
+| **RAM**  | 8 GB (16 GB recommended)            | 8 GB (16 GB recommended)                                    | 8 GB (16 GB recommended)            |
+| **GPU**  | Optional, any DirectX 12 GPU        | Optional; a Vulkan driver is required to run the GUI        | Built-in (CoreML/Metal)             |
+| **Disk** | 5 GB (25 GB to install every model) | 5 GB (25 GB to install every model)                         | 3 GB (20 GB to install every model) |
 
-The app runs on any of these systems even without a GPU, falling back to the CPU when no supported accelerator is found; it will just be much slower.
+The app runs on any of these systems even without a GPU, falling back to the CPU when no supported accelerator is found; it will just be much slower. On Linux the GUI itself is drawn with Vulkan, so it needs a Vulkan driver even when the enhancements run on the CPU.
 
 ### NVIDIA acceleration (CUDA & TensorRT)
 
@@ -188,11 +188,11 @@ All enhancements available here come from open-source AI models that were adapte
 
 ## 💣 Troubleshooting
 
-### "App Is Damaged/Blocked..." (Windows & macOS only)
+### "App Is Blocked/From an Unidentified Developer..." (Windows & macOS only)
 
 For a couple of years now, Microsoft and Apple have required developers to join their "Developer Program" to gain the pretentious status of an _identified developer_ 😛.
 
-Translating to non-BS language, this means that if you’re not registered with them (i.e., paying the fee), you can’t freely distribute Windows or macOS software. Apps from unidentified developers will display a message saying the app is damaged or blocked and can’t be opened.
+Translating to non-BS language, this means that if you’re not registered with them (i.e., paying the fee), you can’t freely distribute Windows or macOS software. On Windows, SmartScreen may block the app from running. On macOS, the app is signed ad hoc rather than with a paid Developer ID, so a downloaded copy shows a warning that it comes from an unidentified developer and can’t be opened. (The install scripts already clear this for you.)
 
 To bypass this, open the Terminal and run one of the commands below (depending on your operating system), replacing `<path-to-app>` with the correct path to where you’ve installed the app:
 
@@ -236,10 +236,13 @@ To build this project, you will need the following dependencies installed in you
 - [Rust](https://rust-lang.org/tools/install)
 - [Just](https://just.systems/man/en/installation.html)
 
-If you want to build the GUI you will also need:
+The GUI needs nothing else on macOS and Windows. On Linux it needs the development packages for Vulkan, Wayland, xkbcommon and fontconfig, plus two cargo subcommands that make its `.deb` and `.rpm`:
 
-- [Node.js](https://nodejs.org/en/download/)
-- [PNPM](https://pnpm.io/installation)
+```bash
+# Ubuntu/Debian
+sudo apt install build-essential pkg-config libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libvulkan-dev
+cargo install --locked cargo-deb cargo-generate-rpm
+```
 
 ### Compiling
 

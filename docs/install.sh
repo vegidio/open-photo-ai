@@ -135,6 +135,9 @@ move_in_place() {
     fi
 }
 
+# The bundle keeps the name OpenPhotoAI.app across releases, so this replaces an earlier install rather than adding a
+# second copy. There is deliberately no macOS version check: the app needs macOS 15, and on an older system macOS
+# itself refuses to open it, through the bundle's LSMinimumSystemVersion.
 install_macos() {
     asset="opai-gui_macos_${ARCH}.zip"
     download_zip "$asset"
@@ -153,6 +156,7 @@ install_macos() {
 # manager is on the system.
 detect_pkg_format() {
     if [ -r /etc/os-release ]; then
+        # shellcheck source=/dev/null # the distro's file, read only on the machine being installed on.
         ids=$(. /etc/os-release && printf '%s %s' "${ID:-}" "${ID_LIKE:-}")
         for id in $ids; do
             case "$id" in
@@ -248,6 +252,8 @@ create_shortcut() {
         return
     fi
 
+    # A fixed name rather than the menu entry's own, so this overwrites the shortcut an earlier release's install made
+    # instead of adding a second one next to it.
     shortcut="${desktop_dir}/open-photo-ai.desktop"
     if cp "$entry" "$shortcut" 2>/dev/null && chmod +x "$shortcut" 2>/dev/null; then
         # GNOME won't launch a desktop file until it's marked trusted.
