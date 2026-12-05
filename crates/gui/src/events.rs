@@ -1,7 +1,7 @@
-//! The application's usage events, under the names and parameter names `gui_tauri`'s window sent them with
-//! (`frontend/lib/events.ts`) and the command line sends its own with (`cli/src/events.rs`).
+//! The application's usage events. Their names and parameter names are fixed, so the analytics dashboards keep working,
+//! and shared with the command line's own (`cli/src/events.rs`).
 //!
-//! `gui_tauri` sent them through Faro, from its webview. Here each one is an `info` record under [`TARGET`], the event's
+//! Each one is an `info` record under [`TARGET`], the event's
 //! name as its message and each parameter a field of the same name, and it reaches the collector as every other record
 //! does, only while telemetry runs. An event the command line also sends has the same name, the same fields and the
 //! same spellings, so the two applications are queried alike and told apart by the application that sent them.
@@ -58,7 +58,7 @@ impl EnhancementSource {
     }
 }
 
-/// A preference `settings_saved` may name, spelled as `gui_tauri`'s settings keys are. Never the analytics choice,
+/// A preference `settings_saved` may name, in the spelling the analytics dashboards query. Never the analytics choice,
 /// which has no variant here: an opt-out that is reported is not one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SettingKey {
@@ -240,7 +240,7 @@ pub fn formats_of(paths: &[PathBuf]) -> String {
     format_list(paths.iter().filter_map(|path| path.extension()).filter_map(|extension| extension.to_str()))
 }
 
-/// `processor` as `gui_tauri`'s settings and the command line's `--processor` spell it.
+/// `processor` as the settings file and the command line's `--processor` spell it.
 fn processor_name(processor: ExecutionProvider) -> &'static str {
     match processor {
         ExecutionProvider::Auto => "auto",
@@ -269,7 +269,7 @@ fn preview_mode_name(mode: PreviewMode) -> &'static str {
     }
 }
 
-/// `family` as `gui_tauri`'s `Family` type, the library's serde and the command line spell it.
+/// `family` as the library's serde and the command line spell it.
 fn family_name(family: Family) -> &'static str {
     match family {
         Family::Detection => "detection",
@@ -330,7 +330,7 @@ mod tests {
     }
 
     #[test]
-    fn each_event_carries_its_parameters_under_the_references_names() {
+    fn each_event_carries_its_parameters_under_their_fixed_names() {
         let event = only(
             || app_ready(ExecutionProvider::CoreMl, Language::detected(), Background::Dotted, true, 1280, 720),
             "app_ready",
@@ -445,7 +445,7 @@ mod tests {
             }
         }
 
-        // And the thirteen the reference's window sent.
+        // And the dashboards' thirteen events.
         let names: Vec<&str> = ours.keys().map(String::as_str).collect();
         assert_eq!(
             names,

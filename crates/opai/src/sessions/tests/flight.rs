@@ -180,8 +180,8 @@ async fn an_install_is_stopped_only_when_the_last_request_waiting_on_it_has_gone
 
 #[tokio::test]
 async fn a_request_that_joins_while_a_transfer_is_stopping_has_it_resumed_rather_than_given_up_on() {
-    // The race the window makes on every keystroke: its cleanup stops the run in flight and its next request
-    // starts a new one, and the two cross the boundary independently. The stop reaches the transfer first, so
+    // The race the GUI makes on every keystroke: its cleanup stops the run in flight and its next request
+    // starts a new one, and the two arrive independently. The stop reaches the transfer first, so
     // what keeps that from becoming "the next request fails" is that joining re-arms the question — and the
     // install asks it again before giving up.
     let flight: Flight<Fake, SessionError> = Flight::default();

@@ -1,10 +1,9 @@
-//! How closely each open image is looked at, and which part of it is in view: `gui_tauri`'s `stores/transform.ts` and
-//! the geometry in `features/preview/geometry.ts`, re-derived.
+//! How closely each open image is looked at, and which part of it is in view.
 //!
 //! A [`View`] is a magnification and the point of the photograph drawn at the middle of the pane, as fractions of the
-//! photograph, where the reference stores a pane-pixel position. Every pane derives where its plate sits from the same
-//! view and its own size, so Side by Side's halves and Split's full-width panes agree with nothing to synchronise, and a
-//! view carries across a change of comparison or a resize of the window without bookkeeping.
+//! photograph rather than a pane-pixel position. Every pane derives where its plate sits from the same view and its own
+//! size, so Side by Side's halves and Split's full-width panes agree with nothing to synchronise, and a view carries
+//! across a change of comparison or a resize of the window without bookkeeping.
 //!
 //! The geometry is pure and takes two sizes: the pane's, and the photograph's fitted size in it (`fit_inside(pane,
 //! dimensions, true)`, what is drawn at 1x). [`Views`] keeps one view per open image, beside [`Files`] rather than on
@@ -18,16 +17,16 @@ use gpui_kit::{App, AppContext, Bounds, Entity, Global, Pixels, Point, Size, Sub
 use super::framings::{self, Reframed};
 use super::{Files, files};
 
-/// The magnification a photograph is drawn whole at: `ZOOM_MIN`.
+/// The magnification a photograph is drawn whole at.
 pub const ZOOM_MIN: f32 = 1.0;
 
-/// The closest a photograph can be looked at: `ZOOM_MAX`.
+/// The closest a photograph can be looked at.
 pub const ZOOM_MAX: f32 = 8.0;
 
-/// How far one wheel event or one pinch event moves the magnification, whatever its magnitude: `ZOOM_WHEEL_STEP`.
+/// How far one wheel event or one pinch event moves the magnification, whatever its magnitude.
 pub const ZOOM_WHEEL_STEP: f32 = 0.05;
 
-/// How far the drawer's − and + buttons move the magnification: `ZOOM_BUTTON_STEP`.
+/// How far the drawer's − and + buttons move the magnification.
 pub const ZOOM_BUTTON_STEP: f32 = 0.5;
 
 /// How closely one photograph is looked at, and which part of it is in the middle of the pane.
@@ -70,7 +69,7 @@ fn clamp_axis(centre: f32, drawn: f32, pane: f32) -> f32 {
 }
 
 /// `view` as it can be drawn in `pane`: the scale held to its range, an axis that fits centred, and an axis that
-/// overflows kept with no edge of the photograph inside the pane. The reference's `constrain`, in fractions.
+/// overflows kept with no edge of the photograph inside the pane.
 pub fn clamp(view: View, fitted: Size<f32>, pane: Size<f32>) -> View {
     let scale = clamp_scale(view.scale);
     View {
@@ -198,11 +197,11 @@ impl Views {
         true
     }
 
-    /// Magnifies the image at `path` to `scale`, clamped, about the middle of the pane: from its view as the canvas last
-    /// drew it, so the point drawn in the middle stays there, and the canvas clamps an edge that comes inside the pane.
-    /// The stored view is only ever what a user set: a centre the pane clamped is not written back until the user zooms
-    /// or pans, as the reference's writers constrain and a resize writes nothing. A step that changes nothing writes
-    /// nothing.
+    /// Magnifies the image at `path` to `scale`, clamped, about the middle of the pane: from its view as the canvas
+    /// last drew it, so the point drawn in the middle stays there, and the canvas clamps an edge that comes inside the
+    /// pane. The stored view is only ever what a user set: a centre the pane clamped is not written back until the user
+    /// zooms or pans, since a zoom or a pan clamps what it writes and a resize writes nothing. A step that changes
+    /// nothing writes nothing.
     pub fn zoom_to(&mut self, path: &Path, scale: f32) -> bool {
         let from = match &self.viewport {
             Some(viewport) if viewport.path == path => viewport.drawn,

@@ -1,4 +1,4 @@
-//! The faces found in each open image and the user's choice among them: `gui_tauri`'s `stores/faces.ts`, re-derived.
+//! The faces found in each open image and the user's choice among them.
 //!
 //! - [`choice`]: which faces a face recovery restores, as exceptions to `opai`'s default.
 //! - this module: per image, the faces found and the choice, kept beside [`Files`] as
@@ -233,7 +233,7 @@ pub fn open(path: &Path, cx: &mut App) {
 ///
 /// An answer is recorded through [`Faces::record`], which refuses an image closed meanwhile. A failure is logged and
 /// leaves the faces unknown, so a later opening asks again: the run's own detection is the one that tells the user.
-/// It cannot be stopped and draws nothing on the progress chip, as in the reference.
+/// It cannot be stopped and draws nothing on the progress chip.
 pub fn detect_unknown(path: &Path, cx: &mut App) {
     let files = files::files(cx);
     let Some(open) = files.read(cx).record(path).cloned() else { return };

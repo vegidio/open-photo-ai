@@ -1,9 +1,8 @@
 //! The strip across the top of the window, and on macOS the window's title bar.
 //!
-//! `gui_tauri`'s `Navbar.tsx`: 48px on `card` with a `border` bottom rule, 12px side padding and 86px on the left on
-//! macOS, where the system's window controls are drawn over it. It moves the window, as the `data-tauri-drag-region` on
-//! the Tauri header does. With no image open it holds the application's name, Settings, About and the version; with one
-//! open it also reports which (`Navbar.tsx` and `NavbarDimensions.tsx`): its file name and the file options control
+//! 48px on `card` with a `border` bottom rule, 12px side padding and 86px on the left on macOS, where the system's
+//! window controls are drawn over it. Dragging it moves the window. With no image open it holds the application's name,
+//! Settings, About and the version; with one open it also reports which: its file name and the file options control
 //! beside the application's name, and its dimensions on the right. After the version, "Update Available" where a newer
 //! release is published (see [`crate::update`]).
 
@@ -24,14 +23,14 @@ use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::{Button, ButtonSize, ButtonVariant, vertical_separator};
 use crate::update::{self, UpdateCheck};
 
-/// The strip's height: `h-12`.
+/// The strip's height.
 pub const HEIGHT: Pixels = px(48.0);
 
-/// The left padding that keeps the name clear of the window controls drawn over the strip on macOS: `pl-[86px]`, the
-/// Wails app's value. Elsewhere the system keeps its own title bar and the strip has the ordinary `px-3`.
+/// The left padding that keeps the name clear of the window controls drawn over the strip on macOS: 86px, the
+/// Wails app's value. Elsewhere the system keeps its own title bar and the strip has the ordinary 12px.
 const LEFT_PADDING: Pixels = if cfg!(target_os = "macos") { px(86.0) } else { px(12.0) };
 
-/// The gap between the dimensions block and the comparison under it: `sideOffset={20.5}`.
+/// The gap between the dimensions block and the comparison under it.
 const CARD_GAP: Pixels = px(20.5);
 
 /// The strip's place at the top of the window: the full width, [`HEIGHT`] tall. The shell draws [`Navbar`] as a cached
@@ -144,7 +143,6 @@ impl Render for Navbar {
                     window.start_window_move();
                 }
             }))
-            // `font-medium text-base`.
             .child(div().font_weight(FontWeight::MEDIUM).text_base().line_height(rems(1.5)).child(crate::TITLE))
             .children(current.as_ref().map(|file| current_file(file, cx)))
             .child(div().flex_1())
@@ -172,7 +170,6 @@ impl Render for Navbar {
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenAbout))),
                 ),
             )
-            // `mr-2 font-mono text-xs text-foreground-faint`.
             .child(
                 div()
                     .mr_2()
@@ -182,7 +179,7 @@ impl Render for Navbar {
                     .text_color(app.foreground_faint)
                     .child(t!("navbar.version", version = opai::version()).to_string()),
             )
-            // "Update Available"'s place, `ml-1` after the version, kept only once the check has answered that a newer
+            // "Update Available"'s place, 4px after the version, kept only once the check has answered that a newer
             // release is published. Empty: the shell lays the pulsing button over it (see `crate::update`).
             .when(outdated, |this| {
                 this.child(
@@ -192,7 +189,7 @@ impl Render for Navbar {
     }
 }
 
-/// The current image's name and its file options control: `ml-2 flex h-6 items-center gap-1.5`, after a separator.
+/// The current image's name and its file options control, in a 24px row after a separator.
 ///
 /// The name only, with no folders: the navbar answers "which photograph am I looking at", and a deep path would push
 /// Settings off the window. The control opens the file options menu on the current image.
@@ -216,7 +213,7 @@ fn current_file(file: &ImageRecord, cx: &App) -> impl IntoElement {
                 .text_color(theme.muted_foreground)
                 .child(name.clone()),
         )
-        // `ml-2` on top of the row's gap, which sets the control further off the name than the name is off the rule.
+        // 8px on top of the row's gap, which sets the control further off the name than the name is off the rule.
         .child(
             div()
                 .debug_selector(|| "navbar-file-options".into())
@@ -329,9 +326,9 @@ fn dimensions(
             .size_full()
         });
 
-    // `gui_tauri` anchors the panel's top-right corner to a point at the middle of the trigger's bottom edge, 20.5px
-    // clear of it. Kit anchors the card's top-right corner to the trigger's bottom-right and sets it 4px down with a
-    // relative `top`, so the card is moved there: left by half the trigger's width, down to the 20.5px gap.
+    // The panel's top-right corner sits at a point at the middle of the trigger's bottom edge, 20.5px clear of it. Kit
+    // anchors the card's top-right corner to the trigger's bottom-right and sets it 4px down with a relative `top`, so
+    // the card is moved there: left by half the trigger's width, down to the 20.5px gap.
     let card = HoverCard::new("navbar-dimensions-card")
         .anchor(Anchor::TopRight)
         .open_delay(Duration::ZERO)
@@ -568,7 +565,8 @@ mod tests {
 
         answer(UpdateCheck::Outdated, cx);
         let button = cx.debug_bounds("navbar-update").expect("not drawn with a newer release published");
-        // `size="sm"`: `h-8`. It sits after the version, `ml-1` clear of its `mr-2`, 12px from the strip's edge.
+        // A small button, 32px tall. It sits after the version, 4px past the version's 8px margin, 12px from the
+        // strip's edge.
         assert_eq!(button.size.height, px(32.0));
         let about = cx.debug_bounds("navbar-about").unwrap();
         assert!(button.left() > about.right(), "the button is not after the version");
@@ -626,7 +624,7 @@ mod tests {
     }
 
     #[test]
-    fn dimensions_are_spelled_as_gui_tauri_spells_them() {
+    fn dimensions_are_spelled_width_by_height() {
         assert_eq!(format_dimensions((4032, 3024)), "4032 x 3024");
     }
 }

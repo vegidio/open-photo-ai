@@ -504,9 +504,9 @@ pub(crate) async fn run<B: Backend>(
                 // Handed to the store's writer from inside the blocking call, the moment the result exists.
                 let writing = cache.cloned().zip(key.clone());
 
-                // **Acquire on the runtime, run off it.** In a Tauri process the async runtime *is* the window's event
-                // loop, so a minute of tiled inference on it would not merely slow the application down, it would stop
-                // the window from drawing — including the progress bar this reporting exists to feed.
+                // **Acquire on the runtime, run off it.** A minute of tiled inference on the async runtime would not
+                // merely slow the application down, it would stall every other task on it — including the progress
+                // reports this reporting exists to feed.
                 //
                 // The sessions travel into the blocking closure and back out of it, so they are owned throughout the
                 // run and are pushed onto the chain's own list the moment it ends — there is no window in which a later

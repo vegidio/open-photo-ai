@@ -1,5 +1,5 @@
-//! `gui_tauri`'s `components/ui/switch.tsx`, on Kit's base `Switch` > `SwitchTrack` > `SwitchThumb`: Kit's styled
-//! switch comes only in 28×16 and 36×20, and the reference's is 32×18.4. The primitive brings the role, the toggled
+//! The application's switch, on Kit's base `Switch` > `SwitchTrack` > `SwitchThumb`: Kit's styled switch comes only in
+//! 28×16 and 36×20, and the design's is 32×18.4. The primitive brings the role, the toggled
 //! state, focus and Space/Enter; the sizes and colours are set here.
 
 use std::rc::Rc;
@@ -11,20 +11,19 @@ use gpui_kit::*;
 
 use super::{DISABLED_OPACITY, focus_handle, focus_ring, keyboard_focused};
 
-/// `w-8`.
+/// The track's width.
 const TRACK_WIDTH: Pixels = px(32.0);
-/// `h-[1.15rem]`.
+/// The track's height.
 const TRACK_HEIGHT: Pixels = px(18.4);
-/// `size-4`.
+/// The thumb's side.
 const THUMB: Pixels = px(16.0);
-/// `translate-x-[calc(100%-2px)]`: the thumb's own width less 2px.
+/// How far the thumb moves when switched on: its own width less 2px.
 const THUMB_TRAVEL: Pixels = px(14.0);
 
 /// What a change handler is handed: the value the switch was moved to.
 type OnChange = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
-/// A two-state switch: on `input` while off, and on the caller's colour while on, as the reference's `className` sets it
-/// per use.
+/// A two-state switch: on `input` while off, and on the caller's colour while on.
 #[derive(IntoElement)]
 pub struct Switch {
     id: ElementId,
@@ -60,13 +59,13 @@ impl Switch {
         self
     }
 
-    /// The track while on. `primary` unless set, as in the reference.
+    /// The track while on. `primary` unless set.
     pub fn on_color(mut self, color: Hsla) -> Self {
         self.on_color = Some(color);
         self
     }
 
-    /// The thumb, in both states. `background` unless set, as in the reference; the settings pages draw it in
+    /// The thumb, in both states. `background` unless set; the settings pages draw it in
     /// `foreground`, where `background` on the accent track reads as a hole rather than a knob.
     pub fn thumb_color(mut self, color: Hsla) -> Self {
         self.thumb_color = Some(color);
@@ -124,8 +123,7 @@ impl RenderOnce for Switch {
             .when_some(self.label, |this, label| this.accessibility_label(label))
             .when_some(self.on_change, |this, handler| {
                 this.on_change(move |value, _, window, cx| {
-                    // The switch's own click, so a clickable row it sits in (a `<label>` in the reference) does not
-                    // toggle it a second time.
+                    // The switch's own click, so a clickable row it sits in does not toggle it a second time.
                     cx.stop_propagation();
                     handler(&value, window, cx);
                 })

@@ -2,23 +2,23 @@
 
 use super::*;
 
-/// The table's columns after the name: `128px 72px 88px 28px`, with `gap-3`.
+/// The table's columns after the name, with a 12px gap between columns.
 pub(super) const FAMILY_COLUMN: Pixels = px(128.0);
 pub(super) const SIZE_COLUMN: Pixels = px(72.0);
 pub(super) const USED_COLUMN: Pixels = px(88.0);
 pub(super) const TRASH: Pixels = px(28.0);
-/// The column header's `h-8` and a row's `h-10`.
+/// The column header's height and a row's.
 pub(super) const HEADER_HEIGHT: Pixels = px(32.0);
 pub(super) const ROW_HEIGHT: Pixels = px(40.0);
 /// The Free cache button's `120×34`.
 pub(super) const FREE_SIZE: Size<Pixels> = size(px(120.0), px(34.0));
 /// The days box's `56×30`.
 pub(super) const DAYS_SIZE: Size<Pixels> = size(px(56.0), px(30.0));
-/// The design's red, `rgba(239,68,68,…)` (Tailwind's `red-500`): the asked-about row's 8% tint and the trash button's
+/// The design's red, `rgba(239,68,68,…)`: the asked-about row's 8% tint and the trash button's
 /// 14% under the pointer. No token: `danger` is the lighter `#f87171`, which the icon takes.
 pub(super) const RED: u32 = 0xef4444;
 
-/// A label with its figure beside it in 13px mono, `items-baseline gap-2`: "Image cache  1.8 GB".
+/// A label with its figure beside it in 13px mono, on a shared baseline 8px apart: "Image cache  1.8 GB".
 pub(super) fn titled(title: String, figure: String, cx: &App) -> Div {
     let theme = cx.theme();
     div().flex().items_baseline().gap_2().text_sm().line_height(px(20.0)).child(title).child(
@@ -31,7 +31,7 @@ pub(super) fn titled(title: String, figure: String, cx: &App) -> Div {
     )
 }
 
-/// The Default pill: `h-[18px] px-1.5 rounded-full text-[11px]` on `muted`.
+/// The Default pill, on `muted`.
 pub(super) fn default_pill(cx: &App) -> Div {
     let theme = cx.theme();
     div()
@@ -73,8 +73,8 @@ pub(super) fn cache_card(page: &StoragePage, dialog: &WeakEntity<SettingsDialog>
     let button = action_button("storage-free-cache", cx)
         .w(FREE_SIZE.width)
         .h(FREE_SIZE.height)
-        // The design centres the label in the 120px box with no padding of its own; the variant's `px-4` would leave
-        // 88px, which "Cache is empty" does not fit.
+        // The design centres the label in the 120px box with no padding of its own; the variant's 16px horizontal
+        // padding would leave 88px, which "Cache is empty" does not fit.
         .px_1()
         .disabled(page.freed || page.freeing || !ready)
         // "Cache is empty" is a statement rather than a dimmed action: dimmed text, at full opacity.
@@ -225,8 +225,8 @@ pub(super) fn auto_delete_row(
         .child(div().debug_selector(|| "storage-auto-delete".into()).flex().flex_none().child(toggle))
 }
 
-/// The four columns and the trash column, as a flex row the header and every row share: `grid
-/// grid-cols-[minmax(0,1fr)_128px_72px_88px_28px] gap-3 pl-4 pr-2.5`.
+/// The four columns and the trash column, as a flex row the header and every row share; the name
+/// takes what the fixed columns leave.
 pub(super) fn columns(
     height: Pixels,
     name: impl IntoElement,

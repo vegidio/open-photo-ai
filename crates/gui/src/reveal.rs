@@ -5,8 +5,8 @@
 //! session's exports wrote ([`export::written`](crate::export::written)). Each hands its verdict here, where a refusal
 //! becomes its notice and a target is revealed, so the two cannot drift apart.
 //!
-//! GPUI's `reveal_path` reports nothing back, so a file manager that fails to open cannot be reported. That is a parity
-//! gap with `gui_tauri`, accepted for both callers.
+//! GPUI's `reveal_path` reports nothing back, so a file manager that fails to open cannot be reported. That is accepted
+//! for both callers.
 
 use std::fmt::Display;
 use std::path::{Path, PathBuf};

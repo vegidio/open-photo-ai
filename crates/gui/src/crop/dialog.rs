@@ -1,5 +1,5 @@
-//! The Crop/Rotate dialog (screen 19): `gui_tauri`'s `features/crop/CropRotate.tsx`, `RotateControls.tsx`,
-//! `AspectRatios.tsx`, `CropDimensions.tsx` and `useCropController.ts`, re-derived.
+//! The Crop/Rotate dialog (screen 19): the cropper, the rotation controls, the aspect-ratio grid and the dimension
+//! fields.
 //!
 //! **Layout.** The card stands 32px in from every edge of the window, a title bar with its close control over a row on
 //! the dotted surface, which is drawn whatever the canvas is set to: a static grid is a ruler to judge an edge against,
@@ -44,10 +44,10 @@ use crate::surface;
 use crate::theme::{ActiveAppTheme, RADIUS_MD, TEXT_13};
 use crate::ui::{Button, ButtonSize, ButtonVariant, Slider, focus_handle, keyboard_focused, modal};
 
-/// The card's `inset-8`.
+/// How far the card stands in from every edge of the window.
 pub const INSET: Pixels = px(32.0);
 
-/// The right column's `w-64`.
+/// The right column's width.
 pub const COLUMN: Pixels = px(256.0);
 
 /// The fine rotation's range, in degrees: a quarter turn either way; past that is the quarter-turn action.
@@ -56,18 +56,18 @@ const FINE_LIMIT: f32 = 90.0;
 /// How far apart the slider's marks are: the design's 15 degrees, so 13 marks with both ends.
 const MARK_STEP: f32 = 15.0;
 
-/// How far in from each end of the slider's row its first and last marks are. The reference's ruler spans the whole
-/// track (`inset-x-0`), while the thumb's centre stops half its width inside each end, as Radix keeps it.
+/// How far in from each end of the slider's row its first and last marks are. The ruler spans the whole track, while
+/// the thumb's centre stops half its width inside each end.
 const MARK_INSET: Pixels = px(0.0);
 
-/// The marks' `h-1.5`, which is also the track's height.
+/// The marks' height, which is also the track's.
 const MARK_HEIGHT: Pixels = px(6.0);
 
-/// Where the `0°` label's box starts, from the top of the slider's 16px row: the reference's `top-full` of a slider root
-/// only the 6px track tall (Radix's thumb is out of flow), so 3px under the track's centre line.
+/// Where the `0°` label's box starts, from the top of the slider's 16px row: right under the 6px track, so 3px under
+/// the track's centre line.
 const ZERO_TOP: Pixels = px(8.0 + 3.0);
 
-/// The icons in the dialog's buttons: `size-4.5`.
+/// The icons in the dialog's buttons.
 const ICON: Pixels = px(18.0);
 
 /// `RATIO_BOX_SCALE`: how large the grid draws, as a multiple of the shapes the table declares.
@@ -77,11 +77,11 @@ const RATIO_BOX_SCALE: f32 = 1.25;
 const WELL_SIZE: f32 = 36.0;
 const WELL_BORDER: Pixels = px(2.0);
 
-/// The ratio shape's stroke, `border-[1.5px]`, and its `rounded-[2px]`.
+/// The ratio shape's stroke and its corner radius.
 const SHAPE_BORDER: Pixels = px(1.5);
 const SHAPE_RADIUS: Pixels = px(2.0);
 
-/// The dimension fields' `h-8.5`.
+/// The dimension fields' height.
 const FIELD_HEIGHT: Pixels = px(34.0);
 
 /// The dialog is done with, whichever way it was left.
@@ -260,7 +260,7 @@ impl CropDialog {
         cx.notify();
     }
 
-    /// A field is authoritative while it has focus, as the reference's `DimensionField` is:
+    /// A field is authoritative while it has focus:
     ///
     /// - every keystroke that leaves a whole number commits it, so the rectangle tracks the typing, and anything else is
     ///   skipped, so the field can be emptied on the way to another number;
@@ -654,9 +654,9 @@ impl CropDialog {
     }
 }
 
-/// Free's dashed outline as the browser draws a `1.5px dashed` border on its 23px box: two 6px dashes to a side, 3.5px
+/// Free's dashed outline, a `1.5px` dashed border on its 23px box: two 6px dashes to a side, 3.5px
 /// apart and centred on it, the corners left open. GPUI's own `border_dashed` lays five short dashes to a side, which
-/// reads as another shape beside the reference's (gui-crop-3 task 5.1).
+/// reads as another shape (gui-crop-3 task 5.1).
 fn paint_dashes(bounds: Bounds<Pixels>, colour: Hsla, window: &mut Window) {
     const DASH: f32 = 6.0;
     const GAP: f32 = 3.5;
@@ -727,7 +727,7 @@ fn ratio_option(
         .flex_1()
         .min_w_0()
         .items_center()
-        // Kit's base button centres what it holds; the reference's is `text-left`.
+        // Kit's base button centres what it holds; this one starts its content at the left.
         .justify_start()
         .gap_2()
         .rounded(RADIUS_MD)
@@ -971,7 +971,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_ruler_spans_the_track_as_the_references_does(cx: &mut TestAppContext) {
+    fn the_ruler_spans_the_whole_track(cx: &mut TestAppContext) {
         let (_, cx) = open(6000, 4000, cx);
         let ruler = cx.debug_bounds("crop-marks").expect("the marks are drawn");
         let row = cx.debug_bounds("crop-rotation").expect("the slider is drawn");

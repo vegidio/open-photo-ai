@@ -95,20 +95,6 @@ fn the_existing_public_api_is_unchanged() {
     assert!(!opai::version().is_empty());
 }
 
-/// The report a front end builds its provider list from is serializable from outside this crate.
-///
-/// The bound rather than the JSON, because nothing public constructs one: `SupportedProviders::detect` is
-/// `pub(crate)` and the struct is `#[non_exhaustive]`, so the only route to a value from here is an initialization
-/// that installs things. What a front end depends on is that the type is reachable and crosses a process boundary as
-/// itself, and that is what this pins — removing the derive stops it compiling. The four field names it lands as are
-/// pinned where an instance exists, in `providers`' own tests.
-#[test]
-fn the_supported_providers_report_crosses_a_process_boundary() {
-    fn serializable<T: serde::Serialize>() {}
-
-    serializable::<SupportedProviders>();
-}
-
 /// Every type this slice adds, reached through the crate root the way a front end reaches it.
 #[test]
 fn the_model_vocabulary_is_reachable_from_the_crate_root() {
@@ -807,7 +793,7 @@ fn image_io_is_reachable_from_the_crate_root() {
     let named: String = opai::image::identity_blocking(&destination).expect("readable");
     assert_eq!(named, loaded.identity(), "a described file and a loaded one must be one photograph");
 
-    // The same encode `save_blocking` performs, with no file at the end of it — what a preview streamed to a window
+    // The same encode `save_blocking` performs, with no file at the end of it — what an encoded preview
     // needs. Its failure is the one variant of `ImageIoError` that names no path, there being none.
     let bytes: Vec<u8> = opai::image::encode_blocking(loaded.pixels(), ImageFormat::Jpeg, options).expect("encodable");
     assert!(!bytes.is_empty());

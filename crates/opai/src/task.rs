@@ -29,9 +29,8 @@ where
     T: Send + 'static,
     E: From<Cancelled>,
 {
-    // Everything this crate does off the async runtime goes through here. In the GUI that runtime is shared with the
-    // window and the IPC plumbing, so work that blocks it does not merely slow this crate down — it stops the event
-    // loop. The error type is left to the caller because fixing it to one would mean every module off the runtime
+    // Everything this crate does off the async runtime goes through here. Work that blocks that runtime does not
+    // merely slow this crate down — it stalls every other task on it. The error type is left to the caller because fixing it to one would mean every module off the runtime
     // reporting a failure in initialization's words.
     //
     // `tracing`'s current span is thread-local, so the caller's is carried across by hand: without it a record emitted

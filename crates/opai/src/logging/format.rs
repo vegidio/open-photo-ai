@@ -44,15 +44,6 @@
 //! The collector has the same default as a floor of its own, which `RUST_LOG` does not move: the environment is for
 //! one user chasing a problem in their own file, not for how much every installation sends.
 //!
-//! # A record the application keeps out of the collector
-//!
-//! An event that declares a field named [`FILE_ONLY`](super::FILE_ONLY) is written to the file and never sent. It is
-//! for a record whose account reaches the collector by another path — a window that sends its own failures — so the
-//! collector does not receive the same fact twice. The check is joined to the collector's filter outside its
-//! directives, as the file's exclusion of unit spans is, and reads only the callsite's field names, so its answer is
-//! cached per callsite rather than paid per record. The file writes the field like any other, which tells a reader
-//! exactly why the collector does not have the line.
-//!
 //! # The runtime's record span gets past both
 //!
 //! `ort` wraps each diagnostic in a TRACE span carrying its `id` and `location`, and emits the record with that span as
@@ -191,18 +182,12 @@ fn is_unit_span(metadata: &Metadata<'_>) -> bool {
     metadata.is_span() && metadata.target() == unit::TARGET
 }
 
-/// The collector layer's filter: [`grafana_directives`], plus the runtime's record span, and never a record marked
-/// [`FILE_ONLY`](super::FILE_ONLY).
+/// The collector layer's filter: [`grafana_directives`], plus the runtime's record span.
 fn grafana_filter<S>() -> impl Filter<S>
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
 {
-    with_ort_record_span(EnvFilter::new(grafana_directives())).and(filter_fn(|metadata| !is_file_only(metadata)))
-}
-
-/// Whether `metadata` is an event marked as the file's alone.
-fn is_file_only(metadata: &Metadata<'_>) -> bool {
-    metadata.is_event() && metadata.fields().field(super::FILE_ONLY).is_some()
+    with_ort_record_span(EnvFilter::new(grafana_directives()))
 }
 
 /// `filter`, widened to also enable [`is_ort_record_span`].
@@ -744,20 +729,6 @@ mod tests {
         });
 
         assert_eq!(sent, ["INFO opai::telemetry telemetry started"]);
-    }
-
-    #[test]
-    fn a_record_marked_file_only_is_written_and_not_sent() {
-        let emit = || {
-            tracing::warn!(target: "gui::frontend", { { super::super::FILE_ONLY } = true }, "a window failure");
-            tracing::warn!(target: "gui::frontend", "an unmarked failure");
-        };
-
-        let log = at_defaults(GUI, emit);
-        let written = log.lines().find(|l| l.contains("a window failure")).expect("the marked record was not written");
-        assert!(written.ends_with(" file_only=true"), "{written}");
-
-        assert_eq!(sent(DEFAULT_DIRECTIVES, emit), ["WARN gui::frontend an unmarked failure"]);
     }
 
     #[test]

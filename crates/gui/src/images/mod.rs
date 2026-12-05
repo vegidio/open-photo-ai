@@ -8,9 +8,9 @@
 //! - the pipeline behind [`Backend::render`](backend::Backend::render): decode through `opai`, reduce off the main thread to the size drawn, hand
 //!   GPUI a `RenderImage`, with a decoded cache and a byte-bounded rendition cache.
 //!
-//! This replaces `gui_tauri`'s `opai://` scheme and its re-encoded rendition cache, which existed because a webview sat
-//! between the pixels and the screen. "Only files the user has opened can be served" holds by construction: a request
-//! is built from a record in [`Files`], and there is no route by which another path reaches the pipeline.
+//! Decoded pixels are handed to GPUI directly, with no encoding step between them and the screen. "Only files the user
+//! has opened can be served" holds by construction: a request is built from a record in [`Files`], and there is no
+//! route by which another path reaches the pipeline.
 
 pub mod backend;
 mod budgeted;
@@ -33,13 +33,12 @@ pub use renditions::Rendition;
 #[cfg(test)]
 pub(crate) use files::tests::record as test_record;
 
-/// `width x height`, as `gui_tauri`'s `formatDimensions` spells it: the navbar's dimensions and the export queue's.
+/// `width x height`: the navbar's dimensions and the export queue's.
 pub fn format_dimensions((width, height): (u32, u32)) -> String {
     format!("{width} x {height}")
 }
 
-/// The size `dimensions` comes out at once its list enlarges it by `scale`: each edge rounded, as `gui_tauri` rounds
-/// it.
+/// The size `dimensions` comes out at once its list enlarges it by `scale`: each edge rounded.
 pub fn output_dimensions((width, height): (u32, u32), scale: f64) -> (u32, u32) {
     let enlarge = |edge: u32| (f64::from(edge) * scale).round() as u32;
     (enlarge(width), enlarge(height))

@@ -1,10 +1,9 @@
 //! Emphasis inside a translated sentence: `<b>…</b>` and `<u>…</u>` in a catalogue string, drawn as GPUI
 //! [`StyledText`] with bold or underlined runs.
 //!
-//! `gui_tauri` draws these with i18next's `<Trans>` and named tags, so a translator can move the emphasis to wherever
-//! it belongs in their language. The catalogues keep that markup verbatim, and this reads it. Only the two tags are
-//! known. A tag that is unknown, unbalanced or crosses another is drawn as the literal text it is, never dropped, so a
-//! bad translation shows its angle brackets rather than losing words.
+//! The emphasis is marked with named tags in the string itself, so a translator can move it to wherever it belongs in
+//! their language. Only the two tags are known. A tag that is unknown, unbalanced or crosses another is drawn as the
+//! literal text it is, never dropped, so a bad translation shows its angle brackets rather than losing words.
 
 use std::ops::Range;
 

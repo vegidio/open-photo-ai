@@ -1,7 +1,7 @@
 //! The setup dialog's model and the rules it is drawn by, free of GPUI.
 //!
-//! The same rules as `gui_tauri`'s `stores/setup.ts`, re-derived: the size-weighted overall figure, the installed count,
-//! a row's settled state and the hand-off that keeps a finished row in its working label until the next one starts.
+//! The rules: the size-weighted overall figure, the installed count, a row's settled state and the hand-off that keeps
+//! a finished row in its working label until the next one starts.
 
 /// What a row of the setup dialog says about its component, including the one state no component reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,8 +190,8 @@ pub fn outcome(rows: &[SetupRow], index: usize, stopped: Option<usize>) -> Outco
 
 /// A published size as the design draws it: decimal units, one decimal for GB, whole MB, whole KB. Untranslated.
 ///
-/// `gui_tauri`'s `size.ts`, whose `Math.round` rounds halves up; `f64::round` rounds them away from zero, which is the
-/// same for the non-negative sizes this takes. `toFixed(1)` is reproduced by `{:.1}`.
+/// Whole units round halves up: `f64::round` rounds them away from zero, which is the same for the non-negative sizes
+/// this takes. GB keeps one decimal through `{:.1}`.
 pub fn format_size(bytes: u64) -> String {
     let bytes = bytes as f64;
     if bytes >= 1e9 {

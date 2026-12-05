@@ -274,8 +274,8 @@ async fn run<B: Backend, O: DataOperation>(
     // seconds; the arithmetic the model then performs is milliseconds. A lookup made after the model was open would
     // save the cheaper half and pay the expensive one, which is an optimisation that measures well and does nothing.
     if let Some((cache, key)) = &store {
-        // On a blocking thread, as the chain's read is: a store backed by disk is I/O, and in a Tauri process the
-        // async runtime is the window's event loop.
+        // On a blocking thread, as the chain's read is: a store backed by disk is I/O, and the async runtime must not
+        // block.
         let reading = cache.clone();
         let wanted = key.clone();
         let stored = spawn_blocking::<_, InferenceError, _>(move || reading.get_value::<O::Output>(&wanted)).await?;
@@ -317,8 +317,8 @@ async fn run<B: Backend, O: DataOperation>(
             // computed result went into, which is what lets one `grep` pair a miss with the hit it later serves.
             let keeping = store.clone();
 
-            // Acquired on the runtime and run off it, exactly as the chain does and for the same reason: in a Tauri
-            // process the async runtime *is* the window's event loop. The hop is written out here rather than shared
+            // Acquired on the runtime and run off it, exactly as the chain does and for the same reason: the async
+            // runtime must not block. The hop is written out here rather than shared
             // with the chain because the two closures have nothing in common but their shape — the chain's moves whole
             // decoded pictures and encodes one back, this one moves a value and serialises one.
             //

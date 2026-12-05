@@ -90,14 +90,6 @@ const LOGS_DIR: &str = "logs";
 /// It does **not** follow [`APP_NAME`](crate::APP_NAME): the directory above it is the application's, this is fixed.
 const LOG_FILE: &str = "opai.log";
 
-/// The field that keeps a record out of the collector: an event declaring it is written to the file only.
-///
-/// For a record whose account reaches the collector by another path, so the collector is not told the same fact twice.
-/// Only its presence is read, so any value marks the record; `true` is what the file then says. Braces make a constant a
-/// field name, and a level macro needs the fields in a block of their own around it:
-/// `tracing::warn!({ { opai::logging::FILE_ONLY } = true, error }, "…")`.
-pub const FILE_ONLY: &str = "file_only";
-
 /// Whether this process has installed a sink.
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 

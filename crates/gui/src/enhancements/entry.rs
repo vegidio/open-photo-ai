@@ -1,5 +1,5 @@
 //! One enhancement on an image's list: what the user controls about it, as `opai` types, and the [`Operation`] built
-//! from that. `gui_tauri`'s `newOperation` and the info line of `EnhancementRow.tsx`, re-derived.
+//! from that, and the info line its row shows.
 //!
 //! The entry holds the model and the amount rather than the built [`Operation`], because an operation exposes no
 //! getters for its values: the row's info line and the later option controls would have to recover what the entry can
@@ -74,7 +74,7 @@ impl Amount {
 }
 
 /// The `min..=max` that `variant` publishes for the parameter called `name`, or `None` where it publishes no range
-/// under that name. `gui_tauri`'s `publishedRange`: the selected model's own bounds, never the family's.
+/// under that name: the selected model's own bounds, never the family's.
 pub fn published_range(variant: &VariantEntry, name: &str) -> Option<(f64, f64)> {
     variant.parameters.iter().find_map(|parameter| match parameter.kind {
         ParameterKind::Range { min, max, .. } if parameter.name == name => Some((min, max)),
@@ -110,9 +110,8 @@ impl Enhancement {
         }
     }
 
-    /// This enhancement switched to `model`, keeping its amount: `gui_tauri`'s `withModel`, which keeps the
-    /// parameters. The amount is brought inside the range the new model publishes, so a model with a narrower range
-    /// than the one it replaces still builds. Every variant of a family publishes the same range today, so in practice
+    /// This enhancement switched to `model`, keeping its parameters. The amount is brought inside the
+    /// range the new model publishes, so a model with a narrower range than the one it replaces still builds. Every variant of a family publishes the same range today, so in practice
     /// the amount is kept as it is.
     #[must_use]
     pub fn with_model(self, model: ModelChoice) -> Self {
@@ -187,7 +186,7 @@ impl Enhancement {
     /// quality is its tier, as the Settings page names it, or the precision's own spelling where no tier names it.
     ///
     /// The faces read `2 Faces` while every face found is chosen and `1/2 Faces` otherwise, both plurals chosen by the
-    /// total as `gui_tauri`'s `infoFaces` does. Until the faces are known the line names the model alone.
+    /// total. Until the faces are known the line names the model alone.
     pub(crate) fn info_in(&self, locale: &str, faces: Option<(usize, usize)>) -> String {
         let option = model_options(self.family).into_iter().find(|option| option.choice == self.model);
         let name = option.as_ref().map_or(self.model.codename, |option| option.model);
@@ -511,7 +510,7 @@ mod tests {
     }
 
     #[test]
-    fn the_default_entries_read_as_the_reference_draws_them() {
+    fn the_default_entries_read_as_the_model_and_hd() {
         let lines: Vec<String> =
             Family::APPLY_ORDER.into_iter().map(|family| added(family).info_in("en", None)).collect();
         assert!(lines.iter().all(|line| line.ends_with(", HD")), "{lines:?}");

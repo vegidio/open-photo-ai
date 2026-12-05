@@ -1,9 +1,9 @@
-//! `gui_tauri`'s `components/ui/tooltip.tsx`: shadcn's `TooltipContent`, a `foreground` bubble with `background` text
-//! and Radix's arrow below it, on its top side with `sideOffset` 0, under a `TooltipProvider` whose `delayDuration` is 0.
+//! The application's tooltip: a `foreground` bubble with `background` text and an arrow below it, touching the top of
+//! its trigger, shown as soon as the pointer rests there.
 //!
 //! A hover tooltip can also be placed on another side, with its own offset and a maximum width it wraps inside
-//! ([`HoverOptions`]): the model tray's descriptions are shadcn's `TooltipContent side="left" sideOffset={16}
-//! className="max-w-72"`. The arrow is then drawn on the bubble's edge that faces the trigger.
+//! ([`HoverOptions`]): the model tray's descriptions show on the left, 16px out, at most 288px wide. The arrow is then
+//! drawn on the bubble's edge that faces the trigger.
 //!
 //! Two things draw that bubble. A hover tooltip, [`hover`], shows it over a trigger while the pointer rests there. The
 //! setup dialog's "Copied!" shows the same bubble on a click, which no hover tooltip can claim, and draws it itself with
@@ -18,10 +18,10 @@
 //! its label changed under the pointer ([`show`]): the export queue's Failed pill, whose red tooltip a click copies and
 //! then reads "Copied to the clipboard" until the pointer leaves.
 //!
-//! The hover tooltip is Kit's styled `Tooltip` view, restyled to `TooltipContent`, shown by Kit's base `TooltipOverlay`.
+//! The hover tooltip is Kit's styled `Tooltip` view, restyled to this bubble, shown by Kit's base `TooltipOverlay`.
 //! Kit's own managed hover wiring (the extension its styled components call to attach a tooltip, and the per-window
 //! overlay its `Root` keeps) is private to Kit, so each trigger's host keeps an overlay of its own and this module wires
-//! the hover to it. The overlay still reads the application's `TooltipDefaults`, which [`init`] sets to the reference's.
+//! the hover to it. The overlay still reads the application's `TooltipDefaults`, which [`init`] sets.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -34,26 +34,23 @@ use gpui_kit::*;
 
 use crate::theme::RADIUS_MD;
 
-/// Half the width of the visible part of Radix's arrow, a 10px square turned 45° (`size-2.5 rotate-45`) and lifted by
-/// `calc(-50% - 2px)`: its diagonal reaches 5px past the bubble, over a base about 10px wide.
+/// Half the width of the visible part of the arrow, a 10px square turned 45° and lifted by half its height and 2px more:
+/// its diagonal reaches 5px past the bubble, over a base about 10px wide.
 const ARROW: Pixels = px(5.0);
 
-/// The arrow's box: Radix offsets the content by the arrow element's own 10px height, so the tip stops 5px short of the
-/// trigger.
+/// The arrow's box: the bubble is offset by the arrow's own 10px height, so the tip stops 5px short of the trigger.
 const ARROW_BOX: Pixels = px(10.0);
 
-/// The bubble's fade in: `animate-in fade-in-0`, at Tailwind's default 150ms. Radix's `zoom-in-95` is not reproduced:
-/// GPUI cannot scale a div.
+/// The bubble's fade in. It does not also zoom in: GPUI cannot scale a div.
 pub const FADE: Duration = Duration::from_millis(150);
 
-/// The reference's `TooltipProvider delayDuration={0}`, for every hover tooltip in the application. Kit's 300ms grace
-/// period is kept: it is Radix's own skip-delay behaviour, moving straight to the next trigger's tooltip.
+/// No delay before showing, for every hover tooltip in the application. Kit's 300ms grace period is kept: moving
+/// straight to the next trigger shows its tooltip at once.
 pub fn init(cx: &mut App) {
     TooltipDefaults::new().with_show_delay(Duration::ZERO).install(cx);
 }
 
-/// The danger tone's surface: `bg-red-600`, which has no token. Tailwind 4's oklch value, `gui_tauri`'s palette, in
-/// sRGB, not Tailwind 3's `#dc2626`.
+/// The danger tone's surface, a red with no theme token of its own.
 const RED_600: u32 = 0xe7000b;
 
 /// A bubble's surface and its text.
@@ -84,7 +81,7 @@ pub fn arrow(placement: Placement, cx: &App) -> impl IntoElement {
     arrow_in(placement, Tone::Inverted, cx)
 }
 
-/// Radix's arrow for a bubble on the `placement` side of its trigger: a triangle in `tone`'s fill on the bubble's edge
+/// The arrow for a bubble on the `placement` side of its trigger: a triangle in `tone`'s fill on the bubble's edge
 /// that faces the trigger, pointing at it. Its box is as long as the triangle's base along that edge and [`ARROW_BOX`]
 /// deep: above the trigger it hangs from the top centre of its box, pointing down; to its left it stands out from the
 /// box's left middle, pointing right.
@@ -135,7 +132,7 @@ pub fn arrow_in(placement: Placement, tone: Tone, cx: &App) -> impl IntoElement 
 /// Where a bubble sits along the trigger's side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Align {
-    /// Centred on the trigger, its arrow in the middle: Radix's default.
+    /// Centred on the trigger, its arrow in the middle.
     #[default]
     Center,
     /// Ending [`END_INSET`] past the trigger's centre, its arrow that far in from the bubble's end so it points at the
@@ -148,13 +145,13 @@ pub enum Align {
 /// 10px`.
 pub const END_INSET: Pixels = px(14.0);
 
-/// Where a hover tooltip shows, how it is sized and drawn, and whether a press keeps it. The default is the reference's
-/// `TooltipContent`: above the trigger, touching it, inverted, on one line, and closed by a press.
+/// Where a hover tooltip shows, how it is sized and drawn, and whether a press keeps it. The default is above the
+/// trigger, touching it, inverted, on one line, and closed by a press.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HoverOptions {
     /// The side of the trigger the bubble shows on, which Kit flips when it does not fit.
     pub placement: Placement,
-    /// Radix's `sideOffset`: the gap between the trigger and the bubble's arrow box.
+    /// The gap between the trigger and the bubble's arrow box.
     pub offset: Pixels,
     /// The widest the bubble grows before its text wraps. `None` keeps it on one line.
     pub max_width: Option<Pixels>,
@@ -162,19 +159,18 @@ pub struct HoverOptions {
     pub tone: Tone,
     /// A width the bubble is drawn at whatever its text, which wraps inside it. Takes over from `max_width`.
     pub width: Option<Pixels>,
-    /// The wrapped text's line height. `None` is `text-xs`'s 16px.
+    /// The wrapped text's line height. `None` is 12px text's 16px.
     pub line_height: Option<Pixels>,
-    /// The bubble's horizontal and vertical padding in place of `px-3 py-1.5`.
+    /// The bubble's horizontal and vertical padding in place of 12px and 6px.
     pub padding: Option<(Pixels, Pixels)>,
-    /// Whether a press of the trigger leaves the bubble up, as the reference's controlled Failed tooltip does, rather
-    /// than closing it as Radix's own tooltip does.
+    /// Whether a press of the trigger leaves the bubble up, as the Failed tooltip does, rather than closing it.
     pub keep_on_press: bool,
     /// Where the bubble sits along the trigger's side.
     pub align: Align,
 }
 
 impl HoverOptions {
-    /// The reference's `TooltipContent`, usable where a constant is: `HoverOptions { .., ..HoverOptions::DEFAULT }`.
+    /// The default options, usable where a constant is: `HoverOptions { .., ..HoverOptions::DEFAULT }`.
     pub const DEFAULT: Self = Self {
         placement: Placement::Top,
         offset: px(0.0),
@@ -207,8 +203,8 @@ pub fn bubble<E: Styled>(element: E, cx: &App) -> E {
     bubble_in(element, Tone::Inverted, cx)
 }
 
-/// `TooltipContent`'s bubble, without its arrow: `rounded-md bg-foreground px-3 py-1.5 text-xs text-background`, its
-/// surface and text in `tone`'s colours.
+/// The bubble, without its arrow: medium rounding, 12px by 6px padding and 12px text, its surface and text in `tone`'s
+/// colours.
 pub fn bubble_in<E: Styled>(element: E, tone: Tone, cx: &App) -> E {
     let theme = cx.theme();
     let (fill, text) = tone.colours(cx);
@@ -232,8 +228,7 @@ pub fn overlay(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> E
 }
 
 /// How the overlay draws what a trigger asked for: the restyled bubble and its arrow, fading in each time it shows.
-/// A label changed over the same trigger ([`show`]) is swapped in place, as React re-renders the reference's text, and
-/// does not fade in again.
+/// A label changed over the same trigger ([`show`]) is swapped in place, and does not fade in again.
 fn render(content: AnyView, transition: TooltipTransition, _: &mut Window, _: &mut App) -> AnyElement {
     let shown = div().debug_selector(|| "tooltip".into()).child(content);
     match transition {
@@ -299,7 +294,7 @@ fn content(label: SharedString, options: HoverOptions, window: &mut Window, cx: 
         Some((x, y)) => tooltip.px(x).py(y),
         None => tooltip,
     };
-    // `text-xs`'s 16px line height, which wrapped lines are spaced by; GPUI's default is nearer 19px.
+    // 12px text's 16px line height, which wrapped lines are spaced by; GPUI's default is nearer 19px.
     let line_height = options.line_height.unwrap_or(px(16.0));
     let tooltip = match (options.width, options.max_width) {
         (Some(width), _) => tooltip.whitespace_normal().w(width).line_height(line_height),
@@ -347,7 +342,7 @@ pub fn show(
 }
 
 /// Shows `label` above `trigger` while the pointer rests on it, in `overlay`, and hides it when the pointer leaves or
-/// presses. Attach it only to an enabled trigger: the reference's disabled items take no hover, so show no tooltip.
+/// presses. Attach it only to an enabled trigger: a disabled item takes no hover, so shows no tooltip.
 pub fn hover<E>(trigger: E, label: SharedString, overlay: &Entity<TooltipOverlay>) -> E
 where
     E: StatefulInteractiveElement + ParentElement,
@@ -402,7 +397,7 @@ where
     if options.keep_on_press {
         return trigger;
     }
-    // Radix closes a tooltip on a press of its trigger.
+    // A press of the trigger closes its tooltip.
     trigger.on_mouse_down(MouseButton::Left, move |_, _, cx| pressed.update(cx, |overlay, cx| overlay.hide(cx)))
 }
 
@@ -459,7 +454,7 @@ mod tests {
         cx
     }
 
-    /// The Failed pill's options: red, 300px wide at a 1.45 line, padded `px-2.5 py-2`, kept up through a press.
+    /// The Failed pill's options: red, 300px wide at a 1.45 line, padded 10px by 8px, kept up through a press.
     const DANGER: HoverOptions = HoverOptions {
         placement: Placement::Left,
         offset: px(8.0),

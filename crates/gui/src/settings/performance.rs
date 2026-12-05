@@ -1,9 +1,8 @@
 //! Screen 17b, the Performance page: which processor the AI models run on, one card per processor this machine offers.
-//! `gui_tauri`'s `features/settings/PerformancePage.tsx`.
 //!
 //! **Which** processors exist is the providers report's answer, the one setup produced; what this file adds is their
 //! order, names, badges and descriptions, which are presentation. Choosing a card records the choice in the draft and
-//! nothing more: nothing in this crate runs a model yet, and the run port reads the processor through [`shown`].
+//! nothing more: a run and the Autopilot analysis read the saved processor through [`shown`].
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
@@ -16,10 +15,10 @@ use super::rows::edit;
 use crate::ui::{RadioGroup, RadioOption};
 
 /// Every processor this page has a name for, in the order it offers them: the automatic choice, then fastest to
-/// slowest, with the CPU last. `gui_tauri`'s `PROCESSORS`.
+/// slowest, with the CPU last.
 ///
 /// Walked rather than [`ExecutionProvider::ALL`], which is what fixes this order without a sort. A provider `rust-sak`
-/// adds later is not offered until it is named here, which is the reference's rule too.
+/// adds later is not offered until it is named here.
 const ORDER: [ExecutionProvider; 6] = [
     ExecutionProvider::Auto,
     ExecutionProvider::TensorRt,
@@ -58,14 +57,14 @@ pub fn shown(stored: ExecutionProvider, offered: &[ExecutionProvider]) -> Execut
     if offered.contains(&stored) { stored } else { ExecutionProvider::Auto }
 }
 
-/// The lowercase id the catalogues key a processor's description by, `gui_tauri`'s spelling: `rust-sak`'s name,
-/// lowercased.
+/// The lowercase id the catalogues key a processor's description by: `rust-sak`'s name, lowercased, the
+/// stored spelling.
 fn key(processor: ExecutionProvider) -> String {
     processor.as_str().to_ascii_lowercase()
 }
 
-/// A processor's name: the automatic choice is translated; the others are product names, `PROCESSOR_LABELS`, which
-/// are `rust-sak`'s own spellings.
+/// A processor's name: the automatic choice is translated; the others are product names, which are `rust-sak`'s own
+/// spellings.
 fn name(processor: ExecutionProvider) -> String {
     match processor {
         ExecutionProvider::Auto => t!("settings.performance.aiProcessor.auto").to_string(),
@@ -73,7 +72,7 @@ fn name(processor: ExecutionProvider) -> String {
     }
 }
 
-/// A pill after a card's name, `flex h-5 items-center rounded-full px-1.75 text-[11px] font-medium`.
+/// A pill after a card's name.
 fn pill(text: String, color: Hsla, fill: Hsla) -> AnyElement {
     div()
         .flex()
@@ -189,7 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn every_offered_processor_has_a_description_key_in_the_references_spelling() {
+    fn every_offered_processor_has_a_lowercase_description_key() {
         assert_eq!(ORDER.map(key), ["auto", "tensorrt", "cuda", "coreml", "webgpu", "cpu"]);
     }
 }

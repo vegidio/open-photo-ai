@@ -1,5 +1,4 @@
-//! The frame an enhancement's options open in (screens 11 and 13): `gui_tauri`'s
-//! `features/enhancements/OptionsPanel.tsx`, and the family switch of `EnhancementRow.tsx`.
+//! The frame an enhancement's options open in (screens 11 and 13), and the choice of controls by family.
 //!
 //! A titled panel anchored to its row: 296px wide, opening to the left of the sidebar with a 16px gap, its top edge
 //! level with the row's vertical centre, kept inside the window. A 40px header holds the enhancement's name and a close
@@ -40,20 +39,19 @@ const CONTEXT: &str = "EnhancementOptions";
 /// width, so its box is the sidebar's edge and the gap needs no correction for the sidebar's padding.
 pub const PANEL_GAP: Pixels = px(16.0);
 
-/// How far down the row the panel's top edge starts: `PANEL_ALIGN`, half of `ENHANCEMENT_ROW_HEIGHT`, the row's
-/// `min-h-13`.
+/// How far down the row the panel's top edge starts: half of the row's 52px minimum height.
 pub const PANEL_ALIGN: Pixels = px(26.0);
 
-/// The panel's `w-[296px]`.
+/// The panel's width.
 pub const PANEL_WIDTH: Pixels = px(296.0);
 
-/// The panel's `rounded-[10px]`.
+/// The panel's corner radius.
 const PANEL_RADIUS: Pixels = px(10.0);
 
-/// The header's `h-10`.
+/// The header's height.
 const HEADER_HEIGHT: Pixels = px(40.0);
 
-/// The body's `py-3.5`.
+/// The body's vertical padding.
 const BODY_PADDING_Y: Pixels = px(14.0);
 
 /// Installs the panel's keys: Escape closes it, and the arrows move between the model tray's options and between the
@@ -88,10 +86,9 @@ pub(super) fn panel(
     };
     let title = t!(presented.name).to_string();
 
-    // The family's controls: the reference's switch in `EnhancementRow.tsx`, and the only place this crate chooses
-    // options by family.
+    // The family's controls: the only place this crate chooses options by family.
     let tray = ModelTray::new("enhancement-options-tray", path, enhancement).into_any_element();
-    // shadcn's `h-px`: Kit draws the line absolutely inside a box with no height of its own.
+    // 1px tall: Kit draws the line absolutely inside a box with no height of its own.
     let separator = || Separator::horizontal().color(cx.theme().border).w_full().h(px(1.0)).into_any_element();
     let body: Vec<AnyElement> = match (enhancement.family, fields.scale, fields.intensity) {
         (Family::Upscale, Some(scale), _) => {
@@ -150,10 +147,10 @@ pub(super) fn panel(
     popup::beside_left(row, PANEL_ALIGN, PANEL_GAP, surface).into_any_element()
 }
 
-/// The line height of the Faces block's 13px text: the reference's inherited `leading-normal`, 1.5.
+/// The line height of the Faces block's 13px text: 1.5.
 const FACES_LINE: Pixels = px(19.5);
 
-/// Face recovery's Faces block (`FaceRecoveryOptions.tsx`, screen 14): the heading, the centred two-line help, and a
+/// Face recovery's Faces block (screen 14): the heading, the centred two-line help, and a
 /// full-width button carrying how many faces the run restores, which closes the panel and opens the Select faces
 /// dialog. The button is unavailable while no faces are known, before detection and for a photograph with nobody in
 /// it alike: there is nothing to choose among. It writes nothing itself, so opening the panel never stops a run.

@@ -15,7 +15,6 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rust_sak::o11y::trace::SpanContext;
 use rust_sak::o11y::{self, Config, Environment, Level, O11yError};
 use thiserror::Error;
 
@@ -96,36 +95,6 @@ pub fn start() -> Result<Sending, TelemetryError> {
 /// safe to call when telemetry never started.
 pub fn stop() {
     o11y::shutdown();
-}
-
-/// The session id every record sent right now carries, or `None` when nothing is being sent.
-///
-/// For a front end that reports on its own, so its records can name the backend session they belong with.
-pub fn session_id() -> Option<String> {
-    o11y::session_id()
-}
-
-/// The machine id every record sent right now carries, or `None` when nothing is being sent or the host has no id.
-///
-/// For a front end that reports on its own, so its records can be filtered by the machine that sent them.
-pub fn machine_id() -> Option<String> {
-    o11y::machine_id()
-}
-
-/// Runs `open` so that the span it opens continues the trace `traceparent` names, as a child of the span it names.
-///
-/// For a request whose caller started a trace of its own and sent it as a W3C `traceparent`: the span `open` creates
-/// with no span of this process above it joins the caller's trace, and everything beneath it follows. A span that
-/// already has a parent here keeps it.
-///
-/// Where `traceparent` is `None`, or not a W3C `traceparent`, `open` runs as it would without it and the span roots a
-/// new trace. A malformed header is not recorded: it comes from the caller's own code, where a test catches it, and is
-/// not a condition worth a record in every request. The header never becomes a field, so it never reaches the file.
-pub fn with_parent<T>(traceparent: Option<&str>, open: impl FnOnce() -> T) -> T {
-    match traceparent.and_then(SpanContext::from_traceparent) {
-        Some(context) => o11y::tracing::with_parent(context, open),
-        None => open(),
-    }
 }
 
 /// [`start`]'s body once the latch is held, with the collector passed in so a test can supply one.

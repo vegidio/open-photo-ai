@@ -1,15 +1,15 @@
-//! A shine travelling around the border of whatever it is placed over: `gui_tauri`'s `components/ui/shine-border.tsx`.
+//! A shine travelling around the border of whatever it is placed over.
 //!
 //! Raw GPUI, the one control here that is. Kit has no styled component for it and no base primitive (a border is a
 //! single colour in both, with no gradient along it), and GPUI's `drag_over` can only swap that colour. So the ring is
-//! painted here, segment by segment, each in the colour the reference's CSS gives that point of it.
+//! painted here, segment by segment, each in the colour the gradient gives that point of it.
 //!
-//! The reference draws a radial gradient (`transparent, transparent, <colours>, transparent, transparent`) sized to
-//! 300% of the box, masks it to the ring the box's padding leaves, and walks `background-position` from `0% 0%` to
-//! `100% 100%` and back once per cycle, linearly. In coordinates where the box is the unit square, that puts the
-//! gradient's centre at `(c, c)` with `c = 1.5 - 2p` for position `p`, and its ray (CSS's `farthest-corner` ellipse of a
-//! box 3 units across) is `1.5√2` long, so a point's place along the gradient is its distance from the centre over
-//! that. [`color_at`] is that arithmetic; [`position`] is the keyframes.
+//! The shine is a radial gradient (`transparent, transparent, <colours>, transparent, transparent`) three times the
+//! box's size, seen only through the ring, that slides from one corner of the box to the opposite one and back once per
+//! cycle, linearly. In coordinates where the box is the unit square, that puts the gradient's centre at `(c, c)` with
+//! `c = 1.5 - 2p` for position `p`, and its ray (out to the farthest corner of a box 3 units across) is `1.5√2` long,
+//! so a point's place along the gradient is its distance from the centre over that. [`color_at`] is that arithmetic;
+//! [`position`] is the motion.
 
 use std::cell::RefCell;
 use std::f32::consts::{FRAC_PI_2, PI, SQRT_2};
@@ -42,19 +42,19 @@ impl ShineBorder {
         Self { width: px(1.0), radius: px(0.0), duration: Duration::from_secs(14), colors, started }
     }
 
-    /// The ring's thickness: the reference's `borderWidth`.
+    /// The ring's thickness.
     pub fn width(mut self, width: Pixels) -> Self {
         self.width = width;
         self
     }
 
-    /// The radius of the box it runs around, which the reference inherits from its parent.
+    /// The radius of the box it runs around, its parent's.
     pub fn radius(mut self, radius: Pixels) -> Self {
         self.radius = radius;
         self
     }
 
-    /// How long one cycle, there and back, takes: the reference's `duration`.
+    /// How long one cycle, there and back, takes.
     pub fn duration(mut self, duration: Duration) -> Self {
         self.duration = duration;
         self
@@ -66,7 +66,7 @@ impl RenderOnce for ShineBorder {
         canvas(
             |_, _, _| {},
             move |bounds, _, window, cx| {
-                // `motion-safe:` in the reference: with less motion asked for, the ring holds its first frame.
+                // With less motion asked for, the ring holds its first frame.
                 let still = cx.reduce_motion();
                 let at = if still { 0.0 } else { position(self.started.elapsed(), self.duration) };
                 for (piece, (u, v)) in ring(bounds, self.radius, self.width).iter() {
@@ -131,7 +131,7 @@ fn ring(bounds: Bounds<Pixels>, radius: Pixels, width: Pixels) -> Rc<[(Piece, (f
     })
 }
 
-/// Where the gradient is in its cycle after `elapsed`: `background-position` as a fraction, 0 to 1 and back.
+/// Where the gradient is in its cycle after `elapsed`, as a fraction of its travel: 0 to 1 and back.
 pub fn position(elapsed: Duration, duration: Duration) -> f32 {
     if duration.is_zero() {
         return 0.0;
@@ -144,7 +144,8 @@ pub fn position(elapsed: Duration, duration: Duration) -> f32 {
 /// at `at`, or `None` where it is transparent.
 ///
 /// The stops are evenly spaced: transparent to 0.2, the first colour fading in to 0.4, blending into the second to 0.6,
-/// that fading out to 0.8. CSS interpolates premultiplied, so a fade keeps its colour and changes only its alpha.
+/// that fading out to 0.8. The stops are interpolated premultiplied, so a fade keeps its colour and changes only its
+/// alpha.
 pub fn color_at(u: f32, v: f32, at: f32, [first, second]: [Hsla; 2]) -> Option<Hsla> {
     let centre = 1.5 - 2.0 * at;
     let along = (u - centre).hypot(v - centre) / (1.5 * SQRT_2);

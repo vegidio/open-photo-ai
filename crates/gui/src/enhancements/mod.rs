@@ -1,5 +1,4 @@
-//! What each open image is set to have done to it: `gui_tauri`'s `stores/enhancements.ts` and `lib/enhancements.ts`,
-//! re-derived.
+//! What each open image is set to have done to it.
 //!
 //! - [`entry`]: one enhancement, what it starts with, the operation it builds and the line its row reports.
 //! - [`skipped`]: when an enhancement counts as skipped, and what is said about it.
@@ -39,11 +38,10 @@ fn apply_rank(family: Family) -> usize {
         .unwrap_or(usize::MAX)
 }
 
-/// How much `list` enlarges its photograph: its upscale's factor, or 1 for a list with none. `gui_tauri`'s
-/// `upscaleFactor`.
+/// How much `list` enlarges its photograph: its upscale's factor, or 1 for a list with none.
 ///
 /// The first upscale's, since a list holds one entry per family. A factor that is not a positive finite number reads as
-/// 1, the reference's guard, so a fault draws the photograph's own size rather than "0 x 0".
+/// 1, so a fault draws the photograph's own size rather than "0 x 0".
 pub fn upscale_factor(list: &[Enhancement]) -> f64 {
     list.iter()
         .find_map(|enhancement| match enhancement.amount {
@@ -227,7 +225,7 @@ pub fn update(cx: &mut App, write: impl FnOnce(&mut Enhancements) -> bool) {
 }
 
 /// A typed amount's text box: `input` with `unit` after the number, `height` tall and `padding` in from either side,
-/// drawn as the reference's bordered mono field. The caller sizes its width.
+/// drawn as a bordered mono field. The caller sizes its width.
 fn amount_input(
     input: gpui_kit::component::input::Input,
     unit: String,

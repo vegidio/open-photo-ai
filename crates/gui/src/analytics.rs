@@ -1,9 +1,8 @@
 //! The analytics choice's effect on telemetry: started at launch, stopped by a Save that turns it off, and flushed when
-//! the application quits. `gui_tauri`'s `analytics.rs` and its exit handler, re-derived.
+//! the application quits.
 //!
 //! The choice is a preference like any other ([`Settings::analytics`]), read from memory: the settings are loaded
-//! before telemetry is decided, so there is no file mirroring it for Rust to read before a window exists, as
-//! `gui_tauri` needed.
+//! before telemetry is decided, so no separate file needs to mirror it.
 //!
 //! - **At launch** ([`begin`]), right after the settings: on starts `opai::telemetry`, so the initialization's own
 //!   records are sent; off sends nothing for the whole session.
@@ -135,8 +134,8 @@ fn install_quit_with(
 /// Records the session's end, then stops telemetry through `stop`.
 ///
 /// In that order, so the record reaches the collector in the flush the stop makes: a session that ended is then told
-/// apart from one that stopped sending because it crashed. The target and the message are `gui_tauri`'s, which the
-/// session-length panel reads.
+/// apart from one that stopped sending because it crashed. The target and the message are fixed: the session-length
+/// dashboard panel reads them.
 fn closing(uptime: Duration, stop: impl FnOnce()) {
     tracing::info!(target: "gui", ?uptime, "Open Photo AI is closing");
 

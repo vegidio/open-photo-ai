@@ -1,7 +1,7 @@
 //! The two routes images arrive by, the picker and a drop, and the one path both take: describe, then admit.
 //!
-//! `gui_tauri`'s `useOpenImages` and `useDroppedImages`, re-derived. The records are identical by both routes because
-//! both go through [`Backend::describe`](super::backend::Backend::describe) and [`Files::admit`](super::Files::admit).
+//! The records are identical by both routes because both go through
+//! [`Backend::describe`](super::backend::Backend::describe) and [`Files::admit`](super::Files::admit).
 
 use std::path::PathBuf;
 
@@ -18,10 +18,10 @@ use crate::events::{self, Source};
 use crate::i18n::t_plural_with_in;
 use crate::ui::tinted_notice;
 
-/// The gap between a notice and the drawer under it: sonner's own 24px, which `gui_tauri`'s toaster measures from.
+/// The gap between a notice and the drawer under it.
 const NOTICE_GAP: gpui_kit::Pixels = px(24.0);
 
-/// The width of a notice: sonner's default.
+/// The width of a notice.
 const NOTICE_WIDTH: gpui_kit::Pixels = px(356.0);
 
 /// Opens the platform's picker and adds whatever the user chose. Browse images and Add images both call this: one
@@ -47,8 +47,8 @@ pub fn browse(source: Source, cx: &mut App) {
 
 /// Opens what was dropped on the canvas, and names in a notice the files the application cannot open.
 ///
-/// Judged by extension against the decoder's own list, as `gui_tauri` judges a drop: reading a dropped video to learn
-/// it is not a photograph would hash every byte of it first. Refusing a file never costs the user the rest of the drop.
+/// Judged by extension against the decoder's own list: reading a dropped video to learn it is not a photograph would
+/// hash every byte of it first. Refusing a file never costs the user the rest of the drop.
 pub fn drop_paths(paths: &[PathBuf], window: &mut Window, cx: &mut App) {
     let (accepted, refused) = split(paths, &opai::image::input_extensions());
 
@@ -67,8 +67,7 @@ pub fn drop_paths(paths: &[PathBuf], window: &mut Window, cx: &mut App) {
 /// them as having come in by `source`. Paths already open are left out before the describe, which reads every byte of
 /// a file.
 ///
-/// The describe is the `open_images` action for the picker's files and `describe_images` for a drop's, as `gui_tauri`
-/// named the two commands.
+/// The describe is the `open_images` action for the picker's files and `describe_images` for a drop's.
 fn open(paths: Vec<PathBuf>, source: Source, cx: &mut App) {
     let paths = files::files(cx).read(cx).unopened(paths);
     if paths.is_empty() {
@@ -103,8 +102,7 @@ pub fn split(paths: &[PathBuf], extensions: &[&str]) -> (Vec<PathBuf>, Vec<PathB
     paths.iter().cloned().partition(|path| extensions.contains(&extension_of(path).as_str()))
 }
 
-/// The notice naming the files that were not opened: the plural form for their count, the names joined as `gui_tauri`
-/// joins them.
+/// The notice naming the files that were not opened: the plural form for their count, the names joined by commas.
 pub fn unsupported_message(refused: &[PathBuf]) -> String {
     unsupported_message_in(&rust_i18n::locale(), refused)
 }
@@ -124,8 +122,8 @@ fn notify_unsupported(refused: &[PathBuf], window: &mut Window, cx: &mut App) {
     window.push_notification(note, cx);
 }
 
-/// Places notices above the drawer in its current state, as `gui_tauri`'s toaster does: bottom centre, clear of the
-/// folded header or of the unfolded body. Notices already up move with it.
+/// Places notices above the drawer in its current state: bottom centre, clear of the folded header or of the unfolded
+/// body. Notices already up move with it.
 pub fn place_notices(drawer_open: bool, cx: &mut App) {
     let covered = if drawer_open { DRAWER_HEIGHT + DRAWER_BLEEDING } else { DRAWER_BLEEDING };
 

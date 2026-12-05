@@ -1,5 +1,5 @@
 //! Running the current image's enhancements: when a run starts, which run the window is drawing, and the one result it
-//! holds. `gui_tauri`'s `hooks/useEnhancementRun.ts` and its Rust run slot, re-derived for one process.
+//! holds.
 //!
 //! - **What starts a run** is decided in one place: [`Run`] observes the window's [`Files`], its
 //!   [`Enhancements`](super::Enhancements), its [`Faces`](crate::faces::Faces), its

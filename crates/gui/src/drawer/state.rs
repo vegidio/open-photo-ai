@@ -1,4 +1,4 @@
-//! Whether the drawer's body is unfolded: `gui_tauri`'s `stores/drawer.ts` and the count effect in `Drawer.tsx`.
+//! Whether the drawer's body is unfolded, and how it follows the count of open images.
 //!
 //! An entity behind a global handle rather than the drawer's own field, because it is read outside the drawer's
 //! subtree: the canvas's pane labels and drop region stand clear of the unfolded body, and so do the notices, which are
@@ -40,9 +40,9 @@ impl DrawerState {
 
 /// Whether the drawer is unfolded after the count of open images went from `previous` to `now`, given it was `open`.
 ///
-/// Keyed on the count, not on the batch, as `gui_tauri` keys it: a batch that is all already open leaves the count
-/// alone, so a drawer the user folded stays folded, while any batch that adds a file unfolds it again. Reaching zero
-/// folds it, by whichever route images were closed.
+/// Keyed on the count, not on the batch: a batch that is all already open leaves the count alone, so a drawer the user
+/// folded stays folded, while any batch that adds a file unfolds it again. Reaching zero folds it, by whichever route
+/// images were closed.
 pub fn follow_count(previous: usize, now: usize, open: bool) -> bool {
     if now == 0 {
         false

@@ -1,5 +1,5 @@
 //! What the export dialog's settings column remembers across launches: the filename's affixes, the folder, whether to
-//! overwrite and the format. `gui_tauri`'s `stores/exportSettings.ts`, re-derived.
+//! overwrite and the format.
 //!
 //! Stored in the GUI settings file beside [`Settings`](crate::settings::Settings), not inside it (see
 //! [`settings::export_choices`](crate::settings::export_choices)), and written as each choice changes rather than
@@ -37,7 +37,7 @@ pub struct ExportChoices {
     pub format: FormatChoice,
 }
 
-/// The format of a user who never chose, as the reference defaults it.
+/// The format of a user who never chose.
 pub const DEFAULT_FORMAT: FormatChoice = FormatChoice::Format(ExportFormat::Png);
 
 impl Default for ExportChoices {

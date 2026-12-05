@@ -9,12 +9,11 @@ description = "Enhance photos with AI: upscale, denoise, sharpen, restore faces,
 
 [lib]
 # `_lib` suffix avoids a name clash with the bin target (mainly a Windows issue). The split exists so the crate's
-# views are reachable from `#[cfg(test)]`, as in `gui_tauri`.
+# views are reachable from `#[cfg(test)]`.
 name = "gui_lib"
 crate-type = ["lib"]
 
-# The shipping name. `gui_tauri` builds `OpenPhotoAITauri`, so the two binaries never overwrite each other in
-# `target/<profile>/`.
+# The shipping name: the executable earlier releases installed, so an upgrade replaces it in place.
 [[bin]]
 name = "OpenPhotoAI"
 path = "src/main.rs"
@@ -53,7 +52,7 @@ rust-i18n = "4.2.4"
 sys-locale = "0.3.2"
 
 # CLDR cardinal plural categories (`one`, `few`, `many`, `other`, ...), which `rust-i18n` does not have and the
-# catalogues copied from `gui_tauri`'s i18next depend on. Compiled data. ICU4X 2.4's core (`icu_locale_core`,
+# catalogues' plural keys depend on. Compiled data. ICU4X 2.4's core (`icu_locale_core`,
 # `icu_provider`) is already in the graph through `url`/`idna`, so this adds only `icu_plurals` and its data crate.
 icu_plurals = "2.4.0"
 
@@ -75,12 +74,11 @@ rust-sak = { git = "https://github.com/vegidio/rust-sak", tag = "26.12.0", featu
 
 # Opens the pages `links.rs` names in the system's browser and, unlike GPUI's `open_url`, answers when it could not, so
 # the failure is logged as `gui-shell` requires. Already in the graph at this version through GPUI's Linux and Windows
-# platforms and `gui_tauri`'s opener plugin.
+# platforms.
 open = "5.4.4"
 
 # The platform's own file picker (`NSOpenPanel`, `IFileOpenDialog`, the XDG portal), filtered by extension, which GPUI's
-# `prompt_for_paths` cannot do. Already in the lock file at this version through `gui_tauri`'s dialog plugin, which wraps
-# it. Its default features are its proven Linux backend (the XDG portal, on its own async-io executor, so it needs no
+# `prompt_for_paths` cannot do. Its default features are its proven Linux backend (the XDG portal, on its own async-io executor, so it needs no
 # runtime of ours); GPUI links no GTK, so `gtk3` is not taken.
 rfd = "0.16.0"
 
@@ -116,7 +114,7 @@ embed-resource = "3.0.11"
 # The Linux `.deb`, built by `cargo deb -p gui --no-build --target <triple>` (the Justfile's `_compile-gui`). Asset
 # paths are relative to this crate, except `target/release/`, which `cargo-deb` rewrites to the target's directory.
 #
-# The package name is the one Tauri gave `gui_tauri`'s package, so this one upgrades it in place. `$auto` adds what
+# The package name is the one earlier releases' packages use, so this one upgrades them in place. `$auto` adds what
 # the binary links; the libraries named after it are the ones GPUI `dlopen`s at run time (the Vulkan loader, Wayland,
 # xkbcommon-x11), which `dpkg-shlibdeps` cannot see.
 [package.metadata.deb]
@@ -125,7 +123,7 @@ maintainer = "Vinicius Egidio"
 copyright = "Vinicius Egidio"
 section = "graphics"
 priority = "optional"
-# No Debian revision: the package version is the workspace version, as for `gui_tauri`'s package.
+# No Debian revision: the package version is the workspace version, as for earlier releases' packages.
 revision = ""
 depends = "$auto, libvulkan1, libxkbcommon-x11-0, libwayland-client0, libfontconfig1"
 recommends = "mesa-vulkan-drivers"

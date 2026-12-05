@@ -1,11 +1,10 @@
-//! `gui_tauri`'s `components/ui/progress.tsx`, on Kit's base `Progress`: Kit's styled progress bar has a fixed height,
-//! and the reference's is set per use (`h-1` for a setup row, `h-1.5` for the overall bar). The primitive brings the
-//! `ProgressIndicator` role and its 0-100 value; the track and the indicator are drawn here.
+//! The application's progress bar, on Kit's base `Progress`: Kit's styled progress bar has a fixed height, and this
+//! one's is set per use (4px for a setup row, 6px for the overall bar). The primitive brings the `ProgressIndicator`
+//! role and its 0-100 value; the track and the indicator are drawn here.
 //!
-//! The reference's indicator is a full-width bar translated left inside a `rounded-full overflow-hidden` track, so its
-//! left end follows the track's rounding and its right edge is square. GPUI clips to rectangles, so the indicator is
-//! drawn at `value` of the track's width with that rounding on its own corners. Radix's `transition-all` is not
-//! reproduced: a report moves the width directly, and at download rates the steps are a few pixels.
+//! The indicator's left end follows the track's rounding and its right edge is square. GPUI clips to rectangles, so the
+//! indicator is drawn at `value` of the track's width with that rounding on its own corners. Its width is not
+//! animated: a report moves the width directly, and at download rates the steps are a few pixels.
 //!
 //! The indicator is a `div`, not Kit's `ProgressIndicator`: that part is an unstyled `div` with no behaviour of its own,
 //! and it cannot carry the debug selector the tests measure it by.
@@ -29,8 +28,7 @@ pub struct Progress {
 }
 
 impl Progress {
-    /// A bar at `value`, in `0..=1`, clamped, on a `secondary` track - the one every use in the reference sets. 8px tall
-    /// unless set, as shadcn's default is.
+    /// A bar at `value`, in `0..=1`, clamped, on a `secondary` track. 8px tall unless set.
     pub fn new(id: impl Into<ElementId>, value: f64) -> Self {
         Self {
             id: id.into(),
@@ -42,7 +40,7 @@ impl Progress {
     }
 
     /// Rounds the track's corners, and the indicator's left ones (and right ones once full), by `radius` rather than
-    /// into a pill: the canvas's progress chip is `rounded-lg`.
+    /// into a pill: the canvas's progress chip has large rounding.
     pub fn radius(mut self, radius: Pixels) -> Self {
         self.radius = Some(radius);
         self

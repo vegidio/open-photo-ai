@@ -1,5 +1,4 @@
-//! Screen 17e, the Storage page, and 17f, the confirmation before a model is deleted. New in this application:
-//! `gui_tauri` has neither, so the design artifact "Open Photo AI" is the only reference.
+//! Screen 17e, the Storage page, and 17f, the confirmation before a model is deleted.
 //!
 //! Also the two preferences the page edits, as [`Settings`] stores them ([`Settings::auto_delete`] and
 //! [`Settings::auto_delete_days`]), and the sweep that reads them once per launch ([`sweep_after_setup`]).

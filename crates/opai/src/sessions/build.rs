@@ -30,7 +30,7 @@ use crate::runtime::diagnostics;
 /// Everything one session build is made from, owned rather than borrowed.
 ///
 /// Owned because the build moves to a blocking thread: opening a graph is anything from a fifth of a second to
-/// several minutes of engine compilation, and in a Tauri process the asynchronous runtime is the window's event loop.
+/// several minutes of engine compilation, and the asynchronous runtime must not block.
 #[derive(Debug, Clone)]
 pub(crate) struct BuildRequest {
     /// The artifact being opened, for whatever a failure has to name.

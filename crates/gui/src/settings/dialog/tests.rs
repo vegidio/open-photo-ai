@@ -764,7 +764,7 @@ fn cancel_after_changing_the_processor_a_model_and_a_switch_writes_nothing(cx: &
 }
 
 #[gpui::test]
-fn save_writes_the_processor_the_model_and_the_exclusion_in_the_references_spellings(cx: &mut TestAppContext) {
+fn save_writes_the_processor_the_model_and_the_exclusion_in_the_stored_spellings(cx: &mut TestAppContext) {
     let _serial = settings::test_ordered_writes();
     let dir = rust_sak::fs::mk_temp_dir("gui-settings-dialog-test").unwrap();
     let (_, closed, cx) = dialog_with(rtx(), Some(dir.path().into()), |_| {}, cx);

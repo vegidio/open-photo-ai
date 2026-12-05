@@ -1,5 +1,4 @@
-//! Screen 17: the Settings dialog. `gui_tauri`'s `features/settings/SettingsDialog.tsx`, `draft.tsx` and
-//! `SettingsNav.tsx`.
+//! Screen 17: the Settings dialog, its page nav and the draft its pages edit.
 //!
 //! **Every preference on it is a draft until Save.** The draft is this view's own copy of the settings, taken when the
 //! view is created (the Settings button creates one, closing drops it), and every control writes to it and nowhere
@@ -33,16 +32,16 @@ use crate::settings;
 use crate::theme::{RADIUS_MD, TEXT_13};
 use crate::ui::{Button, ButtonVariant, modal};
 
-/// The card's `w-3xl`.
+/// The card's width.
 pub const WIDTH: Pixels = px(768.0);
-/// The card's `h-160`.
+/// The card's height.
 pub const HEIGHT: Pixels = px(640.0);
-/// The nav's `w-46`.
+/// The nav's width.
 pub const NAV_WIDTH: Pixels = px(184.0);
-/// A nav item's `h-8.5`.
+/// A nav item's height.
 const NAV_ITEM_HEIGHT: Pixels = px(34.0);
-/// The nav's `bg-[#141417]`: the design's own and without a token, a step below `card`, so the nav reads as a column
-/// beside the page rather than as part of it.
+/// The nav's background, `#141417`: the design's own and without a token, a step below `card`, so the nav reads as a
+/// column beside the page rather than as part of it.
 const NAV_BACKGROUND: u32 = 0x141417;
 
 /// What the dialog tells its owner: the user left it, by Save or otherwise.
@@ -65,8 +64,8 @@ pub struct SettingsDialog {
     /// The Storage page's measures, its actions in flight, the confirmation and the days box. Not preferences: none of
     /// it is in the draft.
     storage: StoragePage,
-    /// Where focus goes when a press inside the dialog lands on nothing focusable, so a box being typed in commits as
-    /// it would in the webview. Inside the overlay, so Escape still reaches the dialog from here.
+    /// Where focus goes when a press inside the dialog lands on nothing focusable, so a box being typed in commits
+    /// when the user clicks elsewhere. Inside the overlay, so Escape still reaches the dialog from here.
     focus: FocusHandle,
     scroll: ScrollHandle,
     /// How many times the dialog has been rendered, for the test that it is rebuilt with the modal layer.
@@ -261,7 +260,8 @@ impl Render for SettingsDialog {
 
         div()
             // A press on anything not focusable in the dialog takes focus here, as GPUI gives it to the innermost tracked
-            // handle, so a box being typed in commits as it does in the webview. A focusable element pressed keeps it.
+            // handle, so a box being typed in commits when the user clicks elsewhere. A focusable element pressed keeps
+            // it.
             .track_focus(&self.focus)
             .size_full()
             .flex()
@@ -310,7 +310,7 @@ fn page_header(page: &Page, muted: Hsla) -> Div {
         .flex_none()
         .flex_col()
         .gap(px(6.0))
-        // `text-lg font-semibold tracking-[-0.01em]`; GPUI has no letter spacing, so the -0.01em is not drawn.
+        // The design's -0.01em letter spacing is not drawn: GPUI has none.
         .child(
             div()
                 .debug_selector(|| "settings-page-title".into())
@@ -406,7 +406,7 @@ fn nav(pages: &'static [Page], current: PageId, cx: &mut Context<SettingsDialog>
 
             BaseButton::new(("settings-nav", index))
                 .debug_selector(move || format!("settings-nav-{index}"))
-                // `aria-current`: which page is showing is information, not only a colour.
+                // Selected for assistive technology too: which page is showing is information, not only a colour.
                 .selected(selected)
                 .accessibility_label(title.clone())
                 .flex()

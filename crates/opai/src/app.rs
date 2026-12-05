@@ -4,7 +4,7 @@ use std::fmt;
 
 use crate::error::InitError;
 
-/// The identity the Tauri desktop application declares.
+/// The identity the desktop application declares.
 pub const GUI: &str = "gui";
 
 /// The identity the terminal application declares.

@@ -41,8 +41,7 @@ impl Render for CanvasBackground {
     }
 }
 
-/// The particle field's parameters on the canvas, `gui_tauri`'s `lib/canvas.tsx`: 120 white particles at size 0.6
-/// drifting at 0.2 pixels a frame.
+/// The particle field's parameters on the canvas: 120 white particles at size 0.6 drifting at 0.2 pixels a frame.
 const FIELD_QUANTITY: usize = 120;
 const FIELD_SIZE: f32 = 0.6;
 const FIELD_SPEED: f32 = 0.2;

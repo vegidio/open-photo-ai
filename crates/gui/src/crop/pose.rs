@@ -3,12 +3,11 @@
 //!
 //! Window pixels rather than the model's own: the rectangle's model coordinates are in the turned extent, and a turn
 //! changes the extent, so halfway through a quarter turn there is no model space in which both ends are rectangles.
-//! The window is stable across the turn, and it is what `gui_tauri` interpolates too: CSS translates and the stencil's
-//! `left/top/width/height`.
+//! The window is stable across the turn.
 //!
 //! **No shear, by construction.** The drawn linear map is always composed from interpolated scalars, as
 //! `rotate(degrees) · scale(sx, sy)`, so the mirror is applied in the photograph's own frame, which is the order
-//! `Model::to_turned` uses. A matrix is never interpolated: that is what shears the photograph mid-turn in WebKit.
+//! `Model::to_turned` uses. A matrix is never interpolated: that is what would shear the photograph mid-turn.
 
 use gpui_kit::base::motion::Interpolate;
 use gpui_kit::{Bounds, Pixels};

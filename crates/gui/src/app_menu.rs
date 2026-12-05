@@ -2,7 +2,7 @@
 //!
 //! Without a main menu, AppKit has nothing to turn ⌘A, ⌘C, ⌘V or ⌘X into the `selectAll:`, `copy:`, `paste:` or `cut:`
 //! the first responder handles, so they did nothing in the system's own windows - the file picker most visibly, where
-//! ⌘A could not select every file. Tauri installs this menu by default, which is why `gui_tauri` had the shortcuts.
+//! ⌘A could not select every file.
 //!
 //! The Edit items are OS actions: AppKit sends their selector to whichever responder is first, so they work in the
 //! picker and stay disabled over GPUI's views, which do not implement the selectors. The GPUI actions only exist

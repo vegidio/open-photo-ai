@@ -40,15 +40,14 @@
 //! management or ICC profiles. EXIF orientation is applied by `rust-sak` when a JPEG, PNG or TIFF is decoded, and
 //! [`fn@probe`] reports the upright size to match.
 
-// Both forms exist because the GUI's runtime is shared with the window and the IPC plumbing: a decode is tens of
-// milliseconds for a phone photograph and seconds for a 100-megapixel scan, and inline it would stop the event loop
-// rather than merely slow this crate down. The CLI and the tests have no runtime to protect, and an `async`-only API
+// Both forms exist because the GUI's async runtime must not be blocked: a decode is tens of milliseconds for a phone
+// photograph and seconds for a 100-megapixel scan, and inline it would stall the runtime rather than merely slow this
+// crate down. The CLI and the tests have no runtime to protect, and an `async`-only API
 // would force one on them.
 //
-// Scaling a picture down is deliberately not an operation here. Its one caller is the GUI's rendition handler, turning
-// an opened photograph into a thumbnail or a canvas-sized preview, which is a question about how an interface draws
-// rather than about reading a file, so it lives beside that handler, in `crates/gui_tauri/src/images/serve.rs`. The
-// reference draws the same line: its core library exports no resize either, and `cmd/gui`'s image service calls
+// Scaling a picture down is deliberately not an operation here. Its one caller is the GUI, turning an opened
+// photograph into a thumbnail or a canvas-sized preview, which is a question about how an interface draws rather than
+// about reading a file, so it lives in the GUI (`crates/gui/src/images/renditions.rs`). The reference draws the same line: its core library exports no resize either, and `cmd/gui`'s image service calls
 // `imaging.Resize` itself. The model pipelines reach for `image::imageops::resize` directly, for their own tensor
 // preparation and tiling — a different operation, with a different filter and no bound.
 //

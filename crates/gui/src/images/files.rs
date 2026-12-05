@@ -1,6 +1,6 @@
 //! What the window holds: the images it has open, which one it shows, and which ones are picked.
 //!
-//! `gui_tauri`'s `stores/files.ts`, re-derived: the rules are its, the shape is a GPUI entity every region observes.
+//! A GPUI entity every region observes.
 //! [`Files::close`] and [`Files::close_all`] are the only removers, so the selection never has to survive a file
 //! disappearing from under it by any other route.
 
@@ -13,7 +13,7 @@ use super::ImageRecord;
 
 /// The window's open images, in the order they were opened, with a current one and a selection.
 ///
-/// Every writer is GPUI-free, so the rules are tested without a window. Regions observe the entity and re-render.
+/// Every writer is GPUI-free, so the rules are tested without a window. Regions observe the entity and redraw.
 #[derive(Debug, Default)]
 pub struct Files {
     records: Vec<ImageRecord>,

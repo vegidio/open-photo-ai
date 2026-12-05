@@ -1,15 +1,14 @@
-//! Screen 03: a machine that supports TensorRT is asked, once, whether to use it. `gui_tauri`'s
-//! `features/setup/TensorRTDialog.tsx`.
+//! Screen 03: a machine that supports TensorRT is asked, once, whether to use it.
 //!
 //! Drawn by the shell while its rule says the question is up (see `app::Modal`), so it has no "is open" flag of its own,
 //! and it cannot be dismissed: answering is the only way out, and answering is what takes it down. An unanswered
 //! question would have to be asked again on the next launch, which is the repetition it exists to avoid. It is drawn on
 //! the same overlay as the setup dialog, so it holds focus and blocks what is behind it the same way.
 //!
-//! The reference's paragraphs are `text-pretty`; GPUI wraps greedily (its `WhiteSpace` has only `Normal` and `Nowrap`),
-//! so a paragraph may end on a lone word where the webview would rebalance it.
+//! GPUI wraps greedily (its `WhiteSpace` has only `Normal` and `Nowrap`), so a paragraph may end on a lone word rather
+//! than having its lines rebalanced.
 //!
-//! Answering sends `tensorrt_prompt_answered { accepted }`, as `gui_tauri` does.
+//! Answering sends `tensorrt_prompt_answered { accepted }`.
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
@@ -27,18 +26,18 @@ fn answer(accept: bool, cx: &mut App) {
     events::tensorrt_prompt_answered(accept);
 }
 
-/// `w-lg`.
+/// The card's width.
 pub const WIDTH: Pixels = px(512.0);
 
-/// The logo's `h-24`.
+/// The logo's height.
 const LOGO_HEIGHT: Pixels = px(96.0);
-/// `w-auto` at that height: the source is 474×216.
+/// The logo's width at that height: the source is 474×216.
 const LOGO_WIDTH: Pixels = px(96.0 * 474.0 / 216.0);
 
-/// Each answer's `min-w-36`.
+/// Each answer's minimum width.
 const ANSWER_MIN_WIDTH: Pixels = px(144.0);
 
-/// `leading-[1.6]`, on the paragraphs and the footnote.
+/// The line height, on the paragraphs and the footnote.
 const LEADING: f32 = 1.6;
 
 /// The question's overlay and card, for the shell to draw last while the question is up.

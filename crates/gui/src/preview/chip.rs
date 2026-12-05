@@ -5,12 +5,12 @@ use gpui_kit::*;
 use crate::enhancements::progress::Indicator;
 use crate::ui::Progress;
 
-/// The progress chip's box: `w-37 h-8`, `top-4 right-4`, `rounded-lg`.
+/// The progress chip's box: 148x32px, 16px from the top and the right, with an 8px radius.
 const CHIP_SIZE: Size<Pixels> = size(px(148.0), px(32.0));
 const CHIP_INSET: Pixels = px(16.0);
 const CHIP_RADIUS: Pixels = px(8.0);
 
-/// The progress chip: `gui_tauri`'s `ProgressBar`, 148x32px at 16px from the canvas's top-right corner.
+/// The progress chip: 148x32px at 16px from the canvas's top-right corner.
 ///
 /// - Three stacked drop shadows, a hairline contact shadow and two wider, softer casts, so it reads as raised over any
 ///   photograph.

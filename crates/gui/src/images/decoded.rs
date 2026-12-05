@@ -1,9 +1,8 @@
 //! The photographs most recently decoded, so the canvas and the miniature asking for one file decode it once.
 //!
-//! `gui_tauri`'s `images/decoded.rs`, re-derived, with one difference: concurrent misses on one photograph share one
-//! decode. `gui_tauri` let them each decode, but there the miniature and the canvas asked at different times. Here both
-//! follow the window's `Files` and ask in the same instant whenever an image is opened, so without this every opened
-//! file would be decoded twice, side by side, at twice the peak memory.
+//! Concurrent misses on one photograph share one decode. The miniature and the canvas both follow the window's `Files`
+//! and ask in the same instant whenever an image is opened, so without this every opened file would be decoded twice,
+//! side by side, at twice the peak memory.
 
 use std::path::Path;
 

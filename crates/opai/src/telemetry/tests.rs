@@ -164,10 +164,6 @@ fn enhance(runtime: &tokio::runtime::Runtime) {
         .expect("the enhancement ran");
 }
 
-/// The trace and span a window names when it asks for a request, as `traceparent` carries them.
-const WINDOW_TRACE: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
-const WINDOW_SPAN: &str = "00f067aa0ba902b7";
-
 /// What the stand-in collector received: one entry per request.
 #[derive(Debug)]
 struct Post {
@@ -282,21 +278,6 @@ fn records_and_spans_reach_the_collector_as_the_file_has_them() {
         // A unit that fails, whose failure record belongs to its span's trace.
         crate::image::load_blocking("/export-test/never-written.png").expect_err("a file that was never written");
 
-        // A request whose window named its trace, with a unit of this crate's own beneath it, and requests whose
-        // window named none, or named one that cannot be read.
-        let traceparent = format!("00-{WINDOW_TRACE}-{WINDOW_SPAN}-01");
-        with_parent(Some(&traceparent), || tracing::info_span!("export_test_request", run = "window")).in_scope(|| {
-            tracing::info!("export test record under a window's trace");
-            crate::image::load_blocking("/export-test/under-a-window.png").expect_err("a file that was never written");
-        });
-        for (name, header) in [
-            ("export_test_request_malformed", Some("00-not-a-traceparent-01")),
-            ("export_test_request_zeroes", Some("00-00000000000000000000000000000000-0000000000000000-01")),
-            ("export_test_request_unnamed", None),
-        ] {
-            with_parent(header, || tracing::info_span!("export_test_request_unparented", case = name)).in_scope(|| {});
-        }
-
         tracing::debug!("export test debug record");
 
         // `ort`'s own shape: see `logging::format::is_ort_record_span`.
@@ -397,39 +378,11 @@ fn records_and_spans_reach_the_collector_as_the_file_has_them() {
     );
 
     // A failed unit's record is in the failed span's trace, and the span says it failed.
-    let load = spans
-        .iter()
-        .find(|span| span["name"] == "image_load" && span["traceId"] != WINDOW_TRACE)
-        .expect("the failed load was not sent");
+    let load = spans.iter().find(|span| span["name"] == "image_load").expect("the failed load was not sent");
     assert_eq!(attribute(load, "outcome"), Some("failed"), "{load}");
     let unreadable = log_record("an image could not be read").expect("the failure record did not arrive");
     assert_eq!(unreadable["traceId"], load["traceId"], "the failure record is not in its unit's trace");
     assert_eq!(unreadable["spanId"], load["spanId"]);
-
-    // A request whose window named its trace continues it, under the window's span, and the work beneath it follows.
-    let request = spans
-        .iter()
-        .find(|span| span["name"] == "export_test_request")
-        .expect("the request was not sent");
-    assert_eq!(request["traceId"], WINDOW_TRACE, "the request left the window's trace: {request}");
-    assert_eq!(request["parentSpanId"], WINDOW_SPAN, "the request is not the window's span's child: {request}");
-    let beneath = spans
-        .iter()
-        .find(|span| span["name"] == "image_load" && span["traceId"] == WINDOW_TRACE)
-        .expect("the unit beneath the request left its trace");
-    assert_eq!(beneath["parentSpanId"], request["spanId"], "the unit is not the request's child: {beneath}");
-    let under_window =
-        log_record("export test record under a window's trace").expect("the request's record did not arrive");
-    assert_eq!(under_window["traceId"], WINDOW_TRACE);
-    assert_eq!(under_window["spanId"], request["spanId"]);
-
-    // One that named none, or one that cannot be read, roots a trace of its own.
-    let unparented: Vec<_> = spans.iter().filter(|span| span["name"] == "export_test_request_unparented").collect();
-    assert_eq!(unparented.len(), 3, "{spans:?}");
-    for span in unparented {
-        assert_ne!(span["traceId"], WINDOW_TRACE, "{span}");
-        assert!(span["parentSpanId"].as_str().unwrap_or_default().is_empty(), "not a root: {span}");
-    }
 
     // And it was measured, by unit and outcome.
     let metrics = items(&posts, "/v1/metrics", "resourceMetrics", "scopeMetrics", "metrics");
@@ -460,15 +413,4 @@ fn records_and_spans_reach_the_collector_as_the_file_has_them() {
     assert_eq!(records(&log, "export test record while unreachable").len(), 1, "{log}");
     assert_eq!(records(&log, "export test record after stop").len(), 1, "{log}");
     assert!(records(&log, "export test runtime warning")[0].contains("location=export_test.cc:1"), "{log}");
-
-    // With the request's identifier and nothing of the trace its window named. A header that could not be read left
-    // no record either.
-    let under_window = records(&log, "export test record under a window's trace");
-    assert_eq!(under_window.len(), 1, "{log}");
-    assert_eq!(field(under_window[0], "run"), Some("window"), "{log}");
-    assert!(
-        !log.contains(WINDOW_TRACE) && !log.contains(WINDOW_SPAN),
-        "the window's trace reached the file: {log}"
-    );
-    assert!(!log.contains("traceparent") && !log.contains("not-a-traceparent"), "{log}");
 }

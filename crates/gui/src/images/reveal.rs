@@ -1,8 +1,7 @@
 //! Showing an open image in the platform's file manager: the third item of the file options menu.
 //!
-//! `gui_tauri`'s `reveal_image` command and the guard around it in `FileOptionsMenu.tsx`, re-derived. There is no
-//! boundary to cross, so the entitlement ("only files the user has opened can be revealed") is checked against
-//! [`Files`] directly, and the step that reveals or gives notice is [`crate::reveal`]'s, shared with the export dialog.
+//! The entitlement ("only files the user has opened can be revealed") is checked against [`Files`] directly, and the
+//! step that reveals or gives notice is [`crate::reveal`]'s, shared with the export dialog.
 
 use std::fmt;
 use std::path::{Path, PathBuf};

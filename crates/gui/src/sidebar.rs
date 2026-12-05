@@ -1,4 +1,4 @@
-//! The panel on the right: `gui_tauri`'s `features/sidebar/Sidebar.tsx` and `SidebarMiniature.tsx`.
+//! The panel on the right: the miniature, Autopilot, the enhancement list and Export.
 //!
 //! With no image open it reports that there is no preview, offers Autopilot - the one control that works with nothing
 //! open - and shows Add enhancement and Export, unavailable. With one open, the miniature draws it, Add enhancement
@@ -21,7 +21,7 @@ use crate::settings;
 use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::{Button, ButtonSize, ButtonVariant, Switch};
 
-/// `w-64`.
+/// The panel's width.
 pub const WIDTH: Pixels = px(256.0);
 
 /// The panel's place at the window's right: [`WIDTH`] wide, the full height of the row it ends. The shell draws
@@ -30,10 +30,10 @@ pub fn place() -> StyleRefinement {
     StyleRefinement::default().flex_none().w(WIDTH)
 }
 
-/// The miniature area's `h-36`.
+/// The miniature area's height.
 const MINIATURE_HEIGHT: Pixels = px(144.0);
 
-/// The Export button's `disabled:opacity-35`.
+/// The Export button's opacity while disabled.
 const EXPORT_DISABLED_OPACITY: f32 = 0.35;
 
 /// Which of the sidebar's controls are disabled.
@@ -175,7 +175,7 @@ impl Render for Miniature {
         let theme = cx.theme();
         let app = cx.app_theme();
 
-        // A file whose pixels cannot be drawn shows neither, as `gui_tauri`'s broken image shows nothing.
+        // A file whose pixels cannot be drawn shows neither.
         div()
             .relative()
             .flex()
@@ -187,11 +187,11 @@ impl Render for Miniature {
             .border_color(theme.border)
             .map(|this| match (has_image, self.showing.shown()) {
                 (true, Some(shown)) => {
-                    // `max-h-36 max-w-full` on the `<img>`: the area less its rules, and a photograph smaller
+                    // At most the area less its rules, and a photograph smaller
                     // than that drawn at its own size rather than enlarged.
                     let area = (f32::from(WIDTH) - 1.0, f32::from(MINIATURE_HEIGHT) - 1.0);
                     let (width, height) = fit_inside(area, shown.dimensions, false);
-                    // The part the canvas is showing, `gui_tauri`'s `border-2 border-white` box: the whole
+                    // The part the canvas is showing, a 2px white box: the whole
                     // miniature when fitted. Only while the canvas reports the photograph drawn here, not one
                     // it still shows while this one decodes.
                     let outline = self
@@ -273,7 +273,7 @@ impl Render for Sidebar {
             (files.has_images(), files.picked_count(), files.current().map(|record| record.path.clone()))
         };
         // While the current photograph is analysed, the row stands in place of its list, hiding an entry added by hand
-        // meanwhile until the analysis ends, as design screen 04 and the reference do.
+        // meanwhile until the analysis ends, as design screen 04 does.
         let list = current.as_deref().and_then(|path| {
             if autopilot::is_analysing(path, cx) {
                 Some(autopilot::row(cx).into_any_element())
@@ -305,7 +305,7 @@ impl Render for Sidebar {
                     .border_color(theme.border)
                     .bg(theme.background)
                     .p_6()
-                    // A `<label>` in the reference: the words are part of the switch's hit area.
+                    // The words are part of the switch's hit area.
                     .child(
                         div()
                             .id("autopilot")

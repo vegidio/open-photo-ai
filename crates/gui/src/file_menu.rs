@@ -1,5 +1,5 @@
 //! The file options menu: close this image, close every open image, and show this image in the platform's file
-//! manager. `gui_tauri`'s `features/files/FileOptionsMenu.tsx`, offered at two anchors (screens 09 and 09b): beside the
+//! manager, offered at two anchors (screens 09 and 09b): beside the
 //! navbar's file name, where it acts on the current image, and on each drawer thumbnail, where it acts on that image.
 //!
 //! One element, [`FileMenu`], parameterised by its [`MenuAnchor`] and by nothing else, so the items, their order, the
@@ -9,8 +9,8 @@
 //! separators, focus and dismissal, but `DropdownMenu` places its popover only by a corner `Anchor` of the trigger, plus
 //! an offset along one axis: it can hang the navbar's menu centred under its trigger, but not set the thumbnail's
 //! lower-left corner a gap *past* the trigger's upper-right one in both axes. `PopupMenu`'s items are drawn at its own
-//! `text-sm` and its own paddings, which the reference's 13px items do not use. Kit's base `Popover` has the same
-//! corner-plus-one-offset placement; reaching the thumbnail's corner with it needs the reference's margin "nudge"
+//! 14px and its own paddings, where this menu's items are 13px. Kit's base `Popover` has the same
+//! corner-plus-one-offset placement; reaching the thumbnail's corner with it needs a margin "nudge"
 //! inside the popup's box, and that box occludes, so it would cover the thumbnail's checkbox while the menu is open.
 //!
 //! So the menu is built one step down, as `ui/select.rs` is: Kit's base [`PopoverState`] owns the open state, focus
@@ -40,7 +40,7 @@ pub const FILE_MENU_GLYPH: Pixels = px(15.0);
 /// The gap between the menu and the control that opened it, per the mockup (`FILE_MENU_GAP`).
 pub const FILE_MENU_GAP: Pixels = px(16.0);
 
-/// The menu's `min-w-[8rem]`.
+/// The menu's minimum width.
 const MENU_MIN_WIDTH: Pixels = px(128.0);
 
 /// The menu's key context, where the bindings [`init`] installs apply.
@@ -86,7 +86,7 @@ impl MenuAnchor {
                 .offset(FILE_MENU_GAP * 2.0),
             Self::Thumbnail => Positioner::corner(Anchor::BottomLeft, thumbnail_corner(trigger)),
         };
-        // Radix's collision padding is 0: the menu may reach the window's edge, and no further.
+        // No collision padding: the menu may reach the window's edge, and no further.
         positioner.margin(px(0.0))
     }
 }
@@ -329,7 +329,7 @@ impl RenderOnce for FileMenu {
                 .rounded(RADIUS_SM)
                 .px_2()
                 .py(px(6.0))
-                // The reference's `text-[13px]`, at the line height it inherits.
+                // 13px, at a 1.5 line height.
                 .text_size(TEXT_13)
                 .line_height(px(19.5))
                 .whitespace_nowrap()

@@ -1,5 +1,4 @@
-//! The strip of open images along the bottom of the canvas: `gui_tauri`'s `features/drawer/Drawer.tsx` and
-//! `DrawerHeader.tsx`.
+//! The strip of open images along the bottom of the canvas, with its header of controls.
 //!
 //! The 48px header over the canvas's bottom inset, and the 128px body under it, which unfolding slides up over the
 //! canvas without resizing it. Folded, the body sits below the window's edge, clipped by the canvas region. It unfolds
@@ -29,20 +28,20 @@ use crate::settings;
 use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::{Button, ButtonSize, ButtonVariant, Checkbox, Segment, SegmentedControl, Slider, vertical_separator};
 
-/// The header's height, which the canvas is inset by permanently: `DRAWER_BLEEDING` in `lib/constants.ts`.
+/// The header's height, which the canvas is inset by permanently.
 pub const DRAWER_BLEEDING: Pixels = px(48.0);
 
-/// The body's height, which unfolding slides over the canvas: `DRAWER_HEIGHT` in `lib/constants.ts`.
+/// The body's height, which unfolding slides over the canvas.
 pub const DRAWER_HEIGHT: Pixels = px(128.0);
 
-/// The zoom slider's `step={0.1}`.
+/// The zoom slider's step.
 const ZOOM_STEP: f32 = 0.1;
 
-/// How long the body takes to slide: `duration-300`.
+/// How long the body takes to slide.
 const SLIDE: Duration = Duration::from_millis(300);
 
-/// The slide: 300ms of Tailwind's `ease-out`, and one step under the system's reduce-motion preference. The one
-/// definition of the drawer's motion: the pane labels ([`crate::preview`]) move with the drawer through it too.
+/// The slide: 300ms easing out, and one step under the system's reduce-motion preference. The one definition of the
+/// drawer's motion: the pane labels ([`crate::preview`]) move with the drawer through it too.
 pub(crate) fn slide() -> Transition {
     let ease_out = Easing::cubic_bezier(0.0, 0.0, 0.2, 1.0).expect("the control points are inside the unit square");
     Transition::new(SLIDE).easing(ease_out).reduced_motion(ReducedMotion::Finish)
@@ -196,7 +195,7 @@ impl Render for Drawer {
     }
 }
 
-/// How much of the strip is picked, which Select all reports: Radix's unchecked, indeterminate and checked.
+/// How much of the strip is picked, which Select all reports: unchecked, indeterminate and checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Selection {
     /// Nothing picked, or nothing open.
@@ -259,8 +258,8 @@ impl Zoom {
     }
 }
 
-/// How the zoom reads in the slider's bubble: `drawer.zoomScale` at one decimal, a whole magnification without one, as
-/// the reference trims it ("4x", "2.4x").
+/// How the zoom reads in the slider's bubble: `drawer.zoomScale` at one decimal, a whole magnification without one
+/// ("4x", "2.4x").
 fn zoom_label(scale: f32) -> SharedString {
     let rounded = (scale * 10.0).round() / 10.0;
     let scale = if rounded.fract() == 0.0 { format!("{rounded:.0}") } else { format!("{rounded:.1}") };
@@ -297,17 +296,16 @@ impl DrawerHeader {
 
     /// Select all, with its label as part of the checkbox.
     ///
-    /// The label fades with its checkbox (`has-[:disabled]:opacity-50`), on top of the checkbox's own fade. It reads
-    /// Unselect all once every file is picked, which is what using it will then do: from none and from some it picks
-    /// every file. The rule reads the selection, not the value the checkbox reports, since Radix and Kit both report
-    /// "check" from either of the first two states.
+    /// The label fades with its checkbox (to 50% while disabled), on top of the checkbox's own fade. It reads Unselect
+    /// all once every file is picked, which is what using it will then do: from none and from some it picks every file.
+    /// The rule reads the selection, not the value the checkbox reports, since Kit reports "check" from either of the
+    /// first two states.
     fn select_all(&self, disabled: bool) -> impl IntoElement {
         let label =
             t!(if self.selection == Selection::All { "drawer.unselectAll" } else { "drawer.selectAll" }).to_string();
         let files = self.files.clone();
-        // The label is the checkbox's own, as the reference's `<label htmlFor>` makes it: a press on it operates the
-        // checkbox, and it names it. The row's classes are the checkbox root's, and the checkbox fades the whole row
-        // while disabled (`has-[:disabled]:opacity-50`), once.
+        // The label is the checkbox's own: a press on it operates the checkbox, and it names it. The row's styling is
+        // the checkbox root's, and the checkbox fades the whole row to 50% while disabled, once.
         Checkbox::new("drawer-select-all")
             .debug_selector(|| "drawer-select-all".into())
             .state(self.selection.checkbox())
@@ -334,10 +332,10 @@ impl DrawerHeader {
     ///
     /// Nothing chosen while nothing is open, so the tray claims no comparison for an image that does not exist. With
     /// one open it shows the stored comparison, which is the one the canvas draws. A press stores the item's own value:
-    /// Kit reports pressing the chosen item as an unpress, and storing its value again keeps it chosen, as the
-    /// reference ignores Radix's empty value.
+    /// Kit reports pressing the chosen item as an unpress, and storing its value again keeps it chosen, since an empty
+    /// value is ignored.
     fn preview_modes(&self, disabled: bool, cx: &App) -> impl IntoElement {
-        // The tooltip is the item's own name, as the reference's `TooltipContent` is its accessible name.
+        // The tooltip is the item's own name, which is also its accessible name.
         let segment = |value, icon, key: &str| {
             let label: SharedString = t!(key).to_string().into();
             Segment { value, icon, label: label.clone(), tooltip: Some(label) }
@@ -362,7 +360,7 @@ impl DrawerHeader {
         })
     }
 
-    /// Zoom out, the zoom slider and zoom in: `min-w-26 flex-[0_1_11.5rem] gap-2.5`.
+    /// Zoom out, the zoom slider and zoom in: at least 104px wide, up to 184px, with 10px between them.
     fn zoom_controls(&self, disabled: bool) -> impl IntoElement {
         let zoom = &self.zoom;
         div()

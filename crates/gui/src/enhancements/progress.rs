@@ -3,7 +3,7 @@
 //! `opai` calls a run's `on_progress` from tokio's blocking threads, up to thousands of times per run: once per tile, per
 //! region and per pass. The chip only ever draws the latest state, so the reports cross into GPUI as *latest wins*: a
 //! [`Mailbox`] overwrites one slot and rings a wake that holds at most one ring, and the run's drain takes the slot at
-//! most once per frame. This replaces `gui_tauri`'s IPC thinning, which existed to keep messages off the webview bridge.
+//! most once per frame.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -105,8 +105,8 @@ impl Indicator {
     ///
     /// - While a model is fetched, the fetch's own percentage, since a fetch occupies only the head of one operation's
     ///   share of the bar and would otherwise read as a stall.
-    /// - Otherwise the enhancement's short name. A detection reads as Face Recovery, the enhancement that needed it
-    ///   (`gui_tauri`'s `REPORTED_AS`): it is offered by no menu, and its download is the first thing a user sees of a
+    /// - Otherwise the enhancement's short name. A detection reads as Face Recovery, the enhancement that needed it:
+    ///   it is offered by no menu, and its download is the first thing a user sees of a
     ///   face recovery.
     /// - The fill is the chain's fraction, which `opai` keeps moving forward over the detection and every operation.
     pub fn of(report: &InferenceProgress) -> Self {
@@ -133,7 +133,7 @@ impl Indicator {
     }
 }
 
-/// A fraction as a whole percentage, `toPercent`'s rounding, through the info line's [`super::entry::percent`].
+/// A fraction as a whole percentage, rounded as the info line rounds it, through [`super::entry::percent`].
 fn percent(fraction: f64) -> u32 {
     super::entry::percent(fraction.clamp(0.0, 1.0)) as u32
 }

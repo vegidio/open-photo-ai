@@ -1,9 +1,8 @@
-# Copied from crates/gui_tauri/frontend/i18n/locales/pt.json, never retranslated: `{{x}}` became `%{x}` and
-# `<br/>` became `\n`. Plural suffixes are i18next's CLDR categories, resolved by `i18n::t_plural`.
+# Plural suffixes are CLDR plural categories, resolved by `i18n::t_plural`.
 # `sidebar.exportImage_many`, `setup.installed_many`, `toasts.unsupportedFiles_many`, `enhancements.faces_many`,
 # `enhancements.faces_partial_many`, `faces.apply_many` and `export.summary.{ready,running,ended,endedFailed}_many`
-# are not in pt.json: CLDR gives pt a `many` category (exact millions) the i18next catalogue lacks, so each carries
-# this file's own `_other` text, as fr and it already do.
+# exist because CLDR gives pt a `many` category (exact millions): each carries this file's own `_other` text, as
+# fr and it do.
 navbar:
   about: "Sobre"
   version: "v%{version}"

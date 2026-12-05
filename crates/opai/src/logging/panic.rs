@@ -9,7 +9,7 @@
 //!
 //! The hook that was there is called afterwards, so the default message on stderr, the backtrace and the unwind or
 //! abort all happen exactly as they would have. Chaining rather than replacing also means a front end that installed
-//! its own hook — Tauri does not, but a consumer of this library might — keeps it.
+//! its own hook keeps it.
 //!
 //! # What it does not cover
 //!

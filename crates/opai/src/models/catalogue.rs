@@ -6,8 +6,6 @@
 
 use std::sync::LazyLock;
 
-use serde::Serialize;
-
 use super::artifact::Family;
 use super::bias::Bias;
 use super::fidelity::Fidelity;
@@ -19,7 +17,7 @@ use super::upscale;
 use super::{color_balance, colorization, denoise, detection, face_recovery, light_adjustment, sharpen};
 
 /// One model a user can choose, and what building it takes.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct VariantEntry {
     /// Which family publishes this variant.
     ///
@@ -27,13 +25,6 @@ pub struct VariantEntry {
     /// [`VariantEntry::build`] is called on, and the family is half of what decides which constructor that reaches.
     /// Carried on the row so the pairing cannot be separated from it — a caller holding one variant holds the whole
     /// of what names a model, and there is no second argument to answer wrongly.
-    ///
-    /// **Not serialized.** It is here for the Rust callers of [`VariantEntry::build`], and a front end never reads
-    /// a variant except through the [`FamilyEntry`] that lists it — so putting it on the wire would add a second
-    /// place to read a variant's family from, which is the drift this whole seam exists to remove, in the one
-    /// language where nothing would catch the two disagreeing. The wire shape is therefore unchanged by this field,
-    /// and `frontend/ipc/catalogue.ts` still describes the whole of it.
-    #[serde(skip)]
     pub family: Family,
     /// The developer-facing identifier, which is also what a chosen variant is serialized as.
     pub codename: &'static str,
@@ -60,8 +51,7 @@ pub struct VariantEntry {
 /// constructed** without a set of faces, which comes from a detection run. Published as the same empty list, a front
 /// end would have to know from somewhere else that choosing Athens means running a detection first — which is the one
 /// thing the catalogue exists to prevent.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ParameterKind {
     /// A value a user adjusts through a control, bounded by the range that control may offer.
     ///
@@ -89,32 +79,29 @@ pub enum ParameterKind {
 }
 
 /// One parameter a variant takes, and what kind of value it is.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ParameterEntry {
     /// The parameter's name, spelled as its error message spells it.
     pub name: &'static str,
     /// What kind of value it is, and its bounds where it has any.
-    #[serde(flatten)]
     pub kind: ParameterKind,
 }
 
 /// What one family offers: its variants, and what each of them takes.
 ///
-/// Serializable but not deserializable, and deliberately so: the catalogue is what the library publishes about
-/// itself, so a front end reads it and nothing ever sends one back. Its names are `&'static str` borrowed straight
-/// from the variant rows rather than copies that could be edited into disagreeing with them.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// Its names are `&'static str` borrowed straight from the variant rows rather than copies that could be edited into
+/// disagreeing with them.
+#[derive(Debug, Clone, PartialEq)]
 pub struct FamilyEntry {
     /// Which family this describes.
     pub family: Family,
     /// Where this family's operation sits in a chain — its index in [`Family::APPLY_ORDER`] — or `None` for
-    /// detection, which is never in one. **Not serialized at all** where it is `None`.
+    /// detection, which is never in one.
     ///
     /// Published so a front end draws a stack in the order it will run rather than in an order of its own:
     /// [`Opai::process`](crate::Opai::process) puts every chain into this order whatever order it is given, and a list
     /// that disagreed with it would show a user one sequence while another ran. It is **not** the order entries are
     /// listed in here, which is a presentation decision of its own.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<usize>,
     /// The variants available, in the order a chooser should offer them, each with the parameters it takes.
     pub variants: Vec<VariantEntry>,
@@ -782,35 +769,5 @@ mod tests {
         for family in Family::ALL {
             assert!(listed.contains(&family), "{family:?} is named by the library but has nothing to build from");
         }
-    }
-
-    #[test]
-    fn the_catalogue_serializes_for_a_front_end_to_read() {
-        let json = serde_json::to_string(&catalogue()).expect("the catalogue serializes");
-
-        assert!(json.contains("\"osaka\""), "{json}");
-        assert!(json.contains("\"scale\""), "{json}");
-    }
-
-    #[test]
-    fn a_serialized_variant_carries_exactly_the_fields_the_frontend_mirror_declares() {
-        // The mirror is `VariantEntry` in `crates/gui_tauri/frontend/ipc/catalogue.ts`, and nothing in either toolchain
-        // notices when one of the two gains a field alone: an added key is not a type error on the TypeScript side,
-        // it is a key silently ignored. So the wire shape is pinned here, where the field would be added.
-        //
-        // `family` is the case this was written for. It is on the row for Rust's sake and `#[serde(skip)]`ped, so a
-        // front end keeps reading a variant's family from the entry that lists it and has only one place to read it.
-        let value = serde_json::to_value(catalogue()).expect("the catalogue serializes");
-        let variant = value
-            .get(0)
-            .and_then(|entry| entry.get("variants"))
-            .and_then(|variants| variants.get(0))
-            .and_then(serde_json::Value::as_object)
-            .expect("the first family publishes a first variant");
-
-        let mut fields: Vec<&str> = variant.keys().map(String::as_str).collect();
-        fields.sort_unstable();
-
-        assert_eq!(fields, ["codename", "label", "parameters", "precisions"], "the frontend mirror is now behind");
     }
 }

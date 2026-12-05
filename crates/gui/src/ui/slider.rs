@@ -1,5 +1,5 @@
-//! `gui_tauri`'s `components/ui/slider.tsx`, on Kit's base `Slider` > `SliderTrack` > `SliderIndicator` and
-//! `SliderThumb`: an `h-1.5 muted` track with a `primary` range, and a `size-4` white thumb with a `primary` border.
+//! The application's slider, on Kit's base `Slider` > `SliderTrack` > `SliderIndicator` and `SliderThumb`: a 6px `muted`
+//! track with a `primary` range, and a 16px white thumb with a `primary` border.
 //! Kit's styled slider paints its own proportions.
 //!
 //! The value lives in a `SliderState` the caller owns, so it survives renders and a drag can move it; a caller hears of
@@ -7,20 +7,18 @@
 //! drag and the arrow keys; the parts are styled here.
 //!
 //! **Keyboard focus is the caller's to give.** With a handle ([`Slider::focus`]), which the caller creates as a tab
-//! stop, the slider takes Tab, the arrow keys step it, and the thumb draws the reference's `focus-visible:ring-4
-//! ring-ring/50` while the focus came from the keyboard. Without one it is not a tab stop. An enabled thumb also draws
-//! that ring under the pointer, the reference's `hover:ring-4`.
+//! stop, the slider takes Tab, the arrow keys step it, and the thumb draws a 4px ring in `ring` at 50% while the focus
+//! came from the keyboard. Without one it is not a tab stop. An enabled thumb also draws that ring under the pointer.
 //!
-//! **The value bubble is opt-in** ([`Slider::value_label`]), as the reference's `formatValue` is: the drawer's zoom is
-//! the one slider that prints its value nowhere else. The tooltip's bubble and arrow, 6px above the thumb
-//! (`sideOffset={6}`, clear of the ring), while the pointer rests on the thumb, through a drag, and after a key moved it
-//! while it has focus; never while the slider is disabled.
+//! **The value bubble is opt-in** ([`Slider::value_label`]): the drawer's zoom is the one slider that prints its value
+//! nowhere else. The tooltip's bubble and arrow, 6px above the thumb (clear of the ring), while the pointer rests on the
+//! thumb, through a drag, and after a key moved it while it has focus; never while the slider is disabled.
 //!
 //! The track is `muted` unless the caller names another ([`Slider::track`]): the Settings dialog's Export page draws it
 //! on `input`, where `muted` all but vanishes on the card.
 //!
-//! The `primary` range fills the track from its start to the thumb unless the caller turns it off ([`Slider::fill`]),
-//! the reference's `track={false}`: a bare track about a neutral value, where a fill would read as "this much of a
+//! The `primary` range fills the track from its start to the thumb unless the caller turns it off ([`Slider::fill`]):
+//! a bare track about a neutral value, where a fill would read as "this much of a
 //! quantity".
 
 use gpui_kit::base::slider::SliderState;
@@ -31,11 +29,11 @@ use gpui_kit::*;
 
 use super::{DISABLED_OPACITY, keyboard_focused, ring_shadow, tooltip};
 
-/// `h-1.5`.
+/// The track's height.
 const TRACK_HEIGHT: Pixels = px(6.0);
-/// `size-4`.
+/// The thumb's side.
 const THUMB: Pixels = px(16.0);
-/// The thumb's `ring-4`.
+/// The thumb's ring's width.
 const RING: Pixels = px(4.0);
 /// The thumb's `border`, inside which its children are placed.
 const THUMB_BORDER: Pixels = px(1.0);
@@ -87,7 +85,7 @@ impl Slider {
         self
     }
 
-    /// The name announced for the slider: the reference's `thumbLabel`.
+    /// The name announced for the slider.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
         self
@@ -100,7 +98,7 @@ impl Slider {
     }
 
     /// Whether the `primary` range is drawn from the start to the thumb, which it is by default. Without it only the
-    /// track is drawn: the reference's `track={false}`.
+    /// track is drawn.
     pub fn fill(mut self, fill: bool) -> Self {
         self.fill = fill;
         self
@@ -130,8 +128,8 @@ impl RenderOnce for Slider {
         let pointer = window
             .use_keyed_state(ElementId::NamedInteger("ui-slider-pointer".into(), id), cx, |_, _| Pointer::default());
         let focused = self.focus.as_ref().is_some_and(|focus| focus.is_focused(window));
-        // A key's adjustment lasts while the focus does, as the reference clears it on blur. Not notified: nothing drawn
-        // changes, since the bubble already reads the focus.
+        // A key's adjustment lasts while the focus does, and is cleared on blur. Not notified: nothing drawn changes,
+        // since the bubble already reads the focus.
         if !focused && pointer.read(cx).adjusting {
             pointer.update(cx, |pointer, _| pointer.adjusting = false);
         }
@@ -186,7 +184,7 @@ impl RenderOnce for Slider {
             .w_full()
             .h(THUMB)
             .when(disabled, |this| this.opacity(DISABLED_OPACITY))
-            // The whole 16px row takes a press, as Radix's root does; the visible track is the 6px bar in it, whose
+            // The whole 16px row takes a press; the visible track is the 6px bar in it, whose
             // width is what a pointer position is measured against.
             .child(
                 SliderTrack::new(&self.state)
@@ -219,7 +217,7 @@ impl RenderOnce for Slider {
                                 )
                             }),
                     )
-                    // The thumb stays inside the track, as Radix keeps it: its left edge travels the track's width
+                    // The thumb stays inside the track: its left edge travels the track's width
                     // less its own, so it is flush with the start at the minimum and with the end at the maximum.
                     .child(
                         div().absolute().top_0().bottom_0().left_0().right(THUMB).child(

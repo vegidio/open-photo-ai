@@ -1,6 +1,5 @@
 //! Screen 17, the General page: the language, the window and analytics, the preview background, and the logs - three
-//! cards. `gui_tauri`'s `features/settings/GeneralPage.tsx`, except the window row, which `gui_tauri` never had: design
-//! screen 17 is its only reference.
+//! cards.
 //!
 //! Every control writes the dialog's draft and nothing else: the language is applied, and the canvas changes its
 //! background, only on Save.
@@ -20,9 +19,9 @@ use crate::surface;
 use crate::theme::RADIUS_MD;
 use crate::ui::{Particles, RadioGroup, RadioOption, Select, SelectItem};
 
-/// A background tile's `h-13`.
+/// A background tile's height.
 const TILE_HEIGHT: Pixels = px(52.0);
-/// The tile's `outline-2`, drawn at `-outline-offset-1`: from 1px outside its edge to 1px inside.
+/// The tile's outline, centred on its edge: from 1px outside it to 1px inside.
 const OUTLINE: Pixels = px(2.0);
 
 /// The Particles tile's sample: the real field at the design's sample density.
@@ -134,7 +133,7 @@ fn sample(background: Background, cx: &App) -> AnyElement {
     }
 }
 
-/// A tile: the sample on `background`, `rounded-md`, outlined in `primary` when chosen and `border` otherwise.
+/// A tile: the sample on `background`, at the medium radius, outlined in `primary` when chosen and `border` otherwise.
 fn tile(background: Background, chosen: bool, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let outline = if chosen { theme.primary } else { theme.border };
@@ -153,7 +152,7 @@ fn tile(background: Background, chosen: bool, cx: &App) -> AnyElement {
                 .bg(theme.background)
                 .child(sample(background, cx)),
         )
-        // The outline, laid over the tile 1px outside its edge, so the 2px band straddles it as CSS draws it.
+        // The outline, laid over the tile 1px outside its edge, so the 2px band straddles it.
         .child(
             div()
                 .absolute()
@@ -241,8 +240,8 @@ fn show_logs(window: &mut Window, cx: &mut App) {
 ///
 /// Every failure the application can see beforehand is reported: a location that could not be resolved, and a file
 /// that is not there to select. The reason in full goes to the log; the notice says where to look, in the current
-/// language. GPUI's `reveal_path` reports nothing back, so the file manager failing to open cannot be: the parity gap
-/// the proposal names. Called on the main thread, which is where `NSWorkspace` has to be called from on macOS.
+/// language. GPUI's `reveal_path` reports nothing back, so the file manager failing to open cannot be. Called on the
+/// main thread, which is where `NSWorkspace` has to be called from on macOS.
 pub fn show_logs_at(
     resolved: Result<PathBuf, String>,
     window: &mut Window,

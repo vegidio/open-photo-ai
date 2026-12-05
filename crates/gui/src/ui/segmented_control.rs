@@ -1,16 +1,14 @@
-//! The drawer header's preview-comparison control: `gui_tauri`'s `ToggleGroup` as `DrawerHeader.tsx` styles it, on
-//! Kit's base `ToggleGroup` of base `Toggle`s.
+//! The drawer header's preview-comparison control, on Kit's base `ToggleGroup` of base `Toggle`s.
 //!
-//! Kit's styled `ToggleGroup` paints the chosen item in `accent`, which in this palette is the tray's own colour - the
-//! same thing `gui_tauri` had to override. The reference raises the chosen item a tier instead (`input` on
-//! `secondary`) and dims the others to `muted-foreground`. The primitives bring the roles, the pressed state, focus and
-//! Space/Enter; the tray and the items are styled here.
+//! Kit's styled `ToggleGroup` paints the chosen item in `accent`, which in this palette is the tray's own colour. The
+//! design raises the chosen item a tier instead (`input` on `secondary`) and dims the others to `muted-foreground`. The
+//! primitives bring the roles, the pressed state, focus and Space/Enter; the tray and the items are styled here.
 //!
-//! Disabled, the items fade to 50% and the tray does not: Radix disables each item (`disabled:opacity-50`), and the
-//! group's root carries no opacity of its own.
+//! Disabled, the items fade to 50% and the tray does not: each item is disabled on its own, and the group's root
+//! carries no opacity of its own.
 //!
-//! An item can carry a tooltip, shown above it on hover while the control is enabled, as the reference wraps each item
-//! in a `Tooltip`. The control keeps the one overlay its items' tooltips share.
+//! An item can carry a tooltip, shown above it on hover while the control is enabled. The control keeps the one overlay
+//! its items' tooltips share.
 
 use std::rc::Rc;
 
@@ -22,13 +20,13 @@ use gpui_kit::*;
 use super::{DISABLED_OPACITY, focus_ring, item_focus_handles, keyboard_focused, tooltip};
 use crate::theme::{RADIUS_LG, RADIUS_MD};
 
-/// The tray's `p-0.5`, and the `spacing={0.5}` between items.
+/// The tray's padding, and the spacing between items.
 const INSET: Pixels = px(2.0);
-/// An item's `w-11`.
+/// An item's width.
 const ITEM_WIDTH: Pixels = px(44.0);
-/// An item's `h-7`.
+/// An item's height.
 const ITEM_HEIGHT: Pixels = px(28.0);
-/// An icon's `size-4.5`.
+/// An icon's side.
 const ICON: Pixels = px(18.0);
 
 /// One choice: its value, its icon's asset path, its announced name, and the tooltip shown over it, if any.
@@ -55,7 +53,7 @@ impl<T: Copy + PartialEq + 'static> SegmentedControl<T> {
         Self { id: id.into(), segments, selected: None, disabled: false, on_change: None }
     }
 
-    /// The chosen value. `None` chooses nothing, which is what the reference shows while disabled.
+    /// The chosen value. `None` chooses nothing, which is what the drawer shows while disabled.
     pub fn selected(mut self, selected: Option<T>) -> Self {
         self.selected = selected;
         self

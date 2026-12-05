@@ -97,7 +97,7 @@ mod tests {
 
     #[test]
     fn it_is_sixteen_lowercase_hexadecimal_characters() {
-        // What a rendition URL is checked against on the other side of the boundary, so the shape is worth pinning.
+        // What the GUI keys its thumbnails and previews by, so the shape is worth pinning.
         let dir = tempdir().expect("a temporary directory");
         let answered = identity_blocking(write_fixture(dir.path(), "holiday.png", &written_png())).expect("readable");
 

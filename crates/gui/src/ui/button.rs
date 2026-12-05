@@ -1,11 +1,11 @@
-//! `gui_tauri`'s `components/ui/button.tsx`: shadcn's button, on Kit's.
+//! The application's button, on Kit's.
 //!
 //! Kit's [`KitButton`] keeps the click, focus and disabled-input handling. What it draws is replaced through its custom
 //! variant and instance refinements, which Kit replays over its own state styles, so its disabled colours (a muted
-//! foreground over a 15% tint) never show. The disabled state is the reference's instead: the whole control at 50%
-//! opacity, 35% where a caller asks for it.
+//! foreground over a 15% tint) never show. The disabled state is drawn instead as the whole control at 50% opacity, 35%
+//! where a caller asks for it.
 //!
-//! Task 2.1 of `gui-shell-2-empty` settled this: refinements match the reference, so the button is not drawn in raw
+//! Task 2.1 of `gui-shell-2-empty` settled this: refinements give the design's look, so the button is not drawn in raw
 //! GPUI.
 
 use gpui_kit::component::Disableable;
@@ -16,35 +16,35 @@ use gpui_kit::*;
 
 use crate::theme::{ActiveAppTheme, RADIUS_MD};
 
-/// The reference's opacity for a disabled control: `disabled:opacity-50`.
+/// The opacity of a disabled control: 50%.
 pub const DISABLED_OPACITY: f32 = 0.5;
 
-/// The reference's `variant`.
+/// How a button is coloured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ButtonVariant {
-    /// `bg-primary text-primary-foreground hover:bg-primary/90`.
+    /// A `primary` fill with `primary_foreground` text, the fill at 90% under the pointer.
     #[default]
     Default,
-    /// Transparent, `hover:bg-accent/50`.
+    /// Transparent, `accent` at 50% under the pointer.
     Ghost,
-    /// `border border-input bg-input/30 shadow-xs hover:bg-input/50`.
+    /// A 1px `input` border and an extra-small shadow over `input` at 30%, 50% under the pointer.
     Outline,
-    /// `bg-secondary hover:bg-secondary/80`.
+    /// A `secondary` fill, at 80% under the pointer.
     Secondary,
-    /// The delete confirmation's action: [`crate::theme::DESTRUCTIVE_FILL`] with white text, `/90` under the pointer as the default
-    /// variant's.
+    /// The delete confirmation's action: [`crate::theme::DESTRUCTIVE_FILL`] with white text, at 90% under the pointer
+    /// as the default variant's.
     Destructive,
 }
 
-/// The reference's `size`.
+/// How large a button is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ButtonSize {
-    /// `h-9 px-4 gap-2`, `px-3` with an icon.
+    /// 36px tall, 16px padding either side (12px with an icon) and an 8px gap.
     #[default]
     Default,
-    /// `h-8 px-3 gap-1.5`, `px-2.5` with an icon.
+    /// 32px tall, 12px padding either side (10px with an icon) and a 6px gap.
     Sm,
-    /// `size-8`, an icon alone.
+    /// A 32px square, an icon alone.
     IconSm,
 }
 
@@ -52,7 +52,7 @@ pub enum ButtonSize {
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// An app-styled button. Height, width, radius, borders and font weight set on it through [`Styled`] are laid over the
-/// variant's and size's, as a `className` is in the reference.
+/// variant's and size's.
 #[derive(IntoElement)]
 pub struct Button {
     id: ElementId,
@@ -110,14 +110,14 @@ impl Button {
         self
     }
 
-    /// The label's size, where a `className` sets one other than the size's `text-sm`: face recovery's
-    /// `text-[13px]`. Set here rather than through [`Styled`], since Kit's button sizes the text inside it itself.
+    /// The label's size, where it is not the size's 14px: face recovery's 13px. Set here rather than through [`Styled`],
+    /// since Kit's button sizes the text inside it itself.
     pub fn label_size(mut self, size: Pixels) -> Self {
         self.label_size = Some(size);
         self
     }
 
-    /// The name announced for an icon-only button, the reference's `aria-label`.
+    /// The name announced for an icon-only button.
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
         self
@@ -129,13 +129,13 @@ impl Button {
     }
 
     /// The opacity of the whole control while disabled, when it is not [`DISABLED_OPACITY`]: the Export button's
-    /// `disabled:opacity-35`.
+    /// 35%.
     pub fn disabled_opacity(mut self, opacity: f32) -> Self {
         self.disabled_opacity = opacity;
         self
     }
 
-    /// The fill under the pointer, where a `className` replaces the variant's: Show logs' `hover:bg-accent`.
+    /// The fill under the pointer, where it replaces the variant's: Show logs' `accent`.
     pub fn hover_bg(mut self, color: Hsla) -> Self {
         self.hover_bg = Some(color);
         self
@@ -212,7 +212,7 @@ impl RenderOnce for Button {
         let border = paint.border.unwrap_or(cx.theme().transparent);
 
         // Kit paints the border in the custom colour and fills with it at 20% at rest, which the `bg` below replaces.
-        // Pressing keeps the hover colour, as shadcn's button has no pressed state of its own.
+        // Pressing keeps the hover colour: the button has no pressed state of its own.
         let custom = ButtonCustomVariant::new(cx)
             .color(border)
             .foreground(paint.fg)
@@ -232,7 +232,7 @@ impl RenderOnce for Button {
             .text_color(paint.fg)
             .border_color(border)
             .when(paint.border.is_some(), |this| this.border_1().shadow_xs())
-            // `text-sm font-medium`, at Tailwind's 20px line height.
+            // 14px medium text on a 20px line.
             .text_size(px(14.0))
             .line_height(px(20.0))
             .font_weight(FontWeight::MEDIUM)
@@ -245,7 +245,7 @@ impl RenderOnce for Button {
             .when_some(self.accessibility_label, |this, label| this.accessibility_label(label))
             .when_some(self.focus, |this, focus| this.track_focus(&focus))
             .when_some(self.on_click, |this, handler| this.on_click(handler))
-            // One child, so the gap is the reference's rather than Kit's per-size one.
+            // One child, so the gap is the size's own rather than Kit's per-size one.
             .child(
                 div()
                     .flex()
