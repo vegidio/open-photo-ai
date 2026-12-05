@@ -305,6 +305,7 @@ errors:
   autopilotFailed: "Si è verificato un problema. Impossibile eseguire l'Autopilota."
   showLogsFailed: "Impossibile aprire il file di log. Puoi trovarlo nella cartella di configurazione dell'app."
   revealFileFailed: "Impossibile aprire il file manager."
+  revealFailed: "Impossibile aprire il file manager. Il file è comunque salvato nella posizione di esportazione."
   enhanceFailed: "Si è verificato un problema. Impossibile migliorare l'immagine."
   faceDetectFailed: "Si è verificato un problema. Impossibile rilevare i volti."
 models:
@@ -357,6 +358,11 @@ export:
     writing: "Scrittura"
     done: "Completato"
     failed: "Non riuscito"
+    writeFailed: "Impossibile scrivere %{name} in %{folder}."
+    enhanceFailed: "Impossibile migliorare questa immagine."
+    unreadable: "Impossibile leggere questa immagine."
+    analysisFailed: "L'Autopilota non è riuscito ad analizzare questa immagine."
+    copied: "Copiato negli appunti"
   summary:
     ready_many: "%{count} file pronti · ancora nulla di scritto"
     ready_one: "%{count} file pronto · ancora nulla di scritto"

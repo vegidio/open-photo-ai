@@ -305,6 +305,7 @@ errors:
   autopilotFailed: "Une erreur s'est produite. Impossible d'exécuter l'autopilote."
   showLogsFailed: "Impossible d'ouvrir le fichier journal. Vous le trouverez dans le dossier de configuration de l'application."
   revealFileFailed: "Impossible d'ouvrir le gestionnaire de fichiers."
+  revealFailed: "Impossible d'ouvrir le gestionnaire de fichiers. Le fichier reste enregistré à son emplacement d'exportation."
   enhanceFailed: "Une erreur s'est produite. Impossible d'améliorer l'image."
   faceDetectFailed: "Une erreur s'est produite. Impossible de détecter les visages."
 models:
@@ -357,6 +358,11 @@ export:
     writing: "Écriture"
     done: "Terminé"
     failed: "Échec"
+    writeFailed: "Impossible d'écrire %{name} dans %{folder}."
+    enhanceFailed: "Impossible d'améliorer cette image."
+    unreadable: "Impossible de lire cette image."
+    analysisFailed: "Autopilot n'a pas pu analyser cette image."
+    copied: "Copié dans le presse-papiers"
   summary:
     ready_many: "%{count} fichiers prêts · rien n'est encore écrit"
     ready_one: "%{count} fichier prêt · rien n'est encore écrit"

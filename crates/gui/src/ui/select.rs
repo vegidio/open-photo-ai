@@ -116,13 +116,27 @@ fn menu_geometry(trigger: Bounds<Pixels>, rows: &Rows, chosen: usize, viewport: 
     (middle - above, above + below, needed_above - above)
 }
 
-/// Where a menu opened below its trigger goes: its top edge and its height, for items laid out as `rows` under a trigger
-/// at `trigger` in a window `viewport` high. Radix's `position="popper"`: [`POPPER_GAP`] under the trigger, cut to the
-/// room left above [`MENU_MARGIN`], and never scrolled to a chosen item.
-fn popper_geometry(trigger: Bounds<Pixels>, rows: &Rows, viewport: Pixels) -> (Pixels, Pixels) {
-    let top = trigger.bottom() + POPPER_GAP;
-    let height = (rows.height + MENU_INSET * 2.0).min(viewport - MENU_MARGIN - top).max(px(0.0));
-    (top, height)
+/// Where a popper menu goes: its top edge, its height, and how far it is scrolled, for items laid out as `rows` with the
+/// one at `chosen` chosen, beside a trigger at `trigger` in a window `viewport` high.
+///
+/// Radix's `position="popper"` with `side="bottom"`: [`POPPER_GAP`] under the trigger where the menu fits there. Where it
+/// does not, floating-ui's `flip` moves it [`POPPER_GAP`] above the trigger if it fits there, and otherwise to the side
+/// with more room; either way it is cut to the room left inside [`MENU_MARGIN`]. A menu that is cut is scrolled so the
+/// chosen item is in view, as Radix's focusing of the selected item scrolls it.
+fn popper_geometry(trigger: Bounds<Pixels>, rows: &Rows, chosen: usize, viewport: Pixels) -> (Pixels, Pixels, Pixels) {
+    let content = rows.height + MENU_INSET * 2.0;
+    let below = trigger.bottom() + POPPER_GAP;
+    let room_below = (viewport - MENU_MARGIN - below).max(px(0.0));
+    let room_above = (trigger.top() - POPPER_GAP - MENU_MARGIN).max(px(0.0));
+
+    let (top, height) = if content <= room_below || room_below >= room_above {
+        (below, content.min(room_below))
+    } else {
+        let height = content.min(room_above);
+        (trigger.top() - POPPER_GAP - height, height)
+    };
+    let chosen_bottom = MENU_INSET + rows.tops.get(chosen).copied().unwrap_or_default() + ITEM_HEIGHT + MENU_INSET;
+    (top, height, (chosen_bottom - height).max(px(0.0)))
 }
 
 #[derive(IntoElement)]
@@ -256,8 +270,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
         let rows = Rows::new(self.items.iter().map(|item| item.separator_before));
         let viewport = window.viewport_size().height;
         let (menu_top, menu_height, menu_offset) = if self.popper {
-            let (top, height) = popper_geometry(trigger_bounds, &rows, viewport);
-            (top, height, px(0.0))
+            popper_geometry(trigger_bounds, &rows, chosen, viewport)
         } else {
             menu_geometry(trigger_bounds, &rows, chosen, viewport)
         };
@@ -273,7 +286,8 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Select<T> {
                 .map(|(index, separators)| index + separators)
                 .collect(),
         );
-        // The menu's first frame since it opened: scrolled so the chosen item is over the trigger.
+        // The menu's first frame since it opened: scrolled so the chosen item is over the trigger, or for a popper menu,
+        // in view.
         if open && align_scroll {
             menu_scroll.set_offset(point(px(0.0), -menu_offset));
             state.update(cx, |state, _| state.align_scroll = false);
@@ -670,13 +684,33 @@ mod tests {
     }
 
     #[test]
-    fn a_popper_menu_opens_below_the_trigger_and_is_cut_to_the_window() {
-        let trigger = Bounds::new(point(px(100.0), px(400.0)), size(px(140.0), px(36.0)));
-        let (top, height) = super::popper_geometry(trigger, &Rows::new([false; 9]), px(720.0));
-        assert_eq!((top, height), (px(440.0), px(270.0)));
+    fn a_popper_menu_that_fits_opens_below_the_trigger_unscrolled() {
+        let trigger = Bounds::new(point(px(100.0), px(200.0)), size(px(140.0), px(36.0)));
+        let (top, height, scroll) = super::popper_geometry(trigger, &Rows::new([false; 9]), 8, px(720.0));
 
-        let (_, height) = super::popper_geometry(trigger, &Rows::new([false; 20]), px(720.0));
-        assert_eq!(height, px(720.0 - 10.0 - 440.0));
+        assert_eq!((top, height, scroll), (px(240.0), px(298.0), px(0.0)));
+    }
+
+    #[test]
+    fn a_popper_menu_that_does_not_fit_below_flips_above_the_trigger() {
+        // The export dialog's format select in a 720px window: nine formats, 298px, with 270px below and 386px above.
+        let trigger = Bounds::new(point(px(100.0), px(400.0)), size(px(140.0), px(36.0)));
+        let (top, height, scroll) = super::popper_geometry(trigger, &Rows::new([false; 9]), 8, px(720.0));
+
+        assert_eq!((top + height, height, scroll), (px(396.0), px(298.0), px(0.0)));
+    }
+
+    #[test]
+    fn a_popper_menu_fitting_neither_side_takes_the_roomier_one_cut_and_scrolled_to_the_chosen_item() {
+        let trigger = Bounds::new(point(px(100.0), px(400.0)), size(px(140.0), px(36.0)));
+        let (top, height, scroll) = super::popper_geometry(trigger, &Rows::new([false; 20]), 19, px(720.0));
+        assert_eq!((top, height), (px(10.0), px(386.0)), "not cut to the room above");
+        // The last item's bottom, 5 + 20 * 32 + 5 = 650, at the menu's bottom edge.
+        assert_eq!(scroll, px(650.0 - 386.0));
+
+        let low = Bounds::new(point(px(100.0), px(200.0)), size(px(140.0), px(36.0)));
+        let (top, height, _) = super::popper_geometry(low, &Rows::new([false; 20]), 0, px(720.0));
+        assert_eq!((top, height), (px(240.0), px(470.0)), "the roomier side below was not kept");
     }
 
     #[test]

@@ -2,16 +2,14 @@
 //!
 //! `gui_tauri`'s `reveal_image` command and the guard around it in `FileOptionsMenu.tsx`, re-derived. There is no
 //! boundary to cross, so the entitlement ("only files the user has opened can be revealed") is checked against
-//! [`Files`] directly, and the platform's label is chosen at compile time rather than read from a plugin.
+//! [`Files`] directly, and the step that reveals or gives notice is [`crate::reveal`]'s, shared with the export dialog.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, Window};
-use rust_i18n::t;
 
 use super::Files;
-use crate::settings::notify_failure;
 
 /// Why a path was not revealed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,41 +44,16 @@ pub fn reveal_target(files: &Files, path: &Path) -> Result<PathBuf, Refusal> {
     Ok(path.to_path_buf())
 }
 
-/// The catalogue key for the menu item: "Show in Finder" on macOS, "Show in Explorer" on Windows, and "Show in File
-/// Manager" everywhere else.
-pub fn show_in_key() -> &'static str {
-    show_in_key_for(cfg!(target_os = "macos"), cfg!(target_os = "windows"))
-}
-
-/// [`show_in_key`] for a platform given by the two answers, so every branch is tested on any host.
-fn show_in_key_for(macos: bool, windows: bool) -> &'static str {
-    if macos {
-        "menu.file.showIn_darwin"
-    } else if windows {
-        "menu.file.showIn_windows"
-    } else {
-        "menu.file.showIn"
-    }
-}
-
 /// Shows the open image at `path` selected in the platform's file manager.
 pub fn reveal(path: &Path, window: &mut Window, cx: &mut App) {
     reveal_with(path, window, cx, |path, cx| cx.reveal_path(path));
 }
 
-/// Reveals the open image at `path` with `reveal`, or says why it cannot.
-///
-/// The reason in full goes to the log and the catalogue's sentence to the user, as Settings' "Show logs" does. GPUI's
-/// `reveal_path` reports nothing back, so a file manager that fails to open cannot be reported: the same parity gap.
+/// Reveals the open image at `path` with `reveal`, or says why it cannot, through [`crate::reveal::show`]: the refusal
+/// to the log, and `errors.revealFileFailed` to the user.
 pub fn reveal_with(path: &Path, window: &mut Window, cx: &mut App, reveal: impl FnOnce(&Path, &mut App)) {
     let target = reveal_target(super::files::files(cx).read(cx), path);
-    match target {
-        Ok(target) => reveal(&target, cx),
-        Err(refusal) => {
-            tracing::warn!(reason = %refusal, "showing the image in the file manager failed");
-            notify_failure("reveal-file-failed-notice", t!("errors.revealFileFailed").to_string(), window, cx);
-        }
-    }
+    crate::reveal::show(target, "errors.revealFileFailed", "reveal-file-failed-notice", window, cx, reveal);
 }
 
 #[cfg(test)]
@@ -92,7 +65,7 @@ mod tests {
     use gpui_kit as gpui;
     use gpui_kit::TestAppContext;
 
-    use super::{Refusal, reveal_target, reveal_with, show_in_key_for};
+    use super::{Refusal, reveal_target, reveal_with};
     use crate::images::{Files, ImageRecord, test_admit, test_record};
 
     /// A real file in a fresh temporary folder, kept alive by the returned handle.
@@ -146,13 +119,6 @@ mod tests {
         }]);
 
         assert_eq!(reveal_target(&files, &path), Ok(path.clone()));
-    }
-
-    #[test]
-    fn the_label_names_each_platforms_file_manager() {
-        assert_eq!(show_in_key_for(true, false), "menu.file.showIn_darwin");
-        assert_eq!(show_in_key_for(false, true), "menu.file.showIn_windows");
-        assert_eq!(show_in_key_for(false, false), "menu.file.showIn");
     }
 
     /// Opens `path` in a window under Kit's `Root`, runs [`reveal_with`] on it, and returns what it revealed and whether

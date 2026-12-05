@@ -9,6 +9,10 @@
 //! setup dialog's "Copied!" shows the same bubble on a click, which no hover tooltip can claim, and draws it itself with
 //! [`arrow`] and [`bubble`] from here, so the two cannot drift apart.
 //!
+//! A hover tooltip can also be drawn in a danger tone at a fixed width, and kept up through a press of its trigger, with
+//! its label changed under the pointer ([`show`]): the export queue's Failed pill, whose red tooltip a click copies and
+//! then reads "Copied to the clipboard" until the pointer leaves.
+//!
 //! The hover tooltip is Kit's styled `Tooltip` view, restyled to `TooltipContent`, shown by Kit's base `TooltipOverlay`.
 //! Kit's own managed hover wiring (the extension its styled components call to attach a tooltip, and the per-window
 //! overlay its `Root` keeps) is private to Kit, so each trigger's host keeps an overlay of its own and this module wires
@@ -43,12 +47,41 @@ pub fn init(cx: &mut App) {
     TooltipDefaults::new().with_show_delay(Duration::ZERO).install(cx);
 }
 
-/// Radix's arrow for a bubble on the `placement` side of its trigger: a `foreground` triangle on the bubble's edge
+/// The danger tone's surface: `bg-red-600`, which has no token. Tailwind 4's oklch value, `gui_tauri`'s palette, in
+/// sRGB, not Tailwind 3's `#dc2626`.
+const RED_600: u32 = 0xe7000b;
+
+/// A bubble's surface and its text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tone {
+    /// The application's inverted tooltip: a `foreground` bubble and arrow with `background` text.
+    #[default]
+    Inverted,
+    /// A red-600 bubble and arrow with white text: the export queue's Failed tooltip.
+    Danger,
+}
+
+impl Tone {
+    /// The bubble's and the arrow's fill, and the text's colour.
+    fn colours(self, cx: &App) -> (Hsla, Hsla) {
+        match self {
+            Self::Inverted => (cx.theme().foreground, cx.theme().background),
+            Self::Danger => (rgb(RED_600).into(), gpui_kit::white()),
+        }
+    }
+}
+
+/// [`arrow_in`] in the inverted tone.
+pub fn arrow(placement: Placement, cx: &App) -> impl IntoElement {
+    arrow_in(placement, Tone::Inverted, cx)
+}
+
+/// Radix's arrow for a bubble on the `placement` side of its trigger: a triangle in `tone`'s fill on the bubble's edge
 /// that faces the trigger, pointing at it. Its box is as long as the triangle's base along that edge and [`ARROW_BOX`]
 /// deep: above the trigger it hangs from the top centre of its box, pointing down; to its left it stands out from the
 /// box's left middle, pointing right.
-pub fn arrow(placement: Placement, cx: &App) -> impl IntoElement {
-    let fill = cx.theme().foreground;
+pub fn arrow_in(placement: Placement, tone: Tone, cx: &App) -> impl IntoElement {
+    let (fill, _) = tone.colours(cx);
     let vertical = matches!(placement, Placement::Top | Placement::Bottom);
 
     let arrow = canvas(
@@ -91,8 +124,8 @@ pub fn arrow(placement: Placement, cx: &App) -> impl IntoElement {
     if vertical { arrow.w(ARROW * 2.0).h(ARROW_BOX) } else { arrow.w(ARROW_BOX).h(ARROW * 2.0) }
 }
 
-/// Where a hover tooltip shows and how wide it may grow. The default is the reference's `TooltipContent`: above the
-/// trigger, touching it, on one line.
+/// Where a hover tooltip shows, how it is sized and drawn, and whether a press keeps it. The default is the reference's
+/// `TooltipContent`: above the trigger, touching it, inverted, on one line, and closed by a press.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HoverOptions {
     /// The side of the trigger the bubble shows on, which Kit flips when it does not fit.
@@ -101,27 +134,59 @@ pub struct HoverOptions {
     pub offset: Pixels,
     /// The widest the bubble grows before its text wraps. `None` keeps it on one line.
     pub max_width: Option<Pixels>,
+    /// The bubble's and the arrow's surface.
+    pub tone: Tone,
+    /// A width the bubble is drawn at whatever its text, which wraps inside it. Takes over from `max_width`.
+    pub width: Option<Pixels>,
+    /// The wrapped text's line height. `None` is `text-xs`'s 16px.
+    pub line_height: Option<Pixels>,
+    /// The bubble's horizontal and vertical padding in place of `px-3 py-1.5`.
+    pub padding: Option<(Pixels, Pixels)>,
+    /// Whether a press of the trigger leaves the bubble up, as the reference's controlled Failed tooltip does, rather
+    /// than closing it as Radix's own tooltip does.
+    pub keep_on_press: bool,
+}
+
+impl HoverOptions {
+    /// The reference's `TooltipContent`, usable where a constant is: `HoverOptions { .., ..HoverOptions::DEFAULT }`.
+    pub const DEFAULT: Self = Self {
+        placement: Placement::Top,
+        offset: px(0.0),
+        max_width: None,
+        tone: Tone::Inverted,
+        width: None,
+        line_height: None,
+        padding: None,
+        keep_on_press: false,
+    };
 }
 
 impl Default for HoverOptions {
     fn default() -> Self {
-        Self { placement: Placement::Top, offset: px(0.0), max_width: None }
+        Self::DEFAULT
     }
 }
 
-/// `TooltipContent`'s bubble, without its arrow: `rounded-md bg-foreground px-3 py-1.5 text-xs text-background`.
+/// [`bubble_in`] in the inverted tone.
 pub fn bubble<E: Styled>(element: E, cx: &App) -> E {
+    bubble_in(element, Tone::Inverted, cx)
+}
+
+/// `TooltipContent`'s bubble, without its arrow: `rounded-md bg-foreground px-3 py-1.5 text-xs text-background`, its
+/// surface and text in `tone`'s colours.
+pub fn bubble_in<E: Styled>(element: E, tone: Tone, cx: &App) -> E {
     let theme = cx.theme();
+    let (fill, text) = tone.colours(cx);
 
     element
         .rounded(RADIUS_MD)
-        .bg(theme.foreground)
+        .bg(fill)
         .px_3()
         .py_1p5()
         .text_xs()
         .whitespace_nowrap()
         .font_family(theme.font_family.clone())
-        .text_color(theme.background)
+        .text_color(text)
 }
 
 /// A host's tooltip overlay: the one bubble its triggers share, faded in over its arrow. Kept under `id` across frames,
@@ -132,20 +197,20 @@ pub fn overlay(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> E
 }
 
 /// How the overlay draws what a trigger asked for: the restyled bubble and its arrow, fading in each time it shows.
+/// A label changed over the same trigger ([`show`]) is swapped in place, as React re-renders the reference's text, and
+/// does not fade in again.
 fn render(content: AnyView, transition: TooltipTransition, _: &mut Window, _: &mut App) -> AnyElement {
-    let epoch = match transition {
-        TooltipTransition::Enter { epoch } | TooltipTransition::Switch { epoch, .. } => epoch,
-    };
-
-    div()
-        .debug_selector(|| "tooltip".into())
-        .child(content)
-        .with_animation(
-            ElementId::NamedInteger("ui-tooltip-fade".into(), epoch as u64),
-            Animation::new(FADE),
-            |this, delta| this.opacity(delta),
-        )
-        .into_any_element()
+    let shown = div().debug_selector(|| "tooltip".into()).child(content);
+    match transition {
+        TooltipTransition::Switch { previous, current, .. } if previous == current => shown.into_any_element(),
+        TooltipTransition::Enter { epoch } | TooltipTransition::Switch { epoch, .. } => shown
+            .with_animation(
+                ElementId::NamedInteger("ui-tooltip-fade".into(), epoch as u64),
+                Animation::new(FADE),
+                |this, delta| this.opacity(delta),
+            )
+            .into_any_element(),
+    }
 }
 
 /// A bubble beside its arrow, the arrow on the side facing the trigger. Its own view, since what the overlay shows is
@@ -153,11 +218,12 @@ fn render(content: AnyView, transition: TooltipTransition, _: &mut Window, _: &m
 struct Placed {
     bubble: AnyView,
     placement: Placement,
+    tone: Tone,
 }
 
 impl Render for Placed {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (bubble, arrow) = (self.bubble.clone(), arrow(self.placement, cx));
+        let (bubble, arrow) = (self.bubble.clone(), arrow_in(self.placement, self.tone, cx));
         let placed = div().flex().items_center();
         match self.placement {
             Placement::Top => placed.flex_col().child(bubble).child(arrow),
@@ -169,28 +235,62 @@ impl Render for Placed {
 }
 
 /// Kit's styled `Tooltip` reading `label`, restyled to `TooltipContent`: its margin, border and shadow taken off, and
-/// the bubble's own colours, radius, padding and text size put on. Wrapped within `max_width` where there is one, and
-/// set beside its arrow on `placement`'s side.
+/// the bubble's own colours, radius, padding and text size put on. Drawn at `width`, or wrapped within `max_width`,
+/// where there is one, and set beside its arrow on `placement`'s side.
 fn content(label: SharedString, options: HoverOptions, window: &mut Window, cx: &mut App) -> AnyView {
     let text = label.clone();
-    let tooltip = bubble(
+    let tooltip = bubble_in(
         Tooltip::element(move |_, _| {
             let label = text.clone();
             div().debug_selector(move || format!("tooltip:{label}")).child(text.clone())
         }),
+        options.tone,
         cx,
     )
     .m_0()
     .border_0()
     .shadow_none()
     .gap_0();
-    let tooltip = match options.max_width {
-        // `text-xs`'s 16px line height, which wrapped lines are spaced by; GPUI's default is nearer 19px.
-        Some(max_width) => tooltip.whitespace_normal().max_w(max_width).line_height(px(16.0)),
+    let tooltip = match options.padding {
+        Some((x, y)) => tooltip.px(x).py(y),
         None => tooltip,
     };
+    // `text-xs`'s 16px line height, which wrapped lines are spaced by; GPUI's default is nearer 19px.
+    let line_height = options.line_height.unwrap_or(px(16.0));
+    let tooltip = match (options.width, options.max_width) {
+        (Some(width), _) => tooltip.whitespace_normal().w(width).line_height(line_height),
+        (None, Some(max_width)) => tooltip.whitespace_normal().max_w(max_width).line_height(line_height),
+        (None, None) => tooltip,
+    };
     let bubble = tooltip.build(window, cx);
-    cx.new(|_| Placed { bubble, placement: options.placement }).into()
+    cx.new(|_| Placed { bubble, placement: options.placement, tone: options.tone }).into()
+}
+
+/// The request that shows `label` against `bounds`, placed and drawn by `options`.
+fn request(bounds: Bounds<Pixels>, label: SharedString, options: HoverOptions) -> TooltipRequest {
+    TooltipRequest::new(bounds, move |window, cx| content(label.clone(), options, window, cx))
+        .with_placement(options.placement)
+        .with_offset(options.offset)
+}
+
+/// Where a trigger was laid out on the last frame: what its bubble is placed against. Shared between the trigger's
+/// hover ([`hover_anchored`]) and a host that changes the bubble's label under the pointer ([`show`]).
+#[derive(Debug, Clone, Default)]
+pub struct Anchor(Rc<Cell<Bounds<Pixels>>>);
+
+/// Shows `label` in `overlay` against `anchor`'s trigger, at once, in place of what it shows: the label changed under
+/// the pointer, as the Failed pill's "Copied to the clipboard" is. The trigger cannot move under a pointer that is
+/// pressing it, so its last frame's bounds are current.
+pub fn show(
+    overlay: &Entity<TooltipOverlay>,
+    anchor: &Anchor,
+    label: SharedString,
+    options: HoverOptions,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let bounds = anchor.0.get();
+    overlay.update(cx, |overlay, cx| overlay.request_show(request(bounds, label, options), window, cx));
 }
 
 /// Shows `label` above `trigger` while the pointer rests on it, in `overlay`, and hides it when the pointer leaves or
@@ -202,18 +302,33 @@ where
     hover_with(trigger, label, overlay, HoverOptions::default())
 }
 
-/// [`hover`], placed and sized by `options`.
+/// [`hover`], placed, sized and drawn by `options`.
 pub fn hover_with<E>(trigger: E, label: SharedString, overlay: &Entity<TooltipOverlay>, options: HoverOptions) -> E
 where
     E: StatefulInteractiveElement + ParentElement,
 {
-    // Where the trigger was laid out on the last frame, which the bubble is placed against.
-    let bounds = Rc::new(Cell::new(Bounds::default()));
-    let measured = bounds.clone();
+    hover_anchored(trigger, label, overlay, options, Anchor::default(), |_, _, _| {})
+}
+
+/// [`hover_with`], measuring the trigger into `anchor` for a host that re-shows the bubble with [`show`], and telling
+/// `hovered` each time the pointer enters or leaves, after the bubble is shown or hidden: GPUI keeps one hover listener
+/// per element, so a host that has to know takes it from here.
+pub fn hover_anchored<E>(
+    trigger: E,
+    label: SharedString,
+    overlay: &Entity<TooltipOverlay>,
+    options: HoverOptions,
+    anchor: Anchor,
+    hovered: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> E
+where
+    E: StatefulInteractiveElement + ParentElement,
+{
+    let measured = anchor.0.clone();
     let shown = overlay.clone();
     let pressed = overlay.clone();
 
-    trigger
+    let trigger = trigger
         .child(
             canvas(move |laid_out, _, _| measured.set(laid_out), |_, _, _, _| {})
                 .absolute()
@@ -221,35 +336,34 @@ where
                 .left_0()
                 .size_full(),
         )
-        .on_hover(move |hovered, window, cx| {
+        .on_hover(move |entered, window, cx| {
             shown.update(cx, |overlay, cx| {
-                if *hovered {
-                    let label = label.clone();
-                    let request = TooltipRequest::new(bounds.get(), move |window, cx| {
-                        content(label.clone(), options, window, cx)
-                    })
-                    .with_placement(options.placement)
-                    .with_offset(options.offset);
-                    overlay.request_show(request, window, cx);
+                if *entered {
+                    overlay.request_show(request(anchor.0.get(), label.clone(), options), window, cx);
                 } else {
                     overlay.request_hide(window, cx);
                 }
             });
-        })
-        // Radix closes a tooltip on a press of its trigger.
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| pressed.update(cx, |overlay, cx| overlay.hide(cx)))
+            hovered(*entered, window, cx);
+        });
+    if options.keep_on_press {
+        return trigger;
+    }
+    // Radix closes a tooltip on a press of its trigger.
+    trigger.on_mouse_down(MouseButton::Left, move |_, _, cx| pressed.update(cx, |overlay, cx| overlay.hide(cx)))
 }
 
 #[cfg(test)]
 mod tests {
     use gpui_kit as gpui;
     use gpui_kit::base::Placement;
+    use gpui_kit::component::ActiveTheme;
     use gpui_kit::{
-        Context, InteractiveElement, IntoElement, Modifiers, ParentElement, Render, Styled, TestAppContext, Window,
-        div, px, size,
+        Context, Hsla, InteractiveElement, IntoElement, Modifiers, ParentElement, Render, StatefulInteractiveElement,
+        Styled, TestAppContext, Window, div, px, rgb, size,
     };
 
-    use super::{HoverOptions, hover, hover_with, overlay};
+    use super::{Anchor, HoverOptions, Tone, hover, hover_anchored, hover_with, overlay, show};
 
     const LONG: &str =
         "Best for photographs with fine detail: it restores textures and edges while keeping noise down.";
@@ -260,7 +374,12 @@ mod tests {
     impl Render for Harness {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let overlay = overlay("harness-tooltip", window, cx);
-            let left = HoverOptions { placement: Placement::Left, offset: px(16.0), max_width: Some(px(288.0)) };
+            let left = HoverOptions {
+                placement: Placement::Left,
+                offset: px(16.0),
+                max_width: Some(px(288.0)),
+                ..HoverOptions::DEFAULT
+            };
             div()
                 .size_full()
                 .flex()
@@ -285,6 +404,104 @@ mod tests {
         cx.simulate_resize(size(px(1280.0), px(720.0)));
         cx.run_until_parked();
         cx
+    }
+
+    /// The Failed pill's options: red, 300px wide at a 1.45 line, padded `px-2.5 py-2`, kept up through a press.
+    const DANGER: HoverOptions = HoverOptions {
+        placement: Placement::Left,
+        offset: px(8.0),
+        max_width: None,
+        tone: Tone::Danger,
+        width: Some(px(300.0)),
+        line_height: Some(px(17.4)),
+        padding: Some((px(10.0), px(8.0))),
+        keep_on_press: true,
+    };
+
+    /// One trigger with a danger tooltip, which a press re-shows reading "Copied".
+    struct Pinned;
+
+    impl Render for Pinned {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let overlay = overlay("pinned-tooltip", window, cx);
+            let anchor = Anchor::default();
+            let trigger = div().id("danger").debug_selector(|| "danger".into()).w(px(40.0)).h(px(20.0)).on_click({
+                let (overlay, anchor) = (overlay.clone(), anchor.clone());
+                move |_, window, cx| show(&overlay, &anchor, "Copied".into(), DANGER, window, cx)
+            });
+            div()
+                .size_full()
+                .flex()
+                .justify_end()
+                .items_center()
+                .pr_8()
+                .child(hover_anchored(trigger, LONG.into(), &overlay, DANGER, anchor, |_, _, _| {}))
+                .child(overlay)
+        }
+    }
+
+    fn pinned(cx: &mut TestAppContext) -> &mut gpui_kit::VisualTestContext {
+        cx.update(crate::ui::test_init);
+        let (_, cx) = cx.add_window_view(|_, _| Pinned);
+        cx.simulate_resize(size(px(1280.0), px(720.0)));
+        cx.run_until_parked();
+        cx
+    }
+
+    #[gpui::test]
+    fn the_danger_tone_paints_the_bubble_and_the_arrow_red_600_with_white_text(cx: &mut TestAppContext) {
+        cx.update(crate::ui::test_init);
+        let (fill, text) = cx.update(|cx| Tone::Danger.colours(cx));
+        assert_eq!(fill, Hsla::from(rgb(0xe7000b)));
+        assert_eq!(text, gpui_kit::white());
+
+        // The inverted tone is the one every other tooltip keeps.
+        let (fill, text) = cx.update(|cx| Tone::Inverted.colours(cx));
+        let theme = cx.update(|cx| (cx.theme().foreground, cx.theme().background));
+        assert_eq!((fill, text), theme);
+    }
+
+    #[gpui::test]
+    fn a_fixed_width_label_wraps_inside_300px(cx: &mut TestAppContext) {
+        let cx = pinned(cx);
+        let trigger = cx.debug_bounds("danger").unwrap();
+        cx.simulate_mouse_move(trigger.center(), None, Modifiers::default());
+        cx.run_until_parked();
+
+        let tooltip = cx.debug_bounds("tooltip").expect("hovering showed no tooltip");
+        let arrow = cx.debug_bounds("tooltip-arrow").unwrap();
+        let text = cx.debug_bounds(Box::leak(format!("tooltip:{LONG}").into_boxed_str())).unwrap();
+        assert!(
+            ((tooltip.size.width - arrow.size.width) - px(300.0)).abs() <= px(0.5),
+            "the bubble is {tooltip:?}"
+        );
+        assert!(text.size.width <= px(280.0), "the text runs past the padding: {text:?}");
+        assert!(text.size.height > px(30.0), "the label did not wrap: {text:?}");
+        assert!(
+            (tooltip.right() - (trigger.left() - px(8.0))).abs() <= px(0.5),
+            "{tooltip:?} beside {trigger:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn a_press_leaves_a_kept_bubble_up_and_the_re_show_swaps_its_text(cx: &mut TestAppContext) {
+        let cx = pinned(cx);
+        let trigger = cx.debug_bounds("danger").unwrap();
+        cx.simulate_mouse_move(trigger.center(), None, Modifiers::default());
+        cx.run_until_parked();
+        let before = cx.debug_bounds("tooltip").expect("hovering showed no tooltip");
+
+        cx.simulate_click(trigger.center(), Modifiers::default());
+        cx.run_until_parked();
+
+        assert!(cx.debug_bounds("tooltip").is_some(), "the press hid the bubble");
+        assert!(cx.debug_bounds("tooltip:Copied").is_some(), "the re-show did not swap the text");
+        assert!(
+            cx.debug_bounds(Box::leak(format!("tooltip:{LONG}").into_boxed_str())).is_none(),
+            "the old text is still shown"
+        );
+        let after = cx.debug_bounds("tooltip").unwrap();
+        assert!((after.right() - before.right()).abs() <= px(0.5), "the bubble moved off its trigger");
     }
 
     #[gpui::test]

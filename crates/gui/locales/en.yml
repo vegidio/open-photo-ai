@@ -296,6 +296,7 @@ errors:
   autopilotFailed: "Something went wrong. Failed to run autopilot."
   showLogsFailed: "Couldn't open the log file. You can find it in the app's configuration folder."
   revealFileFailed: "Couldn't open the file manager."
+  revealFailed: "Couldn't open the file manager. The file is still saved at its export location."
   enhanceFailed: "Something went wrong. Failed to enhance image."
   faceDetectFailed: "Something went wrong. Failed to detect faces."
 models:
@@ -348,6 +349,11 @@ export:
     writing: "Writing"
     done: "Done"
     failed: "Failed"
+    writeFailed: "Couldn't write %{name} to %{folder}."
+    enhanceFailed: "Couldn't enhance this image."
+    unreadable: "Couldn't read this image."
+    analysisFailed: "Autopilot couldn't analyse this image."
+    copied: "Copied to the clipboard"
   summary:
     ready_one: "%{count} file ready · nothing written yet"
     ready_other: "%{count} files ready · nothing written yet"

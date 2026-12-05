@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use opai::export::{Naming, destination_for};
 use opai::{CancellationToken, ExecutionProvider};
+use rust_i18n::t;
 
 use crate::enhancements::Enhancement;
 use crate::faces::FaceChoice;
@@ -29,8 +30,8 @@ pub enum Phase {
     Ended,
 }
 
-/// Why a file was not exported: the causes the reference's `describeExportError` tells apart. Slice 3 composes the
-/// tooltip's text from them; this slice draws only the pill.
+/// Why a file was not exported: the causes the reference's `describeExportError` tells apart, which [`describe`]
+/// composes the Failed pill's text from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
     /// The photograph's bytes could not be read, it was closed, or it was rewritten since it was opened.
@@ -43,6 +44,41 @@ pub enum Failure {
     Enhance(String),
     /// The result could not be written to `destination`: the filesystem's text, or the encoder's.
     Write { destination: PathBuf, message: String },
+}
+
+/// What a Failed row says: the tooltip draws it and a click copies it. `gui_tauri`'s `describeExportError`.
+///
+/// A translated sentence, then the untranslated detail where there is one: the operating system's or the library's own
+/// text, a diagnostic to be copied into a bug report, which nobody could search for translated. A write names the file
+/// and the folder of the destination asked for. [`Failure::NotReady`] is this window's own mistake rather than the
+/// user's, and carries its kind, spelled as the reference's, for the report.
+///
+/// Composed each time it is drawn rather than once when the row fails, so a language changed while the dialog is up
+/// re-words it; the click composes it the same way, so what is copied is what the bubble shows.
+pub fn describe(failure: &Failure) -> String {
+    match failure {
+        Failure::Unreadable => t!("export.queue.unreadable").to_string(),
+        Failure::NotReady => followed_by(t!("export.queue.enhanceFailed").to_string(), Some("notReady")),
+        Failure::Analysis(reason) => followed_by(t!("export.queue.analysisFailed").to_string(), reason.as_deref()),
+        Failure::Enhance(message) => followed_by(t!("export.queue.enhanceFailed").to_string(), Some(message)),
+        Failure::Write { destination, message } => {
+            let name = destination
+                .file_name()
+                .map_or_else(|| destination.to_string_lossy().into_owned(), |name| name.to_string_lossy().into_owned());
+            let folder = destination.parent().map(|folder| folder.display().to_string()).unwrap_or_default();
+            let written = t!("export.queue.writeFailed", name = name, folder = folder).to_string();
+            followed_by(written, Some(message))
+        }
+    }
+}
+
+/// `sentence`, followed by a space and `detail` where there is one. An empty detail is none, as the reference's
+/// `followedBy` reads it.
+fn followed_by(sentence: String, detail: Option<&str>) -> String {
+    match detail {
+        Some(detail) if !detail.is_empty() => format!("{sentence} {detail}"),
+        _ => sentence,
+    }
 }
 
 /// Where one queued file is.
@@ -416,6 +452,44 @@ mod tests {
         batch.begin(Path::new("/p/b.jpg"));
 
         assert!(batch.current_at(first).is_none());
+    }
+
+    // gui-export-3 1.1
+
+    #[test]
+    fn a_write_names_the_file_and_the_folder_then_the_os_text() {
+        let failure =
+            Failure::Write { destination: "/exports/photo-opai.webp".into(), message: "Permission denied".into() };
+
+        assert_eq!(describe(&failure), "Couldn't write photo-opai.webp to /exports. Permission denied");
+    }
+
+    #[test]
+    fn an_analysis_with_no_reason_is_the_sentence_alone() {
+        assert_eq!(describe(&Failure::Analysis(None)), "Autopilot couldn't analyse this image.");
+        assert_eq!(
+            describe(&Failure::Analysis(Some(String::new()))),
+            "Autopilot couldn't analyse this image.",
+            "an empty reason left a trailing space"
+        );
+    }
+
+    #[test]
+    fn an_analysis_and_an_enhancement_end_with_their_detail() {
+        assert_eq!(
+            describe(&Failure::Analysis(Some("the model is missing".into()))),
+            "Autopilot couldn't analyse this image. the model is missing"
+        );
+        assert_eq!(
+            describe(&Failure::Enhance("the chain failed".into())),
+            "Couldn't enhance this image. the chain failed"
+        );
+    }
+
+    #[test]
+    fn unreadable_and_not_ready_read_as_the_reference_spells_them() {
+        assert_eq!(describe(&Failure::Unreadable), "Couldn't read this image.");
+        assert_eq!(describe(&Failure::NotReady), "Couldn't enhance this image. notReady");
     }
 
     // 1.2

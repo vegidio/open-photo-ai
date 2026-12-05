@@ -64,6 +64,8 @@ icons! {
     MINUS = "minus.svg";
     /// Lucide's `upload`, at stroke 1.5.
     UPLOAD = "upload.svg";
+    /// Lucide's `folder`, at stroke 1.5: the export queue's reveal control.
+    FOLDER = "folder.svg";
     /// Lucide's `folder-open`, at stroke 1.25: the empty canvas's, the one icon `gui_tauri` draws thinner.
     FOLDER_OPEN = "folder-open.svg";
     /// The enhanced result alone.

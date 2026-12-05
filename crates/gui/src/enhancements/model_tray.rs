@@ -50,8 +50,12 @@ const MARKER_INSET: Pixels = px(5.0);
 const MARKER_PADDING: Pixels = px(18.0);
 
 /// The description's tooltip: `side="left" sideOffset={16} className="max-w-72"`.
-const DESCRIPTION: HoverOptions =
-    HoverOptions { placement: Placement::Left, offset: px(16.0), max_width: Some(px(288.0)) };
+const DESCRIPTION: HoverOptions = HoverOptions {
+    placement: Placement::Left,
+    offset: px(16.0),
+    max_width: Some(px(288.0)),
+    ..HoverOptions::DEFAULT
+};
 
 /// Where the description of `family`'s model `codename` lives in the catalogues: the family's name key with its
 /// `.name` replaced, `enhancements.upscale.models.kyoto`. `gui_tauri`'s `descriptionKey`, so the family's segment is

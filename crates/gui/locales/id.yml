@@ -287,6 +287,7 @@ errors:
   autopilotFailed: "Terjadi kesalahan. Gagal menjalankan autopilot."
   showLogsFailed: "Tidak dapat membuka file log. Anda bisa menemukannya di folder konfigurasi aplikasi."
   revealFileFailed: "Tidak dapat membuka pengelola berkas."
+  revealFailed: "Tidak dapat membuka pengelola berkas. Berkas tetap tersimpan di lokasi ekspornya."
   enhanceFailed: "Terjadi kesalahan. Gagal meningkatkan gambar."
   faceDetectFailed: "Terjadi kesalahan. Gagal mendeteksi wajah."
 models:
@@ -339,6 +340,11 @@ export:
     writing: "Menulis"
     done: "Selesai"
     failed: "Gagal"
+    writeFailed: "Tidak dapat menulis %{name} ke %{folder}."
+    enhanceFailed: "Tidak dapat menyempurnakan gambar ini."
+    unreadable: "Tidak dapat membaca gambar ini."
+    analysisFailed: "Autopilot tidak dapat menganalisis gambar ini."
+    copied: "Disalin ke papan klip"
   summary:
     ready_other: "%{count} file siap · belum ada yang ditulis"
     running_other: "%{written} dari %{count} ditulis · %{remaining} tersisa"

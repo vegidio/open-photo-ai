@@ -287,6 +287,7 @@ errors:
   autopilotFailed: "出了点问题。自动优化运行失败。"
   showLogsFailed: "无法打开日志文件。你可以在应用的配置文件夹中找到它。"
   revealFileFailed: "无法打开文件管理器。"
+  revealFailed: "无法打开文件管理器。文件仍保存在导出位置。"
   enhanceFailed: "出了点问题。图片增强失败。"
   faceDetectFailed: "出了点问题。人脸检测失败。"
 models:
@@ -339,6 +340,11 @@ export:
     writing: "写入中"
     done: "完成"
     failed: "失败"
+    writeFailed: "无法将 %{name} 写入 %{folder}。"
+    enhanceFailed: "无法增强此图像。"
+    unreadable: "无法读取此图像。"
+    analysisFailed: "Autopilot 无法分析此图像。"
+    copied: "已复制到剪贴板"
   summary:
     ready_other: "%{count} 个文件就绪 · 尚未写入任何文件"
     running_other: "已写入 %{written}/%{count} · 剩余 %{remaining} 个"

@@ -296,6 +296,7 @@ errors:
   autopilotFailed: "Etwas ist schiefgelaufen. Der Autopilot konnte nicht ausgeführt werden."
   showLogsFailed: "Die Protokolldatei konnte nicht geöffnet werden. Sie befindet sich im Konfigurationsordner der App."
   revealFileFailed: "Der Dateimanager konnte nicht geöffnet werden."
+  revealFailed: "Der Dateimanager konnte nicht geöffnet werden. Die Datei liegt weiterhin am Exportort."
   enhanceFailed: "Etwas ist schiefgelaufen. Das Bild konnte nicht verbessert werden."
   faceDetectFailed: "Etwas ist schiefgelaufen. Gesichter konnten nicht erkannt werden."
 models:
@@ -348,6 +349,11 @@ export:
     writing: "Schreiben"
     done: "Fertig"
     failed: "Fehlgeschlagen"
+    writeFailed: "%{name} konnte nicht in %{folder} geschrieben werden."
+    enhanceFailed: "Dieses Bild konnte nicht verbessert werden."
+    unreadable: "Dieses Bild konnte nicht gelesen werden."
+    analysisFailed: "Autopilot konnte dieses Bild nicht analysieren."
+    copied: "In die Zwischenablage kopiert"
   summary:
     ready_one: "%{count} Datei bereit · noch nichts geschrieben"
     ready_other: "%{count} Dateien bereit · noch nichts geschrieben"
