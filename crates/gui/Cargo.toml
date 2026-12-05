@@ -61,7 +61,7 @@ icu_plurals = "2.4.0"
 icu_locale_core = "2.4.0"
 
 # The GUI settings file (`gui-settings.json`). Both already in the workspace through `opai`.
-serde = { version = "1.0.228", features = ["derive"] }
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 
 # `fs`: the temp-file handle the settings file is written through and renamed over the target, so a crash mid-write
@@ -75,7 +75,7 @@ rust-sak = { git = "https://github.com/vegidio/rust-sak", tag = "26.12.0", featu
 # Opens the pages `links.rs` names in the system's browser and, unlike GPUI's `open_url`, answers when it could not, so
 # the failure is logged as `gui-shell` requires. Already in the graph at this version through GPUI's Linux and Windows
 # platforms.
-open = "5.4.4"
+open = "5.4.5"
 
 # The platform's own file picker (`NSOpenPanel`, `IFileOpenDialog`, the XDG portal), filtered by extension, which GPUI's
 # `prompt_for_paths` cannot do. Its default features are its proven Linux backend (the XDG portal, on its own async-io executor, so it needs no
@@ -109,7 +109,7 @@ tracing-core = "0.1.36"
 # The icon and VERSIONINFO `build.rs` embeds into the Windows binary. Already in the lock file at this version through
 # GPUI, which embeds its manifest with it. Only built on a Windows host: see `build.rs`.
 [target.'cfg(windows)'.build-dependencies]
-embed-resource = "3.0.11"
+embed-resource = "3.0.12"
 
 # The Linux `.deb`, built by `cargo deb -p gui --no-build --target <triple>` (the Justfile's `_compile-gui`). Asset
 # paths are relative to this crate, except `target/release/`, which `cargo-deb` rewrites to the target's directory.

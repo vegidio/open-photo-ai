@@ -82,6 +82,12 @@ impl Decoded {
         }
     }
 
+    /// The photograph `identity` names if a decode of it is held, without marking it used: what a passing read checks
+    /// before it queues for a decode slot, since a held photograph costs no decode and no memory to share.
+    pub fn held(&self, identity: &str) -> Option<Picture> {
+        self.cache.peek(identity)
+    }
+
     /// Holds `picture` under its own identity, evicting until both bounds hold.
     #[cfg(test)]
     fn keep(&self, picture: &Picture) {

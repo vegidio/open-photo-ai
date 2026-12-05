@@ -342,7 +342,7 @@ impl Autopilot {
             Ok(Suggestions { suggested, incomplete }) => {
                 // Not the user's to hear: the signals that were read are still applied.
                 if let Some(error) = incomplete {
-                    tracing::warn!(path = %path.display(), %error, "the analysis could not read every signal");
+                    tracing::warn!(target: opai::logging::LOCAL_TARGET, path = %path.display(), %error, "the analysis could not read every signal");
                 }
                 let flight = &self.analysing[&path];
                 let (identity, crop, provider) = (flight.identity.clone(), flight.crop, flight.provider);
@@ -364,7 +364,7 @@ impl Autopilot {
                     // to nobody, but declined below like a failure, so it is not asked again in a loop.
                     SuggestError::Stopped => tracing::debug!(path = %path.display(), "an analysis was stopped"),
                     SuggestError::Failed(reason) => {
-                        tracing::error!(path = %path.display(), %reason, quiet, "the Autopilot analysis failed");
+                        tracing::error!(target: opai::logging::LOCAL_TARGET, path = %path.display(), %reason, quiet, "the Autopilot analysis failed");
                         // An export's own analysis: its row says so, not a notice.
                         if !quiet {
                             cx.emit(AutopilotEvent::Failed);
@@ -433,7 +433,7 @@ fn record_faces(path: PathBuf, identity: String, crop: Option<Crop>, provider: E
             // Refused by `record` where the photograph closed, was rewritten or was framed anew meanwhile.
             Ok(found) => cx.update(|cx| faces::record(&path, &identity, found.iter().copied().collect(), cx)),
             Err(reason) => {
-                tracing::warn!(path = %path.display(), %reason, "the faces of a face-recovery suggestion were not found");
+                tracing::warn!(target: opai::logging::LOCAL_TARGET, path = %path.display(), %reason, "the faces of a face-recovery suggestion were not found");
             }
         }
     })

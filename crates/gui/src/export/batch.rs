@@ -4,6 +4,7 @@
 //! The title, the bars, the rows and the footer are all drawn from the one
 //! [`ExportDialog`](super::dialog::ExportDialog), which owns its [`Batch`].
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use opai::export::{Naming, destination_for};
@@ -206,6 +207,16 @@ impl Batch {
         self.index(path).map_or(&Stage::Queued, |index| &self.stages[index])
     }
 
+    /// The stage of the file at `index` in the queue, without searching for it: what a row drawn from the queue's
+    /// own order reads, so drawing every row is linear in the queue.
+    ///
+    /// # Panics
+    ///
+    /// If `index` is not a place in the queue.
+    pub fn stage_at(&self, index: usize) -> &Stage {
+        &self.stages[index]
+    }
+
     fn index(&self, path: &Path) -> Option<usize> {
         self.queue.iter().position(|queued| queued == path)
     }
@@ -286,8 +297,15 @@ impl Batch {
 
     /// How far the whole batch is, in `0..=1`: the finished rows, Done or Failed, plus the fraction of the row being
     /// worked on, over the number of rows.
+    #[cfg(test)]
     pub fn overall_fraction(&self) -> f64 {
-        let Summary { total, written, failed, .. } = self.summary();
+        self.fraction_of(&self.summary())
+    }
+
+    /// [`Self::overall_fraction`] from a `summary` of this batch already counted, so a frame that draws both the title
+    /// and the bar counts the rows once.
+    pub fn fraction_of(&self, summary: &Summary) -> f64 {
+        let Summary { total, written, failed, .. } = *summary;
         if total == 0 {
             return 0.0;
         }
@@ -314,6 +332,31 @@ pub struct Snapshot {
     pub folder: Option<PathBuf>,
     pub overwrite: bool,
     pub qualities: ExportQualities,
+    /// The queued files written under a numbered name even with [`overwrite`](Self::overwrite) on: those whose
+    /// destination clashes with something else in the same batch ([`colliding`]).
+    pub numbered: HashSet<PathBuf>,
+}
+
+/// The files of `queue` whose destination clashes with something else in the same batch, and so must not overwrite.
+///
+/// A destination clashes when it is **another** queued file's source (overwriting it would destroy a photograph before,
+/// or after, it is exported) or a destination an earlier queued file already takes (the second would replace the
+/// first's export). A file whose destination is its own source does not clash: that is the in-place overwrite the
+/// option exists for. Files on disk outside the batch are not considered here: overwriting them is the option's job.
+pub fn colliding(queue: &[PathBuf], naming: &Naming, folder: Option<&Path>) -> HashSet<PathBuf> {
+    let sources: HashSet<&Path> = queue.iter().map(PathBuf::as_path).collect();
+    let mut taken = HashSet::new();
+    let mut numbered = HashSet::new();
+
+    for path in queue {
+        let (destination, _) = destination_for(path, naming, folder);
+        let clobbers_a_source = destination != *path && sources.contains(destination.as_path());
+        if clobbers_a_source || !taken.insert(destination) {
+            numbered.insert(path.clone());
+        }
+    }
+
+    numbered
 }
 
 /// The request a file is exported with, built at its turn: its live `record`, `stack`, framing (`crop`) and face
@@ -353,7 +396,7 @@ pub fn request(
         destination,
         format: named.format,
         quality,
-        overwrite: snapshot.overwrite,
+        overwrite: snapshot.overwrite && !snapshot.numbered.contains(&record.path),
     })
 }
 
@@ -533,6 +576,7 @@ mod tests {
             folder: folder.map(PathBuf::from),
             overwrite: false,
             qualities,
+            numbered: HashSet::new(),
         }
     }
 
@@ -620,5 +664,57 @@ mod tests {
         let refused = request(&record, &[], None, FaceChoice::default(), ExecutionProvider::Cpu, &snapshot);
 
         assert_eq!(refused.unwrap_err(), Failure::Unreadable);
+    }
+
+    // Clashes inside one batch.
+
+    fn naming(format: FormatChoice) -> Naming {
+        Naming { prefix: String::new(), suffix: String::new(), format }
+    }
+
+    fn paths(paths: &[&str]) -> Vec<PathBuf> {
+        paths.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn a_file_whose_export_would_replace_another_queued_source_is_numbered() {
+        // a.jpg exported as PNG would replace a.png before a.png is exported.
+        let numbered = colliding(&paths(&["/p/a.jpg", "/p/a.png"]), &naming(ExportFormat::Png.into()), None);
+
+        assert_eq!(numbered, HashSet::from([PathBuf::from("/p/a.jpg")]));
+    }
+
+    #[test]
+    fn a_later_file_never_replaces_an_earlier_queued_source_either() {
+        let numbered = colliding(&paths(&["/p/a.png", "/p/a.jpg"]), &naming(ExportFormat::Png.into()), None);
+
+        assert_eq!(numbered, HashSet::from([PathBuf::from("/p/a.jpg")]));
+    }
+
+    #[test]
+    fn two_files_named_alike_in_one_folder_keep_both_exports() {
+        let numbered = colliding(
+            &paths(&["/x/IMG_1.jpg", "/y/IMG_1.jpg"]),
+            &naming(ExportFormat::Png.into()),
+            Some(Path::new("/out")),
+        );
+
+        assert_eq!(numbered, HashSet::from([PathBuf::from("/y/IMG_1.jpg")]));
+    }
+
+    #[test]
+    fn a_file_replacing_its_own_original_is_not_a_clash() {
+        let numbered = colliding(&paths(&["/p/a.jpg", "/p/b.png"]), &naming(FormatChoice::Preserve), None);
+
+        assert!(numbered.is_empty());
+    }
+
+    #[test]
+    fn a_numbered_file_does_not_overwrite_even_when_overwriting_is_on() {
+        let base = snapshot(ExportFormat::Png.into(), None, ExportQualities::default());
+        let snapshot = Snapshot { overwrite: true, numbered: HashSet::from([PathBuf::from("/p/a.jpg")]), ..base };
+
+        assert!(!built("/p/a.jpg", &snapshot).overwrite);
+        assert!(built("/p/b.jpg", &snapshot).overwrite);
     }
 }

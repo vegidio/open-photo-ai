@@ -155,15 +155,7 @@ impl RenderOnce for Checkbox {
 
         let Some(text) = self.text else {
             // The root is the box.
-            let mut checkbox = checkbox
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(self.size)
-                .rounded(RADIUS_SM)
-                .border_1()
-                .border_color(border)
+            let mut checkbox = box_shape(checkbox, self.size, border)
                 .when(self.overlay, |this| this.bg(theme.background.opacity(0.55)))
                 .styles(|styles| styles.checked(|style| style.bg(theme.primary)))
                 .when_some(mark, |this, mark| this.child(mark));
@@ -173,15 +165,7 @@ impl RenderOnce for Checkbox {
 
         // The root is the row; the box inside is drawn from the state, and rings with the root's focus.
         let checked = state == CheckboxState::Checked;
-        let tick_box = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(self.size)
-            .rounded(RADIUS_SM)
-            .border_1()
-            .border_color(border)
+        let tick_box = box_shape(div(), self.size, border)
             .when(self.overlay && !checked, |this| this.bg(theme.background.opacity(0.55)))
             .when(checked, |this| this.bg(theme.primary))
             // The box keeps its own 50% opacity inside the row's, so a disabled labelled box fades twice.
@@ -192,6 +176,20 @@ impl RenderOnce for Checkbox {
         checkbox.style().refine(&self.style);
         checkbox.into_any_element()
     }
+}
+
+/// The box's shape, the same whether the box is the root or sits in a labelled row: `size` square, the small radius,
+/// a 1px `border`, its mark centred.
+fn box_shape<E: Styled>(element: E, size: Pixels, border: Hsla) -> E {
+    element
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(size)
+        .rounded(RADIUS_SM)
+        .border_1()
+        .border_color(border)
 }
 
 #[cfg(test)]

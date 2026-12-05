@@ -191,11 +191,42 @@ pub fn t_plural_with_in(language: &str, key: &str, count: usize, args: &[(&str, 
         .or_else(|| crate::_rust_i18n_try_translate(language, format!("{key}_other")));
 
     match form {
-        Some(text) => args.iter().fold(text.replace("%{count}", &count.to_string()), |text, (name, value)| {
-            text.replace(&format!("%{{{name}}}"), value)
-        }),
+        Some(text) => substitute(&text, count, args),
         None => format!("{language}.{key}"),
     }
+}
+
+/// `template` with each `%{name}` replaced in one pass: `%{count}` by `count`, any other by its value in `args`. A
+/// placeholder with no value is left as written.
+///
+/// One pass, so a value that itself contains `%{...}` (a file or model name) is written as it is rather than read as a
+/// placeholder by the next replacement.
+fn substitute(template: &str, count: usize, args: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find("%{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some((name, tail)) = after.split_once('}') else {
+            // An opening with no close: the rest is text.
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        match (name == "count").then(|| count.to_string()) {
+            Some(count) => out.push_str(&count),
+            None => match args.iter().find(|(each, _)| *each == name) {
+                Some((_, value)) => out.push_str(value),
+                None => {
+                    out.push_str("%{");
+                    out.push_str(name);
+                    out.push('}');
+                }
+            },
+        }
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
@@ -220,6 +251,15 @@ mod tests {
     use rust_i18n::t;
 
     use super::*;
+
+    #[test]
+    fn placeholders_are_replaced_in_one_pass_and_a_value_is_never_read_as_one() {
+        let args = [("name", "%{count} %{other}"), ("other", "x")];
+
+        assert_eq!(substitute("%{count} of %{name}, %{other}", 3, &args), "3 of %{count} %{other}, x");
+        assert_eq!(substitute("%{missing} and %{unclosed", 1, &[]), "%{missing} and %{unclosed");
+        assert_eq!(substitute("no placeholders", 1, &[]), "no placeholders");
+    }
 
     /// Every key of a catalogue, flattened to its dotted path, with its value.
     type Catalogue = BTreeMap<String, String>;

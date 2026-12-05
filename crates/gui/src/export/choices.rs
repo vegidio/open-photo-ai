@@ -84,7 +84,7 @@ fn lenient_folder<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<P
         serde_json::Value::String(folder) if !folder.is_empty() => Some(PathBuf::from(folder)),
         serde_json::Value::Null => None,
         other => {
-            tracing::warn!(value = %other, "unusable export folder in the GUI settings; using the default");
+            tracing::warn!(target: opai::logging::LOCAL_TARGET, value = %other, "unusable export folder in the GUI settings; using the default");
             None
         }
     })

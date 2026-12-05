@@ -105,14 +105,35 @@ pub fn start_if(enabled: bool, start: impl FnOnce() -> Result<Sending, Telemetry
     }
 }
 
+/// Extensions a front end is commonly handed but cannot open, named as themselves in [`format_list`] rather than as
+/// `other`, so a dashboard can tell a dropped video or document from a dropped photograph in a format not yet read.
+const KNOWN_REFUSED: &[&str] = &[
+    "pdf", "psd", "svg", "jxl", "ico", "txt", "doc", "docx", "zip", "mov", "mp4", "m4v", "avi", "mkv", "webm", "gpr",
+];
+
 /// The file types among `extensions`: sorted, distinct, lowercase extensions without their dot, joined by commas.
 /// Sorted and de-duplicated so "jpg then raw" and "raw then jpg" are one value on a dashboard. Both front ends' import
 /// events carry it: extensions only, never a file's name.
+///
+/// **A closed vocabulary**: an extension is whatever follows a file name's last dot, so for a file this application
+/// cannot open it can be text the user wrote (`Passport.JaneDoe`). Only an extension [`input_extensions`] lists, or one
+/// of a short list of common refusals, is named; any other is `other`.
+///
+/// [`input_extensions`]: crate::image::input_extensions
+///
+/// ```
+/// assert_eq!(opai::telemetry::format_list(["JPG", "JaneDoe", "pdf", "2024-taxes"]), "jpg,other,pdf");
+/// ```
 pub fn format_list<'a>(extensions: impl IntoIterator<Item = &'a str>) -> String {
+    let known = crate::image::input_extensions();
     let mut extensions: Vec<String> = extensions
         .into_iter()
         .map(|extension| extension.trim_start_matches('.').to_lowercase())
         .filter(|extension| !extension.is_empty())
+        .map(|extension| {
+            let named = known.contains(&extension.as_str()) || KNOWN_REFUSED.contains(&extension.as_str());
+            if named { extension } else { "other".to_owned() }
+        })
         .collect();
     extensions.sort();
     extensions.dedup();

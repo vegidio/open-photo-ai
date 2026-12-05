@@ -303,7 +303,13 @@ impl IntensityField {
         self.pending = None;
         let Some(typed) = typed else { return };
         let Some((_, written, _)) = self.bounded(typed, cx) else { return };
-        self.reseed(written.to_string(), window, cx);
+        // A number under a positive minimum may be the start of one inside the range (`5` on the way to `50` against a
+        // minimum of 10): it is held as typed, as the Scale field holds it, and the pause or leaving settles it.
+        // Rewriting it now would put the minimum under the caret, and the next digit would be appended to that.
+        let partial = self.range.is_some_and(|(min, _)| min > 0.0 && (0.0..min).contains(&(typed as f64)));
+        if !partial {
+            self.reseed(written.to_string(), window, cx);
+        }
 
         let timer = cx.spawn_in(window, async move |field, cx| {
             cx.background_executor().timer(TYPING_PAUSE).await;

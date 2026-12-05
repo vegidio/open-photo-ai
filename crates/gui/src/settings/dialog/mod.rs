@@ -79,6 +79,8 @@ impl SettingsDialog {
     /// A dialog on the first page, its draft a copy of the settings in force, offering the processors `providers`
     /// names.
     pub fn new(providers: Option<SupportedProviders>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // A previous opt-out Save still waiting for telemetry to stop is drafted from, not drafted over.
+        analytics::settle_pending(cx);
         let draft = settings::get(cx);
         let export = ExportControls::new(&draft, window, cx);
         let storage = StoragePage::new(&draft, window, cx);
@@ -165,7 +167,7 @@ impl SettingsDialog {
     /// What the Save does to analytics is [`analytics::saved`]'s: `settings_saved` names the preferences that changed,
     /// if any did, and never the analytics choice. A Save that turns analytics off first stops telemetry, off the main
     /// thread, and only then puts the settings in force: the dialog closes at once, and the settings follow when the
-    /// stop has sent what it held.
+    /// stop has sent what it held, or sooner if the application quits or Settings opens again.
     pub fn save(&mut self, cx: &mut Context<Self>) {
         // A quality or a number of days typed but not yet committed is kept, as leaving its box would keep it.
         self.flush(cx);
@@ -179,6 +181,8 @@ impl SettingsDialog {
             let after = settings::get(cx).language;
             if after != language {
                 i18n::apply(general::shown_language(after));
+                #[cfg(target_os = "macos")]
+                crate::app_menu::relabel(cx);
                 cx.refresh_windows();
             }
         });
