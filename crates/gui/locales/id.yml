@@ -66,6 +66,9 @@ settings:
     language:
       title: "Bahasa"
       description: "Diterapkan saat Anda mengeklik Simpan."
+    window:
+      title: "Ingat ukuran dan posisi jendela"
+      description: "Buka kembali aplikasi di posisi dan dengan ukuran seperti saat terakhir Anda menutupnya."
     analytics:
       title: "Analitik"
       description: "Kirim data penggunaan anonim. Gambar atau data pribadi tidak pernah dikumpulkan."

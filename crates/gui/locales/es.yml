@@ -70,6 +70,9 @@ settings:
     language:
       title: "Idioma"
       description: "Se aplica al hacer clic en Guardar."
+    window:
+      title: "Recordar el tamaño y la posición de la ventana"
+      description: "Volver a abrir la aplicación donde estaba y con el tamaño que tenía la última vez que la cerraste."
     analytics:
       title: "Estadísticas"
       description: "Enviar datos de uso anónimos. Nunca se recopilan imágenes ni datos personales."

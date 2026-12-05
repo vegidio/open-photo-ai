@@ -66,6 +66,9 @@ settings:
     language:
       title: "言語"
       description: "保存をクリックすると適用されます。"
+    window:
+      title: "ウィンドウのサイズと位置を記憶"
+      description: "前回閉じたときの位置とサイズでアプリを再び開きます。"
     analytics:
       title: "利用状況の分析"
       description: "匿名の使用状況データを送信します。画像や個人データが収集されることはありません。"

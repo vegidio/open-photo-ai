@@ -66,6 +66,9 @@ settings:
     language:
       title: "Språk"
       description: "Tillämpas när du klickar på Spara."
+    window:
+      title: "Kom ihåg fönstrets storlek och position"
+      description: "Öppna appen där den var och i den storlek den hade när du senast stängde den."
     analytics:
       title: "Analys"
       description: "Skicka anonym användningsdata. Inga bilder eller personuppgifter samlas någonsin in."

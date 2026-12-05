@@ -1,5 +1,6 @@
-//! Screen 17, the General page: the language and analytics, the preview background, and the logs - three cards.
-//! `gui_tauri`'s `features/settings/GeneralPage.tsx`.
+//! Screen 17, the General page: the language, the window and analytics, the preview background, and the logs - three
+//! cards. `gui_tauri`'s `features/settings/GeneralPage.tsx`, except the window row, which `gui_tauri` never had: design
+//! screen 17 is its only reference.
 //!
 //! Every control writes the dialog's draft and nothing else: the language is applied, and the canvas changes its
 //! background, only on Save.
@@ -39,7 +40,14 @@ pub fn body(draft: &Settings, detected: Language, dialog: &WeakEntity<SettingsDi
         .flex()
         .flex_col()
         .gap_5()
-        .child(card([language_row(draft, detected, dialog, cx), analytics_row(draft, dialog, cx)], cx))
+        .child(card(
+            [
+                language_row(draft, detected, dialog, cx),
+                window_row(draft, dialog, cx),
+                analytics_row(draft, dialog, cx),
+            ],
+            cx,
+        ))
         .child(background_card(draft, dialog, cx))
         .child(card([logs_row(cx)], cx))
 }
@@ -77,6 +85,25 @@ fn language_row(draft: &Settings, detected: Language, dialog: &WeakEntity<Settin
     });
 
     row(title, t!("settings.app.language.description").to_string(), select, cx)
+}
+
+/// Whether the window reopens where it was, at the size it was, when the application last quit.
+fn window_row(draft: &Settings, dialog: &WeakEntity<SettingsDialog>, cx: &App) -> AnyElement {
+    let title = t!("settings.app.window.title").to_string();
+    let control = div().debug_selector(|| "settings-remember-window".into()).child(
+        switch("settings-remember-window", cx)
+            .checked(draft.remember_window)
+            .label(title.clone())
+            .on_change({
+                let dialog = dialog.clone();
+                move |remember_window, _, cx| {
+                    let remember_window = *remember_window;
+                    edit(&dialog, cx, |draft| draft.remember_window = remember_window);
+                }
+            }),
+    );
+
+    row(title, t!("settings.app.window.description").to_string(), control, cx)
 }
 
 /// Whether anonymous usage analytics may be sent.

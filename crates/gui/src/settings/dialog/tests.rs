@@ -122,6 +122,7 @@ fn edit_all(dialog: &Entity<SettingsDialog>, cx: &mut VisualTestContext) {
             dialog.edit(
                 |draft| {
                     draft.language = Language::from_tag("de");
+                    draft.remember_window = false;
                     draft.background = Background::Dotted;
                     draft.analytics = false;
                 },
@@ -267,6 +268,50 @@ fn toggling_the_analytics_switch_changes_only_the_draft(cx: &mut TestAppContext)
 
     assert!(!draft(&dialog, cx).analytics, "the switch did not reach the draft");
     assert!(cx.update(|_, cx| settings::get(cx).analytics), "the switch reached the store");
+}
+
+#[gpui::test]
+fn the_window_row_sits_between_language_and_analytics_and_its_switch_changes_only_the_draft_until_save(
+    cx: &mut TestAppContext,
+) {
+    let _serial = settings::test_ordered_writes();
+    let dir = rust_sak::fs::mk_temp_dir("gui-settings-dialog-test").unwrap();
+    let (dialog, closed, cx) = dialog_with(rtx(), Some(dir.path().into()), |_| {}, cx);
+    let (language, window, analytics) = (
+        bounds("settings-language-trigger", cx).expect("no language row"),
+        bounds("settings-remember-window", cx).expect("no window row"),
+        bounds("settings-analytics", cx).expect("no analytics row"),
+    );
+    assert!(
+        language.bottom() <= window.top() && window.bottom() <= analytics.top(),
+        "the window row is out of place"
+    );
+    assert!(draft(&dialog, cx).remember_window, "the switch does not start on");
+
+    click("settings-remember-window", cx);
+
+    assert!(!draft(&dialog, cx).remember_window, "the switch did not reach the draft");
+    assert!(cx.update(|_, cx| settings::get(cx).remember_window), "the switch reached the store");
+    assert_eq!(written(&dir), None, "the switch wrote the file");
+
+    click("settings-save", cx);
+
+    assert!(closed.get());
+    assert!(!cx.update(|_, cx| settings::get(cx).remember_window), "Save did not apply the switch");
+    assert_eq!(written(&dir).expect("Save wrote nothing")["remember_window"], false);
+}
+
+#[gpui::test]
+fn switching_the_window_row_off_and_cancelling_leaves_it_on(cx: &mut TestAppContext) {
+    let (dialog, closed, cx) = dialog(rtx(), cx);
+
+    click("settings-remember-window", cx);
+    assert!(!draft(&dialog, cx).remember_window, "the switch did not reach the draft");
+
+    click("settings-cancel", cx);
+
+    assert!(closed.get(), "Cancel did not close");
+    assert!(cx.update(|_, cx| settings::get(cx).remember_window), "Cancel applied the switch");
 }
 
 #[gpui::test]
@@ -782,8 +827,8 @@ fn entry(model: ModelRef, label: &'static str, mib: u64, days: Option<u64>) -> M
     ModelEntry { model, label, bytes: mib * 1024 * 1024, last_used }
 }
 
-/// Tokyo (Upscale's default, today), Osaka (Upscale, 45 days ago) and Stockholm (Denoise's default, never used),
-/// in catalogue order.
+/// Stockholm (Denoise's default, never used), Tokyo (Upscale's default, today) and Osaka (Upscale, 45 days ago), in
+/// catalogue order. The page lists them Tokyo, Osaka, Stockholm: most recently used first, the never-used last.
 fn three() -> Vec<ModelEntry> {
     assert_eq!(default_model(Family::Upscale).unwrap().codename, "tokyo");
     vec![
@@ -807,6 +852,23 @@ fn storage_with(dialog: &Entity<SettingsDialog>, models: Vec<ModelEntry>, cx: &m
 
 fn measured(dialog: &Entity<SettingsDialog>, cx: &mut VisualTestContext) -> Measure {
     cx.update(|_, cx| dialog.read(cx).storage().measured().clone())
+}
+
+/// The drawn rows' models, top to bottom: each `storage-row-N` drawn, in order of its position on screen.
+fn labels(dialog: &Entity<SettingsDialog>, cx: &mut VisualTestContext) -> Vec<&'static str> {
+    let Measure::Ready { models, .. } = measured(dialog, cx) else {
+        panic!("the page is not measured")
+    };
+    let mut drawn: Vec<_> = (0..models.len())
+        .map(|index| {
+            (
+                bounds(&format!("storage-row-{index}"), cx).expect("a row is missing").top(),
+                models[index].label,
+            )
+        })
+        .collect();
+    drawn.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    drawn.into_iter().map(|(_, label)| label).collect()
 }
 
 /// Scrolls row `index` into view and presses its trash button. In a longer language the headers above the list
@@ -843,6 +905,7 @@ fn showing_general_measures_nothing_and_showing_storage_does(cx: &mut TestAppCon
 fn three_models_draw_three_rows_in_order_with_the_default_badge_on_the_resolved_model_only(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
     storage_with(&dialog, three(), cx);
+    assert_eq!(labels(&dialog, cx), ["Tokyo", "Osaka", "Stockholm"]);
 
     let rows: Vec<_> = (0..3)
         .map(|index| bounds(&format!("storage-row-{index}"), cx).expect("a row is missing"))
@@ -851,10 +914,10 @@ fn three_models_draw_three_rows_in_order_with_the_default_badge_on_the_resolved_
     assert!(rows.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()), "the rows are out of order");
     assert!(rows.iter().all(|row| row.size.height == px(40.0)), "a row is not 40px high");
 
-    // Stockholm and Tokyo are their enhancements' first models; Osaka is not.
+    // Tokyo and Stockholm are their enhancements' first models; Osaka is not.
     assert!(cx.debug_bounds("storage-default-0").is_some());
-    assert!(cx.debug_bounds("storage-default-1").is_some());
-    assert!(cx.debug_bounds("storage-default-2").is_none());
+    assert!(cx.debug_bounds("storage-default-1").is_none());
+    assert!(cx.debug_bounds("storage-default-2").is_some());
 }
 
 #[test]
@@ -872,14 +935,14 @@ fn the_total_and_count_are_the_models_sum_and_number() {
 fn a_45_day_old_use_is_amber_with_auto_delete_on_at_30_and_not_with_it_off(cx: &mut TestAppContext) {
     let (dialog, _, cx) = dialog(rtx(), cx);
     storage_with(&dialog, three(), cx);
-    assert!(cx.debug_bounds("storage-used-2-stale").is_some(), "Osaka is not marked");
-    assert!(cx.debug_bounds("storage-used-1").is_some(), "Tokyo is marked");
-    assert!(cx.debug_bounds("storage-used-0").is_some(), "a model never used is marked");
+    assert!(cx.debug_bounds("storage-used-1-stale").is_some(), "Osaka is not marked");
+    assert!(cx.debug_bounds("storage-used-0").is_some(), "Tokyo is marked");
+    assert!(cx.debug_bounds("storage-used-2").is_some(), "a model never used is marked");
 
     click("storage-auto-delete", cx);
 
     assert!(!draft(&dialog, cx).auto_delete);
-    assert!(cx.debug_bounds("storage-used-2").is_some(), "Osaka is still marked with auto-delete off");
+    assert!(cx.debug_bounds("storage-used-1").is_some(), "Osaka is still marked with auto-delete off");
 }
 
 #[gpui::test]
@@ -1019,7 +1082,7 @@ fn the_trash_button_asks_about_its_model_and_only_a_default_gets_the_warning(cx:
     let (dialog, closed, cx) = host(rtx(), None, |_| {}, true, cx);
     storage_with(&dialog, three(), cx);
 
-    trash(&dialog, 2, cx);
+    trash(&dialog, 1, cx);
     assert_eq!(asking(&dialog, cx), Some("Osaka"));
     assert!(cx.debug_bounds("delete-model-title").is_some(), "the confirmation is not drawn");
     assert!(cx.debug_bounds("delete-model-warning").is_none(), "Osaka is not a default");
@@ -1029,7 +1092,7 @@ fn the_trash_button_asks_about_its_model_and_only_a_default_gets_the_warning(cx:
     assert!(cx.debug_bounds("delete-model-title").is_none());
     assert!(!closed.get(), "Cancel closed the settings dialog");
 
-    trash(&dialog, 1, cx);
+    trash(&dialog, 0, cx);
     assert_eq!(asking(&dialog, cx), Some("Tokyo"));
     assert!(cx.debug_bounds("delete-model-warning").is_some(), "Tokyo, the default, has no warning");
     assert_eq!(draft(&dialog, cx), Settings::default(), "asking changed the draft");
@@ -1067,7 +1130,7 @@ fn the_confirmation_traps_tab_and_its_backdrop_occludes_the_settings_dialog(cx: 
     let (dialog, _, cx) = host(rtx(), None, |_| {}, true, cx);
     storage_with(&dialog, three(), cx);
     let nav = bounds("settings-nav-0", cx).unwrap().center();
-    trash(&dialog, 2, cx);
+    trash(&dialog, 1, cx);
     let confirm = cx.update(|_, cx| dialog.read(cx).storage().confirm_focus());
 
     for press in 0..6 {
@@ -1192,6 +1255,29 @@ fn trash_enabled(dialog: &Entity<SettingsDialog>, cx: &mut VisualTestContext) ->
     let asked = asking(dialog, cx).is_some();
     click("delete-model-cancel", cx);
     asked
+}
+
+#[gpui::test]
+fn the_list_is_most_recently_used_first_before_and_after_a_delete(cx: &mut TestAppContext) {
+    let (dialog, _, cx) = host(rtx(), None, |_| {}, true, cx);
+    let kyoto = entry(upscale("kyoto"), "Kyoto", 300, Some(0));
+    let stockholm = entry(ModelRef { family: Family::Denoise, codename: "stockholm" }, "Stockholm", 120, Some(1));
+    let osaka = entry(upscale("osaka"), "Osaka", 1843, Some(10));
+    // Catalogue order, which is not the order of use.
+    storage_with(&dialog, vec![stockholm.clone(), osaka.clone(), kyoto.clone()], cx);
+    assert_eq!(labels(&dialog, cx), ["Kyoto", "Stockholm", "Osaka"]);
+
+    // Stockholm is deleted (a test has no `Opai`, so it ends as already gone, which re-measures as a delete does), and
+    // the re-measure lists the other two in catalogue order, as `opai` would.
+    cx.update(|window, cx| {
+        dialog.update(cx, |dialog, cx| {
+            storage::deleted(dialog, &stockholm, Ok(Err(opai::StorageError::NotInstalled)), window, cx);
+            dialog.storage_mut().set_measured(Some(0), vec![osaka.clone(), kyoto.clone()]);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(labels(&dialog, cx), ["Kyoto", "Osaka"]);
 }
 
 #[gpui::test]

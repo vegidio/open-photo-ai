@@ -66,6 +66,9 @@ settings:
     language:
       title: "Langue"
       description: "Appliquée lorsque vous cliquez sur Enregistrer."
+    window:
+      title: "Mémoriser la taille et la position de la fenêtre"
+      description: "Rouvrir l'application à l'emplacement et à la taille qu'elle avait lors de sa dernière fermeture."
     analytics:
       title: "Statistiques"
       description: "Envoyer des données d'utilisation anonymes. Aucune image ni donnée personnelle n'est jamais collectée."

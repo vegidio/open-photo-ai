@@ -70,6 +70,9 @@ settings:
     language:
       title: "Idioma"
       description: "Aplicado quando você clica em Salvar."
+    window:
+      title: "Lembrar tamanho e posição da janela"
+      description: "Reabrir o aplicativo onde estava e no tamanho que tinha quando você o fechou pela última vez."
     analytics:
       title: "Análise de uso"
       description: "Enviar dados de uso anônimos. Imagens ou dados pessoais nunca são coletados."

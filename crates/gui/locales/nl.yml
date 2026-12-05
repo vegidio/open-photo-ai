@@ -66,6 +66,9 @@ settings:
     language:
       title: "Taal"
       description: "Wordt toegepast wanneer je op Opslaan klikt."
+    window:
+      title: "Venstergrootte en -positie onthouden"
+      description: "De app opnieuw openen op de plek en in de grootte waarin je hem het laatst sloot."
     analytics:
       title: "Analyse"
       description: "Anonieme gebruiksgegevens verzenden. Er worden nooit afbeeldingen of persoonsgegevens verzameld."

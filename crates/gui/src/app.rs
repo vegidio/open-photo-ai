@@ -136,6 +136,8 @@ pub struct Shell {
     _open_export: Subscription,
     /// Passes the shell's notifications on to [`Self::modal_layer`].
     _modal_layer: Subscription,
+    /// Notes the window's placement as it changes, for the settings to record on quit.
+    _placement: Subscription,
 }
 
 /// The view the shell draws its dialog in. It holds nothing: what it draws is the shell's, and it is redrawn when the
@@ -227,6 +229,7 @@ impl Shell {
             _open_crop: open_crop,
             _open_export: open_export,
             _modal_layer: follow_layer,
+            _placement: crate::placement::track(window, cx),
         }
     }
 

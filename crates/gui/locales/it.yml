@@ -66,6 +66,9 @@ settings:
     language:
       title: "Lingua"
       description: "Applicata quando fai clic su Salva."
+    window:
+      title: "Ricorda dimensioni e posizione della finestra"
+      description: "Riapri l'app dove si trovava e con le dimensioni che aveva l'ultima volta che l'hai chiusa."
     analytics:
       title: "Statistiche"
       description: "Invia dati di utilizzo anonimi. Immagini e dati personali non vengono mai raccolti."

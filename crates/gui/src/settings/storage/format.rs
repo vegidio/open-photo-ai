@@ -17,6 +17,18 @@ pub fn days_since(last_used: Option<SystemTime>, now: SystemTime) -> Option<u64>
     Some(now.duration_since(last_used).map_or(0, |elapsed| elapsed.as_secs() / DAY))
 }
 
+/// Orders `models` as the table lists them: by last use, the most recent first, and those with no recorded use after
+/// all the others. Stable, so models with the same last use, and those with none among themselves, keep the order they
+/// came in, the catalogue's.
+pub fn by_last_use(models: &mut [ModelEntry]) {
+    models.sort_by(|a, b| match (a.last_used, b.last_used) {
+        (Some(a), Some(b)) => b.cmp(&a),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    });
+}
+
 /// The last use as the table shows it: "Today", "Yesterday", "N days ago", or a dash where none is recorded.
 pub fn last_used_label(days: Option<u64>) -> String {
     last_used_label_in(days, &rust_i18n::locale())

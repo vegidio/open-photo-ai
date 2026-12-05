@@ -4,8 +4,8 @@ use opai::{Family, ModelRef};
 use rust_i18n::t;
 
 use super::{
-    days_since, family_label_in, format_bytes, is_default, is_stale, last_used_label_in, lenient_auto_delete,
-    lenient_auto_delete_days, parse_days, sweep_age, t_plural_with_in,
+    ModelEntry, by_last_use, days_since, family_label_in, format_bytes, is_default, is_stale, last_used_label_in,
+    lenient_auto_delete, lenient_auto_delete_days, parse_days, sweep_age, t_plural_with_in,
 };
 use crate::settings::Settings;
 use crate::settings::enhancements::{default_model, model_options};
@@ -145,4 +145,47 @@ fn unusable_stored_values_read_as_the_defaults() {
 fn the_sweep_age_is_none_while_off_and_the_days_while_on() {
     assert_eq!(sweep_age(&Settings { auto_delete: false, ..Settings::default() }), None);
     assert_eq!(sweep_age(&Settings::default()), Some(Duration::from_secs(30 * 86_400)));
+}
+
+/// Entries named `0..n`, last used at `uses[i]` seconds after the epoch, or never.
+fn used(uses: &[Option<u64>]) -> Vec<ModelEntry> {
+    const LABELS: [&str; 6] = ["0", "1", "2", "3", "4", "5"];
+    uses.iter()
+        .enumerate()
+        .map(|(index, secs)| ModelEntry {
+            model: ModelRef { family: Family::Upscale, codename: LABELS[index] },
+            label: LABELS[index],
+            bytes: 0,
+            last_used: secs.map(|secs| SystemTime::UNIX_EPOCH + Duration::from_secs(secs)),
+        })
+        .collect()
+}
+
+fn sorted(uses: &[Option<u64>]) -> Vec<&'static str> {
+    let mut models = used(uses);
+    by_last_use(&mut models);
+    models.iter().map(|entry| entry.label).collect()
+}
+
+#[test]
+fn models_are_ordered_most_recently_used_first() {
+    let day = 86_400;
+    let today = 100 * day;
+    // Ten days ago, today, yesterday.
+    assert_eq!(sorted(&[Some(today - 10 * day), Some(today), Some(today - day)]), ["1", "2", "0"]);
+}
+
+#[test]
+fn models_never_used_keep_their_order() {
+    assert_eq!(sorted(&[None, None, None]), ["0", "1", "2"]);
+}
+
+#[test]
+fn models_never_used_come_last_in_their_order() {
+    assert_eq!(sorted(&[None, Some(5), None, Some(9), None]), ["3", "1", "0", "2", "4"]);
+}
+
+#[test]
+fn models_used_at_the_same_time_keep_their_order() {
+    assert_eq!(sorted(&[Some(5), Some(9), Some(5), Some(9)]), ["1", "3", "0", "2"]);
 }

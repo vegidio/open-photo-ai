@@ -18,6 +18,7 @@ mod fonts;
 mod i18n;
 mod images;
 mod navbar;
+mod placement;
 mod preview;
 mod reveal;
 mod runtime;
@@ -87,21 +88,42 @@ pub fn run(prepared: Result<(), opai::InitError>) {
         })
         .detach();
 
+        // Where it was when the application last quit, if the user wants that and it is still on a display; otherwise
+        // centred at the minimum, as it always opened.
+        let displays: Vec<_> = cx.displays().iter().map(|display| display.bounds()).collect();
+        let opening =
+            placement::opening_bounds(settings::get(cx).remember_window, settings::window(cx), &displays, WINDOW_SIZE)
+                .unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, WINDOW_SIZE, cx)));
+
+        let hidden_until_zoomed = cfg!(target_os = "macos") && matches!(opening, WindowBounds::Maximized(_));
+
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, WINDOW_SIZE, cx))),
+            window_bounds: Some(opening),
             window_min_size: Some(WINDOW_SIZE),
             titlebar: Some(titlebar()),
             // On macOS the navbar is the title bar and moves the window itself (`start_window_move`), so AppKit must
             // not also treat the area as a system drag region: it would handle double-clicks a second time and delay
             // clicks while it waits to tell them from one.
             app_owns_titlebar_drag: cfg!(target_os = "macos"),
+            // On macOS GPUI opens a maximised window at its restore bounds and zooms it a tick later, animated: shown
+            // at once, it would appear small and then grow. So it opens hidden, and is shown once the zoom has ended.
+            show: !hidden_until_zoomed,
             ..Default::default()
         };
 
-        if let Err(error) = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| app::Shell::new(window, cx))) {
-            tracing::error!(%error, "could not open the main window");
-            cx.quit();
-            return;
+        let (window, shell) =
+            match gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| app::Shell::new(window, cx))) {
+                Ok(opened) => opened,
+                Err(error) => {
+                    tracing::error!(%error, "could not open the main window");
+                    cx.quit();
+                    return;
+                }
+            };
+        if hidden_until_zoomed {
+            let _ = window.update(cx, |_, window, cx| {
+                shell.update(cx, |_, cx| placement::show_once_maximized(window, cx));
+            });
         }
 
         cx.activate(true);

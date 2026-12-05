@@ -2,16 +2,16 @@
 //!
 //! `gui_tauri` kept these in the webview's `localStorage`, which has no GPUI equivalent. They are GUI preferences - the
 //! CLI takes `--autopilot` per invocation and stores nothing - so the file is this crate's, not `opai`'s. Autopilot, the
-//! processor, the canvas's comparison, the language, the canvas's background, the analytics choice, each enhancement's
-//! default model, the Autopilot exclusions, each lossy export format's quality, and whether and after how many days
-//! unused models are deleted are stored: every field of the Settings dialog.
+//! processor, the canvas's comparison, the language, whether the window reopens where it was, the canvas's background,
+//! the analytics choice, each enhancement's default model, the Autopilot exclusions, each lossy export format's quality,
+//! and whether and after how many days unused models are deleted are stored: every field of the Settings dialog.
 //!
 //! The Settings dialog edits a draft of these ([`dialog`]), which reaches this store only through [`update`] on Save.
 //!
 //! The file also records whether the TensorRT question was answered. That record is not a preference: it sits beside
 //! [`Settings`] in [`Stored`] rather than inside it, so what a future Settings dialog drafts and resets cannot clear it.
 //! Both live in one file, so the answer and the record are one atomic write and a restart never finds one without the
-//! other.
+//! other. The window's placement at the last quit is recorded the same way, beside [`Settings`] (see [`window`]).
 //!
 //! Reading is tolerant: a missing file is the defaults, an unreadable or malformed one is logged and is the defaults
 //! (a malformed one is also copied to `gui-settings.json.bad` first, since the user's next change overwrites it), and
@@ -33,6 +33,7 @@ use self::enhancements::{AutopilotExcluded, ModelChoices};
 use self::export::ExportQualities;
 use crate::export::choices::ExportChoices;
 use crate::i18n::Language;
+use crate::placement::WindowPlacement;
 use crate::preview::PreviewMode;
 
 pub mod dialog;
@@ -76,6 +77,11 @@ pub struct Settings {
     /// on each launch. Stored as the tag (`"pt"`); a tag the build does not ship reads as no choice.
     #[serde(deserialize_with = "lenient_language", skip_serializing_if = "Option::is_none")]
     pub language: Option<Language>,
+    /// Whether the window reopens at the position and size it had when the application last quit. On unless the user
+    /// turned it off. The placement itself is recorded on every quit whatever this holds (see [`window`]), so switching
+    /// it back on restores the last one. Read leniently: see [`lenient_remember_window`].
+    #[serde(deserialize_with = "lenient_remember_window")]
+    pub remember_window: bool,
     /// What the canvas draws behind the image. The particle field unless the user chose the dots.
     #[serde(deserialize_with = "lenient_background")]
     pub background: Background,
@@ -124,6 +130,7 @@ impl Default for Settings {
             processor: ExecutionProvider::Auto,
             preview_mode: PreviewMode::default(),
             language: None,
+            remember_window: true,
             background: Background::default(),
             analytics: true,
             models: ModelChoices::default(),
@@ -202,6 +209,17 @@ fn lenient_analytics<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool,
     lenient_or(deserializer, true, "analytics choice")
 }
 
+/// Reads the stored choice to remember the window, answering anything but a boolean with on and a warning.
+fn lenient_remember_window<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    lenient_or(deserializer, true, "window choice")
+}
+
+/// Reads the stored window placement, answering a record of the wrong shape with none and a warning: the window then
+/// opens centred, which costs less than the rest of the file.
+fn lenient_window<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<WindowPlacement>, D::Error> {
+    lenient_or(deserializer, None, "window placement")
+}
+
 /// Reads a stored field as a `T`, answering anything that does not read as one with `fallback` and a warning naming
 /// `what` the field is, so a value this build does not know costs the file nothing else.
 fn lenient_or<'de, D, T>(deserializer: D, fallback: T, what: &str) -> Result<T, D::Error>
@@ -217,10 +235,10 @@ where
 }
 
 /// The file's shape: the preferences, flattened, beside the record of the TensorRT question. `gui-settings.json` stays
-/// one flat object, `{ "autopilot": .., "processor": .., "preview_mode": .., "language": .., "background": ..,
-/// "analytics": .., "models": {..}, "autopilot_excluded": [..], "quality": {..}, "auto_delete": ..,
-/// "auto_delete_days": .., "tensorrt_asked": .., "export": {..} }`, the models, the exclusions, the qualities and the
-/// export dialog's choices written only while they hold something.
+/// one flat object, `{ "autopilot": .., "processor": .., "preview_mode": .., "language": .., "remember_window": ..,
+/// "background": .., "analytics": .., "models": {..}, "autopilot_excluded": [..], "quality": {..}, "auto_delete": ..,
+/// "auto_delete_days": .., "tensorrt_asked": .., "export": {..}, "window": {..} }`, the models, the exclusions, the
+/// qualities, the export dialog's choices and the window's placement written only while they hold something.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Stored {
@@ -238,6 +256,10 @@ struct Stored {
         skip_serializing_if = "ExportChoices::is_default"
     )]
     export: ExportChoices,
+    /// Where the window was, and at what size, when the application last quit. Beside [`Settings`] for the same reason
+    /// as the export choices, and so the General page's Reset cannot erase it. Read leniently: see [`lenient_window`].
+    #[serde(deserialize_with = "lenient_window", skip_serializing_if = "Option::is_none")]
+    window: Option<WindowPlacement>,
 }
 
 /// Reads what is stored in `dir`.
@@ -318,12 +340,39 @@ pub fn init_in(cx: &mut App, dir: Option<PathBuf>) {
 
     cx.set_global(Store { stored, dir });
 
-    // A Save followed at once by Quit would otherwise race the background write against the process's exit.
-    cx.on_app_quit(|_| {
+    cx.set_global(PendingWindow(None));
+
+    // A Save followed at once by Quit would otherwise race the background write against the process's exit. The
+    // window's placement is committed first, in this same hook, so there is no order between two hooks to get wrong.
+    cx.on_app_quit(|cx| {
+        commit_window(cx);
         flush_writes();
         async {}
     })
     .detach();
+}
+
+/// The window's latest placement, not yet in [`Stored`]: kept apart from [`Store`] so that a drag, which reports every
+/// frame, neither notifies the settings' observers nor queues a write. Committed once, on quit.
+struct PendingWindow(Option<WindowPlacement>);
+
+impl Global for PendingWindow {}
+
+/// Notes `placement` as the window's latest, to be recorded when the application quits.
+pub fn note_window(cx: &mut App, placement: WindowPlacement) {
+    cx.set_global(PendingWindow(Some(placement)));
+}
+
+/// Records the noted placement, if any, in what is stored, and queues its write.
+fn commit_window(cx: &mut App) {
+    if let Some(placement) = cx.try_global::<PendingWindow>().and_then(|pending| pending.0) {
+        update_stored(cx, |stored| stored.window = Some(placement));
+    }
+}
+
+/// Where the window was when the application last quit, if that was recorded.
+pub fn window(cx: &App) -> Option<WindowPlacement> {
+    cx.global::<Store>().stored.window
 }
 
 /// The current settings.
@@ -552,6 +601,7 @@ mod tests {
                 "processor": "CUDA",
                 "preview_mode": "split",
                 "language": "pt",
+                "remember_window": true,
                 "background": "dotted",
                 "analytics": false,
                 "auto_delete": true,
@@ -1099,6 +1149,73 @@ mod tests {
         assert_eq!((stored.settings.processor, stored.tensorrt_asked), (ExecutionProvider::Cuda, true));
     }
 
+    #[test]
+    fn a_missing_or_mistyped_window_choice_is_on_and_keeps_the_rest() {
+        for (field, warned) in [("", 0), (r#""remember_window": "no""#, 1), (r#""remember_window": 0"#, 1)] {
+            let (stored, warnings) = read_with(field);
+            assert_eq!(stored, others_with(None, Background::Particles, true), "{field}");
+            assert!(stored.settings.remember_window, "{field}");
+            assert_eq!(warnings, warned, "{field}");
+        }
+    }
+
+    #[test]
+    fn the_window_choice_round_trips() {
+        let dir = temp_dir();
+        for remember_window in [false, true] {
+            let stored = Stored { settings: Settings { remember_window, ..Settings::default() }, ..Stored::default() };
+            write(dir.path(), &stored).unwrap();
+
+            let json: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+            assert_eq!(json["remember_window"], remember_window);
+            assert_eq!(read(dir.path()).unwrap(), stored);
+        }
+    }
+
+    const PLACED: WindowPlacement = WindowPlacement { x: -40, y: 25, width: 1600, height: 900, maximized: true };
+
+    #[test]
+    fn the_window_placement_round_trips_and_none_writes_nothing() {
+        let dir = temp_dir();
+        let stored = Stored { window: Some(PLACED), ..autopilot(false) };
+        write(dir.path(), &stored).unwrap();
+
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+        assert_eq!(
+            json["window"],
+            serde_json::json!({"x": -40, "y": 25, "width": 1600, "height": 900, "maximized": true})
+        );
+        assert_eq!(read(dir.path()).unwrap(), stored);
+
+        write(dir.path(), &Stored::default()).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+        assert!(json.get("window").is_none(), "no placement was written as something: {json}");
+    }
+
+    #[test]
+    fn a_file_without_a_window_placement_loads_unchanged() {
+        let (stored, warnings) = read_with("");
+        assert_eq!((stored.window, warnings), (None, 0));
+        assert_eq!(stored, others_with(None, Background::Particles, true));
+    }
+
+    #[test]
+    fn a_malformed_window_placement_is_none_and_keeps_the_rest() {
+        for field in [
+            r#""window": 5"#,
+            r#""window": {"x": 1, "y": 2}"#,
+            r#""window": {"x": "1", "y": 2, "width": 1600, "height": 900, "maximized": false}"#,
+            r#""window": {"x": 1.5, "y": 2, "width": 1600, "height": 900, "maximized": false}"#,
+        ] {
+            let (stored, warnings) = read_with(field);
+            assert_eq!(stored, others_with(None, Background::Particles, true), "{field}");
+            assert_eq!(warnings, 1, "{field}");
+        }
+        let (stored, warnings) = read_with(r#""window": null"#);
+        assert_eq!((stored.window, warnings), (None, 0));
+    }
+
     /// The settings loaded from a fresh directory, with what was written there readable after each step.
     fn store(cx: &mut TestAppContext) -> rust_sak::fs::TempDir {
         let dir = temp_dir();
@@ -1173,5 +1290,74 @@ mod tests {
         );
         let written = read(dir.path()).unwrap();
         assert_eq!((written.export.prefix.as_str(), written.settings.autopilot), ("new-", false));
+    }
+
+    #[gpui::test]
+    fn a_settings_save_leaves_the_window_placement(cx: &mut TestAppContext) {
+        let _serial = ordered_writes();
+        let dir = temp_dir();
+        write(dir.path(), &Stored { window: Some(PLACED), ..Stored::default() }).unwrap();
+        let path = dir.path().to_path_buf();
+        cx.update(|cx| init_in(cx, Some(path)));
+
+        // What the Settings dialog's Save does, and its General page's Reset: the whole of `Settings` replaced.
+        cx.update(|cx| update(cx, |settings| *settings = Settings { remember_window: false, ..Settings::default() }));
+        cx.run_until_parked();
+        cx.update(|cx| update(cx, |settings| *settings = Settings::default()));
+        cx.run_until_parked();
+
+        assert_eq!(cx.update(|cx| window(cx)), Some(PLACED));
+        assert_eq!(read(dir.path()).unwrap().window, Some(PLACED), "a Settings save touched the placement");
+    }
+
+    /// A view that does nothing but track its window's placement, as the shell does.
+    struct Tracked(#[allow(dead_code)] Subscription);
+
+    impl gpui_kit::Render for Tracked {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui_kit::IntoElement {
+            gpui_kit::div()
+        }
+    }
+
+    #[gpui::test]
+    fn the_window_placement_is_recorded_on_quit_and_not_before(cx: &mut TestAppContext) {
+        let _serial = ordered_writes();
+        let dir = store(cx);
+        let (_, window) = cx.add_window_view(|window, cx| Tracked(crate::placement::track(window, cx)));
+        window.simulate_resize(gpui_kit::size(gpui_kit::px(1500.0), gpui_kit::px(840.0)));
+        window.run_until_parked();
+        assert_eq!(read(dir.path()).unwrap().window, None, "the placement was written before the quit");
+
+        cx.quit();
+
+        let written = read(dir.path()).unwrap().window.expect("the quit recorded no placement");
+        assert_eq!((written.width, written.height, written.maximized), (1500, 840, false));
+    }
+
+    #[gpui::test]
+    fn a_fullscreen_window_is_recorded_at_its_restore_bounds_not_maximised(cx: &mut TestAppContext) {
+        use gpui_kit::{Bounds, WindowBounds, point, px, size};
+
+        let _serial = ordered_writes();
+        let dir = store(cx);
+        // The test platform's window reports only `Windowed`, so the fullscreen report is fed to the same tracker the
+        // shell's bounds observer feeds, and its note passed on as the observer passes it: only GPUI's callback is
+        // left out. The window first settles windowed elsewhere, so the record must come from the fullscreen report.
+        let restore = Bounds::new(point(px(200.0), px(120.0)), size(px(1400.0), px(800.0)));
+        let mut tracker = crate::placement::Tracker::new(None);
+        let (before, turn) = tracker
+            .changed(WindowBounds::Windowed(Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(720.0)))), false);
+        tracker.settled(turn.unwrap());
+        cx.update(|cx| note_window(cx, before));
+        let (fullscreen, turn) = tracker.changed(WindowBounds::Fullscreen(restore), false);
+        assert_eq!(turn, None, "a fullscreen report waited to settle as a normal placement");
+        cx.update(|cx| note_window(cx, fullscreen));
+
+        cx.quit();
+
+        assert_eq!(
+            read(dir.path()).unwrap().window,
+            Some(WindowPlacement { x: 200, y: 120, width: 1400, height: 800, maximized: false })
+        );
     }
 }
