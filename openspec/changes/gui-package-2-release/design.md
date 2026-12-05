@@ -59,11 +59,18 @@ Step changes:
 | Linux dependencies | `build-essential pkg-config` + WebKitGTK, appindicator, rsvg, xdo, libssl | `build-essential pkg-config libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libvulkan-dev` |
 | Linux packagers | — | `taiki-e/install-action` with `tool: cargo-deb,cargo-generate-rpm`, Linux only |
 | GUI | `just package gui_tauri <arch>` | `just package gui <arch>` |
-| Upload | `build/opai-gui_tauri_*.{zip,deb,rpm}` | `build/opai-gui_*.{zip,deb,rpm}` plus `!build/opai-gui_tauri_*` |
+| Upload | `build/opai-gui_tauri_*.{zip,deb,rpm}` | `build/opai-gui_*.{zip,deb,rpm}` |
 | Env | `OPAI_OTEL_*`, `VITE_FARO_URL` | `OPAI_OTEL_*` |
+| x64 Linux runner | `ubuntu-latest` | `ubuntu-24.04` |
 
-The exclusion pattern is defensive. CI never builds `gui_tauri`, but `opai-gui_*` matches `opai-gui_tauri_*`, and an
-excluded pattern costs nothing. `if-no-files-found: error` stays, so a run that produces no GUI asset fails.
+No exclusion pattern for `opai-gui_tauri_*`: CI never builds `gui_tauri`, so no such file can be in `build/`.
+`if-no-files-found: error` stays, so a run that produces no GUI asset fails.
+
+The x64 Linux runner is pinned to `ubuntu-24.04`, matching the arm64 `ubuntu-24.04-arm`. A binary needs the glibc it
+was linked against, so the runner's Ubuntu sets the oldest distro the packages install on. The first dry run found
+that `ubuntu-latest` had become Ubuntu 26.04: its x64 `.deb` required `libc6 (>= 2.43)` and its `.rpm`
+`GLIBC_2.43`, which Ubuntu 24.04 and Fedora 40 (2.39) and Debian 13 (2.41) don't have. The arm64 packages, built on
+24.04, required 2.39. This also covers the x64 CLI zip, built on the same runner.
 
 The packagers are installed through `taiki-e/install-action`, which the workflow already uses for `just`. Versions are
 pinned (`cargo-deb@3`, `cargo-generate-rpm@0.21.1`, or the versions current when this is implemented, recorded in the
@@ -108,10 +115,9 @@ installed app is refused by macOS itself ("needs a newer version of macOS").
 - System Requirements: macOS `15+, Apple Silicon only` (from 12+). Linux GPU row: a Vulkan driver is required to run
   the GUI (GPUI renders with Vulkan), while the GPU is still optional for inference. Windows and Linux OS rows are
   unchanged (slice 2 D7).
-- Build → Dependencies: the GUI no longer needs Node.js/pnpm. On Linux it needs the four development packages and
-  `cargo install --locked cargo-deb cargo-generate-rpm`.
-- Troubleshooting "App Is Damaged/Blocked…": the macOS bundle is now ad-hoc signed as a whole, so a downloaded copy
-  shows the unidentified-developer prompt rather than "damaged". The `xattr` workaround stays.
+- Build → Dependencies: the GUI no longer needs Node.js/pnpm, so that list is removed. No Linux development packages
+  or packagers are listed (decided after review).
+- Troubleshooting "App Is Damaged/Blocked…": left as it is (decided after review).
 
 ### Division across crates
 

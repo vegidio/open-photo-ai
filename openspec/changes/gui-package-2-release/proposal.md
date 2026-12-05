@@ -14,8 +14,9 @@ so it fits in one change. Slices 1 (`gui-update-check`) and 2 (`gui-package-1-bu
   x64/arm64). Windows is still built on Windows runners, so the `.exe` gets its icon and VERSIONINFO. The published
   names stay `opai-gui_<os>_<arch>.{zip,deb,rpm}`, the names 26.11.0 used for the Tauri GUI. The bundle inside also
   keeps its name (`OpenPhotoAI.app`, `OpenPhotoAI.exe`, package `open-photo-ai`), so existing installs are upgraded in
-  place. The artifact upload excludes `opai-gui_tauri_*` explicitly, so a Tauri file can never be released by
-  accident.
+  place. CI never builds `gui_tauri`, so no `opai-gui_tauri_*` file exists to be uploaded. The x64 Linux build
+  runs on `ubuntu-24.04` (pinned, like the arm64 one), so the packages need no newer glibc than the supported distros
+  have.
 - **CI builds `gui`'s dependencies, not Tauri's.** The Linux build installs the GPUI development packages (Vulkan,
   Wayland, xkbcommon-x11, fontconfig) instead of WebKitGTK and the other Tauri packages. It also installs `cargo-deb` and
   `cargo-generate-rpm`. pnpm and the Tauri frontend leave the build job.
@@ -31,9 +32,8 @@ so it fits in one change. Slices 1 (`gui-update-check`) and 2 (`gui-package-1-bu
   version check: on macOS 12–14 the app installs, and macOS refuses to open it with its own "needs a newer version"
   message (`LSMinimumSystemVersion` 15.0).
 - **README.** The system requirements table raises macOS to 15+ (Apple Silicon). The Linux GPU row says a Vulkan driver
-  is required for the GUI. The build instructions drop Node.js/pnpm for the GUI, and list the Linux development
-  packages plus `cargo-deb`/`cargo-generate-rpm`. The macOS troubleshooting entry is reworded for an ad-hoc-signed app,
-  whose warning says the developer is unidentified rather than that the app is damaged.
+  is required for the GUI. The build instructions drop Node.js/pnpm for the GUI. The troubleshooting entry is left
+  as it is.
 - **BREAKING (users):** macOS 12–14 can no longer run the released GUI. The CLI is unaffected.
 
 ## Capabilities
