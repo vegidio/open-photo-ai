@@ -173,7 +173,9 @@ The window SHALL be able to ask for only the pages the application links to - th
 the releases page - to be opened: which address a link opens SHALL be decided outside the window, not by anything the
 window sends.
 
-If the page cannot be opened, the dialog SHALL stay open and unchanged, and the failure SHALL be logged.
+If the page cannot be opened, the dialog SHALL stay open and unchanged. Where the platform reports the failure back to
+the application, the failure SHALL be logged. Where it reports nothing back, as when the request is handed to the
+system without a result, nothing is logged, and the dialog still stays open and unchanged.
 
 #### Scenario: Opening the repository
 
@@ -191,6 +193,12 @@ If the page cannot be opened, the dialog SHALL stay open and unchanged, and the 
 
 - **WHEN** the window asks for a page to be opened that is not one of the pages the application links to
 - **THEN** nothing is opened
+
+#### Scenario: A page that cannot be opened
+
+- **WHEN** the user clicks a link and the system cannot open its page
+- **THEN** the application window still shows the About dialog, unchanged
+- **AND** the failure is logged if the platform reported it back
 
 ### Requirement: On macOS the window has no title bar of its own
 
