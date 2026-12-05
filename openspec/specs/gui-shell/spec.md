@@ -20,9 +20,6 @@ application's state; that there are four of them, and where each one is, does no
 overlays the canvas rather than displacing it, so folding and unfolding it SHALL NOT change the size
 of the canvas.
 
-The one exception is a window that could not draw itself. It shows the recovery screen in place of all four regions,
-until it is reloaded.
-
 #### Scenario: The frame with no image open
 
 - **WHEN** the application window is shown with no image open
@@ -32,46 +29,6 @@ until it is reloaded.
 
 - **WHEN** the image drawer is folded away or unfolded
 - **THEN** the preview canvas keeps the size it had, because the drawer is drawn over it
-
-### Requirement: A window that cannot draw itself shows a way to recover
-
-When drawing the window fails with an error nothing else handled, the window SHALL NOT be left blank. It SHALL show
-a recovery screen that carries:
-- a title saying something went wrong
-- a sentence saying the application hit an unexpected error, that reloading usually fixes it, and that settings are
-  kept but unsaved work in the session is lost
-- the error's own text, which can be selected and copied
-- **Reload**, which reloads the window
-- **Show logs**, which shows the log file in the platform's file manager, as the settings dialog's Show logs does
-
-The screen's text SHALL be in the language the application is running in. If the log file cannot be shown, the user
-SHALL be told, as the settings dialog tells them.
-
-The window SHALL still be shown when the failure happens during its very first drawing. A window that ships hidden
-and never becomes visible is the blank window this requirement exists to prevent.
-
-#### Scenario: A drawing error
-
-- **WHEN** part of the window throws an error while it is being drawn
-- **THEN** the recovery screen replaces the window's contents
-- **AND** it shows the error's text
-
-#### Scenario: A crash on the first drawing
-
-- **WHEN** the window's first drawing fails
-- **THEN** the window is shown with the recovery screen on it
-
-#### Scenario: Reloading
-
-- **WHEN** the user presses Reload on the recovery screen
-- **THEN** the window reloads and draws the application again
-- **AND** the user's settings are as they were
-
-#### Scenario: Showing the log from the recovery screen
-
-- **WHEN** the user presses Show logs on the recovery screen
-- **THEN** the log file is shown selected in the platform's file manager
-- **AND** a failure to show it is reported to the user
 
 ### Requirement: The navbar identifies the application and its version
 
@@ -169,9 +126,9 @@ SHALL change nothing else.
 Each link in the About dialog SHALL open its page in the system's default browser. Neither SHALL navigate the
 application window, however it is clicked.
 
-The window SHALL be able to ask for only the pages the application links to - the repository, the author's website and
-the releases page - to be opened: which address a link opens SHALL be decided outside the window, not by anything the
-window sends.
+The window SHALL be able to open only the pages the application links to - the repository, the author's website and
+the releases page. A control SHALL name which of those pages it opens rather than carry an address, so nothing in the
+window can open an arbitrary one.
 
 If the page cannot be opened, the dialog SHALL stay open and unchanged. Where the platform reports the failure back to
 the application, the failure SHALL be logged. Where it reports nothing back, as when the request is handed to the
@@ -191,8 +148,8 @@ system without a result, nothing is logged, and the dialog still stays open and 
 
 #### Scenario: The window cannot open an arbitrary address
 
-- **WHEN** the window asks for a page to be opened that is not one of the pages the application links to
-- **THEN** nothing is opened
+- **WHEN** any link or control in the window opens a page
+- **THEN** it is the repository, the author's website or the releases page, and no other address
 
 #### Scenario: A page that cannot be opened
 
@@ -329,7 +286,7 @@ bytes, so that a camera RAW, a TIFF and a HEIF are drawn like any other photogra
 - **WHEN** the user opens an image
 - **THEN** the canvas draws it in place of the drag-and-drop invitation
 
-#### Scenario: A format the interface cannot decode on its own
+#### Scenario: A camera RAW, a TIFF or a HEIF
 
 - **WHEN** the current image is a camera RAW, a TIFF or a HEIF
 - **THEN** the canvas draws it
@@ -658,7 +615,7 @@ rather than its location, and SHALL carry a control for picking that image out o
 - **WHEN** more images are open than fit across the strip
 - **THEN** the strip scrolls horizontally to reach the rest
 
-#### Scenario: An image whose format the interface cannot decode
+#### Scenario: A camera RAW, a TIFF or a HEIF thumbnail
 
 - **WHEN** an open image is a camera RAW, a TIFF or a HEIF
 - **THEN** its thumbnail draws the photograph like any other
@@ -1061,7 +1018,8 @@ Only the canvas SHALL wait. The rest of the window - the file's name, the miniat
 the chosen thumbnail - SHALL report the new image at once, because those are the acknowledgement that
 the user's choice landed.
 
-An image whose pixels cannot be served SHALL NOT be waited for, and SHALL become current immediately.
+An image the application cannot draw - its file could not be read, measured or decoded - SHALL NOT be waited for, and
+SHALL become current immediately.
 
 #### Scenario: Choosing another image
 
@@ -1077,7 +1035,7 @@ An image whose pixels cannot be served SHALL NOT be waited for, and SHALL become
 
 #### Scenario: An image that cannot be drawn
 
-- **WHEN** the user makes an image whose pixels cannot be served the current one
+- **WHEN** the user makes an image the application cannot draw the current one
 - **THEN** the canvas stops drawing the previous photograph at once rather than waiting for pixels
   that will never arrive
 

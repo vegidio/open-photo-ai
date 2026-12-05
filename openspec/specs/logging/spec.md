@@ -522,10 +522,6 @@ an application has started telemetry, the records that reach the file SHALL also
 if the build names one: this library's, the front end's and the inference runtime's. Units of work that were
 recorded as spans SHALL be sent as traces, and a record emitted inside one SHALL carry that trace.
 
-An application SHALL be able to mark a record as the file's alone. A record so marked SHALL be written to the file as
-any other, and SHALL NOT be sent to the collector. This exists for records whose account reaches the collector by
-another path, so the collector does not receive the same fact twice.
-
 Sending SHALL NOT change the file. A record SHALL be written to `opai.log` exactly as it would be with telemetry never
 started, and a record discarded on the way to the collector SHALL still reach the file. The only records telemetry
 adds to the file are its own: that it started, and that sending failed.
@@ -546,12 +542,6 @@ adds to the file are its own: that it started, and that sending failed.
 
 - **WHEN** the same work is run once with telemetry started and once without
 - **THEN** the records the work produced are written to the file identically in both runs
-
-#### Scenario: A record marked as the file's alone
-
-- **WHEN** an application emits a warning marked as the file's alone while telemetry is running
-- **THEN** the warning is written to the file
-- **AND** the collector does not receive it
 
 ### Requirement: Nothing is sent unless the application starts telemetry and the build names a collector
 
@@ -982,17 +972,9 @@ parameter value or error message SHALL identify a measurement.
 
 Each request a graphical application's window makes of it SHALL be a unit of work, sent to the collector as a span
 while telemetry is running. The units of work this library does to serve a request SHALL be its children, including
-work handed to another thread. So one enhancement the window asked for is one trace.
+work handed to another thread. So one enhancement the window asked for is one trace, rooted in the request's span.
 
-Where that trace begins SHALL depend on the window:
-- **When the request names a trace the window started,** the request's span SHALL continue that trace, as a child of
-  the span the request names. So the window's work and the backend's are one trace, rooted in the window.
-- **When the request names no trace, or names one that cannot be read,** the request's span SHALL root a new trace,
-  and the request SHALL be served exactly as it would otherwise be. A trace the window named badly SHALL NOT fail
-  the request.
-
-What the request names SHALL NOT reach the file. The file SHALL carry the request's identifier as before, and nothing
-else of the request's context.
+The file SHALL carry the request's identifier, and nothing else of the request's context.
 
 A request's span SHALL say whether the request finished, stopped or failed. A failed request's span SHALL be marked as
 failed, carrying the reason. A stopped one SHALL NOT be.
@@ -1002,27 +984,9 @@ analytics off is not reported anywhere.
 
 #### Scenario: An enhancement from the window
 
-- **WHEN** the window asks for an enhancement while telemetry is running, naming no trace
+- **WHEN** the window asks for an enhancement while telemetry is running
 - **THEN** the collector receives one trace whose root is the window's request
 - **AND** the enhancement's span is a child of that request
-
-#### Scenario: An enhancement in a trace the window started
-
-- **WHEN** the window asks for an enhancement while telemetry is running, naming a trace and a span of its own
-- **THEN** the request's span belongs to that trace, as a child of the span the window named
-- **AND** the enhancement's span is a child of the request's span, in the same trace
-
-#### Scenario: A trace that cannot be read
-
-- **WHEN** the window asks for an enhancement naming a trace in a form that cannot be read
-- **THEN** the enhancement is served as it would be had the window named no trace
-- **AND** the request's span roots a new trace
-
-#### Scenario: The named trace stays out of the file
-
-- **WHEN** an enhancement asked for under a named trace records a failure in the file
-- **THEN** the record carries the run's identifier
-- **AND** carries nothing of the trace the window named
 
 #### Scenario: A photograph described on another thread
 
@@ -1089,98 +1053,3 @@ restore or focus that window, it SHALL record why, in the file rather than on a 
 
 - **WHEN** a second launch is refused and the running application cannot show or focus its window
 - **THEN** the running application's file holds a warning saying so, with the reason
-
-### Requirement: A graphical application's window records the failures only it observes
-
-A graphical application's window runs code this library never sees, and its failures otherwise go only to a
-console no user can open. Each failure only the window observes SHALL be recorded in the file, under the graphical
-application's identity. That covers:
-- an error raised while drawing the window
-- an error nothing caught
-- a promise rejection nothing handled
-- a failure the window catches and continues through
-
-While telemetry is running, each of these records SHALL reach the collector once, as every other record does. A
-failure SHALL NOT be sent a second time by any other path.
-
-A record SHALL carry what the window said about the failure, and the error's own text. It SHALL also carry the stack
-and, for a drawing error, the drawn component path, when the error has them. Each SHALL be written on one line of
-the file, however many lines the stack has.
-
-**Severity:**
-- An error raised while drawing the window SHALL be recorded at error severity. It is what the window does not
-  survive: nothing is left on screen except the way to recover.
-- Every other failure the window observes SHALL be recorded at warning severity.
-
-**Once:**
-- A failure the window receives in answer to one of its requests SHALL NOT be recorded by the window, at any
-  severity, when the graphical application or this library has already recorded it or it was a stop. The requirement
-  that a failure is recorded once, where it happened, already demands that.
-- A request that failed without ever reaching the graphical application's handling of it SHALL be recorded by the
-  window, because nothing else can. This includes a request that could not be delivered.
-
-Recording a failure SHALL NOT change what the window does about it, and SHALL NOT be a unit of work of its own.
-Recording is not a request of the window's that is sent to the collector as a span.
-
-#### Scenario: A drawing error
-
-- **WHEN** part of the window throws an error while it is being drawn
-- **THEN** one record at error severity in the file names the error and carries the drawn component path
-
-#### Scenario: A rejection nothing handled
-
-- **WHEN** a promise in the window rejects and nothing handles it
-- **THEN** one record at warning severity in the file carries the rejection's reason
-
-#### Scenario: A failure the window catches
-
-- **WHEN** copying a failure's reason to the clipboard is refused
-- **THEN** one record at warning severity in the file says the copy was refused and why
-
-#### Scenario: A failure the library already recorded
-
-- **WHEN** the window asks for an enhancement, the enhancement fails, and the window shows the user a notice
-- **THEN** exactly one record at warning severity or above describes that failure, and it is the library's
-
-#### Scenario: A stop
-
-- **WHEN** the window stops an analysis it asked for, and the analysis answers that it was stopped
-- **THEN** the window records nothing about it
-
-#### Scenario: Records while telemetry runs
-
-- **WHEN** the window records a failure while telemetry is running
-- **THEN** the file holds the record
-- **AND** the collector receives the record once
-- **AND** no span is sent for the recording itself
-
-### Requirement: The window's records are bounded
-
-A failure in the window can repeat every time something is drawn, and a file that grows with every frame would bury
-everything else. The window's records SHALL therefore be bounded:
-- **The same failure** SHALL be recorded once for as long as the window is loaded. A reload starts again.
-- **The number of records one load of the window writes** SHALL be bounded. Once the bound is reached, one record
-  SHALL say that the window's further records are being dropped, and nothing more is written until a reload.
-- **Each text a record carries** SHALL be bounded in length, and a text cut short SHALL say so.
-
-A failure to record SHALL NOT itself be recorded. The window SHALL go on as it would have.
-
-#### Scenario: A failure that repeats
-
-- **WHEN** the same failure happens many times while the window is loaded
-- **THEN** the file holds one record of it
-
-#### Scenario: A window that fails without end
-
-- **WHEN** the window observes more distinct failures than one load may record
-- **THEN** the file holds records up to the bound, and one record saying the rest are dropped
-
-#### Scenario: A very long stack
-
-- **WHEN** a failure's stack is longer than a record may carry
-- **THEN** the record carries the start of it and says it was cut short
-
-#### Scenario: A window with nowhere to record
-
-- **WHEN** a failure is observed while its record cannot be delivered
-- **THEN** the window goes on as it would have, and does not try to record that the record was lost

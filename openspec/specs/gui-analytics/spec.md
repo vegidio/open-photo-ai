@@ -128,9 +128,12 @@ names the application already uses, such as an enhancement family or a processor
 
 While it is sending, the graphical application SHALL send a span for each user action that starts work in the
 library: opening images, describing them, enhancing, analysing for Autopilot, detecting faces, exporting, and
-showing a file in the file manager. Each span SHALL be named after the action, with the names the previous graphical
-application gave its requests, and SHALL last until the work it started has ended. All the work the library does for
-the action SHALL be in the same trace, beneath that span.
+showing a file in the file manager. Each span SHALL be opened under the `gui::command` target and named after the
+action with the fixed names the existing trace queries and dashboards select on: `open_images` (images chosen with the
+picker), `describe_images` (images dropped on the canvas), `enhance`, `suggest` (an Autopilot analysis),
+`detect_faces`, `export` (one file of an export batch), `reveal_export` and `reveal_image`. Each SHALL last until the
+work it started has ended. All the work the library does for the action SHALL be in the same trace, beneath that
+span.
 
 An action whose work failed SHALL have its span marked as failed, carrying the reason. A stopped action SHALL NOT be
 marked as failed. A span SHALL carry nothing beyond its name, its timing, how it ended, and what every span the
@@ -149,6 +152,11 @@ Recording the analytics choice SHALL have no span.
 
 - **WHEN** an enhancement the user asked for fails while the application is sending
 - **THEN** the `enhance` span is marked as failed with the reason
+
+#### Scenario: Images dropped on the canvas
+
+- **WHEN** the user drops images on the canvas while the application is sending
+- **THEN** the collector holds one trace whose root is a `describe_images` span under the `gui::command` target
 
 #### Scenario: A reveal carries no path
 

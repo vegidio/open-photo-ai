@@ -4,47 +4,47 @@
 
 Running enhancements over an open image from the window: asking for a chain, stopping one that is
 still running, what the application reports while it works, and how the enhanced pixels reach the
-interface that asked for them.
+screen.
 
 ## Requirements
 
-### Requirement: The interface can ask for an open image to be enhanced
+### Requirement: The window can ask for an open image to be enhanced
 
 The application SHALL accept a request to run an ordered chain of operations over one open image, and
-SHALL answer with the enhanced result's own identity together with its dimensions.
+SHALL answer with the enhanced result: its pixels, its own identity and its dimensions.
 
-The source SHALL be named by the identity the application already addresses its pixels by, so the
-interface names a photograph the same way whatever it is asking for. A request naming an identity the
-application has not admitted SHALL be refused.
+The source SHALL be one of the window's open images, named by its file together with the identity it
+was admitted under, so the window names a photograph the same way whatever it is asking for. A
+source whose file has been rewritten since it was opened, so its bytes no longer carry that
+identity, SHALL be refused rather than run.
 
 Each operation SHALL name its family, the model within that family, the precision to run it at, and
-the values that model takes. The interface SHALL NOT be required to compose those into a single
-encoded string: every part is published by the application's own catalogue, and naming them
-separately is what keeps the two from drifting.
+the values that model takes, each as its own part rather than composed into a single encoded string:
+every part is published by the application's own catalogue, and naming them separately is what keeps
+the two from drifting.
 
 An empty chain SHALL be accepted and SHALL answer with the source unchanged. A user who has toggled
 every enhancement off is asking a meaningful question, not making a mistake.
 
 #### Scenario: A chain is run
 
-- **WHEN** the interface asks for an admitted image to be enhanced by a chain of one or more
-  operations
+- **WHEN** the window asks for an open image to be enhanced by a chain of one or more operations
 - **THEN** the chain is run in the order given, each operation over the result of the one before it,
-  and the enhanced result's identity and dimensions are answered
+  and the enhanced result is answered with its identity and dimensions
 
 #### Scenario: The result is identified by what produced it
 
 - **WHEN** two different chains are run over the same source image
 - **THEN** the two results carry different identities, and neither carries the source's own
 
-#### Scenario: A source that was never opened
+#### Scenario: A source rewritten since it was opened
 
-- **WHEN** a request names a source identity the application has not admitted
+- **WHEN** a run is asked for over an open image whose file was rewritten after it was opened
 - **THEN** it is refused and nothing is run
 
 #### Scenario: An empty chain
 
-- **WHEN** the interface asks for an admitted image to be enhanced by no operations at all
+- **WHEN** the window asks for an open image to be enhanced by no operations at all
 - **THEN** the request succeeds and the source's pixels are what the result denotes
 
 ### Requirement: A run enhances the image as the user has framed it
@@ -54,7 +54,7 @@ over the framed pixels rather than over the whole photograph.
 
 The result of such a run SHALL be identified by what produced it — the framed pixels and the chain —
 so that the same chain run over two different framings of one photograph answers two different
-results, and neither can be served where the other was asked for.
+results, and neither can be drawn where the other was asked for.
 
 Work already done for one framing SHALL NOT be reused for another. A run over a newly framed
 photograph SHALL produce the enhancement of that framing, whatever the application has already
@@ -67,7 +67,7 @@ discard everything already computed for that photograph.
 
 #### Scenario: A chain over a framed image
 
-- **WHEN** the interface asks for an admitted image to be enhanced and carries a crop with the request
+- **WHEN** the window asks for an open image to be enhanced and carries a crop with the request
 - **THEN** the chain runs over the framed pixels, and the result's dimensions are those of the
   enhanced framing
 
@@ -83,7 +83,7 @@ discard everything already computed for that photograph.
 
 #### Scenario: No crop
 
-- **WHEN** the interface asks for an admitted image to be enhanced and carries no crop
+- **WHEN** the window asks for an open image to be enhanced and carries no crop
 - **THEN** the chain runs over the whole photograph
 
 #### Scenario: A framing that changes nothing
@@ -221,57 +221,53 @@ than refused by a second record that has not been kept in step.
 - **WHEN** a chain names any model the library publishes, at a precision it publishes that model at
 - **THEN** the chain runs, whether or not the application has been changed since that model was added
 
-### Requirement: A run in flight can be stopped from the window
+### Requirement: A run in flight is stopped once the window no longer wants it
 
-The interface SHALL be able to stop a run it has asked for, and a stopped run SHALL produce no image
-at all - neither the operations that had already finished, nor the partly-covered result the stop
-landed in.
+The window SHALL hold the means of stopping the run in flight, and SHALL stop it as soon as it no
+longer wants it. A stopped run SHALL produce no image at all - neither the operations that had
+already finished, nor the partly-covered result the stop landed in.
 
-The interface SHALL identify the run it means to stop, and a request naming a run that is no longer
-the one in flight SHALL do nothing. A stop that arrives before its run has begun SHALL still take
-effect on it, since the two cross the boundary independently and either may arrive first.
+Stopping is cooperative, so a run may finish without noticing it was asked to stop. The window SHALL
+tell each run apart from the runs before it, and an outcome from a run that is no longer the one in
+flight SHALL be dropped as a stop is, whatever it answered, so a run the window has let go of can
+never put its result on screen.
 
 Stopping SHALL be reported distinguishably from failing. A user who has changed their mind has not
 been told their enhancement broke.
 
 #### Scenario: Stopping a run
 
-- **WHEN** the interface stops a run it asked for while that run is still working
+- **WHEN** the window stops a run while that run is still working
 - **THEN** the run stops, no image is produced, and the outcome is reported as stopped rather than as
   failed
 
-#### Scenario: Stopping a run that has already been replaced
+#### Scenario: A displaced run that finishes anyway
 
-- **WHEN** the interface asks to stop a run that is no longer the one in flight
-- **THEN** nothing is stopped and the run that is in flight continues
-
-#### Scenario: A stop that overtakes its own run
-
-- **WHEN** a stop for a run arrives before the request that starts it
-- **THEN** that run does not go on to do work that nobody is waiting for
+- **WHEN** a run the window has stopped finishes with a result before it noticed the stop
+- **THEN** that result is not held or drawn, and the run in flight continues
 
 ### Requirement: The application runs one enhancement at a time
 
 Asking for a run while another is in flight SHALL stop the one in flight before the new one begins.
 
 The window draws one enhanced image, so a second run is always a statement that the first is no
-longer wanted - the user has changed the enhancements, or moved to another photograph. Making the
-application enforce that, rather than trusting the interface to ask, is what keeps an abandoned run
-from holding models in memory and occupying the processor it was given.
+longer wanted - the user has changed the enhancements, or moved to another photograph. Starting a
+run always stopping the one before it, rather than relying on each caller to stop it first, is what
+keeps an abandoned run from holding models in memory and occupying the processor it was given.
 
 #### Scenario: A second run replaces the first
 
-- **WHEN** the interface asks for a run while an earlier run is still working
+- **WHEN** the window asks for a run while an earlier run is still working
 - **THEN** the earlier run is stopped and produces no image, and the new run proceeds
 
-#### Scenario: The interface never asked for the stop
+#### Scenario: No separate stop was asked for
 
-- **WHEN** an earlier run is displaced without the interface having asked for it to be stopped
+- **WHEN** an earlier run is displaced by a new one without a stop having been asked for first
 - **THEN** it still stops, and still holds no models once it has
 
 ### Requirement: A run reports what it is doing while it works
 
-The application SHALL report a run's progress to the interface as it advances, and each report SHALL
+The application SHALL report a run's progress to the window as it advances, and each report SHALL
 carry which operation it is about, how far the whole chain has got, and whether that operation's
 model is being fetched or being run.
 
@@ -292,8 +288,10 @@ An operation whose result the application already knew SHALL advance the chain's
 operation's whole share without being reported as either fetched or run. It did neither, and a run
 made entirely of such operations therefore finishes without ever reporting work.
 
-Reports SHALL be limited to a rate an interface can draw. A run over a large photograph produces
-thousands of them and a progress indicator has about a hundred distinct positions.
+Reports SHALL be limited to a rate the window can draw: the window SHALL draw at most the latest
+report once a frame, and a report overtaken by a newer one before it is drawn SHALL be dropped. A run
+over a large photograph produces thousands of them and a progress indicator has about a hundred
+distinct positions.
 
 #### Scenario: A model is being run
 
@@ -329,57 +327,55 @@ thousands of them and a progress indicator has about a hundred distinct position
 - **WHEN** every operation in a chain has a result already held
 - **THEN** the run completes without reporting any work having been done
 
-### Requirement: The enhanced result's pixels are served to the interface
+### Requirement: The enhanced result is drawn from the pixels the run produced
 
-The application SHALL serve the pixels of the enhanced result to the interface by the same route and
-in the same terms as an open image's own: addressed by the result's identity, bounded on the longest
-edge where a bound is asked for, and served at the result's own dimensions where none is.
-
-The interface SHALL NOT receive the pixels as part of the answer to the run itself. A full-resolution
-enlargement is tens of megabytes and the window has a way to fetch pixels already; carrying them
-through the answer would put them on the message channel and make the interface responsible for
-holding them.
+The enhanced view SHALL draw the result from the pixels the run produced, held in memory and shared
+with the view rather than copied, written to disk or encoded. It SHALL be drawn through the same
+reductions as an open image's own: bounded on the longest edge at the size the view draws it, at the
+result's own dimensions where no bound applies, and reused while its rendition is held.
 
 #### Scenario: Drawing the enhanced result
 
-- **WHEN** the interface requests the pixels of an enhanced result by its identity
-- **THEN** they are served, at the requested bound or at the result's own dimensions
+- **WHEN** the enhanced view draws a result
+- **THEN** it is drawn at the view's bound, or at the result's own dimensions, from the pixels the run
+  produced
 
-#### Scenario: The answer to a run carries no pixels
+#### Scenario: A result is never read from disk
 
 - **WHEN** a run finishes
-- **THEN** what is answered describes the result and does not contain it
+- **THEN** its result is drawn without any file being written or read for it
 
 ### Requirement: Only the most recent enhanced result is held
 
-The application SHALL hold the result of the most recent completed run, and SHALL stop serving any
-result a later run has displaced.
+The application SHALL hold the result of the most recent completed run, and SHALL let go of any
+result a later run has displaced, together with every rendition made of it.
 
-It SHALL also stop holding a result once the image it was made from is no longer open, so a result is
-released by the user finishing with the photograph as well as by a later run replacing it. Holding
-only until the next run is what left a large result resident for the whole session when no next run
-came.
+It SHALL also stop holding a result once it no longer belongs to the image being looked at - the
+image it was made from is closed, is no longer the current one, or no longer carries enhancements -
+so a result is released by the user finishing with the photograph as well as by a later run
+replacing it. Holding only until the next run is what left a large result resident for the whole
+session when no next run came.
 
-A request for a result that is no longer held SHALL be refused distinguishably from one naming a
-result that never existed, so an interface drawing a stale address can tell the two apart.
+A run that fails or is stopped SHALL leave the held result as it was.
 
 Holding one is what bounds the cost: a fourfold enlargement of a large photograph is over a gigabyte
 of pixels, and holding every result a user had passed through would grow without limit over a session.
 
 #### Scenario: A superseded result
 
-- **WHEN** the pixels of an enhanced result are requested after a later run has completed
-- **THEN** the request is refused, and reported as no longer held rather than as unknown
+- **WHEN** a later run over the same image completes
+- **THEN** the earlier result's pixels and renditions are no longer held, and the later result is
+  drawn
 
 #### Scenario: A result whose image has been closed
 
-- **WHEN** the pixels of an enhanced result are requested after the image it was made from was closed
-- **THEN** the request is refused, and reported as no longer held rather than as unknown
+- **WHEN** the image a result was made from is closed
+- **THEN** the result's pixels and renditions are no longer held
 
-#### Scenario: A result that never existed
+#### Scenario: A run that fails after a result is held
 
-- **WHEN** pixels are requested for an identity no run has produced
-- **THEN** the request is refused and reported as unknown
+- **WHEN** a run over the current image fails while an earlier result for it is held
+- **THEN** the earlier result is still held and drawn
 
 ### Requirement: Changing the framing starts a new run and lets go of the previous result
 
@@ -446,21 +442,6 @@ releasing prevents.
 
 - **WHEN** a run that was enhancing an image finishes after that image was closed
 - **THEN** its result is not held, and the run is reported as stopped
-
-### Requirement: The record of produced results is bounded
-
-The record the application keeps of results it has produced SHALL NOT grow without limit for the life
-of the process.
-
-An identity old enough to have left that record SHALL be refused as unknown. Nothing can still be
-drawing it: an address is held because a pane is drawing it, and a pane draws a result because the run
-that produced it was recent.
-
-#### Scenario: A long session producing many results
-
-- **WHEN** the application has produced more results than the record holds
-- **THEN** the record has not grown past its limit, and the most recent results are still reported as
-  no longer held once released
 
 ### Requirement: Each open image carries its own enhancements
 
@@ -886,7 +867,7 @@ result for an empty selection, and would have to be run again the moment the fac
 
 #### Scenario: A face-recovery operation is run
 
-- **WHEN** the interface asks for an admitted image to be enhanced by a face-recovery operation
+- **WHEN** the window asks for an open image to be enhanced by a face-recovery operation
   carrying two faces
 - **THEN** both are restored, and the result's identity and dimensions are answered
 

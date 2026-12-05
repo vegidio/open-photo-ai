@@ -3,9 +3,9 @@
 ## Purpose
 
 How the application takes image files from the user, what it records about each one without decoding
-it, and how an opened image's pixels reach the interface at whatever size the interface is drawing
-them - the preview canvas, a drawer thumbnail and the sidebar miniature being the same request at
-three bounds.
+it, and how an opened image's pixels reach the screen at whatever size the window is drawing them -
+the preview canvas, a drawer thumbnail and the sidebar miniature being the same rendition at three
+bounds.
 
 ## Requirements
 
@@ -20,14 +20,12 @@ is a choice.
 
 A picker that cannot be opened SHALL also yield no files, and the application SHALL NOT claim to tell
 that apart from a dismissal. The platform's picker reports both as the same answer - no selection -
-so a distinction drawn here would be invented rather than observed. Nothing the interface does
-differs between the two in any case: the user has added no images. The ambiguity SHALL be recorded in
-the log, where it is a diagnostic for whoever is debugging rather than something the interface acts
-on.
+so a distinction drawn here would be invented rather than observed. Nothing the window does differs
+between the two in any case: the user has added no images. The ambiguity SHALL be recorded in the
+log, where it is a diagnostic for whoever is debugging rather than something the window acts on.
 
-The picker's wording SHALL be supplied by the interface, which owns the application's translations,
-rather than written into the layer that opens it - so the picker speaks the language the rest of the
-window is speaking.
+The picker's title and filter name SHALL be taken from the window's translations, so the picker
+speaks the language the rest of the window is speaking.
 
 #### Scenario: Files are chosen
 
@@ -113,116 +111,107 @@ files twice reports them in the same order.
 - **WHEN** the same set of files is described on two occasions
 - **THEN** the records are reported in the same order both times
 
-### Requirement: An opened image's pixels are served to the interface at a requested size
+### Requirement: An opened image's pixels are drawn at the size the window draws them
 
-The application SHALL serve the pixels of an opened image to the interface, addressed by that
-image's identity together with a bound on the image's longest edge, and optionally a crop to apply
-before the bound.
+The window SHALL draw an opened image from a rendition of it: the image named by its identity, reduced
+so its longest edge is at most a bound, and optionally framed by a crop applied before the bound. The
+canvas, a drawer thumbnail and the sidebar miniature each ask for the rendition at the size they draw
+it, so a thumbnail never holds a photograph's full resolution.
 
-A bound SHALL cap the longest edge while preserving the image's aspect ratio. A request carrying no
-bound SHALL serve the image at its own dimensions. A bound at or above the image's longest edge
-SHALL serve the image at its own dimensions rather than enlarging it.
+A bound SHALL cap the longest edge while preserving the image's aspect ratio. A rendition with no
+bound SHALL be the image at its own dimensions. A bound at or above the image's longest edge SHALL
+give the image at its own dimensions rather than enlarging it.
 
-A request carrying a crop SHALL serve the framed pixels rather than the whole photograph, and the
-bound SHALL cap the longest edge of what is served — the framing, not the photograph it was taken
-from. A request carrying no crop SHALL be served exactly as it is today: the crop is an addition to
-what may be asked for, not a change to what an existing request means.
+A rendition carrying a crop SHALL be the framed pixels rather than the whole photograph, and the
+bound SHALL cap the longest edge of the framing, not of the photograph it was taken from. A rendition
+carrying no crop SHALL be the whole photograph.
 
-A bounded request carrying a crop SHALL show the same framing as the unbounded request carrying that
-crop, at the smaller size. What is served SHALL be the framing the crop describes, whether or not the
-application reduced the photograph first to avoid doing full-resolution work for a thumbnail.
+A bounded rendition carrying a crop SHALL show the same framing as the unbounded rendition carrying
+that crop, at the smaller size, whether or not the application reduced the photograph first to avoid
+doing full-resolution work for a thumbnail.
 
-A request whose crop cannot be read SHALL be refused rather than served without it, for the reason a
-malformed bound is refused: serving the whole photograph where a framing was asked for is a wrong
-answer that looks like a right one.
+The pixels drawn SHALL be those the application decodes from the file, not the file's own bytes - so
+what is drawn is what the enhancement pipeline will later operate on, including a camera RAW's
+development. They SHALL be handed to the window's renderer directly, narrowed to the eight bits per
+channel the screen draws, with no encoding step between the decoded pixels and the screen.
 
-The pixels served SHALL be those the application decodes from the file, not the file's own bytes -
-so what is drawn is what the enhancement pipeline will later operate on, including a camera RAW's
-development and the narrowing of a deeper image to what the transport can carry.
+Decoding and reducing SHALL happen off the window's main thread, and the view SHALL keep drawing
+what it already shows until the new rendition is ready, so the window does not stall while a large
+photograph is decoded.
+
+A rendition that cannot be made, because the file cannot be read or decoded, SHALL leave the view
+empty rather than drawing a stale photograph, and SHALL NOT be retried on every redraw while the same
+photograph and framing are followed.
 
 #### Scenario: A bounded rendition
 
-- **WHEN** the pixels of a 3000 x 2000 opened image are requested with a bound of 100
-- **THEN** an image 100 pixels on its longest edge is served, with the aspect ratio of the original
+- **WHEN** a 3000 x 2000 opened image is drawn with a bound of 100
+- **THEN** it is drawn from an image 100 pixels on its longest edge, with the aspect ratio of the
+  original
 
 #### Scenario: No bound
 
-- **WHEN** the pixels of an opened image are requested with no bound
-- **THEN** the image is served at its own dimensions
+- **WHEN** an opened image is drawn with no bound
+- **THEN** it is drawn from the image at its own dimensions
 
 #### Scenario: A bound larger than the image
 
-- **WHEN** the pixels of a 640 x 480 opened image are requested with a bound of 2000
-- **THEN** the image is served at 640 x 480 and is not enlarged
+- **WHEN** a 640 x 480 opened image is drawn with a bound of 2000
+- **THEN** it is drawn from the image at 640 x 480, not enlarged
 
 #### Scenario: A crop with no bound
 
-- **WHEN** the pixels of an opened image are requested with a crop and no bound
-- **THEN** the framed pixels are served, at the dimensions the crop's rectangle describes
+- **WHEN** an opened image is drawn with a crop and no bound
+- **THEN** the framed pixels are drawn, at the dimensions the crop's rectangle describes
 
 #### Scenario: A crop with a bound
 
-- **WHEN** the pixels of an opened image are requested with a crop and a bound smaller than the
-  framing
-- **THEN** the framing is served with its longest edge at the bound, showing what the unbounded
-  request with the same crop shows
+- **WHEN** an opened image is drawn with a crop and a bound smaller than the framing
+- **THEN** the framing is drawn with its longest edge at the bound, showing what the unbounded
+  rendition with the same crop shows
 
-#### Scenario: A crop that cannot be read
+#### Scenario: A format the platform's image viewers may not decode
 
-- **WHEN** a request carries a crop the application cannot parse
-- **THEN** it is refused, rather than the whole photograph being served
-
-#### Scenario: A format the interface cannot decode
-
-- **WHEN** the pixels of an opened camera RAW, TIFF or HEIF image are requested
-- **THEN** they are served, in a form the interface can draw
+- **WHEN** an opened camera RAW, TIFF or HEIF image is drawn
+- **THEN** its decoded pixels are drawn
 
 #### Scenario: An image with transparency
 
-- **WHEN** the pixels of an opened image carrying an alpha channel are requested
-- **THEN** they are served in a form that keeps the transparency, rather than composited away
+- **WHEN** an opened image carrying an alpha channel is drawn
+- **THEN** its transparency is kept rather than composited away
 
-### Requirement: Only files the user has opened can be served
+#### Scenario: A file that cannot be decoded
 
-The application SHALL serve pixels only for files it has admitted through one of the two routes
-above, or for an enhanced result it has itself produced from such a file, and SHALL address both by
-identity rather than by location.
+- **WHEN** the current image's file can no longer be read or decoded
+- **THEN** the canvas draws no photograph for it, and does not decode it again on every redraw
 
-A request naming an identity the application has not admitted SHALL be refused, and refused
-distinguishably from a file that was admitted and has since become unreadable.
+### Requirement: Only images the user has opened are drawn
 
-No file on the machine outside that set SHALL be reachable through this route, whatever is named in
-the request. The set of images the user has opened, together with what this application has produced
-from them, is the whole of what the interface is entitled to read.
+The window SHALL draw pixels only for files it has admitted through one of the two routes above, or
+for an enhanced result it has itself produced from such a file, and SHALL address both by identity.
 
-An enhanced result is reachable only while the application still holds it. It is produced from
-admitted files and never read from disk, so it widens what the interface may draw without widening
-what the interface may reach on the machine.
+Every rendition SHALL be asked for from an open image's record or from an enhanced result the
+application holds in memory; there SHALL be no route by which another file on the machine reaches the
+pipeline that decodes and draws.
 
-#### Scenario: An unknown identity
+A file rewritten since it was opened SHALL NOT be drawn under the identity it was opened with: its
+bytes are no longer the ones the window was told about, so drawing them under that name would show a
+photograph other than the one the window describes.
 
-- **WHEN** pixels are requested for an identity no admitted file carries
-- **THEN** the request is refused, and reported as unknown rather than as unreadable
+An enhanced result SHALL be drawn from the pixels the application holds in memory and never read
+from disk, so it widens what the window may draw without widening what the window may reach on the
+machine.
 
-#### Scenario: An admitted file that has gone away
+#### Scenario: A file rewritten since it was opened
 
-- **WHEN** pixels are requested for an admitted file that has since been deleted or become unreadable
-- **THEN** the request is refused, and reported as unreadable rather than as unknown
-
-#### Scenario: A location outside the opened set
-
-- **WHEN** a request names a location on the machine rather than an admitted identity
-- **THEN** nothing is served
+- **WHEN** an opened file's bytes change on disk after it was admitted, and it is then drawn
+- **THEN** the changed pixels are not drawn under the identity the file was opened with
 
 #### Scenario: An enhanced result the application holds
 
-- **WHEN** pixels are requested for the identity of an enhanced result the application still holds
-- **THEN** they are served, by the same route and in the same terms as an admitted file's
-
-#### Scenario: An enhanced result the application no longer holds
-
-- **WHEN** pixels are requested for the identity of an enhanced result a later run has displaced
-- **THEN** the request is refused rather than the file behind it being read
+- **WHEN** an enhanced result the application holds is drawn
+- **THEN** it is drawn from the pixels in memory, through the same reductions as an admitted file's,
+  without any file being read
 
 ### Requirement: An opened image can be shown to the user in the platform's file manager
 
@@ -256,11 +245,11 @@ one.
 The application SHALL show in the file manager only files it has admitted as open images, and a
 request naming anything else SHALL be refused with nothing shown.
 
-This is the same entitlement that governs serving pixels, applied to the other door out of the
-window: the set of images the user has opened is the whole of what the interface is entitled to
-reach, and the file manager is not an exception to that.
+This is the same entitlement that governs drawing pixels, applied to the other door out of the
+window: the set of images the user has opened is the whole of what the window reaches on the
+machine, and the file manager is not an exception to that.
 
-Unlike serving pixels, this SHALL hold for an open image the application could not measure. A file
+Unlike drawing pixels, this SHALL hold for an open image the application could not measure. A file
 whose header would not be read is still an image the user opened, and it is the one they are most
 likely to want to look at on disk.
 
@@ -274,99 +263,108 @@ likely to want to look at on disk.
 - **WHEN** the user asks for an open image whose header could not be read to be shown
 - **THEN** the platform's file manager opens with that file selected
 
-### Requirement: An identity and a bound always denote the same pixels
+### Requirement: A rendition is made once and reused while it is held
 
-Pixels served for a given identity, bound and crop SHALL be the same on every request, and the
-interface SHALL be told it may retain them.
+Pixels drawn for a given identity, bound and crop SHALL be the same every time, and a rendition
+already made SHALL be drawn again without decoding or reducing the file again, for as long as the
+application still holds it.
 
 An identity describes bytes, so what it addresses cannot change without the identity changing, and a
-bound and a crop are carried in the request rather than held by the application — so what a request
-denotes cannot go stale while the request stays the same. That is what lets the interface draw the
-same thumbnail repeatedly, and switch back to an image it has already shown, without the application
-decoding the file again.
+bound and a crop are part of what names a rendition - so a held rendition cannot go stale. That is
+what lets the window draw the same thumbnail repeatedly, and switch back to an image it has already
+shown, without decoding the file again.
 
-Two requests differing only in their crop SHALL be treated as two different requests, so a crop that
-changes never shows the framing the previous one asked for.
+The renditions held SHALL be bounded by the memory they occupy, the least recently drawn let go of
+first once the bound is reached, and a rendition let go of SHALL be made again when it is next drawn.
+The decoded photographs held SHALL be bounded likewise, and the canvas and the sidebar miniature
+drawing the same photograph SHALL share one decode of it rather than decoding it twice. Several
+requests for one rendition arriving together SHALL make it once.
 
-#### Scenario: The same request twice
+Two renditions differing only in their crop SHALL be two different renditions, so a crop that changes
+never shows the framing the previous one asked for.
 
-- **WHEN** the pixels for one identity and bound are requested twice
-- **THEN** the same image is served both times, and the interface is told the response may be reused
+#### Scenario: The same rendition twice
+
+- **WHEN** one identity is drawn at one bound twice while its rendition is still held
+- **THEN** the same image is drawn both times, and the file is not decoded again
 
 #### Scenario: The same crop twice
 
-- **WHEN** the pixels for one identity, bound and crop are requested twice
-- **THEN** the same framing is served both times
+- **WHEN** one identity is drawn at one bound and crop twice
+- **THEN** the same framing is drawn both times
 
 #### Scenario: A crop that changes
 
-- **WHEN** the pixels for one identity and bound are requested with two different crops
-- **THEN** each request is served its own framing
+- **WHEN** one identity is drawn at one bound with two different crops
+- **THEN** each is drawn with its own framing
+
+#### Scenario: A rendition that was let go of
+
+- **WHEN** a rendition was let go of to stay within the memory bound and is drawn again
+- **THEN** it is made again from the file and drawn
 
 ### Requirement: How a crop frames a photograph
 
 A crop SHALL carry a horizontal flip, a vertical flip, an angle of rotation and the rectangle to
 frame, and the application SHALL apply them in that order: flip horizontally, flip vertically,
 rotate, cut. The rectangle is expressed in the coordinate space of the rotated photograph, which is
-why the order is fixed rather than chosen per request.
+why the order is fixed rather than chosen per crop.
 
 A positive angle SHALL turn the photograph clockwise, matching the direction an on-screen rotation
 control reports, and the rotated photograph SHALL occupy the canvas its turned corners need rather
 than the original's dimensions. Any area of that canvas no source pixel covers SHALL be transparent,
-so a corner a rotation exposes is honest rather than filled with an invented colour, and what is
-served SHALL keep that transparency rather than compositing it away.
+so a corner a rotation exposes is honest rather than filled with an invented colour, and the framing
+SHALL keep that transparency rather than compositing it away.
 
 The rectangle SHALL be brought inside the rotated photograph's bounds before it is cut, so a
-rectangle that runs past an edge frames what exists rather than failing the request, and what is
-served SHALL always be at least one pixel on each edge. The interface cannot ask for pixels that were
-never there.
+rectangle that runs past an edge frames what exists rather than failing, and the framing SHALL
+always be at least one pixel on each edge. A crop cannot frame pixels that were never there.
 
 A framing SHALL keep the bit depth of the photograph it was taken from, so a developed camera RAW is
 not flattened to eight bits by being framed.
 
 #### Scenario: The three parts are applied in order
 
-- **WHEN** a request carries a crop with a flip, a rotation and a rectangle
-- **THEN** the photograph is flipped, then rotated, then cut, and the pixels served are those the
+- **WHEN** a crop with a flip, a rotation and a rectangle is applied
+- **THEN** the photograph is flipped, then rotated, then cut, and the framed pixels are those the
   rectangle frames in the rotated photograph
 
 #### Scenario: The direction a positive angle turns
 
-- **WHEN** a request carries a crop with a positive angle
-- **THEN** the photograph served has turned clockwise
+- **WHEN** a crop with a positive angle is applied
+- **THEN** the framed photograph has turned clockwise
 
 #### Scenario: A rectangle that runs past the edge
 
-- **WHEN** a request carries a crop whose rectangle extends beyond the rotated photograph
-- **THEN** the rectangle is brought inside those bounds and the framed pixels are served, rather than
-  the request being refused
+- **WHEN** a crop is applied whose rectangle extends beyond the rotated photograph
+- **THEN** the rectangle is brought inside those bounds and the pixels inside them are framed, rather
+  than the crop failing
 
 #### Scenario: A rotated photograph's uncovered corners
 
-- **WHEN** a request carries a crop that rotates the photograph and frames a corner no source pixel
-  covers
-- **THEN** that area is served as transparent rather than as a colour
+- **WHEN** a crop is applied that rotates the photograph and frames a corner no source pixel covers
+- **THEN** that area is transparent rather than a colour
 
 #### Scenario: A sixteen-bit photograph
 
-- **WHEN** a request carries a crop of a photograph holding sixteen bits per channel
-- **THEN** the framing is served without its depth being flattened
+- **WHEN** a crop is applied to a photograph holding sixteen bits per channel
+- **THEN** the framing keeps that depth rather than being flattened
 
-### Requirement: The formats the application opens can be reported to the interface
+### Requirement: The formats the window accepts are the decoder's own
 
-The application SHALL be able to report the set of file extensions it can open - the same set the
-file picker is filtered to.
+The set of file extensions the window accepts from a drop SHALL be the set the application's decoder
+opens - the same set the file picker is filtered to - read from the decoder rather than written down
+beside the window.
 
-The interface needs it because a file can arrive without passing through the picker's filter: a drag
-onto the window carries whatever the user dragged. The list is reported rather than written down
-beside the interface, so that a format the decoder gains is a format the window accepts, and a format
-it loses is one the window stops claiming.
+The window needs the list because a file can arrive without passing through the picker's filter: a
+drag onto the window carries whatever the user dragged. Taking it from the decoder means a format the
+decoder gains is a format the window accepts, and a format it loses is one the window stops claiming.
 
-#### Scenario: The interface asks what can be opened
+#### Scenario: What a drop accepts
 
-- **WHEN** the interface asks the application which formats it opens
-- **THEN** every extension the file picker is filtered to is reported, camera RAW included, and no
-  extension the application cannot decode
+- **WHEN** files are dropped onto the canvas
+- **THEN** each is accepted or refused by whether its extension is one the file picker is filtered
+  to, camera RAW included, and no extension the application cannot decode is accepted
 
 ### Requirement: Images are opened from the window's own controls
 

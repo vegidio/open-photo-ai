@@ -91,28 +91,29 @@ user is being given for diagnosing something else.
 - **WHEN** the application is asked to show its log file and the platform's file manager cannot be opened
 - **THEN** the failure is reported to the caller
 
-### Requirement: The models each enhancement offers are published to the application's own interface
+### Requirement: The models each enhancement offers are read from the library's catalogue
 
-The application SHALL publish, to its own interface, the catalogue of what the library can be asked to run: every
-enhancement family, the models within it, each model's display name and the precisions it is published in, and the
-parameters that model takes with the bounds a control may offer.
+The window SHALL take what it offers from the library's own catalogue of what it can be asked to run, read directly:
+every enhancement family, the models within it, each model's display name and the precisions it is published in, and
+the parameters that model takes with the bounds a control may offer.
 
-It SHALL be the library's catalogue unchanged. The application's interface SHALL NOT carry a list of model names,
-labels or bounds of its own - that duplication is what lets a control offer a model that no longer exists or a value
-the library would refuse.
+It SHALL be the library's catalogue unchanged. The window SHALL NOT carry a list of model names, labels or bounds of
+its own - that duplication is what lets a control offer a model that no longer exists or a value the library would
+refuse. What the window adds is presentation only: each enhancement's icon and translated name, and how a choice is
+spelled in the settings file.
 
-Every family SHALL be published, including families with no adjustable parameter, so that "this enhancement has
-nothing to configure" is something the interface is told rather than something it infers from an absence.
+Every family SHALL be present, including families with no adjustable parameter, so that "this enhancement has nothing
+to configure" is something the catalogue states rather than something the window infers from an absence.
 
 #### Scenario: Reading what a family offers
 
-- **WHEN** the interface asks for the catalogue
-- **THEN** it receives every enhancement family with the models each one offers, their display names and their
-  published precisions
+- **WHEN** the window lists what the enhancements offer
+- **THEN** every enhancement family in the library's catalogue is listed with the models each one offers, their
+  display names and their published precisions, and no model the catalogue does not publish
 
 #### Scenario: A family with nothing to adjust
 
-- **WHEN** the interface asks for the catalogue
+- **WHEN** the window reads the catalogue
 - **THEN** a family whose models take no adjustable parameter is present with an empty parameter list, rather than
   being left out
 
@@ -494,15 +495,14 @@ nothing leaves them with neither the file nor a reason, which is worse than the 
 The settings surface SHALL carry a choice about whether the application may send anonymous usage analytics, and SHALL
 remember it. It SHALL default to on.
 
-The application SHALL honour the choice. It governs everything the application sends: the backend's records, spans
-and metrics, and the window's usage events, failures and session. While it is off, the application SHALL send
-nothing to any collector:
-- **A launch that begins with it off** SHALL send nothing, from its first record to its last, from the backend or the
-  window.
-- **Turning it off and saving** SHALL stop sending at once, from both. Nothing emitted after the save SHALL be sent,
-  although what was already sent stays sent.
-- **Turning it on and saving** SHALL take effect from the next launch, for both. The session in which it was turned on
-  SHALL NOT resume sending from either.
+The application SHALL honour the choice. It governs everything the application sends: its records, spans and
+metrics, and its usage events, failures and session. While it is off, the application SHALL send nothing to any
+collector:
+- **A launch that begins with it off** SHALL send nothing, from its first record to its last.
+- **Turning it off and saving** SHALL stop sending at once. Nothing emitted after the save SHALL be sent, although
+  what was already sent stays sent.
+- **Turning it on and saving** SHALL take effect from the next launch. The session in which it was turned on SHALL
+  NOT resume sending.
 
 Turning the choice off SHALL itself not be reported anywhere. An opt-out that is transmitted is not an opt-out.
 
@@ -520,23 +520,18 @@ off SHALL still stop sending at once.
 #### Scenario: A launch after declining
 
 - **WHEN** the user has turned analytics off and then starts the application
-- **THEN** no collector receives anything from that session, from the backend or the window
+- **THEN** no collector receives anything from that session
 
 #### Scenario: Turning analytics back on
 
 - **WHEN** the user who had turned analytics off turns it on and saves
-- **THEN** nothing further is sent during that session, from the backend or the window
+- **THEN** nothing further is sent during that session
 - **AND** the next launch sends as a launch with analytics on does
 
 #### Scenario: A first launch
 
 - **WHEN** the application is started for the first time, in a build that names a collector
 - **THEN** it sends, because the choice defaults to on
-
-#### Scenario: The window reloads after declining
-
-- **WHEN** the user turns analytics off and the window is then reloaded in the same session
-- **THEN** the reloaded window sends nothing
 
 ### Requirement: The settings surface is divided into pages, one shown at a time
 
