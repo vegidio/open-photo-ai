@@ -478,9 +478,9 @@ off SHALL still stop sending at once.
 
 ### Requirement: The settings surface is divided into pages, one shown at a time
 
-The settings surface SHALL divide its preferences into five pages - General, Performance, Enhancements, Export and
-Storage - and SHALL show one page at a time. A list of the five pages SHALL always be visible beside it, and choosing a
-page from that list SHALL show that page in place of the one before it.
+The settings surface SHALL divide its preferences into five pages - General, Performance, Enhancements, Storage and
+Export - and SHALL show one page at a time. A list of the five pages SHALL always be visible beside it, in that order,
+and choosing a page from that list SHALL show that page in place of the one before it.
 
 Each page SHALL open with its own name and one line saying what the page covers, so a user who arrives on a page can
 tell what it is for without reading its controls.
@@ -499,6 +499,11 @@ The surface SHALL open on the General page.
 - **WHEN** the user opens the settings surface
 - **THEN** the General page is shown, with its name and its one-line description
 - **AND** the list of the five pages is shown beside it, with General marked as the current page
+
+#### Scenario: The order of the pages
+
+- **WHEN** the user opens the settings surface
+- **THEN** the list of pages reads General, Performance, Enhancements, Storage, Export, from top to bottom
 
 #### Scenario: Moving to another page
 
@@ -699,6 +704,9 @@ was.
 The Storage page SHALL list the installed models, one row per model, with the enhancement it belongs to, its size on
 disk and when it was last used, and SHALL show the total size and the number of models above the list.
 
+The model that finds faces belongs to no enhancement. Its row SHALL name its family as Detection, the name of the
+family its operations carry, rather than by the task it serves in another enhancement.
+
 The model each enhancement starts with, as the surface's own Enhancements page has it, SHALL be marked as the default,
 so a user can see that deleting it means a download the next time the enhancement is added.
 
@@ -718,6 +726,11 @@ failure to remove its files SHALL be reported, and the list SHALL show what is l
 - **WHEN** Kyoto, Osaka and Stockholm are installed and the user opens the Storage page
 - **THEN** each is listed once, with its enhancement, its size and its last use
 - **AND** the total of their sizes and the count of three are shown above the list
+
+#### Scenario: The face-finding model's row
+
+- **WHEN** New York, the model that finds faces, is installed and the user opens the Storage page
+- **THEN** its row names its family as Detection
 
 #### Scenario: The default model is marked
 
