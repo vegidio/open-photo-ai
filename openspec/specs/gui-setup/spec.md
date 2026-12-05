@@ -352,7 +352,8 @@ it is reported in.
 Clicking that text SHALL copy the **whole** reason - not the part of it that was drawn - and the dialog SHALL
 confirm that it was copied, for long enough to read and no longer. This is what makes the truncation
 affordable: what a user puts in a bug report is the sentence the library composed, URL and all. The text on
-screen SHALL also be selectable, which the application prevents everywhere else.
+screen does not need to be selectable: copying on click is how the reason is taken, and a selection could only
+cover the part that was drawn.
 
 Where a component is marked as having stopped, the reason SHALL be shown against that component, so which
 failure belongs to which component needs no working out.
