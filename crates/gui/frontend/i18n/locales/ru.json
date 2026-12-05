@@ -289,7 +289,6 @@
         }
     },
     "toasts": {
-        "guardKept": "{{enhancement}}: {{share}} этого фото осталось без изменений — эта модель не смогла обработать эту часть. Попробуйте другую модель.",
         "unsupportedFiles_one": "Файл «{{names}}» не поддерживается.",
         "unsupportedFiles_few": "{{count}} файла не поддерживаются: {{names}}",
         "unsupportedFiles_many": "{{count}} файлов не поддерживаются: {{names}}",

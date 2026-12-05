@@ -275,7 +275,6 @@
         }
     },
     "toasts": {
-        "guardKept": "{{enhancement}} lämnade {{share}} av det här fotot oförändrat: den här modellen kunde inte bearbeta den delen. Prova en annan modell.",
         "unsupportedFiles_one": "Filen \"{{names}}\" stöds inte.",
         "unsupportedFiles_other": "{{count}} filer stöds inte: {{names}}"
     },
