@@ -602,8 +602,11 @@ That the question was answered SHALL be remembered across restarts, apart from t
 holds. It is not a preference: the settings surface SHALL NOT show it, and resetting a page to its defaults SHALL NOT
 clear it, since doing so would ask a user who has already answered to answer again.
 
-An answer recorded by the application this one replaces, under the same stored preferences, SHALL be read as the
-question having been answered, so a user upgrading is not asked a second time.
+The processor preference and the record that the question was answered SHALL be stored together, so that a restart
+can never find one without the other.
+
+An answer recorded by an earlier application this one replaces SHALL NOT be read: a user upgrading from it is asked
+once more, and their answer is then remembered as for any other user.
 
 #### Scenario: Answering Yes
 
@@ -631,5 +634,13 @@ question having been answered, so a user upgrading is not asked a second time.
 
 #### Scenario: A user upgrading from the application this one replaces
 
-- **WHEN** the application starts with stored preferences in which that application recorded the question as answered
-- **THEN** the question is not asked
+- **WHEN** the application starts for the first time on a machine reporting TensorRT supported, where the
+  application it replaces had recorded the question as answered
+- **THEN** the question is asked
+- **AND** once answered, it is not asked on any later launch
+
+#### Scenario: Stored preferences without the record
+
+- **WHEN** the application starts with stored preferences that predate the record of the question being answered
+- **THEN** the preferences they hold are kept
+- **AND** the question is treated as never answered
