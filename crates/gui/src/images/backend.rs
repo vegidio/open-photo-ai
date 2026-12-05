@@ -12,7 +12,7 @@ use gpui_kit::{App, Global, RenderImage, SharedString, Task};
 use opai::export::{ExportFormat, WriteError, WriteOptions, Written};
 use opai::{
     CancellationToken, ChainFaces, Detection, ExecuteOptions, ExecutionProvider, FaceSelection, Faces, Family,
-    InferenceError, InferenceProgress, Operation, OutputDepth, Picture, ProcessOptions, Suggestions,
+    InferenceError, InferenceProgress, Operation, OutputDepth, Picture, ProcessOptions, Suggestions, TileCount,
 };
 
 use super::ImageRecord;
@@ -123,8 +123,9 @@ pub struct RunRequest {
 pub enum RunOutcome {
     /// It produced `picture`. `faces_failed` when its face recovery's detection failed: the rest of the chain still ran.
     /// `found` is every face its detection found, kept or not, for the window to record: empty for a detection that
-    /// failed, and `None` for a chain that looked for none.
-    Enhanced { picture: Picture, faces_failed: bool, found: Option<Faces> },
+    /// failed, and `None` for a chain that looked for none. `tiles` is what each step reported about its tiles, in apply
+    /// order: whether one counts as skipped is [`skipped`](crate::enhancements::skipped)'s rule, not this.
+    Enhanced { picture: Picture, faces_failed: bool, found: Option<Faces>, tiles: Vec<Option<TileCount>> },
     /// It was stopped, displaced, or the runtime went down under it. Nothing to show and nothing to say.
     Stopped,
     /// It failed, for the reason given: the error's `Display`, for the log.
@@ -168,8 +169,9 @@ pub enum ExportProgress {
 /// How an export ended.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExportOutcome {
-    /// Written to `path`, which is the destination or the numbered name beside it, in `bytes`.
-    Exported { path: PathBuf, bytes: u64 },
+    /// Written to `path`, which is the destination or the numbered name beside it, in `bytes`. `tiles` is what each
+    /// step of its chain reported about its tiles, in apply order, which says whether one was skipped.
+    Exported { path: PathBuf, bytes: u64, tiles: Vec<Option<TileCount>> },
     /// Stopped before it was written: nothing is left on disk.
     Stopped,
     /// Not written, for this cause: nothing is left on disk.
@@ -277,12 +279,15 @@ pub fn suggestion(result: Result<Suggestions, InferenceError>, cancelled: bool) 
 ///
 /// What the detection found is [`ChainFaces::Found`]'s faces; no faces and `faces_failed` for [`ChainFaces::Failed`],
 /// so a photograph whose detection failed offers nothing to choose among; and nothing for [`ChainFaces::NotAsked`].
-pub fn outcome(result: Result<(Picture, ChainFaces), InferenceError>, cancelled: bool) -> RunOutcome {
+pub fn outcome(
+    result: Result<(Picture, ChainFaces, Vec<Option<TileCount>>), InferenceError>,
+    cancelled: bool,
+) -> RunOutcome {
     match result {
         Err(InferenceError::Cancelled | InferenceError::Shutdown) => RunOutcome::Stopped,
         Err(error) => RunOutcome::Failed(error.to_string()),
         Ok(_) if cancelled => RunOutcome::Stopped,
-        Ok((picture, faces)) => {
+        Ok((picture, faces, tiles)) => {
             let (faces_failed, found) = match faces {
                 ChainFaces::Failed(error) => {
                     tracing::warn!(%error, "the faces could not be detected; the chain ran without restoring any");
@@ -291,7 +296,7 @@ pub fn outcome(result: Result<(Picture, ChainFaces), InferenceError>, cancelled:
                 ChainFaces::Found(found) => (false, Some(found)),
                 ChainFaces::NotAsked => (false, None),
             };
-            RunOutcome::Enhanced { picture, faces_failed, found }
+            RunOutcome::Enhanced { picture, faces_failed, found, tiles }
         }
     }
 }
@@ -529,11 +534,12 @@ async fn run_chain(
         faces: FaceSelection::Detect(Arc::new(move |_, face| choice.keeps(face))),
         ..Default::default()
     };
-    let result = opai.process(&source, &operations, Some(options)).await;
-    if let Ok(enhanced) = &result {
+    let mut result = opai.process(&source, &operations, Some(options)).await;
+    if let Ok(enhanced) = &mut result {
         tracing::debug!(providers = ?enhanced.providers, "the run executed on these providers");
+        forced_skip(&operations, &mut enhanced.tiles);
     }
-    outcome(result.map(|enhanced| (enhanced.picture, enhanced.faces)), cancel.is_cancelled())
+    outcome(result.map(|enhanced| (enhanced.picture, enhanced.faces, enhanced.tiles)), cancel.is_cancelled())
 }
 
 /// One export, on the tokio runtime: `gui_tauri`'s `export_with`, in its order.
@@ -575,15 +581,46 @@ async fn export_file(
         faces: FaceSelection::Detect(Arc::new(move |_, face| choice.keeps(face))),
         ..Default::default()
     };
-    let result = opai.process(&source, &operations, Some(options)).await;
+    let mut result = opai.process(&source, &operations, Some(options)).await;
     drop(source);
+    if let Ok(enhanced) = &mut result {
+        forced_skip(&operations, &mut enhanced.tiles);
+    }
 
-    let enhanced = result.map(|enhanced| {
-        tracing::debug!(providers = ?enhanced.providers, "the export executed on these providers");
-        enhanced.picture
-    });
+    let (enhanced, tiles) = match result {
+        Ok(enhanced) => {
+            tracing::debug!(providers = ?enhanced.providers, "the export executed on these providers");
+            (Ok(enhanced.picture), enhanced.tiles)
+        }
+        Err(error) => (Err(error), Vec::new()),
+    };
     let target = Target { destination, format, quality, overwrite };
-    write_result(enhanced, &target, &reports, &cancel).await
+    write_result(enhanced, tiles, &target, &reports, &cancel).await
+}
+
+/// The environment variable a debug build reads to report steps as skipped: a comma-separated list of families, by
+/// their `Debug` name in any case (`denoise,sharpen`).
+#[cfg(debug_assertions)]
+const FORCE_SKIP: &str = "OPAI_FORCE_SKIP";
+
+/// Debug builds only: reports every step of a family [`FORCE_SKIP`] names as having kept every one of its tiles, so the
+/// skipped state can be seen and checked without a photograph that trips a model's guard, which none known does. A
+/// release build has no such switch.
+fn forced_skip(operations: &[Operation], tiles: &mut [Option<TileCount>]) {
+    #[cfg(debug_assertions)]
+    if let Ok(families) = std::env::var(FORCE_SKIP) {
+        let named = |operation: &Operation| {
+            let family = format!("{:?}", operation.family()).to_lowercase();
+            families.split(',').any(|name| name.trim().to_lowercase() == family)
+        };
+        for (operation, tiles) in operations.iter().zip(tiles.iter_mut()) {
+            if named(operation) {
+                *tiles = Some(TileCount { run: 1, kept: 1 });
+            }
+        }
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = (operations, tiles);
 }
 
 /// Where and how an export's result is written.
@@ -605,6 +642,7 @@ struct Target {
 /// - The result is dropped once written: it is never drawn or kept as an enhanced image.
 async fn write_result(
     enhanced: Result<Picture, InferenceError>,
+    tiles: Vec<Option<TileCount>>,
     target: &Target,
     reports: &Mailbox<ExportProgress>,
     cancel: &CancellationToken,
@@ -619,7 +657,7 @@ async fn write_result(
     reports.post(&ExportProgress::Writing);
     let options = WriteOptions { quality: target.quality, overwrite: target.overwrite, create_parent: false };
     match opai::export::write(&picture, &target.destination, target.format.into(), options).await {
-        Ok(Written { path, bytes }) => ExportOutcome::Exported { path, bytes },
+        Ok(Written { path, bytes }) => ExportOutcome::Exported { path, bytes, tiles },
         // The filesystem's own text, which names no path: the destination is carried beside it.
         Err(WriteError::Unwritable { destination, source }) => {
             ExportOutcome::Failed(Failure::Write { destination, message: source.to_string() })
@@ -980,7 +1018,12 @@ pub(crate) mod scripted {
     /// An enhanced result: a `width` x `height` picture of one colour, under `identity`.
     pub fn enhanced(identity: &str, (width, height): (u32, u32)) -> RunOutcome {
         let pixels = DynamicImage::ImageRgb8(RgbImage::from_pixel(width, height, Rgb([200, 120, 40])));
-        RunOutcome::Enhanced { picture: Picture::new("/enhanced", pixels, identity), faces_failed: false, found: None }
+        RunOutcome::Enhanced {
+            picture: Picture::new("/enhanced", pixels, identity),
+            faces_failed: false,
+            found: None,
+            tiles: Vec::new(),
+        }
     }
 
     /// One picker detection asked for: what was asked, and where its answer goes.
@@ -1021,7 +1064,13 @@ pub(crate) mod scripted {
     /// [`enhanced`], from a chain whose detection found `found`.
     pub fn enhanced_with_faces(identity: &str, size: (u32, u32), found: Vec<opai::Face>) -> RunOutcome {
         let RunOutcome::Enhanced { picture, .. } = enhanced(identity, size) else { unreachable!() };
-        RunOutcome::Enhanced { picture, faces_failed: false, found: Some(found.into()) }
+        RunOutcome::Enhanced { picture, faces_failed: false, found: Some(found.into()), tiles: Vec::new() }
+    }
+
+    /// [`enhanced`], from a chain whose steps reported `tiles`, in apply order.
+    pub fn enhanced_with_tiles(identity: &str, size: (u32, u32), tiles: Vec<Option<opai::TileCount>>) -> RunOutcome {
+        let RunOutcome::Enhanced { picture, .. } = enhanced(identity, size) else { unreachable!() };
+        RunOutcome::Enhanced { picture, faces_failed: false, found: None, tiles }
     }
 
     /// The scripted backend. Clone it to keep a handle after installing it.
@@ -1335,8 +1384,8 @@ mod tests {
         Picture::new("/enhanced", DynamicImage::ImageRgb8(RgbImage::new(width, height)), identity)
     }
 
-    fn produced(faces: ChainFaces) -> Result<(Picture, ChainFaces), InferenceError> {
-        Ok((picture("result", 4, 3), faces))
+    fn produced(faces: ChainFaces) -> Result<(Picture, ChainFaces, Vec<Option<opai::TileCount>>), InferenceError> {
+        Ok((picture("result", 4, 3), faces, Vec::new()))
     }
 
     #[test]
@@ -1375,7 +1424,7 @@ mod tests {
 
     #[test]
     fn a_result_is_enhanced_and_a_failed_detection_is_carried_beside_it() {
-        let RunOutcome::Enhanced { picture, faces_failed, found } = outcome(produced(ChainFaces::NotAsked), false)
+        let RunOutcome::Enhanced { picture, faces_failed, found, .. } = outcome(produced(ChainFaces::NotAsked), false)
         else {
             panic!("a result was not enhanced");
         };
@@ -1903,7 +1952,7 @@ mod tests {
     ) -> (super::ExportOutcome, Vec<super::ExportProgress>) {
         let (mailbox, inbox) = crate::enhancements::progress::mailbox_of();
         let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
-        let outcome = runtime.block_on(super::write_result(enhanced, target, &mailbox, cancel));
+        let outcome = runtime.block_on(super::write_result(enhanced, Vec::new(), target, &mailbox, cancel));
         let reports = std::iter::from_fn(|| inbox.try_wait().then(|| inbox.take()).flatten()).collect();
         (outcome, reports)
     }
@@ -1927,7 +1976,9 @@ mod tests {
         let token = opai::CancellationToken::new();
 
         let (first, reports) = write_now(Ok(picture("r", 40, 30)), &target, &token);
-        let ExportOutcome::Exported { path, bytes } = first else { panic!("not exported: {first:?}") };
+        let ExportOutcome::Exported { path, bytes, .. } = first else {
+            panic!("not exported: {first:?}")
+        };
         assert_eq!(path, out);
         assert_eq!(bytes, std::fs::metadata(&out).expect("on disk").len());
         assert_eq!(written(&out), ((40, 30), image::ColorType::Rgb8));
@@ -2117,7 +2168,7 @@ mod tests {
         cancel.cancel();
         assert!(scripted.last_export(|asked| asked.cancel.is_cancelled()), "the cancel is not visible");
 
-        let landed = ExportOutcome::Exported { path: "/out/a_1.png".into(), bytes: 12 };
+        let landed = ExportOutcome::Exported { path: "/out/a_1.png".into(), bytes: 12, tiles: Vec::new() };
         scripted.answer_export(landed.clone());
         assert_eq!(cx.foreground_executor().block_test(task), landed);
     }

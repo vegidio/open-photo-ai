@@ -168,6 +168,9 @@ enhancements:
   infoModel: "%{name}, %{quality}"
   infoScale: "%{name}，%{scale}x，%{quality}"
   infoFaces: "%{name}，%{faces}，%{quality}"
+  skipped:
+    line: "已跳过 %{model}"
+    tip: "%{model} 无法处理此图像，因此已跳过。其他%{family}模型或许可行。"
   faces_other: "%{count} 张人脸"
   faces_partial_other: "%{enabled}/%{count} 张人脸"
   faceSelector:
@@ -347,6 +350,7 @@ export:
     writing: "写入中"
     done: "完成"
     failed: "失败"
+    warning: "警告"
     writeFailed: "无法将 %{name} 写入 %{folder}。"
     enhanceFailed: "无法增强此图像。"
     unreadable: "无法读取此图像。"
@@ -357,3 +361,5 @@ export:
     running_other: "已写入 %{written}/%{count} · 剩余 %{remaining} 个"
     ended_other: "已写入 %{written}/%{count}"
     endedFailed_other: "已写入 %{written}/%{count}，%{failed} 个失败"
+    endedWarned_other: "已写入 %{written}/%{count}，%{warned} 个有警告"
+    endedFailedWarned_other: "已写入 %{written}/%{count}，%{failed} 个失败，%{warned} 个有警告"

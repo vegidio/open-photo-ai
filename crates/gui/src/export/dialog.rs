@@ -46,7 +46,7 @@ use super::written;
 use crate::assets::icon;
 use crate::autopilot::{self, Analysed};
 use crate::enhancements::progress::{self, Inbox};
-use crate::enhancements::{self, run};
+use crate::enhancements::{self, run, skipped};
 use crate::faces;
 use crate::i18n::{t_plural, t_plural_with};
 use crate::images::backend::{self, ExportOutcome, ExportProgress, Keep};
@@ -54,7 +54,7 @@ use crate::images::{Files, Rendition, files, framings};
 use crate::reveal::show_in_key;
 use crate::settings::{self, export::ExportQualities};
 use crate::theme::{ActiveAppTheme, RADIUS_LG, RADIUS_SM, TEXT_13};
-use crate::ui::tooltip::{self, HoverOptions, Tone};
+use crate::ui::tooltip::{self, Align, HoverOptions, Tone};
 use crate::ui::{Button, ButtonVariant, Input, Progress, Select, SelectItem, Slider, Switch, modal};
 
 /// The card's `w-280`.
@@ -122,7 +122,12 @@ const FAILED_TOOLTIP: HoverOptions = HoverOptions {
     line_height: Some(px(12.0 * 1.45)),
     padding: Some((px(10.0), px(8.0))),
     keep_on_press: true,
+    align: Align::Center,
 };
+
+/// The Warning pill's tooltip (screen 16f): the Failed tooltip's place, size and type, in the warning tone, and
+/// uncontrolled, since a press of the pill copies nothing.
+const WARNING_TOOLTIP: HoverOptions = HoverOptions { tone: Tone::Warning, keep_on_press: false, ..FAILED_TOOLTIP };
 /// How long the progress drain waits after drawing a report before it takes the next: one frame, as the canvas run's.
 const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
 
@@ -320,14 +325,28 @@ impl ExportDialog {
     /// The title bar's summary of the batch, in whichever phase it is.
     fn summary(&self) -> String {
         let summary = self.batch.summary();
-        let (written, failed, remaining) =
-            (summary.written.to_string(), summary.failed.to_string(), summary.remaining.to_string());
+        let (written, failed, remaining, warned) = (
+            summary.written.to_string(),
+            summary.failed.to_string(),
+            summary.remaining.to_string(),
+            summary.warned.to_string(),
+        );
         match self.batch.phase() {
             Phase::Idle => t_plural("export.summary.ready", summary.total),
             Phase::Running => t_plural_with(
                 "export.summary.running",
                 summary.total,
                 &[("written", &written), ("remaining", &remaining)],
+            ),
+            Phase::Ended if summary.failed > 0 && summary.warned > 0 => t_plural_with(
+                "export.summary.endedFailedWarned",
+                summary.total,
+                &[("written", &written), ("failed", &failed), ("warned", &warned)],
+            ),
+            Phase::Ended if summary.warned > 0 => t_plural_with(
+                "export.summary.endedWarned",
+                summary.total,
+                &[("written", &written), ("warned", &warned)],
             ),
             Phase::Ended if summary.failed > 0 => t_plural_with(
                 "export.summary.endedFailed",
@@ -745,8 +764,10 @@ async fn export_one(
         let stack = enhancements::enhancements(cx).read(cx).get(path).to_vec();
         let choice = faces::faces(cx).read(cx).choice(path);
         batch::request(&record, &stack, framings::get(path, cx), choice, provider, snapshot)
+            .map(|request| (request, stack))
     });
-    let request = match request {
+    // The stack is kept for what a skipped step's warning says about it: the one the request was built from.
+    let (request, stack) = match request {
         Ok(request) => request,
         Err(failure) => {
             update(this, cx, |this, cx| this.fail(path, failure, cx))?;
@@ -774,11 +795,19 @@ async fn export_one(
         let aborted = this.batch.is_aborted();
         let (stage, next) = match outcome {
             // Done even after an Abort: a stop that arrived once the file was being written let the write finish.
-            ExportOutcome::Exported { path, bytes } => {
+            ExportOutcome::Exported { path, bytes, tiles } => {
                 // Recorded under the path written, the numbered name where one was taken: the only files the row's
                 // reveal control may show.
                 written::keep(path.clone(), cx);
-                (Stage::Done { path, bytes }, Next::Next)
+                // Written with a warning where a step was skipped, saying what the list says about the first of them.
+                let skipped = skipped::first_skipped(&tiles).and_then(|index| stack.get(index));
+                match skipped {
+                    Some(enhancement) => {
+                        let message = skipped::message(enhancement);
+                        (Stage::Warning { path, bytes, message }, Next::Next)
+                    }
+                    None => (Stage::Done { path, bytes }, Next::Next),
+                }
             }
             // Only Abort stops an export, and the stopped file wrote nothing.
             ExportOutcome::Stopped => (Stage::Queued, Next::Stop),
@@ -974,10 +1003,9 @@ impl ExportDialog {
                         )
                     }),
             );
-        let reveal = match stage {
-            Stage::Done { path, .. } => {
-                reveal_button(index, path.clone(), self.reveal_hovered == Some(index), &this, cx).into_any_element()
-            }
+        let reveal = match stage.written() {
+            Some((path, _)) => reveal_button(index, path.to_path_buf(), self.reveal_hovered == Some(index), &this, cx)
+                .into_any_element(),
             // The control's place, empty until a file is written.
             _ => div().flex_none().size(REVEAL).into_any_element(),
         };
@@ -1276,12 +1304,9 @@ impl ExportDialog {
     }
 }
 
-/// The bytes a Done row wrote, which its size line shows after the source's.
+/// The bytes a Done or Warning row wrote, which its size line shows after the source's.
 fn written_bytes(stage: &Stage) -> Option<u64> {
-    match stage {
-        Stage::Done { bytes, .. } => Some(*bytes),
-        _ => None,
-    }
+    stage.written().map(|(_, bytes)| bytes)
 }
 
 /// A row's stage, as a pill: Queued on `secondary`, the three in progress on `primary` at 14%, Done on `success-bright`
@@ -1301,6 +1326,7 @@ fn stage_pill(
         Stage::Enhancing(_) => ("export.queue.enhancing", theme.primary.opacity(0.14), theme.primary),
         Stage::Writing => ("export.queue.writing", theme.primary.opacity(0.14), theme.primary),
         Stage::Done { .. } => ("export.queue.done", app.success_bright.opacity(0.12), app.success_bright),
+        Stage::Warning { message, .. } => return warning_pill(index, message, overlay, cx),
         Stage::Failed(failure) => return failed_pill(index, failure, overlay, this),
     };
     pill(index).bg(background).text_color(color).child(t!(key).to_string()).into_any_element()
@@ -1319,6 +1345,20 @@ fn pill(index: usize) -> Stateful<Div> {
         .rounded_full()
         .text_xs()
         .line_height(LINE_XS)
+}
+
+/// The Warning pill of screen 16f: `warning` text on `warning` at 14%, with Lucide's `triangle-alert`. Hovering it
+/// shows `message`, what the enhancement list says about the first skipped enhancement, in a yellow tooltip to its
+/// left. Unlike the Failed pill, a click copies nothing.
+fn warning_pill(index: usize, message: &str, overlay: &Entity<TooltipOverlay>, cx: &App) -> AnyElement {
+    let yellow = cx.theme().warning;
+    let pill = pill(index)
+        .cursor_default()
+        .bg(yellow.opacity(0.14))
+        .text_color(yellow)
+        .child(Icon::default().path("icons/triangle-alert.svg").size(px(12.0)).text_color(yellow))
+        .child(t!("export.queue.warning").to_string());
+    tooltip::hover_with(pill, message.to_string().into(), overlay, WARNING_TOOLTIP).into_any_element()
 }
 
 /// The Failed pill, `gui_tauri`'s `FailedPill`: red-500 at 14%, 24% under the pointer, with red-400 text and its icon.
@@ -1580,7 +1620,7 @@ mod tests {
     }
 
     fn exported(name: &str) -> ExportOutcome {
-        ExportOutcome::Exported { path: PathBuf::from(format!("/out/{name}")), bytes: 2048 }
+        ExportOutcome::Exported { path: PathBuf::from(format!("/out/{name}")), bytes: 2048, tiles: Vec::new() }
     }
 
     fn done(name: &str) -> Stage {
@@ -1781,6 +1821,136 @@ mod tests {
         answer(&scripted, exported("d.png"), cx);
 
         assert_eq!(summary(cx), "3 of 4 written, 1 failed");
+    }
+
+    // ── A file written with a skipped enhancement (screen 16f) ──────────────────────────────────────────────────────
+
+    const ALL_KEPT: Option<opai::TileCount> = Some(opai::TileCount { run: 6, kept: 6 });
+
+    fn exported_with(name: &str, tiles: Vec<Option<opai::TileCount>>) -> ExportOutcome {
+        ExportOutcome::Exported { path: PathBuf::from(format!("/out/{name}")), bytes: 2048, tiles }
+    }
+
+    fn list(path: &str, cx: &mut VisualTestContext) -> Vec<crate::enhancements::Enhancement> {
+        cx.update(|_, cx| crate::enhancements::enhancements(cx).read(cx).get(Path::new(path)).to_vec())
+    }
+
+    #[gpui::test]
+    fn a_file_whose_step_was_skipped_ends_on_warning_and_counts_as_written(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&FOUR, cx);
+        // Every file runs the same chain, so the queue keeps the drawer's order.
+        for path in FOUR {
+            add(path, opai::Family::Denoise, cx);
+        }
+        open(cx);
+        press("export-save", cx);
+
+        answer(&scripted, exported("a.png"), cx);
+        answer(&scripted, exported_with("b.png", vec![ALL_KEPT]), cx);
+        answer(&scripted, exported("c.png"), cx);
+        answer(&scripted, exported("d.png"), cx);
+
+        let stages = stages(cx);
+        assert!(
+            matches!(&stages[1], Stage::Warning { path, bytes: 2048, .. } if path == Path::new("/out/b.png")),
+            "{stages:?}"
+        );
+        assert_eq!([&stages[0], &stages[2], &stages[3]], [&done("a.png"), &done("c.png"), &done("d.png")]);
+        assert_eq!(summary(cx), "4 of 4 written, 1 with a warning");
+        let dialog = dialog(cx);
+        assert_eq!(cx.update(|_, cx| dialog.read(cx).batch().overall_fraction()), 1.0);
+    }
+
+    #[gpui::test]
+    fn the_title_counts_a_failure_and_a_warning_together(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&FOUR, cx);
+        // Every file runs the same chain, so the queue keeps the drawer's order.
+        for path in FOUR {
+            add(path, opai::Family::Denoise, cx);
+        }
+        open(cx);
+        press("export-save", cx);
+
+        answer(&scripted, exported("a.png"), cx);
+        answer(&scripted, ExportOutcome::Failed(Failure::Enhance("boom".into())), cx);
+        answer(&scripted, exported_with("c.png", vec![ALL_KEPT]), cx);
+        answer(&scripted, exported("d.png"), cx);
+
+        assert_eq!(summary(cx), "3 of 4 written, 1 failed, 1 with a warning");
+    }
+
+    #[gpui::test]
+    fn a_step_that_kept_only_some_tiles_ends_on_done(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&["/p/a.jpg"], cx);
+        add("/p/a.jpg", opai::Family::Denoise, cx);
+        open(cx);
+        press("export-save", cx);
+
+        answer(&scripted, exported_with("a.png", vec![Some(opai::TileCount { run: 6, kept: 5 })]), cx);
+
+        assert_eq!(stages(cx), [done("a.png")]);
+        assert_eq!(summary(cx), "1 of 1 written");
+    }
+
+    #[gpui::test]
+    fn hovering_a_warning_shows_the_lists_message_to_the_left_and_a_click_copies_nothing(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&["/p/a.jpg"], cx);
+        add("/p/a.jpg", opai::Family::Denoise, cx);
+        add("/p/a.jpg", opai::Family::Upscale, cx);
+        let stack = list("/p/a.jpg", cx);
+        open(cx);
+        press("export-save", cx);
+        answer(&scripted, exported_with("a.png", vec![ALL_KEPT, None]), cx);
+
+        // The sidebar's message for the same enhancement.
+        let message = crate::enhancements::skipped::message(&stack[0]);
+        assert!(!bubble(&message, cx), "the message shows before a hover");
+        hover("export-stage-0", cx);
+        assert!(bubble(&message, cx), "the hover did not show the list's message");
+        let (tooltip, pill) = (cx.debug_bounds("tooltip").unwrap(), cx.debug_bounds("export-stage-0").unwrap());
+        assert!((tooltip.right() - (pill.left() - px(8.0))).abs() <= px(0.5), "{tooltip:?} beside {pill:?}");
+
+        let before = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        press("export-stage-0", cx);
+        assert_eq!(
+            cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+            before,
+            "a click copied"
+        );
+        let dialog = dialog(cx);
+        assert_eq!(cx.update(|_, cx| dialog.read(cx).copied), None);
+    }
+
+    #[test]
+    fn the_warning_tooltip_is_the_failed_ones_size_in_the_warning_tone_and_uncontrolled() {
+        assert_eq!(super::WARNING_TOOLTIP.tone, crate::ui::tooltip::Tone::Warning);
+        assert_eq!(super::WARNING_TOOLTIP.width, Some(px(300.0)));
+        assert_eq!(super::WARNING_TOOLTIP.placement, super::FAILED_TOOLTIP.placement);
+        const { assert!(!super::WARNING_TOOLTIP.keep_on_press, "a press of the Warning pill keeps its bubble up") };
+    }
+
+    #[gpui::test]
+    fn with_two_steps_skipped_the_tooltip_shows_the_first_ones_message_only(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&["/p/a.jpg"], cx);
+        add("/p/a.jpg", opai::Family::Denoise, cx);
+        add("/p/a.jpg", opai::Family::Sharpen, cx);
+        let stack = list("/p/a.jpg", cx);
+        assert_eq!(
+            stack.iter().map(|e| e.family).collect::<Vec<_>>(),
+            [opai::Family::Denoise, opai::Family::Sharpen]
+        );
+        open(cx);
+        press("export-save", cx);
+        answer(&scripted, exported_with("a.png", vec![ALL_KEPT, ALL_KEPT]), cx);
+
+        hover("export-stage-0", cx);
+
+        let (first, second) = (
+            crate::enhancements::skipped::message(&stack[0]),
+            crate::enhancements::skipped::message(&stack[1]),
+        );
+        assert!(bubble(&first, cx), "the first skipped step's message is not shown");
+        assert!(!bubble(&second, cx), "the second skipped step's message is shown");
     }
 
     #[gpui::test]
@@ -2102,7 +2272,11 @@ mod tests {
         open(cx);
         press("export-save", cx);
 
-        answer(&scripted, ExportOutcome::Exported { path: "/out/beach_1.png".into(), bytes: 2048 }, cx);
+        answer(
+            &scripted,
+            ExportOutcome::Exported { path: "/out/beach_1.png".into(), bytes: 2048, tiles: Vec::new() },
+            cx,
+        );
 
         assert!(recorded("/out/beach_1.png", cx), "the path written was not recorded");
         assert!(!recorded("/out/beach.png", cx), "the name asked for was recorded");
@@ -2250,7 +2424,7 @@ mod tests {
         let (scripted, cx) = manual(&["/p/beach.jpg"], cx);
         open(cx);
         press("export-save", cx);
-        answer(&scripted, ExportOutcome::Exported { path: path.clone(), bytes: 7 }, cx);
+        answer(&scripted, ExportOutcome::Exported { path: path.clone(), bytes: 7, tiles: Vec::new() }, cx);
         (dir, path, cx)
     }
 

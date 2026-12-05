@@ -110,7 +110,7 @@ use crate::error::{InferenceError, UnsupportedReason};
 use crate::models::precision::Precision;
 use crate::models::{ArtifactId, GraphRole, ResolvedGraph, Scale};
 use crate::pipeline::Backend;
-use crate::pipeline::{ImagePipeline, Model, reporter};
+use crate::pipeline::{ImagePipeline, Model, Ran, reporter};
 use crate::providers::profile::TRT_BUILDER_OPTIMIZATION_LEVEL;
 use crate::sessions::SessionHandle;
 use imaging::grid::{Tile, TileGrid};
@@ -216,7 +216,7 @@ impl<B: Backend> ImagePipeline<B> for Diffusion {
         depth: ChannelDepth,
         progress: Option<&dyn Fn(f64)>,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<DynamicImage, InferenceError> {
+    ) -> Result<Ran, InferenceError> {
         // Addressed by role rather than by position: the three were acquired in the variant's declared order, and
         // exchanging the encoder for the decoder compiles, runs, and returns a wrong image.
         let [encoder, transformer, decoder] = self.roles;
@@ -227,6 +227,7 @@ impl<B: Backend> ImagePipeline<B> for Diffusion {
         };
 
         restore_image::<B>(input, &graphs, self.requested, depth, progress, cancelled)
+            .map(Ran::unguarded)
             .map_err(|error| InferenceError::from_tiling(&self.name, error))
     }
 }

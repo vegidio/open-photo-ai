@@ -97,7 +97,8 @@ pub(crate) trait ImagePipeline<B: Backend>: Model<B> {
     // The error fold happens inside `run` rather than at the call site, which is what makes a failed Osaka run read in
     // a log exactly like a failed Kyoto one.
 
-    /// Runs `input` and hands back the picture, or the reason there is none.
+    /// Runs `input` and hands back the picture with what the run reports about its tiles, or the reason there is
+    /// none.
     ///
     /// `sessions` are the handles [`sessions`](Model::sessions) asked for, acquired in that order and borrowed for the
     /// duration of the call. A pipeline never acquires a session itself.
@@ -118,7 +119,41 @@ pub(crate) trait ImagePipeline<B: Backend>: Model<B> {
         depth: ChannelDepth,
         progress: Option<&dyn Fn(f64)>,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<DynamicImage, InferenceError>;
+    ) -> Result<Ran, InferenceError>;
+}
+
+// Public because it reaches a caller through `Enhanced::tiles`, and `Copy` because it is two counters. It holds
+// counts rather than a verdict: when an operation counts as not applied is the front end's rule to make, and `opai`
+// offers no helper that would make it a second time.
+/// What a guarded operation's run reports about its tiles: how many it ran, and how many of them the guard kept, which
+/// means their output was discarded for the tile's own input pixels.
+///
+/// A tile a retry produced correctly is not kept. An operation with no guard reports no `TileCount` at all, rather
+/// than one with nothing kept, so that "nothing was kept" and "nothing was checked" stay apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TileCount {
+    /// How many tiles the run ran.
+    pub run: u32,
+    /// How many of them kept the photograph's own pixels.
+    pub kept: u32,
+}
+
+// A return value rather than an out-parameter or a callback: every implementation then has to say what it reports,
+// even if that is `None`, where a callback an implementation forgot to call would fail silently.
+/// What one [`ImagePipeline::run`] hands back: the picture, and what the run reports about its tiles.
+#[derive(Debug)]
+pub(crate) struct Ran {
+    /// The operation's result.
+    pub(crate) image: DynamicImage,
+    /// What the guard did, for a guarded operation; `None` for every other.
+    pub(crate) tiles: Option<TileCount>,
+}
+
+impl Ran {
+    /// A picture from an operation that has no guard, and so reports nothing about its tiles.
+    pub(crate) fn unguarded(image: DynamicImage) -> Self {
+        Self { image, tiles: None }
+    }
 }
 
 /// One planned operation whose result is **not** a picture, as the execute driver sees it.
@@ -283,11 +318,13 @@ impl<B: Backend, P: DepthGeneric + Model<B>> ImagePipeline<B> for P {
         depth: ChannelDepth,
         progress: Option<&dyn Fn(f64)>,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<DynamicImage, InferenceError> {
-        match depth {
+    ) -> Result<Ran, InferenceError> {
+        let image = match depth {
             ChannelDepth::Eight => self.run_at::<u8, B>(input, sessions, progress, cancelled).map(u8::into_dynamic),
             ChannelDepth::Sixteen => self.run_at::<u16, B>(input, sessions, progress, cancelled).map(u16::into_dynamic),
-        }
+        }?;
+
+        Ok(Ran::unguarded(image))
     }
 }
 
@@ -304,7 +341,7 @@ pub(crate) struct Square {
 
 /// What [`SingleGraph::present_and_run`] leaves behind: the tensor the graph was shown, what it returned, and whatever
 /// the presentation handed over beside the tensor.
-pub(crate) struct Ran<S> {
+pub(crate) struct SquareRun<S> {
     /// The three planes the graph was run over.
     pub(crate) tensor: Vec<f32>,
     /// The [`Square::planes`] planes it returned.
@@ -344,7 +381,7 @@ impl SingleGraph {
         report: &dyn Fn(f64),
         cancelled: &dyn Fn() -> bool,
         present: impl FnOnce(&DynamicImage) -> (Vec<f32>, S),
-    ) -> Result<Ran<S>, InferenceError> {
+    ) -> Result<SquareRun<S>, InferenceError> {
         let (width, height) = (input.width(), input.height());
 
         // Before anything is allocated. There is no scaling of an empty photograph onto the square, and a graph run
@@ -369,7 +406,7 @@ impl SingleGraph {
 
         checkpoint(report, cancelled, 2.0 / square.steps as f64)?;
 
-        Ok(Ran { tensor, output, presented })
+        Ok(SquareRun { tensor, output, presented })
     }
 }
 

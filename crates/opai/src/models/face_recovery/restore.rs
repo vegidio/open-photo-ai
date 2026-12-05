@@ -414,7 +414,8 @@ mod tests {
         for (depth, sixteen) in [(ChannelDepth::Eight, false), (ChannelDepth::Sixteen, true)] {
             let produced = athens
                 .run(&source, std::slice::from_ref(&handle), depth, None, &|| false)
-                .expect("an empty run");
+                .expect("an empty run")
+                .image;
 
             assert_eq!((produced.width(), produced.height()), (9, 7));
             assert_eq!(
@@ -453,7 +454,8 @@ mod tests {
 
         let produced = athens
             .run(&source, std::slice::from_ref(&handle), ChannelDepth::Eight, None, &|| false)
-            .expect("a run over two faces");
+            .expect("a run over two faces")
+            .image;
 
         {
             let log = log.lock().unwrap();
@@ -503,7 +505,8 @@ mod tests {
         let (handle, _) = session(1.0);
         let both = athens(Faces::new([deselected, kept]), Some(max_fidelity()))
             .run(&source, std::slice::from_ref(&handle), ChannelDepth::Eight, None, &|| false)
-            .expect("a run over both faces");
+            .expect("a run over both faces")
+            .image;
 
         let original = Sampler::new(&source);
         let (x, y) = centre(&deselected);
@@ -521,7 +524,8 @@ mod tests {
 
         let produced = athens
             .run(&source, std::slice::from_ref(&handle), ChannelDepth::Eight, None, &|| false)
-            .expect("a run over one of the two faces");
+            .expect("a run over one of the two faces")
+            .image;
 
         assert_eq!(log.lock().unwrap().calls.len(), 1, "the graph ran for a face the operation does not carry");
 
@@ -697,7 +701,8 @@ mod tests {
 
         let produced = athens(faces, Some(max_fidelity()))
             .run(&source, std::slice::from_ref(&handle), ChannelDepth::Sixteen, None, &|| false)
-            .expect("a 16-bit run");
+            .expect("a 16-bit run")
+            .image;
 
         assert!(produced.as_rgb16().is_some(), "a 16-bit run produced {produced:?}");
 
@@ -770,12 +775,14 @@ mod tests {
         let (weighted_handle, _) = session(0.6);
         let by_athens = athens(faces.clone(), Some(max_fidelity()))
             .run(&source, std::slice::from_ref(&weighted_handle), ChannelDepth::Sixteen, None, &|| false)
-            .expect("an Athens run");
+            .expect("an Athens run")
+            .image;
 
         let (plain_handle, _) = session(0.6);
         let by_santorini = santorini(faces)
             .run(&source, std::slice::from_ref(&plain_handle), ChannelDepth::Sixteen, None, &|| false)
-            .expect("a Santorini run");
+            .expect("a Santorini run")
+            .image;
 
         assert_eq!(
             (by_athens.width(), by_athens.height()),
@@ -816,7 +823,8 @@ mod tests {
 
         let produced = restorer
             .run(&source, std::slice::from_ref(&handle), ChannelDepth::Eight, None, &|| false)
-            .expect("a Santorini run over two faces");
+            .expect("a Santorini run over two faces")
+            .image;
 
         {
             let log = log.lock().unwrap();
@@ -864,7 +872,8 @@ mod tests {
         for (depth, sixteen) in [(ChannelDepth::Eight, false), (ChannelDepth::Sixteen, true)] {
             let produced = restorer
                 .run(&source, std::slice::from_ref(&handle), depth, Some(&record), &|| false)
-                .expect("an empty Santorini run");
+                .expect("an empty Santorini run")
+                .image;
 
             assert_eq!((produced.width(), produced.height()), (9, 7));
             assert_eq!(
@@ -986,7 +995,8 @@ mod tests {
 
         let produced = santorini(faces)
             .run(&source, std::slice::from_ref(&handle), ChannelDepth::Sixteen, None, &|| false)
-            .expect("a 16-bit Santorini run");
+            .expect("a 16-bit Santorini run")
+            .image;
 
         assert!(produced.as_rgb16().is_some(), "a 16-bit run produced {produced:?}");
 

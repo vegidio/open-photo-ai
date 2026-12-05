@@ -6,7 +6,8 @@
 //! what a failure at either end costs a run.
 //!
 //! The store holds two kinds of value: a **picture**, which is what each step of an enhancement chain produces,
-//! written by [`put`](RunCache::put) and read by [`get_bytes`](RunCache::get_bytes) and [`decode`](RunCache::decode);
+//! written by [`put`](RunCache::put) with what its run reported about its tiles, and read by
+//! [`get_bytes`](RunCache::get_bytes), [`open_step`](RunCache::open_step) and [`decode`](RunCache::decode);
 //! and a **result that is not a picture** — a set of faces — written by [`put_value`](RunCache::put_value) and read by
 //! [`get_value`](RunCache::get_value). Both share one lifetime, one sweep and one set of backing modes, and neither
 //! kind can be read as the other: an entry read as the wrong kind is a miss.
@@ -67,6 +68,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::image::Picture;
+use crate::pipeline::TileCount;
 use crate::task::Carried;
 use crate::telemetry::unit::{self, Outcome, unit_span};
 
@@ -327,6 +329,24 @@ impl RunCache {
         }
     }
 
+    /// The step `bytes` hold, with the tile counts its run reported, or `None` where they were not written as a step
+    /// by this build: a picture stored before steps kept their counts, or a result that is not a picture.
+    ///
+    /// Reads only the envelope ahead of the picture, so a chain can learn what every stored step it walks past
+    /// reported and decode only the one it uses. A miss here is a miss like any other, and is recorded at `debug`:
+    /// it costs one run of one operation, which then replaces the entry.
+    ///
+    /// Serving an old entry with no counts is what this refuses to do: it would report a step that was skipped as one
+    /// that was applied.
+    pub(crate) fn open_step(bytes: Vec<u8>) -> Option<StoredStep> {
+        let Some((tiles, start)) = envelope::read(&bytes) else {
+            tracing::debug!(bytes = bytes.len(), "a stored entry is not a step this build wrote; running it again");
+            return None;
+        };
+
+        Some(StoredStep { bytes, start, tiles })
+    }
+
     /// The image `bytes` hold, or `None` where they no longer decode as one.
     ///
     /// The fourth way a read misses — a truncated write, an interrupted shutdown — and it is a miss for the same
@@ -350,10 +370,10 @@ impl RunCache {
         }
     }
 
-    /// What is stored under `key`, read and decoded, or `None` on any of the four ways that misses.
+    /// What is stored under `key`, read and decoded, or `None` on any of the ways that misses.
     #[cfg(test)]
     pub(crate) fn get(&self, key: &str) -> Option<DynamicImage> {
-        Self::decode(&self.get_bytes(key)?)
+        Self::decode(Self::open_step(self.get_bytes(key)?)?.picture())
     }
 
     /// Stores `image` under `key` for [`ENTRY_TTL`], discarding every way that can fail.
@@ -365,10 +385,12 @@ impl RunCache {
     /// - the store **broke**, at `warn`;
     /// - the result would not **encode**, at `warn`.
     ///
+    /// `tiles` is what the step's run reported about its tiles, and is served back with the picture.
+    ///
     /// Blocks, for the encode as much as the write.
-    pub(crate) fn put(&self, key: &str, image: &DynamicImage) {
+    pub(crate) fn put(&self, key: &str, image: &DynamicImage, tiles: Option<TileCount>) {
         let span = unit_span!("cache_write", key);
-        span.in_scope(|| self.put_image(key, image));
+        span.in_scope(|| self.put_image(key, image, tiles));
         // Whatever became of the write: a decline or a break is discarded and warned about, and never fails the run.
         unit::mark(&span, &Outcome::Finished);
     }
@@ -389,10 +411,10 @@ impl RunCache {
     /// past that, the caller waits for room, which is what the write used to cost it anyway.
     ///
     /// A writer thread that could not be started, or has gone, is the synchronous write, on the caller's thread.
-    pub(crate) fn put_later(&self, key: &str, image: Arc<DynamicImage>) {
+    pub(crate) fn put_later(&self, key: &str, image: Arc<DynamicImage>, tiles: Option<TileCount>) {
         PENDING.begin(key);
 
-        let job = Write { cache: self.clone(), key: key.to_string(), image, carried: Carried::current() };
+        let job = Write { cache: self.clone(), key: key.to_string(), image, tiles, carried: Carried::current() };
 
         let refused = match &*WRITER {
             Some(queue) => queue.send(job).err().map(|refused| refused.0),
@@ -405,13 +427,13 @@ impl RunCache {
     }
 
     /// [`put`](Self::put)'s body, inside its span.
-    fn put_image(&self, key: &str, image: &DynamicImage) {
+    fn put_image(&self, key: &str, image: &DynamicImage, tiles: Option<TileCount>) {
         // The pixels are already computed by the time this is called, so there is nothing a failure here could
         // improve: throwing finished work away because a disk filled up is the cache's problem becoming the
         // enhancement's.
         //
         // A failed encode is a `warn` for the reason a broken write is — see `write`.
-        let Some(bytes) = encode(image) else {
+        let Some(bytes) = encode(image, tiles) else {
             tracing::warn!(source = self.source(), key, "a result would not encode and was not kept");
             return;
         };
@@ -572,6 +594,8 @@ struct Write {
     key: String,
     /// What, shared with whatever else still holds it.
     image: Arc<DynamicImage>,
+    /// What the step's run reported about its tiles.
+    tiles: Option<TileCount>,
     /// The span the write was asked for in, which its own `cache_write` span is opened beneath, and the subscriber
     /// that span belongs to, which a thread of this module's own does not otherwise have.
     carried: Carried,
@@ -581,10 +605,10 @@ impl Write {
     /// Writes, and says so to anything waiting on the key — even where the write panicked, which would otherwise
     /// leave a reader of the key waiting forever.
     fn run(self) {
-        let Self { cache, key, image, carried } = self;
+        let Self { cache, key, image, tiles, carried } = self;
 
         let wrote = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            carried.in_scope(|| cache.put(&key, &image));
+            carried.in_scope(|| cache.put(&key, &image, tiles));
         }));
 
         PENDING.end(&key);
@@ -667,8 +691,104 @@ fn read_ended(span: &tracing::Span, hit: bool) {
     unit::mark(span, &Outcome::Finished);
 }
 
-/// Encodes `image` into what is stored, or `None` if it cannot be encoded.
-fn encode(image: &DynamicImage) -> Option<Vec<u8>> {
+/// A stored step as [`RunCache::open_step`] found it: the tile counts its run reported, and its picture, not yet
+/// decoded.
+#[derive(Debug)]
+pub(crate) struct StoredStep {
+    /// The whole entry, envelope included, so that opening one copies nothing.
+    bytes: Vec<u8>,
+    /// Where the picture starts in [`bytes`](Self::bytes).
+    start: usize,
+    /// What the step's run reported about its tiles.
+    pub(crate) tiles: Option<TileCount>,
+}
+
+impl StoredStep {
+    /// The picture's encoded bytes, for [`RunCache::decode`].
+    pub(crate) fn picture(&self) -> &[u8] {
+        &self.bytes[self.start..]
+    }
+}
+
+// The envelope is this cache's own encoding rather than `memo`'s, which stores opaque bytes and needs nothing new for
+// it: it is the step's tile counts written ahead of the picture, so the forward walk reads them without decoding the
+// picture and a step served from the store reports what the run that stored it reported.
+//
+//   magic(4) | version(1) | flag(1) | run(u32 LE) kept(u32 LE), present only where flag is 1 | PNG
+//
+// The magic opens on a byte that is neither PNG's nor any JSON value's first byte — 0xB7 is a UTF-8 continuation byte,
+// which no JSON text can begin with — so a stored result that is not a picture is still never read as one, and a
+// picture is still never read as a result. Bytes that do not open on the magic and this version were written before
+// steps kept their counts, and are a miss.
+mod envelope {
+    use crate::pipeline::TileCount;
+
+    /// What every stored step opens with.
+    pub(super) const MAGIC: [u8; 4] = [0xB7, b'O', b'P', b'S'];
+
+    /// The envelope's layout. A different one is a miss.
+    pub(super) const VERSION: u8 = 1;
+
+    /// The flag of a step that reported no counts; the eight count bytes are absent.
+    const NONE: u8 = 0;
+
+    /// The flag of a step that reported its counts; the eight count bytes follow.
+    const SOME: u8 = 1;
+
+    /// Appends the envelope for `tiles` to `bytes`, ahead of the picture the caller writes after it.
+    pub(super) fn write(bytes: &mut Vec<u8>, tiles: Option<TileCount>) {
+        bytes.extend_from_slice(&MAGIC);
+        bytes.push(VERSION);
+
+        match tiles {
+            None => bytes.push(NONE),
+            Some(TileCount { run, kept }) => {
+                bytes.push(SOME);
+                bytes.extend_from_slice(&run.to_le_bytes());
+                bytes.extend_from_slice(&kept.to_le_bytes());
+            }
+        }
+    }
+
+    /// The counts `bytes` carry and where the picture after them starts, or `None` where they carry no envelope.
+    pub(super) fn read(bytes: &[u8]) -> Option<(Option<TileCount>, usize)> {
+        let rest = bytes.strip_prefix(MAGIC.as_slice())?;
+        let (&version, rest) = rest.split_first()?;
+        let (&flag, rest) = rest.split_first()?;
+
+        if version != VERSION {
+            return None;
+        }
+
+        let header = MAGIC.len() + 2;
+
+        match flag {
+            NONE => Some((None, header)),
+            SOME => {
+                let (run, rest) = rest.split_first_chunk::<4>()?;
+                let (kept, _) = rest.split_first_chunk::<4>()?;
+                let tiles = TileCount { run: u32::from_le_bytes(*run), kept: u32::from_le_bytes(*kept) };
+
+                Some((Some(tiles), header + 8))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// A stored step whose envelope is sound and whose picture is cut short: an entry found that will not decode, as a
+/// truncated write leaves one.
+#[cfg(test)]
+pub(crate) fn truncated_step() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    envelope::write(&mut bytes, None);
+    bytes.extend_from_slice(b"\x89PNG\r\n\x1a\n and then nothing");
+
+    bytes
+}
+
+/// Encodes `image` into what is stored, behind the envelope carrying `tiles`, or `None` if it cannot be encoded.
+fn encode(image: &DynamicImage, tiles: Option<TileCount>) -> Option<Vec<u8>> {
     // **PNG, because it is lossless and carries both depths.** A served result has to be the image the run produced —
     // a caller cannot tell a hit from a miss and would be shown a degraded picture as an enhancement — so a lossy codec
     // is excluded outright. Of what is left, PNG carries 8 and 16 bits per channel, which are exactly the two this
@@ -681,9 +801,13 @@ fn encode(image: &DynamicImage) -> Option<Vec<u8>> {
     // not where the time goes.
     //
     // Raw bytes rather than `get_or_compute`'s framing, which matters twice: `DynamicImage` is not `Serialize`, so the
-    // typed path could not carry one anyway; and PNG is self-describing with `decode_bytes` routing on magic, so an
-    // entry written by an older build is read as what it is rather than misinterpreted.
+    // typed path could not carry one anyway; and this cache's own envelope, with a magic and a version, is what tells
+    // an entry written by an older build from one this build can serve, rather than misinterpreting it.
+    //
+    // The envelope is written first, into the same buffer, so that a several-hundred-megabyte picture is not copied
+    // to put a dozen bytes ahead of it.
     let mut bytes = Vec::new();
+    envelope::write(&mut bytes, tiles);
     let options = EncodeOptions::Png { compression: PngCompression::Fast, filter: PngFilter::default() };
 
     encode_writer(image, &mut bytes, ImageFormat::Png, Some(options)).ok()?;
@@ -762,7 +886,7 @@ mod tests {
         let cache = Store::open(root.path());
         let run = run_cache(&cache, "cafebabecafebabe");
 
-        run.put("step", &eight_bit(32, 24));
+        run.put("step", &eight_bit(32, 24), None);
 
         assert_eq!(run.get("step").map(|image| image.dimensions()), Some((32, 24)));
     }
@@ -783,7 +907,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
 
         let first = Store::open(root.path());
-        run_cache(&first, "cafebabecafebabe").put("step", &eight_bit(32, 24));
+        run_cache(&first, "cafebabecafebabe").put("step", &eight_bit(32, 24), None);
 
         let second = Store::open(root.path());
 
@@ -800,12 +924,63 @@ mod tests {
         // The property that lets a hit be indistinguishable from a miss. Asserted on the pixels themselves rather
         // than on the dimensions, because a lossy codec would pass a dimensions check unchanged.
         for original in [eight_bit(37, 23), sixteen_bit(37, 23)] {
-            let bytes = encode(&original).expect("a picture this pipeline produces encodes");
-            let served = decode_bytes(&bytes).expect("what was just encoded decodes");
+            let bytes = encode(&original, None).expect("a picture this pipeline produces encodes");
+            let step = RunCache::open_step(bytes).expect("what was just encoded is a step");
+            let served = decode_bytes(step.picture()).expect("what was just encoded decodes");
 
             assert_eq!(served.dimensions(), original.dimensions());
             assert_eq!(served.as_bytes(), original.as_bytes(), "the round trip altered the pixels");
         }
+    }
+
+    #[test]
+    fn a_step_comes_back_with_the_counts_it_was_stored_with() {
+        // Both shapes of the envelope: with counts, and without them. The picture behind either is the one stored.
+        let original = sixteen_bit(37, 23);
+
+        for tiles in [Some(TileCount { run: 40, kept: 40 }), Some(TileCount { run: 7, kept: 0 }), None] {
+            let step = RunCache::open_step(encode(&original, tiles).unwrap()).expect("a step this build wrote");
+
+            assert_eq!(step.tiles, tiles);
+            assert_eq!(decode_bytes(step.picture()).unwrap().as_bytes(), original.as_bytes(), "{tiles:?}");
+        }
+    }
+
+    #[test]
+    fn a_picture_stored_before_steps_kept_their_counts_is_a_miss() {
+        // What an older build wrote: the bare PNG. It decodes, but serving it would report a skipped step as applied.
+        let run = RunCache::new(Memo::memory(CacheOpts::new()).unwrap(), "cafebabecafebabe");
+        let mut bare = Vec::new();
+        encode_writer(&eight_bit(32, 24), &mut bare, ImageFormat::Png, None).unwrap();
+        run.write("old", &bare);
+
+        assert!(run.get_bytes("old").is_some(), "the old entry is there");
+        assert!(run.get("old").is_none(), "an entry without counts was served");
+        assert!(RunCache::open_step(bare).is_none());
+    }
+
+    #[test]
+    fn an_envelope_of_another_version_or_cut_short_is_a_miss() {
+        let mut bytes = encode(&eight_bit(8, 8), Some(TileCount { run: 3, kept: 1 })).unwrap();
+
+        // Cut inside the counts.
+        assert!(RunCache::open_step(bytes[..envelope::MAGIC.len() + 4].to_vec()).is_none());
+
+        // A layout this build does not know.
+        bytes[envelope::MAGIC.len()] = envelope::VERSION + 1;
+        assert!(RunCache::open_step(bytes).is_none());
+    }
+
+    #[test]
+    fn a_stored_step_serves_its_counts_through_the_store() {
+        let root = tempfile::tempdir().unwrap();
+        let run = run_cache(&Store::open(root.path()), "cafebabecafebabe");
+        let tiles = Some(TileCount { run: 12, kept: 12 });
+
+        run.put_later("skipped", Arc::new(eight_bit(32, 24)), tiles);
+
+        let step = RunCache::open_step(run.get_bytes("skipped").expect("what was just stored")).expect("a step");
+        assert_eq!(step.tiles, tiles);
     }
 
     #[test]
@@ -814,7 +989,8 @@ mod tests {
         // that asked for 16 bits would be handed 8 with nothing to tell it apart from a computed result.
         let original = sixteen_bit(40, 30);
 
-        let served = decode_bytes(&encode(&original).unwrap()).unwrap();
+        let step = RunCache::open_step(encode(&original, None).unwrap()).unwrap();
+        let served = decode_bytes(step.picture()).unwrap();
 
         assert!(matches!(served, DynamicImage::ImageRgb16(_)), "a 16-bit result came back as {served:?}");
     }
@@ -825,7 +1001,7 @@ mod tests {
         let run = run_cache(&Store::open(root.path()), "cafebabecafebabe");
         let original = sixteen_bit(48, 32);
 
-        run.put("step", &original);
+        run.put("step", &original, None);
         let served = run.get("step").expect("what was just stored is served");
 
         assert_eq!(served.dimensions(), original.dimensions());
@@ -859,7 +1035,7 @@ mod tests {
 
         let run = run_cache(&cache, "cafebabecafebabe");
         for step in 0..4 {
-            run.put(&format!("step{step}"), &noise(512, 512, step));
+            run.put(&format!("step{step}"), &noise(512, 512, step), None);
         }
 
         let full = cache.usage().bytes.unwrap();
@@ -872,7 +1048,7 @@ mod tests {
         let cache = Store::open(root.path());
         let run = run_cache(&cache, "cafebabecafebabe");
         for step in 0..4 {
-            run.put(&format!("step{step}"), &noise(512, 512, step));
+            run.put(&format!("step{step}"), &noise(512, 512, step), None);
         }
         let before = cache.usage().bytes.unwrap();
 
@@ -893,7 +1069,7 @@ mod tests {
 
         // Large enough that encoding it takes far longer than emptying a store with nothing in it, so the write lands
         // after the clear: the order a run storing its result while the user frees the cache produces.
-        run.put_later("late", Arc::new(sixteen_bit(2048, 2048)));
+        run.put_later("late", Arc::new(sixteen_bit(2048, 2048)), None);
         cache.clear().unwrap();
         assert!(PENDING.is_pending("late"), "the write landed before the clear, so this checked nothing");
 
@@ -907,7 +1083,7 @@ mod tests {
         std::fs::write(root.path().join(CACHE_DIR), b"not a directory").unwrap();
         let cache = Store::open(root.path());
         let run = run_cache(&cache, "cafebabecafebabe");
-        run.put("step", &eight_bit(32, 24));
+        run.put("step", &eight_bit(32, 24), None);
 
         assert_eq!(cache.usage(), crate::storage::CacheUsage { mode: CacheMode::Memory, bytes: None });
         cache.clear().unwrap();
@@ -931,7 +1107,7 @@ mod tests {
         let original = Arc::new(sixteen_bit(48, 32));
 
         for step in 0..(QUEUED_WRITES * 2) {
-            run.put_later(&format!("step{step}"), Arc::clone(&original));
+            run.put_later(&format!("step{step}"), Arc::clone(&original), None);
         }
 
         for step in 0..(QUEUED_WRITES * 2) {
@@ -952,7 +1128,7 @@ mod tests {
 
         let (_, observed, ()) = crate::logging::traced_of_blocking("info", || {
             assert!(run.get_bytes("step").is_none());
-            run.put("step", &sixteen_bit(48, 32));
+            run.put("step", &sixteen_bit(48, 32), None);
             assert!(run.get_bytes("step").is_some());
 
             assert!(run.get_value::<Faces>("faces").is_none());
@@ -983,7 +1159,7 @@ mod tests {
         assert!(run.get("absent").is_none());
 
         // Written, but not as an image any longer: a truncated write, or an interrupted shutdown.
-        run.memo.set_bytes("corrupt", b"\x89PNG\r\n\x1a\n and then nothing", ENTRY_TTL).unwrap();
+        run.memo.set_bytes("corrupt", &truncated_step(), ENTRY_TTL).unwrap();
         assert!(run.get("corrupt").is_none(), "an entry that will not decode was served");
 
         // And a store that was never opened at all, which is the broken one this crate can actually construct:
@@ -999,7 +1175,7 @@ mod tests {
         let run = RunCache::new(memo, "cafebabecafebabe");
         let result = eight_bit(256, 256);
 
-        run.put("too-large", &result);
+        run.put("too-large", &result, None);
 
         // Nothing was kept, and nothing reached the *caller*: `put` returns `()`, so there is no channel by which a
         // declined write could reach the run that produced the pixels. What it does reach is the log — see
@@ -1041,7 +1217,7 @@ mod tests {
         let memo = Memo::memory(CacheOpts::new().max_capacity(1024)).unwrap();
         let run = RunCache::new(memo, "cafebabecafebabe");
 
-        let (log, ()) = logging::records_of_blocking("debug", || run.put("too-large", &eight_bit(256, 256)));
+        let (log, ()) = logging::records_of_blocking("debug", || run.put("too-large", &eight_bit(256, 256), None));
 
         let declined = records(&log, "the store declined to keep a result");
         assert_eq!(declined.len(), 1, "a declined write was recorded {} times:\n{log}", declined.len());
@@ -1050,7 +1226,7 @@ mod tests {
         assert_eq!(field(declined[0], "source"), Some("cafebabecafebabe"), "{}", declined[0]);
 
         // And at the default level it is absent, which is the half that keeps a session's file readable.
-        let (ordinary, ()) = logging::records_of_blocking("info", || run.put("too-large", &eight_bit(256, 256)));
+        let (ordinary, ()) = logging::records_of_blocking("info", || run.put("too-large", &eight_bit(256, 256), None));
         assert!(records(&ordinary, "the store declined to keep a result").is_empty(), "{ordinary}");
     }
 
@@ -1062,7 +1238,7 @@ mod tests {
         let run = RunCache::new(memo, "cafebabecafebabe");
         let unencodable = DynamicImage::ImageRgb8(ImageBuffer::new(0, 0));
 
-        let (log, ()) = logging::records_of_blocking("info", || run.put("empty", &unencodable));
+        let (log, ()) = logging::records_of_blocking("info", || run.put("empty", &unencodable, None));
 
         let refused = records(&log, "a result would not encode and was not kept");
         assert_eq!(refused.len(), 1, "a failed encode was recorded {} times:\n{log}", refused.len());
@@ -1082,7 +1258,7 @@ mod tests {
         // it is not one: the work was paid for, stored, and is now being paid for again.
         let memo = Memo::memory(CacheOpts::new()).unwrap();
         let run = RunCache::new(memo, "cafebabecafebabe");
-        run.memo.set_bytes("corrupt", b"\x89PNG\r\n\x1a\n and then nothing", ENTRY_TTL).unwrap();
+        run.memo.set_bytes("corrupt", &truncated_step(), ENTRY_TTL).unwrap();
 
         let (log, served) = logging::records_of_blocking("info", || run.get("corrupt"));
         assert!(served.is_none(), "an entry that will not decode was served");
@@ -1123,7 +1299,7 @@ mod tests {
         // encoding changes — which is the only way it could stop being a test of what is actually stored.
         let run = RunCache::new(Memo::memory(CacheOpts::new()).unwrap(), "cafebabecafebabe");
 
-        run.put("a-picture", &eight_bit(32, 24));
+        run.put("a-picture", &eight_bit(32, 24), None);
         run.put_value("a-result", &faces());
 
         // Both entries are there and each reads back as itself, so what follows is about the *kind* rather than about
@@ -1131,15 +1307,19 @@ mod tests {
         assert!(run.get("a-picture").is_some());
         assert_eq!(run.get_value::<Faces>("a-result").as_ref(), Some(&faces()));
 
-        // A picture read as a result: PNG bytes are not valid JSON.
+        // A picture read as a result: a step's envelope opens on a byte no JSON text can begin with.
         let (as_value, served) = logging::records_of_blocking("info", || run.get_value::<Faces>("a-picture"));
         assert!(served.is_none(), "a stored picture was decoded as a result");
         assert_eq!(records(&as_value, "a stored result would not decode").len(), 1, "{as_value}");
 
-        // And a result read as a picture: JSON bytes are not a valid PNG.
-        let (as_picture, served) = logging::records_of_blocking("info", || run.get("a-result"));
+        // And a result read as a picture: JSON bytes carry no step envelope, so they are a miss before any decode.
+        let (as_picture, served) = logging::records_of_blocking("debug", || run.get("a-result"));
         assert!(served.is_none(), "a stored result was decoded as a picture");
-        assert_eq!(records(&as_picture, "a stored result would not decode").len(), 1, "{as_picture}");
+        assert_eq!(
+            records(&as_picture, "a stored entry is not a step this build wrote; running it again").len(),
+            1,
+            "{as_picture}"
+        );
 
         // Both fold into a miss rather than an error: neither call can return one, which is the signature saying so.
         // The response to each is running the operation, and that is always correct.
@@ -1155,7 +1335,7 @@ mod tests {
         let run = RunCache::new(memo, "cafebabecafebabe");
 
         let (from_value, ()) = logging::records_of_blocking("debug", || run.put_value("analysis", &faces()));
-        let (from_picture, ()) = logging::records_of_blocking("debug", || run.put("step", &eight_bit(64, 64)));
+        let (from_picture, ()) = logging::records_of_blocking("debug", || run.put("step", &eight_bit(64, 64), None));
 
         for log in [&from_value, &from_picture] {
             let declined = records(log, "the store declined to keep a result");

@@ -2,6 +2,7 @@
 
 use crate::image::Picture;
 use crate::inference::faces::ChainFaces;
+use crate::pipeline::TileCount;
 use crate::providers::ExecutionProvider;
 
 #[cfg(doc)]
@@ -145,4 +146,14 @@ pub struct Enhanced {
     /// What finding the faces for the chain's face recoveries came to: [`ChainFaces::NotAsked`] unless
     /// [`ProcessOptions::faces`] asked for a detection and the chain carries a face recovery.
     pub faces: ChainFaces,
+
+    // Counts rather than a verdict: when an operation counts as not applied is the caller's rule, so this crate
+    // offers no helper that would make it a second time. Not part of the picture's identity either, which the image
+    // and the operations already decide.
+    /// What each operation of the chain reported about its tiles, one entry per operation in apply order: how many
+    /// tiles its run ran and how many the guard kept, or `None` for an operation that has no guard.
+    ///
+    /// An operation served from the run cache reports what the run that stored it reported. An empty chain reports
+    /// no entries.
+    pub tiles: Vec<Option<TileCount>>,
 }

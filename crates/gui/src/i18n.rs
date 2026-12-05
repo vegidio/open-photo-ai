@@ -691,6 +691,47 @@ mod tests {
     }
 
     #[test]
+    fn the_skipped_enhancement_strings_are_in_every_locale_with_their_placeholders() {
+        let expected: [(&str, &[&str]); 3] = [
+            ("enhancements.skipped.line", &["model"]),
+            ("enhancements.skipped.tip", &["model", "family"]),
+            ("export.queue.warning", &[]),
+        ];
+        let mut problems = Vec::new();
+
+        for language in LANGUAGES {
+            // Read from the file, so a key reached only through the fallback to `en` is seen as missing.
+            let catalogue = catalogue(language);
+            for (key, wanted) in expected {
+                match catalogue.get(key) {
+                    None => problems.push(format!("{language}: missing {key}")),
+                    Some(text) if placeholders(text) != wanted.iter().copied().collect::<BTreeSet<_>>() => {
+                        problems.push(format!("{language}: {key} has {:?}", placeholders(text)));
+                    }
+                    Some(_) => {}
+                }
+            }
+            for base in ["export.summary.endedWarned", "export.summary.endedFailedWarned"] {
+                if !catalogue.contains_key(&format!("{base}_other")) {
+                    problems.push(format!("{language}: missing {base}_other"));
+                }
+            }
+        }
+
+        assert!(problems.is_empty(), "the skipped strings are wrong:\n{}", problems.join("\n"));
+        assert_eq!(t!("enhancements.skipped.line", locale = "en", model = "Stockholm"), "Stockholm skipped");
+        assert_eq!(
+            t_plural_with_in(
+                "en",
+                "export.summary.endedFailedWarned",
+                4,
+                &[("written", "3"), ("failed", "1"), ("warned", "1")]
+            ),
+            "3 of 4 written, 1 failed, 1 with a warning"
+        );
+    }
+
+    #[test]
     fn locales_translate_through_rust_i18n() {
         // Named rather than set: setting the process-wide locale would switch every test running beside this one.
         assert_eq!(t!("preview.empty.browse", locale = "en"), "Browse images");

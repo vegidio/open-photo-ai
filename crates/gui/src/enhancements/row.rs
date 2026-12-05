@@ -10,13 +10,18 @@
 //! with the row focused, opens the panel anchored to it, and while it is open the row keeps the `secondary` background,
 //! as it does on hover. The row is a focus stop ahead of its ✕, and the ✕ is revealed while either holds keyboard focus.
 //!
+//! **A skipped enhancement** (screen 06b, [`skipped`](super::skipped)) is drawn in the warning state: the row tinted
+//! yellow, its glyph and its line yellow, the line reading "*{model}* skipped", and a yellow `triangle-alert` at its right
+//! edge whose hover tooltip explains the skip. With the pointer on the row the icon moves left of the remove control,
+//! which keeps its own place and behaviour, so both stay reachable.
+//!
 //! The row is Kit's base `Button`, which owns its focus, its role and Enter/Space activation. The panel's open state is
 //! a Kit base `PopoverState` the row keeps under its key, with the upscale's Scale field or the amount field of a bias
 //! or a strength beside it, so both survive the re-render an edit causes and leave with the row.
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::base::{Button as BaseButton, PopoverState};
+use gpui_kit::base::{Button as BaseButton, Placement, PopoverState};
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -25,10 +30,11 @@ use rust_i18n::t;
 
 use super::intensity::{IntensityField, Kind};
 use super::scale::ScaleField;
-use super::{Enhancement, enhancements, options};
+use super::{Enhancement, enhancements, options, run, skipped};
 use crate::assets::icon;
 use crate::settings::enhancements::ENHANCEMENTS;
 use crate::theme::{ActiveAppTheme, TEXT_13};
+use crate::ui::tooltip::{self, Align, HoverOptions};
 use crate::ui::{Button, ButtonSize, ButtonVariant, keyboard_focused, popup};
 
 /// A row's `min-h-13`.
@@ -43,20 +49,54 @@ const REMOVE_SIZE: Pixels = px(26.0);
 /// The remove control's glyph, `size-4`.
 const REMOVE_GLYPH: Pixels = px(16.0);
 
+/// The remove control's inset from the row's right edge, `right-2`.
+const REMOVE_RIGHT: Pixels = px(8.0);
+
+/// The warning icon of a skipped row, screen 06b's 16px `triangle-alert`.
+const WARNING_GLYPH: Pixels = px(16.0);
+
+/// The warning icon's inset from the row's right edge while the row is not hovered: screen 06b's `right:12px`.
+const WARNING_RIGHT: Pixels = px(12.0);
+
+/// The gap between the warning icon and the remove control on a hovered skipped row.
+const WARNING_GAP: Pixels = px(4.0);
+
+/// The tint of a skipped row: the warning colour at 7%, screen 06b's `rgba(250,204,21,.07)`.
+const WARNING_TINT: f32 = 0.07;
+
+/// The skipped row's tooltip (screen 06b): below the icon, ending past it with its arrow on the icon, 264px wide, in
+/// the application's inverted tone, `px-2.5 py-2 text-xs/[1.45]`. Its top sits 8px under the icon, which is Kit's
+/// arrow box (10px) less 2.
+pub(crate) const WARNING_TOOLTIP: HoverOptions = HoverOptions {
+    placement: Placement::Bottom,
+    offset: px(-2.0),
+    width: Some(px(264.0)),
+    line_height: Some(px(12.0 * 1.45)),
+    padding: Some((px(10.0), px(8.0))),
+    align: Align::End,
+    ..HoverOptions::DEFAULT
+};
+
 /// The list of the image at `path`, or nothing while it has none.
 pub fn list(path: &Path, cx: &App) -> Option<Div> {
     let entries = enhancements(cx).read(cx).get(path).to_vec();
     if entries.is_empty() {
         return None;
     }
-    Some(
-        div()
-            .debug_selector(|| "enhancement-list".into())
-            .flex()
-            .flex_col()
-            .py_2()
-            .children(entries.into_iter().map(|enhancement| EnhancementRow { path: path.to_path_buf(), enhancement })),
-    )
+    // Which rows the held result marks skipped, at the framing the image is drawn at now.
+    let run = run::try_run(cx);
+    let held = run.as_ref().and_then(|run| run.read(cx).held());
+    let crop = crate::images::framings::get(path, cx);
+    let marks: Vec<bool> = (0..entries.len())
+        .map(|index| held.is_some_and(|held| skipped::marked(held, path, crop, &entries, index)))
+        .collect();
+    Some(div().debug_selector(|| "enhancement-list".into()).flex().flex_col().py_2().children(
+        entries.into_iter().zip(marks).map(|(enhancement, skipped)| EnhancementRow {
+            path: path.to_path_buf(),
+            enhancement,
+            skipped,
+        }),
+    ))
 }
 
 /// What one row keeps between frames.
@@ -93,6 +133,8 @@ fn toggle(popover: &Entity<PopoverState>, was_open: bool, window: &mut Window, c
 struct EnhancementRow {
     path: PathBuf,
     enhancement: Enhancement,
+    /// Whether the held result marks it skipped.
+    skipped: bool,
 }
 
 impl RenderOnce for EnhancementRow {
@@ -132,6 +174,21 @@ impl RenderOnce for EnhancementRow {
         let theme = cx.theme();
         let app = cx.app_theme();
         let (border, secondary, input, foreground) = (theme.border, theme.secondary, theme.input, theme.foreground);
+        let warning = theme.warning;
+        let skipped = self.skipped;
+        let (glyph_colour, info_colour) = if skipped { (warning, warning) } else { (foreground, app.foreground_dim) };
+        // Screen 06b keeps a skipped row tinted whatever the pointer does; any other row lights on hover or while open.
+        let background = if skipped {
+            Some(warning.opacity(WARNING_TINT))
+        } else {
+            (hovered || open).then_some(secondary)
+        };
+        let line = if skipped { skipped::line(&self.enhancement) } else { self.enhancement.info(faces) };
+        let warning_icon = skipped.then(|| {
+            let message = skipped::message(&self.enhancement);
+            let overlay = tooltip::overlay(ElementId::Name(format!("{key}-tooltip").into()), window, cx);
+            (warning_icon(&key, index, message, &overlay, warning, revealed), overlay)
+        });
 
         let remove = remove_button(&key, &remove_focus, &self.path, family, (secondary, input, foreground));
         let trigger = trigger_button(&key, index, presented.name, &popover, &trigger_focus, open);
@@ -166,8 +223,8 @@ impl RenderOnce for EnhancementRow {
                     .pl_4()
                     .text_left()
                     // An open row is drawn as a hovered one (screen 11): a panel with no visible source reads as lost.
-                    .when(hovered || open, |this| this.bg(secondary))
-                    .child(Icon::default().path(presented.icon).size(ROW_GLYPH).flex_none().text_color(foreground))
+                    .when_some(background, |this, background| this.bg(background))
+                    .child(Icon::default().path(presented.icon).size(ROW_GLYPH).flex_none().text_color(glyph_colour))
                     .child(
                         div()
                             .flex()
@@ -182,10 +239,9 @@ impl RenderOnce for EnhancementRow {
                                     .text_xs()
                                     .line_height(px(16.0))
                                     .italic()
-                                    .text_color(app.foreground_dim)
+                                    .text_color(info_colour)
                                     .child({
                                         // Its text in its selector, so a test reads what was drawn.
-                                        let line = self.enhancement.info(faces);
                                         let drawn = line.clone();
                                         div().debug_selector(move || format!("enhancement-info:{drawn}")).child(line)
                                     }),
@@ -196,7 +252,7 @@ impl RenderOnce for EnhancementRow {
             // given only while it shows, so a test reads "drawn" as "visible". A press on it stops here, so it removes
             // the row without also toggling the row's panel.
             .child(
-                div().absolute().top_0().bottom_0().right_2().flex().items_center().child(
+                div().absolute().top_0().bottom_0().right(REMOVE_RIGHT).flex().items_center().child(
                     div()
                         .id(ElementId::Name(format!("{key}-remove-slot").into()))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -205,6 +261,8 @@ impl RenderOnce for EnhancementRow {
                         .child(remove),
                 ),
             )
+            // A skipped row's warning icon, left of the remove control while that shows, and its tooltip's overlay.
+            .when_some(warning_icon, |row, (icon, overlay)| row.child(icon).child(overlay))
             // Measures the row, which the panel is placed from.
             .child(popup::measure(state.clone(), |state| &mut state.bounds));
 
@@ -262,6 +320,37 @@ impl RowState {
             _framings: framings,
         }
     }
+}
+
+/// A skipped row's warning icon in `colour`, vertically centred at the row's right edge, or left of the remove control
+/// while that is `revealed`. Hovering it shows `message` below it in `overlay`. A press on it stops here, so it does
+/// not toggle the row's panel.
+fn warning_icon(
+    key: &str,
+    index: usize,
+    message: String,
+    overlay: &Entity<gpui_kit::base::TooltipOverlay>,
+    colour: Hsla,
+    revealed: bool,
+) -> AnyElement {
+    let right = if revealed { REMOVE_RIGHT + REMOVE_SIZE + WARNING_GAP } else { WARNING_RIGHT };
+    let icon = div()
+        .id(ElementId::Name(format!("{key}-warning").into()))
+        .debug_selector(move || format!("enhancement-warning-{index}"))
+        .relative()
+        .flex()
+        .size(WARNING_GLYPH)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(Icon::default().path(icon::TRIANGLE_ALERT_ROW).size(WARNING_GLYPH).text_color(colour));
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right(right)
+        .flex()
+        .items_center()
+        .child(tooltip::hover_with(icon, message.into(), overlay, WARNING_TOOLTIP))
+        .into_any_element()
 }
 
 /// The row's remove control, in the `(rest, hover, foreground)` colours given: takes the `family` enhancement off the image at
@@ -677,6 +766,206 @@ mod tests {
         cx.run_until_parked();
         assert!(drawn("Athens, 1/2 Faces, HD", cx));
         assert!(!drawn("Athens, 2 Faces, HD", cx), "the line did not follow the applied choice");
+    }
+
+    // ── A skipped enhancement (screen 06b) ──────────────────────────────────────────────────────────────────────────
+
+    /// A shell with one image open and current, and the scripted backend its runs reach.
+    fn scripted_shell(cx: &mut TestAppContext) -> (crate::images::backend::scripted::Scripted, &mut VisualTestContext) {
+        let (scripted, cx) = test_frame(cx);
+        test_admit(vec![test_record("/photos/a.jpg", 1600, 1200)], cx);
+        set_current(0, cx);
+        (scripted, cx)
+    }
+
+    /// Lands the run in flight with `tiles` as its steps' reports.
+    fn land(
+        scripted: &crate::images::backend::scripted::Scripted,
+        tiles: Vec<Option<opai::TileCount>>,
+        cx: &mut VisualTestContext,
+    ) {
+        scripted.answer_last(crate::images::backend::scripted::enhanced_with_tiles("r1", (40, 30), tiles));
+        cx.run_until_parked();
+    }
+
+    const ALL_KEPT: Option<opai::TileCount> = Some(opai::TileCount { run: 6, kept: 6 });
+
+    fn entry(family: Family, cx: &mut VisualTestContext) -> crate::enhancements::Enhancement {
+        cx.update(|_, cx| {
+            *enhancements(cx)
+                .read(cx)
+                .get(Path::new("/photos/a.jpg"))
+                .iter()
+                .find(|e| e.family == family)
+                .unwrap()
+        })
+    }
+
+    fn hover(at: gpui_kit::Point<Pixels>, cx: &mut VisualTestContext) {
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    fn tooltip_text(text: &str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+        cx.debug_bounds(Box::leak(format!("tooltip:{text}").into_boxed_str()))
+    }
+
+    #[gpui::test]
+    fn only_a_skipped_row_is_drawn_in_the_warning_state(cx: &mut TestAppContext) {
+        use gpui_kit::component::ActiveTheme;
+
+        let (scripted, cx) = scripted_shell(cx);
+        add("/photos/a.jpg", Family::Denoise, cx);
+        add("/photos/a.jpg", Family::Upscale, cx);
+        let (denoise, upscale) = (entry(Family::Denoise, cx), entry(Family::Upscale, cx));
+        assert!(
+            cx.debug_bounds(selector("warning", Family::Denoise)).is_none(),
+            "a row was marked before any result"
+        );
+
+        land(&scripted, vec![ALL_KEPT, None], cx);
+
+        // The denoise reads "{model} skipped", with the icon at the row's right edge.
+        let line = crate::enhancements::skipped::line(&denoise);
+        assert_eq!(line, format!("{} skipped", denoise.model_name()));
+        assert!(drawn(&line, cx), "the skipped line is not drawn");
+        assert!(!drawn(&denoise.info(None), cx), "the skipped row still says what it is set to do");
+        let row_bounds = row(Family::Denoise, cx).unwrap();
+        let icon = cx.debug_bounds(selector("warning", Family::Denoise)).expect("no warning icon");
+        assert_eq!(icon.size.width, gpui_kit::px(16.0));
+        assert!(
+            (row_bounds.right() - icon.right() - gpui_kit::px(12.0)).abs() <= gpui_kit::px(0.5),
+            "{icon:?} in {row_bounds:?}"
+        );
+        assert!((icon.center().y - row_bounds.center().y).abs() <= gpui_kit::px(1.0), "the icon is not centred");
+
+        // Tinted yellow, at 7%.
+        let warning = cx.update(|_, cx| cx.theme().warning);
+        let trigger = cx.debug_bounds(selector("trigger", Family::Denoise)).unwrap();
+        assert!(fills_at(trigger, cx).contains(&warning.opacity(0.07).into()), "the skipped row is not tinted");
+
+        // The upscale is drawn as any other row.
+        assert!(cx.debug_bounds(selector("warning", Family::Upscale)).is_none(), "an applied row was marked");
+        assert!(drawn(&upscale.info(None), cx));
+        let other = cx.debug_bounds(selector("trigger", Family::Upscale)).unwrap();
+        assert!(!fills_at(other, cx).contains(&warning.opacity(0.07).into()), "an applied row is tinted");
+    }
+
+    #[gpui::test]
+    fn a_partial_keep_draws_the_row_as_any_other(cx: &mut TestAppContext) {
+        let (scripted, cx) = scripted_shell(cx);
+        add("/photos/a.jpg", Family::Denoise, cx);
+        land(&scripted, vec![Some(opai::TileCount { run: 40, kept: 39 })], cx);
+
+        assert!(cx.debug_bounds(selector("warning", Family::Denoise)).is_none());
+        assert!(drawn(&entry(Family::Denoise, cx).info(None), cx));
+    }
+
+    #[gpui::test]
+    fn the_icons_tooltip_says_the_other_enhancements_were_applied_without_it_and_sits_below_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (scripted, cx) = scripted_shell(cx);
+        add("/photos/a.jpg", Family::Denoise, cx);
+        add("/photos/a.jpg", Family::Upscale, cx);
+        land(&scripted, vec![ALL_KEPT, None], cx);
+        let denoise = entry(Family::Denoise, cx);
+
+        let icon = cx.debug_bounds(selector("warning", Family::Denoise)).unwrap();
+        hover(icon.center(), cx);
+        // The hover moved the icon left of the remove control: hover where it is now.
+        let icon = cx.debug_bounds(selector("warning", Family::Denoise)).unwrap();
+        hover(icon.center(), cx);
+
+        let message = crate::enhancements::skipped::message(&denoise);
+        assert_eq!(
+            message,
+            format!(
+                "{} can't process this image, so it was skipped. Another Denoise model may work.",
+                denoise.model_name()
+            )
+        );
+        assert!(tooltip_text(&message, cx).is_some(), "the tooltip does not read the message");
+
+        // Below the icon, 264px wide, ending 14px past the icon's centre so its arrow points at it.
+        let bubble = cx.debug_bounds("tooltip").unwrap();
+        let arrow = cx.debug_bounds("tooltip-arrow").unwrap();
+        assert!((bubble.size.width - gpui_kit::px(264.0)).abs() <= gpui_kit::px(0.5), "{bubble:?}");
+        // The arrow's 10px box sits above the bubble, whose top is screen 06b's 8px under the icon.
+        let bubble_top = bubble.top() + gpui_kit::px(10.0);
+        assert!(
+            (bubble_top - icon.bottom() - gpui_kit::px(8.0)).abs() <= gpui_kit::px(1.0),
+            "{bubble:?} under {icon:?}"
+        );
+        assert!(
+            (bubble.right() - (icon.center().x + gpui_kit::px(14.0))).abs() <= gpui_kit::px(0.5),
+            "{bubble:?} {icon:?}"
+        );
+        assert!(
+            (arrow.center().x - icon.center().x).abs() <= gpui_kit::px(0.5),
+            "the arrow does not point at the icon"
+        );
+        assert!(arrow.bottom() <= bubble.top() + gpui_kit::px(10.5), "the arrow is not on the bubble's top edge");
+    }
+
+    #[gpui::test]
+    fn the_tooltip_of_the_only_enhancement_says_the_same(cx: &mut TestAppContext) {
+        let (scripted, cx) = scripted_shell(cx);
+        add("/photos/a.jpg", Family::Denoise, cx);
+        land(&scripted, vec![ALL_KEPT], cx);
+        let denoise = entry(Family::Denoise, cx);
+
+        let row_bounds = row(Family::Denoise, cx).unwrap();
+        hover(row_bounds.center(), cx);
+        let icon = cx.debug_bounds(selector("warning", Family::Denoise)).unwrap();
+        hover(icon.center(), cx);
+
+        let message = crate::enhancements::skipped::message(&denoise);
+        assert!(!message.contains("other enhancements"), "{message}");
+        assert!(tooltip_text(&message, cx).is_some(), "the tooltip does not read the message");
+    }
+
+    #[gpui::test]
+    fn on_a_hovered_skipped_row_the_icon_moves_left_of_the_remove_control_which_still_removes(cx: &mut TestAppContext) {
+        let (scripted, cx) = scripted_shell(cx);
+        add("/photos/a.jpg", Family::Denoise, cx);
+        add("/photos/a.jpg", Family::Upscale, cx);
+        land(&scripted, vec![ALL_KEPT, None], cx);
+
+        let denoise = row(Family::Denoise, cx).unwrap();
+        hover(gpui_kit::point(denoise.left() + gpui_kit::px(24.0), denoise.center().y), cx);
+
+        let remove = cx
+            .debug_bounds(selector("remove", Family::Denoise))
+            .expect("hovering did not reveal the control");
+        let icon = cx.debug_bounds(selector("warning", Family::Denoise)).expect("hovering hid the icon");
+        // The control in its usual place, and the icon left of it.
+        assert!((denoise.right() - remove.right() - gpui_kit::px(8.0)).abs() <= gpui_kit::px(0.5), "{remove:?}");
+        assert!(icon.right() <= remove.left(), "{icon:?} is not left of {remove:?}");
+        assert!(
+            (remove.left() - icon.right() - gpui_kit::px(4.0)).abs() <= gpui_kit::px(0.5),
+            "{icon:?} {remove:?}"
+        );
+
+        cx.simulate_click(remove.center(), Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(families("/photos/a.jpg", cx), [Family::Upscale], "the control did not remove its row");
+        assert!(cx.debug_bounds("enhancement-options").is_none(), "the press on the control opened the options");
+    }
+
+    #[gpui::test]
+    fn a_press_on_the_warning_icon_does_not_open_the_options(cx: &mut TestAppContext) {
+        let (scripted, cx) = scripted_shell(cx);
+        add("/photos/a.jpg", Family::Denoise, cx);
+        land(&scripted, vec![ALL_KEPT], cx);
+
+        let row_bounds = row(Family::Denoise, cx).unwrap();
+        hover(row_bounds.center(), cx);
+        let icon = cx.debug_bounds(selector("warning", Family::Denoise)).unwrap();
+        cx.simulate_click(icon.center(), Modifiers::default());
+        cx.run_until_parked();
+
+        assert!(cx.debug_bounds("enhancement-options").is_none(), "the icon opened the options");
     }
 
     #[gpui::test]

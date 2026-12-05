@@ -112,6 +112,9 @@ pub(crate) const PAIR: (u32, u32) = (480, 200);
 // which proves it hands the right guard to the right models. Three callers, so one copy here rather than one in each —
 // the promotion rule applied to a fixture.
 
+/// Which tiles, by their index from zero, a fake session explodes on.
+type PicksTiles = Box<dyn Fn(usize) -> bool + Send + Sync>;
+
 /// A session standing in for a filter graph: it halves every value it is shown, and can be told to explode on one
 /// tile.
 pub(crate) struct FakeSession {
@@ -120,8 +123,8 @@ pub(crate) struct FakeSession {
     // denoising or a sharpening.
     /// How many tiles have been run, which is how a tile is picked out to explode.
     pub(crate) runs: std::sync::atomic::AtomicUsize,
-    /// Which tile, counting from zero, returns `value` in one element of its output.
-    explodes: Option<(usize, f32)>,
+    /// Which tiles, counting from zero, return the value in one element of their output, and that value.
+    explodes: Option<(PicksTiles, f32)>,
 }
 
 /// A backend for a filter graph with **no ONNX Runtime**.
@@ -158,12 +161,12 @@ impl super::Backend for Fake {
             *value = source * DARKENS;
         }
 
-        if let Some((tile, value)) = session.explodes
-            && tile == index
+        if let Some((tiles, value)) = &session.explodes
+            && tiles(index)
         {
             // One element rather than the whole tile: a blow-up is usually a region, and the guard must catch one
             // value among the tile's two hundred thousand.
-            output[output.len() / 2] = value;
+            output[output.len() / 2] = *value;
         }
 
         Ok(())
@@ -174,6 +177,24 @@ impl super::Backend for Fake {
 
 /// A handle on a fake filter session, exploding to `explodes` on the tile it names.
 pub(crate) fn session(explodes: Option<(usize, f32)>) -> crate::sessions::SessionHandle<FakeSession> {
+    match explodes {
+        Some((tile, value)) => exploding(move |index| index == tile, value),
+        None => held(None),
+    }
+}
+
+/// A handle on a fake filter session exploding to `value` on every tile `tiles` picks, counting from zero.
+///
+/// What a test that needs the guard to fire on more than one tile — or on every one — runs against.
+pub(crate) fn exploding(
+    tiles: impl Fn(usize) -> bool + Send + Sync + 'static,
+    value: f32,
+) -> crate::sessions::SessionHandle<FakeSession> {
+    held(Some((Box::new(tiles), value)))
+}
+
+/// A handle on a fake filter session that explodes as `explodes` says.
+fn held(explodes: Option<(PicksTiles, f32)>) -> crate::sessions::SessionHandle<FakeSession> {
     crate::sessions::SessionHandle::held(
         FakeSession { runs: std::sync::atomic::AtomicUsize::new(0), explodes },
         crate::providers::ExecutionProvider::Cpu,

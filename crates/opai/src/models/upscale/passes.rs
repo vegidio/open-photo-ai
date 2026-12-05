@@ -7,7 +7,7 @@ use super::conv::PassShape;
 use crate::error::InferenceError;
 use crate::models::{ArtifactId, Pass, Scale};
 use crate::pipeline::Backend;
-use crate::pipeline::{ImagePipeline, Model, reporter};
+use crate::pipeline::{ImagePipeline, Model, Ran, reporter};
 use crate::sessions::SessionHandle;
 use imaging::{ChannelDepth, RunTile, TilingError, run_tiled};
 use rust_sak::ai::Tuning;
@@ -79,7 +79,7 @@ impl<B: Backend> ImagePipeline<B> for PassSequence {
         depth: ChannelDepth,
         progress: Option<&dyn Fn(f64)>,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<DynamicImage, InferenceError> {
+    ) -> Result<Ran, InferenceError> {
         // By position, which is what `sessions` above acquired them as: one handle per pass, in pass order, so a
         // repeated pass reaches its own handle on the one cache entry.
         let mut tile = |pass: usize, input: &[f32], output: &mut [f32]| B::run_tile(&sessions[pass], input, output);
@@ -91,6 +91,7 @@ impl<B: Backend> ImagePipeline<B> for PassSequence {
         let plan = PassPlan { scales: &scales, requested: self.requested, shape: self.shape };
 
         run_passes(input, plan, depth, progress, cancelled, &mut tile)
+            .map(Ran::unguarded)
             .map_err(|error| InferenceError::from_tiling(&self.name, error))
     }
 }

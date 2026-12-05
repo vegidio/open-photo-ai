@@ -2,6 +2,7 @@
 //! re-derived.
 //!
 //! - [`entry`]: one enhancement, what it starts with, the operation it builds and the line its row reports.
+//! - [`skipped`]: when an enhancement counts as skipped, and what is said about it.
 //! - this module: one list per open image, kept beside [`Files`] rather than on its records, so editing a list redraws
 //!   only what draws lists. A list emptied by the user is kept, empty, so an image that has had a list stays told apart
 //!   from one that never had one ([`Enhancements::has_list`]), which is what Autopilot analyses. A path that closes is
@@ -16,6 +17,7 @@ pub mod progress;
 pub mod row;
 pub mod run;
 pub mod scale;
+pub mod skipped;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

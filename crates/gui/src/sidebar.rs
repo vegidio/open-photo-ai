@@ -66,6 +66,11 @@ pub struct Sidebar {
     _faces: Subscription,
     /// An analysis starting or ending swaps the analysing row and the list.
     _autopilot: Subscription,
+    /// A result landing or let go changes which rows are marked skipped.
+    _run: Option<Subscription>,
+    /// The held result the rows were last drawn against: its identity and its tile report. The run notifies on every
+    /// progress report, and only a change of this redraws the list.
+    held_seen: Option<(String, Vec<Option<opai::TileCount>>)>,
 }
 
 impl EventEmitter<OpenExport> for Sidebar {}
@@ -78,6 +83,15 @@ impl Sidebar {
         let enhancements_changed = cx.observe(&enhancements::enhancements(cx), |_, _, cx| cx.notify());
         let faces_changed = cx.observe(&crate::faces::faces(cx), |_, _, cx| cx.notify());
         let autopilot_changed = cx.observe(&autopilot::autopilot(cx), |_, _, cx| cx.notify());
+        let run_changed = enhancements::run::try_run(cx).map(|run| {
+            cx.observe(&run, |this: &mut Self, run, cx| {
+                let held = run.read(cx).held().map(|held| (held.picture.identity().to_string(), held.tiles.clone()));
+                if held != this.held_seen {
+                    this.held_seen = held;
+                    cx.notify();
+                }
+            })
+        });
         Self {
             files,
             miniature: cx.new(|cx| Miniature::new(window, cx)),
@@ -88,6 +102,8 @@ impl Sidebar {
             _enhancements: enhancements_changed,
             _faces: faces_changed,
             _autopilot: autopilot_changed,
+            _run: run_changed,
+            held_seen: None,
         }
     }
 }

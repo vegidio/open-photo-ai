@@ -9,6 +9,7 @@ mod plan;
 mod report;
 mod run;
 mod spans;
+mod tiles;
 
 use super::plan::Planned;
 use super::*;
@@ -102,6 +103,8 @@ struct FakeSession {
     log: Arc<Mutex<Log>>,
     /// Whether running a tile against this session fails, standing in for a model that broke partway through.
     fails: bool,
+    /// Whether every tile this session runs blows up, which is what trips a guarded model on every tile.
+    diverges: bool,
     /// Cancelled when the first tile against this session is reached, which is how a run is stopped from *inside*
     /// a model rather than between operations.
     cancels: Option<CancellationToken>,
@@ -124,6 +127,8 @@ struct Fake {
     fails_to_open: Option<String>,
     /// The artifact whose tile runs fail.
     fails_to_run: Option<String>,
+    /// The artifacts, by the start of their id, whose every tile blows up.
+    diverges: Option<&'static str>,
     /// The artifact whose first tile cancels the run, with the token the caller holds.
     cancels: Option<(String, CancellationToken)>,
     /// What each named artifact's session is built on, standing in for a provider that could open that model.
@@ -170,6 +175,7 @@ impl Fake {
             stops_installing: None,
             fails_to_open: None,
             fails_to_run: None,
+            diverges: None,
             cancels: None,
             built_on: HashMap::new(),
             builds_on: ExecutionProvider::Cpu,
@@ -292,6 +298,7 @@ impl Backend for Fake {
         Ok(SessionHandle::held(
             FakeSession {
                 fails: self.fails_to_run.as_deref() == Some(artifact.as_str()) || fails_here,
+                diverges: self.diverges.is_some_and(|prefix| artifact.starts_with(prefix)),
                 artifact,
                 log: Arc::clone(&self.log),
                 cancels,
@@ -333,6 +340,11 @@ impl Backend for Fake {
         }
 
         nearest_neighbour(input, output);
+
+        // A blow-up over the whole tile, far past any guard's magnitude and every retry's too.
+        if session.diverges {
+            output.fill(1000.0);
+        }
 
         Ok(())
     }
@@ -443,6 +455,7 @@ async fn run_chain(
 
     run(backend, source, &planned, provider, depth, on_progress, cancel, cache)
         .await
+        .map(|Ran { image, providers, .. }| (image, providers))
         .map_err(|failure| failure.error)
 }
 
