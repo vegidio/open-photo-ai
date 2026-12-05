@@ -188,6 +188,8 @@ jobs:
           path: binaries
           merge-multiple: true
 
+      # The only use of gui_tauri left in CI: pnpm's version comes from its package.json's `packageManager`. When
+      # gui_tauri is deleted, pin `version:` here instead (or move the changelog tool), or this step fails.
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
