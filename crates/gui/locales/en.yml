@@ -321,6 +321,8 @@ export:
   title: "Export"
   settings:
     title: "Export Settings"
+    abort: "Abort"
+    exportAgain: "Export again"
     filename:
       title: "Filename"
       prefix: "Prefix"
@@ -341,6 +343,17 @@ export:
     title: "Queue (%{count})"
     pipelineOrder: "in pipeline order"
     queued: "Queued"
+    analysing: "Analysing"
+    enhancing: "Enhancing"
+    writing: "Writing"
+    done: "Done"
+    failed: "Failed"
   summary:
     ready_one: "%{count} file ready · nothing written yet"
     ready_other: "%{count} files ready · nothing written yet"
+    running_one: "%{written} of %{count} written · %{remaining} remaining"
+    running_other: "%{written} of %{count} written · %{remaining} remaining"
+    ended_one: "%{written} of %{count} written"
+    ended_other: "%{written} of %{count} written"
+    endedFailed_one: "%{written} of %{count} written, %{failed} failed"
+    endedFailed_other: "%{written} of %{count} written, %{failed} failed"

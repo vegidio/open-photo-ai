@@ -312,6 +312,8 @@ export:
   title: "Ekspor"
   settings:
     title: "Pengaturan Ekspor"
+    abort: "Hentikan"
+    exportAgain: "Ekspor lagi"
     filename:
       title: "Nama file"
       prefix: "Awalan"
@@ -332,5 +334,13 @@ export:
     title: "Antrean (%{count})"
     pipelineOrder: "dalam urutan pipeline"
     queued: "Dalam antrean"
+    analysing: "Menganalisis"
+    enhancing: "Menyempurnakan"
+    writing: "Menulis"
+    done: "Selesai"
+    failed: "Gagal"
   summary:
     ready_other: "%{count} file siap · belum ada yang ditulis"
+    running_other: "%{written} dari %{count} ditulis · %{remaining} tersisa"
+    ended_other: "%{written} dari %{count} ditulis"
+    endedFailed_other: "%{written} dari %{count} ditulis, %{failed} gagal"

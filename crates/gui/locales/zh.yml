@@ -312,6 +312,8 @@ export:
   title: "导出"
   settings:
     title: "导出设置"
+    abort: "中止"
+    exportAgain: "重新导出"
     filename:
       title: "文件名"
       prefix: "前缀"
@@ -332,5 +334,13 @@ export:
     title: "队列（%{count}）"
     pipelineOrder: "按处理顺序"
     queued: "排队中"
+    analysing: "分析中"
+    enhancing: "增强中"
+    writing: "写入中"
+    done: "完成"
+    failed: "失败"
   summary:
     ready_other: "%{count} 个文件就绪 · 尚未写入任何文件"
+    running_other: "已写入 %{written}/%{count} · 剩余 %{remaining} 个"
+    ended_other: "已写入 %{written}/%{count}"
+    endedFailed_other: "已写入 %{written}/%{count}，%{failed} 个失败"

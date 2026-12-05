@@ -54,7 +54,7 @@ impl Switch {
         self
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "no switch is disabled yet; only its tests use it"))]
+    /// Unavailable: drawn faded and answering nothing, as the export dialog's settings are while a batch runs.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self

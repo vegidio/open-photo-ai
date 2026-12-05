@@ -1,5 +1,5 @@
-//! The export dialog (screens 17a and 17b): `gui_tauri`'s `ExportDialog.tsx`, `ExportQueue.tsx`, `ExportRow.tsx` and
-//! `ExportSettingsPanel.tsx`, re-derived for the idle batch.
+//! The export dialog (screens 17a to 17d): `gui_tauri`'s `ExportDialog.tsx`, `ExportQueue.tsx`, `ExportRow.tsx`,
+//! `ExportSettingsPanel.tsx` and `features/export/batch.ts`, re-derived.
 //!
 //! **Layout.** A 1120 × 672 card, capped 16px inside a smaller window: the title bar with the batch's summary and the
 //! close box, the 3px overall bar, then the queue on the left and the 340px settings column on the right.
@@ -9,10 +9,15 @@
 //! typed. Every name is asked of `opai::export::name_for` on each render.
 //!
 //! **The settings column writes as it changes**, through [`settings::update_export`], except the quality: that is a
-//! draft seeded from `Settings::quality` when the dialog opens, which closing discards. Saving it, and starting the
-//! batch, are the next slice's (`gui-export-2-run`): Save is drawn and does nothing yet.
+//! draft seeded from `Settings::quality` when the dialog opens, which closing discards and Save commits.
 //!
-//! **Dismissal.** Escape and the close box close it; a press on the backdrop never does.
+//! **Save runs the queue** ([`run_batch`]): one file at a time, in queue order, each read at its turn (its record, its
+//! list, its framing, its face choice and the processor), and written with what Save was pressed with
+//! ([`Snapshot`]). Each row moves through [`Stage`]s; a failed file does not stop the batch, and Abort does. The batch's
+//! state and counting rules are [`Batch`]'s.
+//!
+//! **Dismissal.** Escape and the close box close it while no batch runs; a press on the backdrop never does. While a
+//! batch runs there is no close box, Escape is refused and the settings are unavailable: the one way out is Abort.
 //!
 //! **Which GPUI-Kit layer.** The surface is [`ui::modal`](crate::ui::modal), Kit's base `Dialog` controlled by the
 //! shell. The boxes are [`ui::Input`] (Kit's styled `Input`), the selects [`ui::Select`] (Kit's base `Select`), the
@@ -31,13 +36,18 @@ use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use opai::export::{ExportFormat, FormatChoice};
+use opai::{CancellationToken, Family};
 use rust_i18n::t;
 
+use super::batch::{self, Batch, Failure, Phase, Snapshot, Stage, row_fraction};
 use super::choices::ExportChoices;
 use super::queue::{self, RowFacts};
-use crate::enhancements;
-use crate::i18n::t_plural;
-use crate::images::backend::{self, Keep};
+use crate::autopilot::{self, Analysed};
+use crate::enhancements::progress::{self, Inbox};
+use crate::enhancements::{self, run};
+use crate::faces;
+use crate::i18n::{t_plural, t_plural_with};
+use crate::images::backend::{self, ExportOutcome, ExportProgress, Keep};
 use crate::images::{Files, Rendition, files, framings};
 use crate::settings::{self, export::ExportQualities};
 use crate::theme::{ActiveAppTheme, RADIUS_LG, RADIUS_SM, TEXT_13};
@@ -88,22 +98,25 @@ fn write_suffix(choices: &mut ExportChoices, text: String) {
     choices.suffix = text;
 }
 
+/// The red of the Failed pill's text: `text-red-400`, which has no token.
+const RED_400: u32 = 0xf87171;
+/// The red of the Failed pill's fill, at 14%: `bg-red-500/14`, which has no token.
+const RED_500: u32 = 0xef4444;
+/// How long the progress drain waits after drawing a report before it takes the next: one frame, as the canvas run's.
+const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
+
 /// The dialog is done with.
 pub struct Closed;
 
-/// Where the batch is. Only idle in this slice: running and ended are `gui-export-2-run`'s, which adds their arms where
-/// this is matched.
+/// Whether the loop goes on to the next file, or stops where it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Phase {
-    /// Nothing has been written yet.
-    Idle,
+enum Next {
+    Next,
+    Stop,
 }
 
-/// The stage a queued row is at. Only Queued is reachable in this slice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stage {
-    Queued,
-}
+/// The dialog went away while its batch ran: the loop ends there.
+struct Gone;
 
 /// The Save to select's two items. A browsed folder is shown, not offered ([`Select::shown`]); Browse is never the
 /// value, since choosing it opens the picker.
@@ -128,9 +141,14 @@ struct QualitySlider {
 
 /// The open export dialog.
 pub struct ExportDialog {
-    /// The picked photographs when it opened, in pipeline order.
-    queue: Vec<PathBuf>,
-    phase: Phase,
+    /// The batch over the photographs picked when it opened, in pipeline order.
+    batch: Batch,
+    /// Runs the batch Save started. Dropped with the dialog, which stops the file in progress through its token.
+    running: Option<Task<()>>,
+    /// Draws the current export's reports at most once a frame.
+    drain: Option<Task<()>>,
+    /// Whether the queue keeps the row being worked on in view: set as a batch starts, and cleared by a scroll by hand.
+    following: bool,
     prefix: Entity<InputState>,
     suffix: Entity<InputState>,
     /// The quality draft, seeded from `Settings::quality` when the dialog opened, and dropped with it.
@@ -201,8 +219,10 @@ impl ExportDialog {
         }
 
         let mut dialog = Self {
-            queue,
-            phase: Phase::Idle,
+            batch: Batch::new(queue),
+            running: None,
+            drain: None,
+            following: false,
             prefix,
             suffix,
             draft,
@@ -220,7 +240,7 @@ impl ExportDialog {
     /// Asks for each row's thumbnail: the photograph as framed, at [`THUMBNAIL_BOUND`], a passing read as the drawer's
     /// thumbnails are, so a long queue does not evict the canvas's decode.
     fn request_thumbnails(&mut self, cx: &mut Context<Self>) {
-        for path in self.queue.clone() {
+        for path in self.batch.queue().to_vec() {
             let Some(record) = self.files.read(cx).record(&path).cloned() else { continue };
             let Some(identity) = record.identity.clone() else {
                 self.thumbnails.insert(path, Thumb::Failed);
@@ -245,7 +265,13 @@ impl ExportDialog {
     /// The queue, in the order it will be exported.
     #[cfg(test)]
     pub fn queue(&self) -> &[PathBuf] {
-        &self.queue
+        self.batch.queue()
+    }
+
+    /// The batch, for the tests.
+    #[cfg(test)]
+    pub fn batch(&self) -> &Batch {
+        &self.batch
     }
 
     /// What each row says now, in queue order. A path whose record has gone draws no row.
@@ -253,7 +279,8 @@ impl ExportDialog {
         let naming = settings::export_choices(cx).naming();
         let files = self.files.read(cx);
         let lists = enhancements::enhancements(cx).read(cx);
-        self.queue
+        self.batch
+            .queue()
             .iter()
             .filter_map(|path| {
                 let record = files.record(path)?;
@@ -263,11 +290,30 @@ impl ExportDialog {
             .collect()
     }
 
-    /// The title bar's summary of the batch.
+    /// The title bar's summary of the batch, in whichever phase it is.
     fn summary(&self) -> String {
-        match self.phase {
-            Phase::Idle => t_plural("export.summary.ready", self.queue.len()),
+        let summary = self.batch.summary();
+        let (written, failed, remaining) =
+            (summary.written.to_string(), summary.failed.to_string(), summary.remaining.to_string());
+        match self.batch.phase() {
+            Phase::Idle => t_plural("export.summary.ready", summary.total),
+            Phase::Running => t_plural_with(
+                "export.summary.running",
+                summary.total,
+                &[("written", &written), ("remaining", &remaining)],
+            ),
+            Phase::Ended if summary.failed > 0 => t_plural_with(
+                "export.summary.endedFailed",
+                summary.total,
+                &[("written", &written), ("failed", &failed)],
+            ),
+            Phase::Ended => t_plural_with("export.summary.ended", summary.total, &[("written", &written)]),
         }
+    }
+
+    /// Whether a batch is running: the dialog is locked.
+    fn is_running(&self) -> bool {
+        self.batch.phase() == Phase::Running
     }
 
     /// The quality the slider shows for `format`: the draft's, or the format's published starting value.
@@ -275,14 +321,125 @@ impl ExportDialog {
         settings::export::quality_for(&self.draft, format)
     }
 
-    /// Escape, the close box or Cancel: the quality draft goes with the dialog.
+    /// Escape, the close box, Cancel or Close: the quality draft goes with the dialog. Refused while a batch runs,
+    /// whatever route asks: the one way out of a running batch is Abort.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        if self.is_running() {
+            return;
+        }
         cx.emit(Closed);
     }
 
-    /// Save. Drawn as designed and inert until the batch exists.
-    fn save(&mut self, _: &mut Context<Self>) {
-        // TODO(gui-export-2-run): commit the shown format's quality from the draft to Settings, and start the batch.
+    /// Save: commits the shown format's draft quality to the settings, snapshots what the batch is written with, and
+    /// runs the queue.
+    ///
+    /// Only the shown format's draft is committed: a draft left on a format the user moved off was never shown as what
+    /// this batch writes.
+    fn save(&mut self, cx: &mut Context<Self>) {
+        if self.batch.phase() != Phase::Idle {
+            return;
+        }
+        let rows = self.rows(cx);
+        if let Some((format, _)) = queue::queue_quality(rows.iter().map(|(_, facts)| facts.format)) {
+            let quality = self.draft.get(format);
+            settings::update(cx, |settings| settings.quality.set(format, quality));
+        }
+        let choices = settings::export_choices(cx);
+        let snapshot = Snapshot {
+            naming: choices.naming(),
+            folder: choices.folder.clone(),
+            overwrite: choices.overwrite,
+            qualities: settings::get(cx).quality,
+        };
+
+        self.batch.start();
+        self.following = true;
+        self.running = Some(cx.spawn(async move |this, cx| run_batch(this, snapshot, cx).await));
+        cx.notify();
+    }
+
+    /// Abort: stops the file in progress, or the analysis the batch waits on, and lets no further file start. The loop
+    /// puts the row back to Queued after the await it is in. A face detection cannot be stopped, and is waited for.
+    fn abort(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = self.batch.abort() {
+            autopilot::autopilot(cx).update(cx, |autopilot, cx| autopilot.stop(&path, cx));
+        }
+        cx.notify();
+    }
+
+    /// Export again: every row Queued, nothing written, and nothing started.
+    fn export_again(&mut self, cx: &mut Context<Self>) {
+        if self.batch.phase() == Phase::Ended {
+            self.batch.reset();
+            cx.notify();
+        }
+    }
+
+    /// Makes `path` the file being worked on, keeping it in view while the queue follows, and answers its generation.
+    fn begin(&mut self, path: &Path, cx: &mut Context<Self>) -> u64 {
+        let generation = self.batch.begin(path);
+        if self.following {
+            // Its place among the rows drawn: a path whose record has gone draws none.
+            let files = self.files.read(cx);
+            let index = self
+                .batch
+                .queue()
+                .iter()
+                .take_while(|queued| *queued != path)
+                .filter(|queued| files.record(queued).is_some())
+                .count();
+            self.queue_scroll.scroll_to_item(index);
+        }
+        cx.notify();
+        generation
+    }
+
+    /// Moves the queued `path` to `stage`.
+    fn set_stage(&mut self, path: &Path, stage: Stage, cx: &mut Context<Self>) {
+        self.batch.set(path, stage);
+        cx.notify();
+    }
+
+    /// Fails `path` for `failure` and lets go of it.
+    fn fail(&mut self, path: &Path, failure: Failure, cx: &mut Context<Self>) {
+        tracing::warn!(path = %path.display(), ?failure, "a file was not exported");
+        self.batch.set(path, Stage::Failed(failure));
+        self.batch.end_current();
+        cx.notify();
+    }
+
+    /// Puts `path` back to Queued, nothing written for it, and lets go of it: what an Abort leaves.
+    fn halt(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.batch.set(path, Stage::Queued);
+        self.batch.end_current();
+        cx.notify();
+    }
+
+    /// Draws the reports in `inbox` on the row of `generation`, at most once a frame, for as long as it is current.
+    fn drain_reports(&self, generation: u64, inbox: Inbox<ExportProgress>, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            while inbox.wait().await {
+                let Some(report) = inbox.take() else { continue };
+                if this.update(cx, |this, cx| this.report(generation, report, cx)).is_err() {
+                    return;
+                }
+                cx.background_executor().timer(FRAME).await;
+            }
+        })
+    }
+
+    /// Moves the row of `generation` on by `report`, if it is still the one being worked on: a report that trails its
+    /// own export never moves a row the batch has left.
+    fn report(&mut self, generation: u64, report: ExportProgress, cx: &mut Context<Self>) {
+        let Some(current) = self.batch.current_at(generation) else { return };
+        let path = current.path.clone();
+        let stage = match report {
+            ExportProgress::Enhancing(fraction) => Stage::Enhancing(fraction),
+            ExportProgress::Writing => Stage::Writing,
+        };
+        if *self.batch.stage(&path) != stage {
+            self.set_stage(&path, stage, cx);
+        }
     }
 
     /// The Save to select chose `location`: the original directory at once, or the platform's folder picker, whose
@@ -317,7 +474,10 @@ pub fn overlay(dialog: &Entity<ExportDialog>, focus: &FocusHandle, window: &mut 
     let viewport = window.viewport_size();
     let width = WIDTH.min(viewport.width - WINDOW_MARGIN * 2.0).max(px(0.0));
     let height = HEIGHT.min(viewport.height - WINDOW_MARGIN * 2.0).max(px(0.0));
-    let summary = dialog.read(cx).summary();
+    let (summary, overall, running) = {
+        let dialog = dialog.read(cx);
+        (dialog.summary(), dialog.batch.overall_fraction(), dialog.is_running())
+    };
     let app = cx.app_theme();
 
     let title_bar = modal::title_bar(title.clone(), cx)
@@ -334,26 +494,29 @@ pub fn overlay(dialog: &Entity<ExportDialog>, focus: &FocusHandle, window: &mut 
                 .text_color(app.foreground_dim)
                 .child(summary),
         )
-        .child(
-            modal::close_button(
-                "export-close",
-                {
-                    let dismiss = dismiss.clone();
-                    move |window, cx| dismiss(window, cx)
-                },
-                cx,
+        // No close box while a batch runs.
+        .when(!running, |bar| {
+            bar.child(
+                modal::close_button(
+                    "export-close",
+                    {
+                        let dismiss = dismiss.clone();
+                        move |window, cx| dismiss(window, cx)
+                    },
+                    cx,
+                )
+                .flex()
+                .items_center()
+                .justify_center(),
             )
-            .flex()
-            .items_center()
-            .justify_center(),
-        );
+        });
 
     let card = modal::surface("export", width, cx)
         .h(height)
         .child(title_bar)
         .child(
             div().flex_none().child(
-                Progress::new("export-overall", 0.0)
+                Progress::new("export-overall", overall)
                     .height(px(3.0))
                     .radius(px(0.0))
                     .debug_selector(|| "export-overall".into()),
@@ -362,7 +525,194 @@ pub fn overlay(dialog: &Entity<ExportDialog>, focus: &FocusHandle, window: &mut 
         // Not cached, for the reason the Settings dialog gives.
         .child(div().flex().flex_1().min_h_0().child(dialog.clone()));
 
-    modal::overlay("export", focus, Some(title), card, modal::Dismiss::Escape(dismiss), cx)
+    // Escape is refused while a batch runs; `dismiss` refuses it too, whatever route asks.
+    let dismissal = if running { modal::Dismiss::None } else { modal::Dismiss::Escape(dismiss) };
+    modal::overlay("export", focus, Some(title), card, dismissal, cx)
+}
+
+/// Runs the queue one file at a time, in queue order, until it ends: worked through, failed in part, or aborted.
+/// Whatever ends it, the batch is Ended and nothing is current afterwards. `gui_tauri`'s `runBatch`.
+async fn run_batch(this: WeakEntity<ExportDialog>, snapshot: Snapshot, cx: &mut AsyncApp) {
+    let Ok(queue) = this.update(cx, |this, _| this.batch.queue().to_vec()) else { return };
+    for path in queue {
+        match this.update(cx, |this, _| this.batch.is_aborted()) {
+            Ok(false) => {}
+            Ok(true) => break,
+            Err(_) => return,
+        }
+        match export_one(&this, &path, &snapshot, cx).await {
+            Ok(Next::Next) => {}
+            Ok(Next::Stop) => break,
+            Err(Gone) => return,
+        }
+    }
+    let _ = this.update(cx, |this, cx| {
+        this.batch.finish();
+        this.drain = None;
+        // This task is the one ending: let it finish rather than drop it from inside itself.
+        if let Some(running) = this.running.take() {
+            running.detach();
+        }
+        cx.notify();
+    });
+}
+
+/// `this.update`, with a dialog that went away read as [`Gone`].
+fn update<R>(
+    this: &WeakEntity<ExportDialog>,
+    cx: &mut AsyncApp,
+    update: impl FnOnce(&mut ExportDialog, &mut Context<ExportDialog>) -> R,
+) -> Result<R, Gone> {
+    this.update(cx, update).map_err(|_| Gone)
+}
+
+/// Exports the queued `path`, moving its row through its stages, and answers whether the batch goes on.
+/// `gui_tauri`'s `exportOne`, in its order:
+///
+/// 1. **The record.** None, or one whose bytes could not be read: Failed.
+/// 2. **The processor**, the canvas run's rule: none before setup is ready, Failed.
+/// 3. **Autopilot.** On, and the photograph never had a list: Analysing, joining an analysis in flight.
+/// 4. **Faces.** Its list holds a face recovery whose faces are not known at its framing: Analysing while they are
+///    found and recorded. The spec's rule rather than the reference's, which found them inside the chain.
+/// 5. **The request**, built now from the live list, framing and choice.
+/// 6. **The export**, Enhancing from 0, its reports moving the row.
+///
+/// Every step reads what it needs at that moment: an analysis in step 3 writes the list step 5 reads. After each await,
+/// an Abort puts the row back to Queued and stops the batch.
+async fn export_one(
+    this: &WeakEntity<ExportDialog>,
+    path: &Path,
+    snapshot: &Snapshot,
+    cx: &mut AsyncApp,
+) -> Result<Next, Gone> {
+    let record = cx.update(|cx| files::files(cx).read(cx).record(path).cloned());
+    let Some(identity) = record.and_then(|record| record.identity) else {
+        update(this, cx, |this, cx| this.fail(path, Failure::Unreadable, cx))?;
+        return Ok(Next::Next);
+    };
+    let generation = update(this, cx, |this, cx| this.begin(path, cx))?;
+
+    let Some(provider) = cx.update(|cx| run::run(cx).read(cx).provider(cx)) else {
+        update(this, cx, |this, cx| this.fail(path, Failure::NotReady, cx))?;
+        return Ok(Next::Next);
+    };
+
+    // 3. Autopilot, for a photograph that never had a list.
+    let unanalysed =
+        cx.update(|cx| settings::get(cx).autopilot && !enhancements::enhancements(cx).read(cx).has_list(path));
+    if unanalysed {
+        let analysing = update(this, cx, |this, cx| {
+            this.set_stage(path, Stage::Analysing, cx);
+            if let Some(current) = this.batch.current_at(generation) {
+                current.analysing = true;
+            }
+            autopilot::autopilot(cx).update(cx, |autopilot, cx| autopilot.analyse_for_export(path, cx))
+        })?;
+        let analysed = analysing.await;
+        let aborted = update(this, cx, |this, _| {
+            if let Some(current) = this.batch.current_at(generation) {
+                current.analysing = false;
+            }
+            this.batch.is_aborted()
+        })?;
+        if aborted {
+            update(this, cx, |this, cx| this.halt(path, cx))?;
+            return Ok(Next::Stop);
+        }
+        // A stop nobody here asked for is reported as a failed analysis rather than exported with a list it never
+        // finished.
+        let failure = match analysed {
+            Analysed::Added => None,
+            Analysed::Stopped => Some(Failure::Analysis(None)),
+            Analysed::Failed(reason) => Some(Failure::Analysis(reason)),
+        };
+        if let Some(failure) = failure {
+            update(this, cx, |this, cx| this.fail(path, failure, cx))?;
+            return Ok(Next::Next);
+        }
+    }
+
+    // 4. The faces a face recovery restores, where they are not known at the framing.
+    let unknown_faces = cx.update(|cx| {
+        let restores = enhancements::enhancements(cx)
+            .read(cx)
+            .get(path)
+            .iter()
+            .any(|enhancement| enhancement.family == Family::FaceRecovery);
+        let crop = framings::get(path, cx);
+        let framed = framings::identity_under(&identity, crop);
+        let known = faces::faces(cx)
+            .read(cx)
+            .get(path)
+            .is_some_and(|image| image.identity == framed && image.found.is_some());
+        (restores && !known).then_some((crop, framed))
+    });
+    if let Some((crop, framed)) = unknown_faces {
+        let detecting = update(this, cx, |this, cx| {
+            this.set_stage(path, Stage::Analysing, cx);
+            backend::backend(cx).detect(path.to_path_buf(), identity.clone(), crop, provider, cx)
+        })?;
+        match detecting.await {
+            // Recorded for the face picker too; refused where the framing moved on meanwhile.
+            Ok(found) => cx.update(|cx| faces::record(path, &framed, found.iter().copied().collect(), cx)),
+            // The chain's own detection decides, as on the canvas: a file whose other enhancements apply is written.
+            Err(reason) => {
+                tracing::warn!(path = %path.display(), %reason, "the faces of an export could not be found first")
+            }
+        }
+        // A detection cannot be stopped: an Abort during it lands here.
+        if update(this, cx, |this, _| this.batch.is_aborted())? {
+            update(this, cx, |this, cx| this.halt(path, cx))?;
+            return Ok(Next::Stop);
+        }
+    }
+
+    // 5. The request, from what the photograph has now.
+    let request = cx.update(|cx| {
+        let record = files::files(cx).read(cx).record(path).cloned().ok_or(Failure::Unreadable)?;
+        let stack = enhancements::enhancements(cx).read(cx).get(path).to_vec();
+        let choice = faces::faces(cx).read(cx).choice(path);
+        batch::request(&record, &stack, framings::get(path, cx), choice, provider, snapshot)
+    });
+    let request = match request {
+        Ok(request) => request,
+        Err(failure) => {
+            update(this, cx, |this, cx| this.fail(path, failure, cx))?;
+            return Ok(Next::Next);
+        }
+    };
+
+    // 6. The export, beside the canvas run.
+    let exporting = update(this, cx, |this, cx| {
+        let (mailbox, inbox) = progress::mailbox_of();
+        let cancel = CancellationToken::new();
+        if let Some(current) = this.batch.current_at(generation) {
+            current.cancel = Some(cancel.clone());
+        }
+        this.set_stage(path, Stage::Enhancing(0.0), cx);
+        this.drain = Some(this.drain_reports(generation, inbox, cx));
+        backend::backend(cx).export(request, mailbox, cancel, cx)
+    })?;
+    let outcome = exporting.await;
+
+    update(this, cx, |this, cx| {
+        // Before the row is written, so a report still on its way for this export cannot take a Done back.
+        this.drain = None;
+        this.batch.end_current();
+        let aborted = this.batch.is_aborted();
+        let (stage, next) = match outcome {
+            // Done even after an Abort: a stop that arrived once the file was being written let the write finish.
+            ExportOutcome::Exported { path, bytes } => (Stage::Done { path, bytes }, Next::Next),
+            // Only Abort stops an export, and the stopped file wrote nothing.
+            ExportOutcome::Stopped => (Stage::Queued, Next::Stop),
+            ExportOutcome::Failed(failure) => {
+                tracing::warn!(path = %path.display(), ?failure, "a file was not exported");
+                (Stage::Failed(failure), Next::Next)
+            }
+        };
+        this.set_stage(path, stage, cx);
+        if aborted { Next::Stop } else { next }
+    })
 }
 
 impl Render for ExportDialog {
@@ -391,7 +741,7 @@ impl ExportDialog {
                     .text_size(TEXT_13)
                     .line_height(LINE_13)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(t!("export.queue.title", count = self.queue.len()).to_string()),
+                    .child(t!("export.queue.title", count = self.batch.queue().len()).to_string()),
             )
             .child(
                 div()
@@ -406,6 +756,9 @@ impl ExportDialog {
             .debug_selector(|| "export-queue".into())
             .track_scroll(&self.queue_scroll)
             .overflow_y_scroll()
+            // A scroll by hand leaves the list where it was put until the next run. The wheel covers touchpads; the
+            // list takes no keyboard focus, so the reference's scroll keys have nothing to port.
+            .on_scroll(cx.listener(|this, _: &ScrollEvent, _, _| this.following = false))
             .flex()
             .flex_col()
             .size_full()
@@ -423,12 +776,18 @@ impl ExportDialog {
             .child(header)
             // Scrolled rather than clipped: a batch can be forty photographs.
             .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(list)
-                    .child(div().absolute().inset_0().child(Scrollbar::vertical(&self.queue_scroll))),
+                div().relative().flex_1().min_h_0().child(list).child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        // A press on the scrollbar's strip, seen before the scrollbar takes it: a grab by hand.
+                        .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| {
+                            if event.position.x >= this.queue_scroll.bounds().right() - Scrollbar::width() {
+                                this.following = false;
+                            }
+                        }))
+                        .child(Scrollbar::vertical(&self.queue_scroll)),
+                ),
             )
     }
 
@@ -437,6 +796,8 @@ impl ExportDialog {
     fn row(&self, index: usize, path: &Path, facts: &RowFacts, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let app = cx.app_theme();
+        let stage = self.batch.stage(path);
+        let current = self.batch.current().is_some_and(|current| current.path == path);
         let (dim, input) = (app.foreground_dim, theme.input);
 
         let image = match self.thumbnails.get(path) {
@@ -497,7 +858,7 @@ impl ExportDialog {
             .items_end()
             .w(RIGHT_COLUMN)
             .gap(px(3.0))
-            .child(stage_pill(index, Stage::Queued, cx))
+            .child(stage_pill(index, stage, cx))
             .child(
                 div()
                     .flex()
@@ -519,6 +880,7 @@ impl ExportDialog {
             .rounded(RADIUS_LG)
             .border_1()
             .border_color(theme.border)
+            .when(current, |row| row.bg(app.surface_thumbnail))
             .child(
                 div()
                     .flex()
@@ -530,6 +892,15 @@ impl ExportDialog {
                     // The reveal control's place, empty until a file is written.
                     .child(div().flex_none().size(REVEAL)),
             )
+            // Only the row being worked on has a bar of its own.
+            .when(current, |row| {
+                row.child(
+                    Progress::new(("export-row-bar", index), row_fraction(stage))
+                        .height(px(2.0))
+                        .radius(px(0.0))
+                        .debug_selector(move || format!("export-row-bar-{index}")),
+                )
+            })
             .into_any_element()
     }
 
@@ -542,6 +913,7 @@ impl ExportDialog {
     ) -> impl IntoElement {
         let choices = settings::export_choices(cx);
         let this = cx.entity().downgrade();
+        let running = self.is_running();
         let theme = cx.theme();
         let app = cx.app_theme();
         let (border, dim, warning, muted, input) =
@@ -558,6 +930,7 @@ impl ExportDialog {
                 .child(
                     div().flex_1().min_w_0().debug_selector(|| "export-prefix".into()).child(
                         Input::new("export-prefix", &self.prefix)
+                            .disabled(running)
                             .field()
                             .label(t!("export.settings.filename.prefix").to_string()),
                     ),
@@ -565,6 +938,7 @@ impl ExportDialog {
                 .child(
                     div().flex_1().min_w_0().debug_selector(|| "export-suffix".into()).child(
                         Input::new("export-suffix", &self.suffix)
+                            .disabled(running)
                             .field()
                             .label(t!("export.settings.filename.suffix").to_string()),
                     ),
@@ -584,6 +958,7 @@ impl ExportDialog {
             },
         ];
         let location = Select::new("export-location", location_items)
+            .disabled(running)
             .size(size(CARD_INNER, SELECT_HEIGHT))
             .padding_x(FIELD_PADDING)
             .popper()
@@ -610,11 +985,16 @@ impl ExportDialog {
             .child(
                 div()
                     .id("export-overwrite-row")
+                    .debug_selector(|| "export-overwrite-row".into())
                     .mt(px(2.0))
                     .flex()
                     .items_center()
                     .justify_between()
-                    .on_click(move |_, _, cx| settings::update_export(cx, |choices| choices.overwrite = !overwrite))
+                    .when(!running, |row| {
+                        row.on_click(move |_, _, cx| {
+                            settings::update_export(cx, |choices| choices.overwrite = !overwrite)
+                        })
+                    })
                     .child(
                         div()
                             .text_size(TEXT_13)
@@ -624,6 +1004,7 @@ impl ExportDialog {
                     .child(
                         div().debug_selector(|| "export-overwrite".into()).child(
                             Switch::new("export-overwrite")
+                                .disabled(running)
                                 .checked(overwrite)
                                 .on_color(theme.primary)
                                 .label(t!("export.settings.filename.allowOverwrite").to_string())
@@ -645,6 +1026,7 @@ impl ExportDialog {
             .map(|choice| SelectItem { value: choice, label: format_label(choice).into(), separator_before: false })
             .collect();
         let format = Select::new("export-format", formats)
+            .disabled(running)
             .size(size(FORMAT_WIDTH, SELECT_HEIGHT))
             .padding_x(FIELD_PADDING)
             .popper()
@@ -680,6 +1062,7 @@ impl ExportDialog {
                             .child(
                                 div().flex_1().child(
                                     Slider::new(&slider.state)
+                                        .disabled(running)
                                         .track(input)
                                         .focus(&slider.focus)
                                         .label(t!("export.settings.quality.title").to_string()),
@@ -724,35 +1107,41 @@ impl ExportDialog {
             .child(save_to)
             .child(format_card);
 
-        let footer = match self.phase {
-            Phase::Idle => div()
-                .flex()
-                .flex_none()
-                .gap(px(10.0))
-                .child(
-                    div().flex_1().debug_selector(|| "export-cancel".into()).child(
-                        Button::new("export-cancel")
-                            .variant(ButtonVariant::Secondary)
-                            .h_9()
-                            .w_full()
-                            .label(t!("common.cancel").to_string())
-                            .on_click({
-                                let this = this.clone();
-                                move |_, _, cx| {
-                                    let _ = this.update(cx, |this, cx| this.dismiss(cx));
-                                }
-                            }),
-                    ),
-                )
-                .child(div().flex_1().debug_selector(|| "export-save".into()).child(
-                    Button::new("export-save").h_9().w_full().label(t!("common.save").to_string()).on_click({
-                        let this = this.clone();
-                        move |_, _, cx| {
-                            let _ = this.update(cx, |this, cx| this.save(cx));
-                        }
+        // Each footer button: its id, its label, whether it is the secondary one, whether it is unavailable, and what
+        // it does.
+        let button = |id: &'static str,
+                      label: String,
+                      secondary: bool,
+                      disabled: bool,
+                      act: fn(&mut Self, &mut Context<Self>)| {
+            let this = this.clone();
+            div().flex_1().debug_selector(move || id.into()).child(
+                Button::new(id)
+                    .when(secondary, |button| button.variant(ButtonVariant::Secondary))
+                    .disabled(disabled)
+                    .h_9()
+                    .w_full()
+                    .label(label)
+                    .on_click(move |_, _, cx| {
+                        let _ = this.update(cx, act);
                     }),
-                )),
+            )
         };
+        let (left, right) = match self.batch.phase() {
+            Phase::Idle => (
+                button("export-cancel", t!("common.cancel").to_string(), true, false, Self::dismiss),
+                button("export-save", t!("common.save").to_string(), false, false, Self::save),
+            ),
+            Phase::Running => (
+                button("export-abort", t!("export.settings.abort").to_string(), true, false, Self::abort),
+                button("export-save", t!("common.save").to_string(), false, true, Self::save),
+            ),
+            Phase::Ended => (
+                button("export-close-button", t!("common.close").to_string(), true, false, Self::dismiss),
+                button("export-again", t!("export.settings.exportAgain").to_string(), true, false, Self::export_again),
+            ),
+        };
+        let footer = div().flex().flex_none().gap(px(10.0)).child(left).child(right);
 
         div()
             .debug_selector(|| "export-settings".into())
@@ -784,15 +1173,25 @@ impl ExportDialog {
     }
 }
 
-/// A row's stage, as a pill.
-fn stage_pill(index: usize, stage: Stage, cx: &App) -> impl IntoElement {
-    let (label, background, color) = match stage {
-        Stage::Queued => (t!("export.queue.queued"), cx.theme().secondary, cx.app_theme().foreground_dim),
+/// A row's stage, as a pill: Queued on `secondary`, the three in progress on `primary` at 14%, Done on `success-bright`
+/// at 12%, and Failed in red with its icon. The Failed pill's tooltip and its copy are `gui-export-3-results`'.
+fn stage_pill(index: usize, stage: &Stage, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let app = cx.app_theme();
+    let (key, background, color) = match stage {
+        Stage::Queued => ("export.queue.queued", theme.secondary, app.foreground_dim),
+        Stage::Analysing => ("export.queue.analysing", theme.primary.opacity(0.14), theme.primary),
+        Stage::Enhancing(_) => ("export.queue.enhancing", theme.primary.opacity(0.14), theme.primary),
+        Stage::Writing => ("export.queue.writing", theme.primary.opacity(0.14), theme.primary),
+        Stage::Done { .. } => ("export.queue.done", app.success_bright.opacity(0.12), app.success_bright),
+        Stage::Failed(_) => ("export.queue.failed", Hsla::from(rgb(RED_500)).opacity(0.14), Hsla::from(rgb(RED_400))),
     };
+    let failed = matches!(stage, Stage::Failed(_));
     div()
         .debug_selector(move || format!("export-stage-{index}"))
         .flex()
         .items_center()
+        .gap(px(5.0))
         .h_5()
         .px_2()
         .rounded_full()
@@ -800,7 +1199,10 @@ fn stage_pill(index: usize, stage: Stage, cx: &App) -> impl IntoElement {
         .text_xs()
         .line_height(LINE_XS)
         .text_color(color)
-        .child(label.to_string())
+        .when(failed, |pill| {
+            pill.child(Icon::default().path("icons/circle-alert.svg").size(px(12.0)).text_color(color))
+        })
+        .child(t!(key).to_string())
 }
 
 /// What a format choice reads as in the format select: JPEG is `JPG`, as the reference and the design spell it, every
@@ -818,12 +1220,13 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use gpui_kit as gpui;
-    use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
+    use gpui_kit::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
     use opai::export::{ExportFormat, FormatChoice};
 
     use super::{ExportDialog, THUMBNAIL_BOUND};
-    use crate::images::backend::Keep;
+    use crate::export::batch::{Failure, Phase, Stage};
     use crate::images::backend::scripted::Scripted;
+    use crate::images::backend::{ExportOutcome, ExportProgress, Keep};
     use crate::images::crop::tests::crop;
     use crate::images::{files, framings, test_admit, test_record};
     use crate::settings;
@@ -939,12 +1342,472 @@ mod tests {
         }
     }
 
+    // ── The batch ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// [`frame`] with Autopilot off, so a file is exported with the list it has.
+    fn manual<'a>(paths: &[&str], cx: &'a mut TestAppContext) -> (Scripted, &'a mut VisualTestContext) {
+        let (scripted, cx) = frame(paths, cx);
+        cx.update(|_, cx| settings::update(cx, |settings| settings.autopilot = false));
+        cx.run_until_parked();
+        (scripted, cx)
+    }
+
+    fn stages(cx: &mut VisualTestContext) -> Vec<Stage> {
+        let dialog = dialog(cx);
+        cx.update(|_, cx| {
+            let batch = dialog.read(cx).batch();
+            batch.queue().iter().map(|path| batch.stage(path).clone()).collect()
+        })
+    }
+
+    fn phase(cx: &mut VisualTestContext) -> Phase {
+        let dialog = dialog(cx);
+        cx.update(|_, cx| dialog.read(cx).batch().phase())
+    }
+
+    fn exported(name: &str) -> ExportOutcome {
+        ExportOutcome::Exported { path: PathBuf::from(format!("/out/{name}")), bytes: 2048 }
+    }
+
+    fn done(name: &str) -> Stage {
+        Stage::Done { path: PathBuf::from(format!("/out/{name}")), bytes: 2048 }
+    }
+
+    /// Answers the export asked for last with `outcome`, and lets the loop move on.
+    fn answer(scripted: &Scripted, outcome: ExportOutcome, cx: &mut VisualTestContext) {
+        scripted.answer_export(outcome);
+        cx.run_until_parked();
+    }
+
+    /// Reports `report` from the export asked for last and draws it, a frame later.
+    fn report(scripted: &Scripted, report: ExportProgress, cx: &mut VisualTestContext) {
+        scripted.report_export(report);
+        cx.executor().advance_clock(super::FRAME);
+        cx.run_until_parked();
+    }
+
+    fn asked_paths(scripted: &Scripted) -> Vec<PathBuf> {
+        scripted.state().exports.borrow().iter().map(|asked| asked.request.path.clone()).collect()
+    }
+
+    fn add(path: &str, family: opai::Family, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| {
+            let entry = crate::enhancements::new_enhancement(
+                family,
+                &crate::images::test_record(path, 1000, 800),
+                &settings::Settings::default(),
+            )
+            .unwrap();
+            crate::enhancements::update(cx, |list| list.add(Path::new(path), entry).unwrap());
+        });
+        cx.run_until_parked();
+    }
+
+    const FOUR: [&str; 4] = ["/p/a.jpg", "/p/b.jpg", "/p/c.jpg", "/p/d.jpg"];
+
+    // 3.1
+
     #[gpui::test]
-    fn save_is_drawn_and_does_nothing_yet(cx: &mut TestAppContext) {
-        let (_, cx) = frame(&["/p/a.jpg"], cx);
+    fn save_at_a_webp_draft_of_seventy_commits_it_and_writes_at_seventy(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&["/p/a.jpg"], cx);
+        cx.update(|_, cx| settings::update_export(cx, |choices| choices.format = ExportFormat::Webp.into()));
+        open(cx);
+        let dialog = dialog(cx);
+        cx.update(|_, cx| dialog.update(cx, |dialog, _| dialog.draft.set(ExportFormat::Webp, Some(70))));
+
+        press("export-save", cx);
+
+        assert_eq!(cx.update(|_, cx| settings::get(cx).quality.get(ExportFormat::Webp)), Some(70));
+        scripted.last_export(|asked| {
+            assert_eq!(asked.request.quality, Some(70.0));
+            assert_eq!(asked.request.format, ExportFormat::Webp);
+            assert_eq!(asked.request.destination, Path::new("/p/a.webp"));
+        });
+    }
+
+    #[gpui::test]
+    fn four_files_are_exported_one_at_a_time_in_queue_order(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&FOUR, cx);
         open(cx);
         press("export-save", cx);
-        assert!(up(cx));
+
+        assert_eq!(phase(cx), Phase::Running);
+        assert_eq!(asked_paths(&scripted), [PathBuf::from(FOUR[0])], "more than one file was asked for at once");
+        assert_eq!(stages(cx), [Stage::Enhancing(0.0), Stage::Queued, Stage::Queued, Stage::Queued]);
+
+        for (index, name) in ["a.png", "b.png", "c.png", "d.png"].into_iter().enumerate() {
+            assert_eq!(scripted.export_count(), index + 1);
+            answer(&scripted, exported(name), cx);
+        }
+
+        assert_eq!(asked_paths(&scripted), FOUR.map(PathBuf::from));
+        assert_eq!(stages(cx), [done("a.png"), done("b.png"), done("c.png"), done("d.png")]);
+        assert_eq!(phase(cx), Phase::Ended);
+        let dialog = dialog(cx);
+        assert_eq!(cx.update(|_, cx| dialog.read(cx).batch().overall_fraction()), 1.0);
+    }
+
+    #[gpui::test]
+    fn a_failed_second_file_reads_failed_and_the_third_still_runs(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&FOUR[..3], cx);
+        open(cx);
+        press("export-save", cx);
+        answer(&scripted, exported("a.png"), cx);
+
+        let failure = Failure::Write { destination: "/p/b.png".into(), message: "denied".into() };
+        answer(&scripted, ExportOutcome::Failed(failure.clone()), cx);
+
+        assert_eq!(stages(cx)[1], Stage::Failed(failure));
+        assert_eq!(scripted.export_count(), 3, "the third file did not run after a failure");
+        assert_eq!(stages(cx)[2], Stage::Enhancing(0.0));
+    }
+
+    #[gpui::test]
+    fn reports_move_the_current_row_and_a_trailing_one_moves_nothing(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&FOUR[..2], cx);
+        open(cx);
+        press("export-save", cx);
+
+        report(&scripted, ExportProgress::Enhancing(0.4), cx);
+        assert_eq!(stages(cx)[0], Stage::Enhancing(0.4));
+        report(&scripted, ExportProgress::Writing, cx);
+        assert_eq!(stages(cx)[0], Stage::Writing);
+
+        let first = scripted.state().exports.borrow()[0].reports.clone();
+        answer(&scripted, exported("a.png"), cx);
+        first.post(&ExportProgress::Enhancing(0.9));
+        cx.executor().advance_clock(super::FRAME);
+        cx.run_until_parked();
+
+        assert_eq!(stages(cx), [done("a.png"), Stage::Enhancing(0.0)], "a trailing report moved a row");
+    }
+
+    #[gpui::test]
+    fn an_unknown_face_recovery_reads_analysing_until_its_faces_are_found_and_recorded(cx: &mut TestAppContext) {
+        use crate::faces::choice::tests::face;
+
+        let (scripted, cx) = manual(&["/p/a.jpg"], cx);
+        add("/p/a.jpg", opai::Family::FaceRecovery, cx);
+        open(cx);
+        press("export-save", cx);
+
+        assert_eq!(stages(cx), [Stage::Analysing]);
+        assert_eq!(scripted.export_count(), 0, "the export started before its faces were found");
+        assert_eq!(scripted.detection_count(), 1);
+
+        let found = vec![face(10.0, 10.0, 50.0)];
+        scripted.answer_detection(Ok(found.clone()));
+        cx.run_until_parked();
+
+        assert_eq!(stages(cx), [Stage::Enhancing(0.0)]);
+        assert_eq!(scripted.export_count(), 1);
+        let recorded = cx.update(|_, cx| {
+            crate::faces::faces(cx)
+                .read(cx)
+                .get(Path::new("/p/a.jpg"))
+                .and_then(|image| image.found.clone())
+        });
+        assert_eq!(recorded, Some(found), "the faces found were not recorded for the picker");
+    }
+
+    #[gpui::test]
+    fn autopilot_on_with_no_list_reads_analysing_then_exports_the_list_it_wrote(cx: &mut TestAppContext) {
+        let (scripted, cx) = frame(&["/p/a.jpg", "/p/b.jpg"], cx);
+        // The trigger's own analysis of the current photograph answered nothing; B was never analysed.
+        scripted.hold_suggestions();
+        open(cx);
+        let before = scripted.suggest_count();
+        press("export-save", cx);
+        answer(&scripted, exported("a.png"), cx);
+
+        assert_eq!(stages(cx)[1], Stage::Analysing);
+        assert_eq!(scripted.suggest_count(), before + 1, "B's analysis was not asked for");
+        assert_eq!(scripted.export_count(), 1, "B was exported before it was analysed");
+
+        scripted.answer_suggest(crate::images::backend::scripted::suggests([opai::Suggestion::Denoise]));
+        cx.run_until_parked();
+
+        assert_eq!(stages(cx)[1], Stage::Enhancing(0.0));
+        scripted.last_export(|asked| {
+            assert_eq!(asked.request.path, Path::new("/p/b.jpg"));
+            assert_eq!(asked.request.operations.len(), 1, "the list the analysis wrote was not exported");
+        });
+    }
+
+    #[gpui::test]
+    fn an_export_never_stops_the_canvas_run(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&["/p/a.jpg"], cx);
+        add("/p/a.jpg", opai::Family::Upscale, cx);
+        assert_eq!(scripted.run_count(), 1);
+        open(cx);
+
+        press("export-save", cx);
+        report(&scripted, ExportProgress::Enhancing(0.5), cx);
+        answer(&scripted, exported("a.png"), cx);
+
+        assert_eq!(scripted.run_count(), 1, "the export asked for a canvas run");
+        assert!(!scripted.state().runs.borrow()[0].cancel.is_cancelled(), "the export stopped the canvas run");
+        let chip = cx.update(|_, cx| crate::enhancements::run::run(cx).read(cx).indicator());
+        assert_eq!(chip, Some(crate::enhancements::progress::Indicator::WAITING), "the export moved the chip");
+    }
+
+    // 3.2
+
+    #[gpui::test]
+    fn the_title_counts_written_and_remaining_mid_batch_and_failures_once_ended(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&FOUR, cx);
+        open(cx);
+        press("export-save", cx);
+        answer(&scripted, exported("a.png"), cx);
+
+        assert_eq!(summary(cx), "1 of 4 written · 2 remaining");
+
+        answer(&scripted, ExportOutcome::Failed(Failure::Enhance("boom".into())), cx);
+        answer(&scripted, exported("c.png"), cx);
+        answer(&scripted, exported("d.png"), cx);
+
+        assert_eq!(summary(cx), "3 of 4 written, 1 failed");
+    }
+
+    #[gpui::test]
+    fn the_title_reads_written_alone_when_nothing_failed(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&["/p/a.jpg"], cx);
+        open(cx);
+        press("export-save", cx);
+        answer(&scripted, exported("a.png"), cx);
+
+        assert_eq!(summary(cx), "1 of 1 written");
+    }
+
+    #[gpui::test]
+    fn only_the_current_row_draws_a_bar(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&FOUR, cx);
+        open(cx);
+        assert!(cx.debug_bounds("export-row-bar-0").is_none(), "an idle row draws a bar");
+        press("export-save", cx);
+        answer(&scripted, exported("a.png"), cx);
+        report(&scripted, ExportProgress::Enhancing(0.5), cx);
+
+        let bars: Vec<bool> = (0..4)
+            .map(|index| cx.debug_bounds(Box::leak(format!("export-row-bar-{index}").into_boxed_str())).is_some())
+            .collect();
+        assert_eq!(bars, [false, true, false, false]);
+        assert_eq!(cx.debug_bounds("export-row-bar-1").unwrap().size.height, px(2.0));
+        let indicator = cx.debug_bounds("export-row-bar-1-indicator").expect("the bar's fill is drawn");
+        let track = cx.debug_bounds("export-row-bar-1").unwrap();
+        assert!(
+            (indicator.size.width / track.size.width - 0.5).abs() < 0.01,
+            "the bar is not at the chain's half"
+        );
+        let overall = cx.debug_bounds("export-overall-indicator").expect("the overall fill is drawn");
+        let whole = cx.debug_bounds("export-overall").unwrap();
+        assert!((overall.size.width / whole.size.width - 0.375).abs() < 0.01, "the overall bar is not at 3/8");
+    }
+
+    fn row_bounds(index: usize, cx: &mut VisualTestContext) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+        cx.debug_bounds(Box::leak(format!("export-row-{index}").into_boxed_str()))
+            .expect("the row is drawn")
+    }
+
+    #[gpui::test]
+    fn the_queue_follows_the_current_row_until_it_is_scrolled_by_hand(cx: &mut TestAppContext) {
+        let paths: Vec<String> = (0..14).map(|index| format!("/p/f{index:02}.jpg")).collect();
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let (scripted, cx) = manual(&paths, cx);
+        open(cx);
+        let list = cx.debug_bounds("export-queue").expect("the queue is drawn");
+        assert!(row_bounds(12, cx).bottom() > list.bottom(), "the queue is not long enough to scroll");
+
+        press("export-save", cx);
+        for index in 0..12 {
+            answer(&scripted, exported(&format!("f{index:02}.png")), cx);
+        }
+        // Drawn once more, so the scroll asked for lands.
+        cx.run_until_parked();
+        let current = row_bounds(12, cx);
+        assert!(
+            current.bottom() <= list.bottom() + px(1.0) && current.top() >= list.top() - px(1.0),
+            "the current row below the fold was not brought into view: {current:?} in {list:?}"
+        );
+
+        // A wheel over the list stops the following.
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position: list.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.0), px(400.0))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        let dialog = dialog(cx);
+        assert!(!cx.update(|_, cx| dialog.read(cx).following), "a wheel did not stop the following");
+        let after_wheel = row_bounds(0, cx).top();
+        answer(&scripted, exported("f12.png"), cx);
+        cx.run_until_parked();
+        assert_eq!(row_bounds(0, cx).top(), after_wheel, "the queue followed after a wheel");
+    }
+
+    // 3.3
+
+    #[gpui::test]
+    fn escape_and_the_close_box_are_refused_while_running(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&FOUR[..2], cx);
+        open(cx);
+        press("export-save", cx);
+        assert!(cx.debug_bounds("export-close").is_none(), "the close box is drawn while running");
+
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(up(cx), "Escape closed a running batch");
+        let dialog = dialog(cx);
+        cx.update(|_, cx| dialog.update(cx, |dialog, cx| dialog.dismiss(cx)));
+        cx.run_until_parked();
+        assert!(up(cx), "dismiss closed a running batch");
+        assert_eq!(phase(cx), Phase::Running);
+
+        answer(&scripted, exported("a.png"), cx);
+        assert_eq!(scripted.export_count(), 2, "the batch stopped going");
+    }
+
+    #[gpui::test]
+    fn the_settings_are_unavailable_while_running(cx: &mut TestAppContext) {
+        let (_, cx) = manual(&FOUR[..1], cx);
+        cx.update(|_, cx| settings::update_export(cx, |choices| choices.format = ExportFormat::Webp.into()));
+        open(cx);
+        press("export-save", cx);
+        let before = choices(cx);
+        let dialog = dialog(cx);
+        let quality = cx.update(|_, cx| dialog.read(cx).shown_quality(ExportFormat::Webp));
+
+        press("export-overwrite", cx);
+        press("export-overwrite-row", cx);
+        press("export-suffix", cx);
+        cx.simulate_input("-x");
+        press("export-format-trigger", cx);
+        assert!(cx.debug_bounds("export-format-item-0").is_none(), "the format select opened");
+        press("export-location-trigger", cx);
+        assert!(cx.debug_bounds("export-location-item-0").is_none(), "the location select opened");
+        let slider = cx.debug_bounds("export-quality").expect("the slider is drawn");
+        cx.simulate_click(point(slider.right() - px(24.0 + 10.0 + 100.0), slider.center().y), Modifiers::default());
+        cx.run_until_parked();
+
+        assert_eq!(choices(cx), before, "a setting changed while running");
+        assert_eq!(
+            cx.update(|_, cx| dialog.read(cx).shown_quality(ExportFormat::Webp)),
+            quality,
+            "the slider moved"
+        );
+    }
+
+    #[gpui::test]
+    fn the_footer_reads_abort_and_a_disabled_save_while_running_and_close_and_export_again_once_ended(
+        cx: &mut TestAppContext,
+    ) {
+        let (scripted, cx) = manual(&["/p/a.jpg"], cx);
+        open(cx);
+        press("export-save", cx);
+        assert!(cx.debug_bounds("export-abort").is_some() && cx.debug_bounds("export-cancel").is_none());
+
+        // The disabled Save does nothing: no second batch.
+        press("export-save", cx);
+        assert_eq!(scripted.export_count(), 1);
+
+        answer(&scripted, exported("a.png"), cx);
+        assert!(cx.debug_bounds("export-close-button").is_some() && cx.debug_bounds("export-again").is_some());
+        assert!(cx.debug_bounds("export-save").is_none() && cx.debug_bounds("export-abort").is_none());
+        assert!(cx.debug_bounds("export-close").is_some(), "the close box is not back once ended");
+
+        press("export-close-button", cx);
+        assert!(!up(cx), "Close left the dialog up");
+    }
+
+    #[gpui::test]
+    fn abort_while_the_third_of_five_is_enhancing_leaves_two_done_and_three_queued(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&["/p/a.jpg", "/p/b.jpg", "/p/c.jpg", "/p/d.jpg", "/p/e.jpg"], cx);
+        open(cx);
+        press("export-save", cx);
+        answer(&scripted, exported("a.png"), cx);
+        answer(&scripted, exported("b.png"), cx);
+        report(&scripted, ExportProgress::Enhancing(0.3), cx);
+
+        press("export-abort", cx);
+        assert!(scripted.last_export(|asked| asked.cancel.is_cancelled()), "Abort did not stop the third");
+        // The native export answers a stop once its token is cancelled.
+        answer(&scripted, ExportOutcome::Stopped, cx);
+
+        assert_eq!(stages(cx), [done("a.png"), done("b.png"), Stage::Queued, Stage::Queued, Stage::Queued]);
+        assert_eq!(scripted.export_count(), 3, "a file after the aborted one was asked for");
+        assert_eq!(phase(cx), Phase::Ended);
+        assert_eq!(summary(cx), "2 of 5 written");
+    }
+
+    #[gpui::test]
+    fn abort_while_the_second_of_three_is_writing_lets_it_finish_and_starts_no_third(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&FOUR[..3], cx);
+        open(cx);
+        press("export-save", cx);
+        answer(&scripted, exported("a.png"), cx);
+        report(&scripted, ExportProgress::Writing, cx);
+
+        press("export-abort", cx);
+        answer(&scripted, exported("b.png"), cx);
+
+        assert_eq!(stages(cx), [done("a.png"), done("b.png"), Stage::Queued]);
+        assert_eq!(scripted.export_count(), 2);
+        assert_eq!(phase(cx), Phase::Ended);
+    }
+
+    #[gpui::test]
+    fn abort_while_autopilot_analyses_stops_the_analysis_and_requeues_the_row(cx: &mut TestAppContext) {
+        let (scripted, cx) = frame(&["/p/a.jpg", "/p/b.jpg"], cx);
+        scripted.hold_suggestions();
+        open(cx);
+        let before = scripted.suggest_count();
+        press("export-save", cx);
+        answer(&scripted, exported("a.png"), cx);
+        assert_eq!(stages(cx)[1], Stage::Analysing);
+
+        press("export-abort", cx);
+
+        assert!(scripted.last_suggest(|asked| asked.cancel.is_cancelled()), "the analysis was not stopped");
+        assert_eq!(scripted.suggest_count(), before + 1);
+        assert_eq!(stages(cx), [done("a.png"), Stage::Queued]);
+        assert_eq!(phase(cx), Phase::Ended);
+    }
+
+    #[gpui::test]
+    fn export_again_puts_every_row_back_and_starts_nothing(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&FOUR[..2], cx);
+        open(cx);
+        press("export-save", cx);
+        answer(&scripted, exported("a.png"), cx);
+        answer(&scripted, ExportOutcome::Failed(Failure::Unreadable), cx);
+
+        press("export-again", cx);
+
+        assert_eq!(stages(cx), [Stage::Queued, Stage::Queued]);
+        assert_eq!(phase(cx), Phase::Idle);
+        assert_eq!(summary(cx), "2 files ready · nothing written yet");
+        assert!(cx.debug_bounds("export-cancel").is_some() && cx.debug_bounds("export-save").is_some());
+        assert_eq!(scripted.export_count(), 2, "Export again started something");
+    }
+
+    #[gpui::test]
+    fn dropping_the_dialog_while_running_stops_the_file_in_progress(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&FOUR[..2], cx);
+        let dialog = cx.update(|window, cx| cx.new(|cx| ExportDialog::new(window, cx)));
+        cx.update(|_, cx| dialog.update(cx, |dialog, cx| dialog.save(cx)));
+        cx.run_until_parked();
+        assert_eq!(scripted.export_count(), 1);
+
+        let weak = dialog.downgrade();
+        drop(dialog);
+        cx.run_until_parked();
+        assert!(weak.upgrade().is_none(), "the dialog is still held");
+        // A released entity's value is dropped at the next flush of effects.
+        cx.update(|_, _| {});
+        cx.run_until_parked();
+
+        assert!(scripted.last_export(|asked| asked.cancel.is_cancelled()), "the file in progress was left going");
+        assert_eq!(scripted.export_count(), 1);
     }
 
     // 3.2

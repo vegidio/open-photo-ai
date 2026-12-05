@@ -200,10 +200,7 @@ impl<T: Copy + PartialEq + 'static> Select<T> {
         self
     }
 
-    #[expect(
-        dead_code,
-        reason = "no select is disabled yet: the language select never is, and the Enhancements page leaves its selects enabled"
-    )]
+    /// Unavailable: drawn faded and answering nothing, as the export dialog's settings are while a batch runs.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self

@@ -9,9 +9,10 @@ use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex, Weak};
 
 use gpui_kit::{App, Global, RenderImage, SharedString, Task};
+use opai::export::{ExportFormat, WriteError, WriteOptions, Written};
 use opai::{
     CancellationToken, ChainFaces, Detection, ExecuteOptions, ExecutionProvider, FaceSelection, Faces, Family,
-    InferenceError, Operation, OutputDepth, Picture, ProcessOptions, Suggestions,
+    InferenceError, InferenceProgress, Operation, OutputDepth, Picture, ProcessOptions, Suggestions,
 };
 
 use super::ImageRecord;
@@ -21,6 +22,7 @@ use super::pixels::{reduce, reduce_framed, render_image};
 use super::record::describe_all;
 use super::renditions::{Claim, Rendition, Renditions};
 use crate::enhancements::progress::Mailbox;
+use crate::export::batch::Failure;
 use crate::faces::FaceChoice;
 use crate::runtime;
 use crate::setup::Ready;
@@ -50,6 +52,18 @@ pub trait Backend: 'static {
         cancel: CancellationToken,
         cx: &mut App,
     ) -> Task<RunOutcome>;
+
+    /// Exports one file: runs `request`'s chain over its framed photograph at the source's own depth and writes the
+    /// result to its destination, reporting into `reports`, until it is written, fails, or `cancel` stops it. Beside
+    /// [`Self::enhance`], never through it: its token, its reports and its result are its own, so an export cannot
+    /// touch the canvas run, its held result or its progress chip.
+    fn export(
+        &self,
+        request: ExportRequest,
+        reports: Mailbox<ExportProgress>,
+        cancel: CancellationToken,
+        cx: &mut App,
+    ) -> Task<ExportOutcome>;
 
     /// The faces in the file at `path`, whose bytes are `identity`, framed as `crop` describes, found on `provider` by
     /// the detection a face recovery's run makes: the Select faces picker's own detection, asked for when its panel
@@ -113,6 +127,51 @@ pub enum RunOutcome {
     Stopped,
     /// It failed, for the reason given: the error's `Display`, for the log.
     Failed(String),
+}
+
+/// One file's export, as the export dialog asks for it at the file's turn
+/// ([`batch::request`](crate::export::batch::request)).
+#[derive(Debug, Clone)]
+pub struct ExportRequest {
+    /// The photograph's file, and the identity the window was told about when it opened it.
+    pub path: PathBuf,
+    pub identity: String,
+    /// The framing the chain runs over: `None` runs over the whole file.
+    pub crop: Option<Crop>,
+    /// The chain, built from the image's list.
+    pub operations: Vec<Operation>,
+    /// The processor to run on: the saved one, resolved against what this machine offers.
+    pub provider: ExecutionProvider,
+    /// Which of the faces its face recovery finds it restores.
+    pub choice: FaceChoice,
+    /// The path asked for, as `opai::export::destination_for` names it. Only claimed once the chain has run.
+    pub destination: PathBuf,
+    /// The format it is written in.
+    pub format: ExportFormat,
+    /// The encoder quality, or `None` for a lossless format.
+    pub quality: Option<f64>,
+    /// Replace a file already at the destination, rather than numbering the result beside it.
+    pub overwrite: bool,
+}
+
+/// What an export reports while it runs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ExportProgress {
+    /// The chain is this far through, in `0..=1`.
+    Enhancing(f64),
+    /// The chain is done, and the result is being written.
+    Writing,
+}
+
+/// How an export ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExportOutcome {
+    /// Written to `path`, which is the destination or the numbered name beside it, in `bytes`.
+    Exported { path: PathBuf, bytes: u64 },
+    /// Stopped before it was written: nothing is left on disk.
+    Stopped,
+    /// Not written, for this cause: nothing is left on disk.
+    Failed(Failure),
 }
 
 /// One Autopilot analysis, as the window asks for it. Built from a record in [`Files`](super::Files), as
@@ -300,6 +359,29 @@ impl Backend for Native {
             .spawn(async move { running.await.unwrap_or_else(|error| RunOutcome::Failed(error.to_string())) })
     }
 
+    fn export(
+        &self,
+        request: ExportRequest,
+        reports: Mailbox<ExportProgress>,
+        cancel: CancellationToken,
+        cx: &mut App,
+    ) -> Task<ExportOutcome> {
+        let (opai, handle) = match opai_and_runtime(cx) {
+            Ok(ready) => ready,
+            Err(reason) => {
+                tracing::error!(%reason, "a file could not be exported");
+                return Task::ready(ExportOutcome::Failed(Failure::NotReady));
+            }
+        };
+        let exporting = handle.spawn(export_file(opai, self.pipeline.clone(), request, reports, cancel));
+
+        cx.foreground_executor().spawn(async move {
+            exporting
+                .await
+                .unwrap_or_else(|error| ExportOutcome::Failed(Failure::Enhance(error.to_string())))
+        })
+    }
+
     fn detect(
         &self,
         path: PathBuf,
@@ -389,6 +471,105 @@ async fn run_chain(
         tracing::debug!(providers = ?enhanced.providers, "the run executed on these providers");
     }
     outcome(result.map(|enhanced| (enhanced.picture, enhanced.faces)), cancel.is_cancelled())
+}
+
+/// One export, on the tokio runtime: `gui_tauri`'s `export_with`, in its order.
+///
+/// 1. A stop asked already reads nothing.
+/// 2. The source is read and framed through the shared decoded cache, as [`run_chain`] reads it.
+/// 3. The chain runs at the source's own depth, under the export's own token, reporting into its own mailbox.
+/// 4. Then [`write_result`]: the last stop check, Writing, and the write.
+async fn export_file(
+    opai: opai::Opai,
+    pipeline: Arc<Pipeline>,
+    request: ExportRequest,
+    reports: Mailbox<ExportProgress>,
+    cancel: CancellationToken,
+) -> ExportOutcome {
+    if cancel.is_cancelled() {
+        return ExportOutcome::Stopped;
+    }
+    let ExportRequest { path, identity, crop, operations, provider, choice, destination, format, quality, overwrite } =
+        request;
+
+    let source = match load_framed(pipeline, path.clone(), identity, crop).await {
+        Ok(source) => source,
+        Err(reason) => {
+            tracing::error!(path = %path.display(), %reason, "a file could not be exported");
+            return ExportOutcome::Failed(Failure::Unreadable);
+        }
+    };
+
+    let progress = reports.clone();
+    let options = ProcessOptions {
+        provider,
+        // A file keeps its depth: a 16-bit source is written at 16 bits. The canvas draws at 8.
+        depth: OutputDepth::Source,
+        on_progress: Some(Arc::new(move |report: &InferenceProgress| {
+            progress.post(&ExportProgress::Enhancing(report.chain_fraction));
+        })),
+        cancel: cancel.clone(),
+        faces: FaceSelection::Detect(Arc::new(move |_, face| choice.keeps(face))),
+        ..Default::default()
+    };
+    let result = opai.process(&source, &operations, Some(options)).await;
+    drop(source);
+
+    let enhanced = result.map(|enhanced| {
+        tracing::debug!(providers = ?enhanced.providers, "the export executed on these providers");
+        enhanced.picture
+    });
+    let target = Target { destination, format, quality, overwrite };
+    write_result(enhanced, &target, &reports, &cancel).await
+}
+
+/// Where and how an export's result is written.
+struct Target {
+    destination: PathBuf,
+    format: ExportFormat,
+    quality: Option<f64>,
+    overwrite: bool,
+}
+
+/// What an export's chain answered becomes: steps 4 to 7 of `export_with`, apart from the chain so they are tested
+/// without a runtime.
+///
+/// - A stop is checked one last time: a chain whose steps were all served from `opai`'s run store can answer without
+///   noticing one. `Cancelled` and `Shutdown` are a stop; any other error is the enhancement's failure.
+/// - Writing is reported, and the result written through `opai::export::write`, which claims the name only now, so a
+///   stopped chain held no file. The parent is not created: a folder the user removed fails the file rather than
+///   reappearing.
+/// - The result is dropped once written: it is never drawn or kept as an enhanced image.
+async fn write_result(
+    enhanced: Result<Picture, InferenceError>,
+    target: &Target,
+    reports: &Mailbox<ExportProgress>,
+    cancel: &CancellationToken,
+) -> ExportOutcome {
+    let picture = match enhanced {
+        Err(InferenceError::Cancelled | InferenceError::Shutdown) => return ExportOutcome::Stopped,
+        Err(error) => return ExportOutcome::Failed(Failure::Enhance(error.to_string())),
+        Ok(_) if cancel.is_cancelled() => return ExportOutcome::Stopped,
+        Ok(picture) => picture,
+    };
+
+    reports.post(&ExportProgress::Writing);
+    let options = WriteOptions { quality: target.quality, overwrite: target.overwrite, create_parent: false };
+    match opai::export::write(&picture, &target.destination, target.format.into(), options).await {
+        Ok(Written { path, bytes }) => ExportOutcome::Exported { path, bytes },
+        // The filesystem's own text, which names no path: the destination is carried beside it.
+        Err(WriteError::Unwritable { destination, source }) => {
+            ExportOutcome::Failed(Failure::Write { destination, message: source.to_string() })
+        }
+        // The library's text, which names the file.
+        Err(WriteError::Save(error)) => {
+            tracing::error!(path = %target.destination.display(), %error, "an export could not be saved");
+            ExportOutcome::Failed(Failure::Write {
+                destination: target.destination.clone(),
+                message: error.to_string(),
+            })
+        }
+    }
 }
 
 /// The picker's detection, on the tokio runtime: the source read and framed as [`run_chain`] reads it, then `opai`'s
@@ -686,7 +867,10 @@ pub(crate) mod scripted {
 
     use opai::{CancellationToken, ExecutionProvider, Faces, InferenceProgress, Picture, Suggestion, Suggestions};
 
-    use super::{Backend, Keep, Rendition, RunOutcome, RunRequest, SuggestError, SuggestRequest};
+    use super::{
+        Backend, ExportOutcome, ExportProgress, ExportRequest, Keep, Rendition, RunOutcome, RunRequest, SuggestError,
+        SuggestRequest,
+    };
     use crate::enhancements::progress::Mailbox;
     use crate::images::ImageRecord;
     use crate::images::crop::Crop;
@@ -707,6 +891,26 @@ pub(crate) mod scripted {
         /// Answers this run with `outcome`. Nothing happens if the run's task was already dropped.
         pub fn answer(&self, outcome: RunOutcome) {
             let _ = self.answer.try_send(outcome);
+        }
+    }
+
+    /// One export asked for: what was asked, where its reports go, its token, and where its answer goes.
+    pub struct AskedExport {
+        pub request: ExportRequest,
+        pub reports: Mailbox<ExportProgress>,
+        pub cancel: CancellationToken,
+        answer: async_channel::Sender<ExportOutcome>,
+    }
+
+    impl AskedExport {
+        /// Answers this export with `outcome`. Nothing happens if its task was already dropped.
+        pub fn answer(&self, outcome: ExportOutcome) {
+            let _ = self.answer.try_send(outcome);
+        }
+
+        /// Reports `report` from this export.
+        pub fn report(&self, report: ExportProgress) {
+            self.reports.post(&report);
         }
     }
 
@@ -787,6 +991,8 @@ pub(crate) mod scripted {
         pub detections: RefCell<Vec<AskedDetection>>,
         /// Every analysis asked for, in order, answered or not.
         pub suggestions: RefCell<Vec<AskedSuggest>>,
+        /// Every export asked for, in order, answered or not.
+        pub exports: RefCell<Vec<AskedExport>>,
         /// Whether analyses wait for the test to answer them. Until [`Scripted::hold_suggestions`], each is answered at
         /// once with nothing suggested, so a test about something else sees a photograph that needs nothing.
         pub holding: Cell<bool>,
@@ -885,6 +1091,26 @@ pub(crate) mod scripted {
             self.last_suggest(|asked| asked.answer(answer));
         }
 
+        /// How many exports were asked for.
+        pub fn export_count(&self) -> usize {
+            self.0.exports.borrow().len()
+        }
+
+        /// Runs `inspect` on the export asked for last. Panics if none was.
+        pub fn last_export<T>(&self, inspect: impl FnOnce(&AskedExport) -> T) -> T {
+            inspect(self.0.exports.borrow().last().expect("an export was asked for"))
+        }
+
+        /// Answers the export asked for last with `outcome`.
+        pub fn answer_export(&self, outcome: ExportOutcome) {
+            self.last_export(|asked| asked.answer(outcome));
+        }
+
+        /// Reports `report` from the export asked for last.
+        pub fn report_export(&self, report: ExportProgress) {
+            self.last_export(|asked| asked.report(report));
+        }
+
         /// Reports `report` from the run asked for last.
         pub fn report_last(&self, report: &InferenceProgress) {
             self.last_run(|run| run.reports.post(report));
@@ -940,6 +1166,20 @@ pub(crate) mod scripted {
             // An answer channel dropped unanswered is a stop, as a runtime going down is.
             cx.foreground_executor()
                 .spawn(async move { answered.recv().await.unwrap_or(RunOutcome::Stopped) })
+        }
+
+        fn export(
+            &self,
+            request: ExportRequest,
+            reports: Mailbox<ExportProgress>,
+            cancel: CancellationToken,
+            cx: &mut App,
+        ) -> Task<ExportOutcome> {
+            let (answer, answered) = async_channel::bounded(1);
+            self.0.exports.borrow_mut().push(AskedExport { request, reports, cancel, answer });
+            // An answer channel dropped unanswered is a stop, as a runtime going down is.
+            cx.foreground_executor()
+                .spawn(async move { answered.recv().await.unwrap_or(ExportOutcome::Stopped) })
         }
 
         fn detect(
@@ -1545,6 +1785,245 @@ mod tests {
             expected.as_raw().as_slice(),
             "an unframed rendition changed"
         );
+    }
+
+    // ── Exporting ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// What a written file decoded to: its dimensions and colour type.
+    fn written(path: &std::path::Path) -> ((u32, u32), image::ColorType) {
+        let picture = opai::image::load_blocking(path).expect("the written file decodes");
+        (picture.dimensions(), picture.pixels().color())
+    }
+
+    fn png_target(destination: std::path::PathBuf, overwrite: bool) -> super::Target {
+        super::Target { destination, format: opai::export::ExportFormat::Png, quality: None, overwrite }
+    }
+
+    /// [`super::write_result`] over `enhanced`, on a fresh runtime, with what it reported.
+    fn write_now(
+        enhanced: Result<Picture, InferenceError>,
+        target: &super::Target,
+        cancel: &opai::CancellationToken,
+    ) -> (super::ExportOutcome, Vec<super::ExportProgress>) {
+        let (mailbox, inbox) = crate::enhancements::progress::mailbox_of();
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
+        let outcome = runtime.block_on(super::write_result(enhanced, target, &mailbox, cancel));
+        let reports = std::iter::from_fn(|| inbox.try_wait().then(|| inbox.take()).flatten()).collect();
+        (outcome, reports)
+    }
+
+    fn names_in(dir: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .expect("listed")
+            .map(|entry| entry.expect("an entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_result_is_written_at_its_dimensions_reporting_only_writing_and_numbered_the_second_time() {
+        use super::{ExportOutcome, ExportProgress};
+
+        let dir = crate::images::record::tests::temp_dir();
+        let out = dir.path().join("a.png");
+        let target = png_target(out.clone(), false);
+        let token = opai::CancellationToken::new();
+
+        let (first, reports) = write_now(Ok(picture("r", 40, 30)), &target, &token);
+        let ExportOutcome::Exported { path, bytes } = first else { panic!("not exported: {first:?}") };
+        assert_eq!(path, out);
+        assert_eq!(bytes, std::fs::metadata(&out).expect("on disk").len());
+        assert_eq!(written(&out), ((40, 30), image::ColorType::Rgb8));
+        assert_eq!(reports, [ExportProgress::Writing], "the write reported something else");
+
+        let (second, _) = write_now(Ok(picture("r", 40, 30)), &target, &token);
+        assert!(matches!(&second, ExportOutcome::Exported { path, .. } if *path == dir.path().join("a_1.png")));
+    }
+
+    #[test]
+    fn a_sixteen_bit_result_is_written_at_sixteen_bits() {
+        let dir = crate::images::record::tests::temp_dir();
+        let out = dir.path().join("deep.png");
+        let deep = Picture::new("/deep", DynamicImage::ImageRgb16(image::ImageBuffer::new(8, 6)), "deep");
+
+        let (outcome, _) = write_now(Ok(deep), &png_target(out.clone(), false), &opai::CancellationToken::new());
+
+        assert!(matches!(outcome, super::ExportOutcome::Exported { .. }), "{outcome:?}");
+        assert_eq!(written(&out).1, image::ColorType::Rgb16);
+    }
+
+    #[test]
+    fn a_stop_seen_after_the_chain_writes_nothing_and_reports_nothing() {
+        let dir = crate::images::record::tests::temp_dir();
+        let token = opai::CancellationToken::new();
+        token.cancel();
+
+        let target = png_target(dir.path().join("a.png"), false);
+        let (outcome, reports) = write_now(Ok(picture("r", 4, 3)), &target, &token);
+        assert_eq!(outcome, super::ExportOutcome::Stopped);
+        assert!(reports.is_empty(), "a stopped export reported {reports:?}");
+
+        let (cancelled, _) = write_now(Err(InferenceError::Cancelled), &target, &opai::CancellationToken::new());
+        assert_eq!(cancelled, super::ExportOutcome::Stopped);
+        assert!(names_in(dir.path()).is_empty(), "a stopped export left {:?}", names_in(dir.path()));
+    }
+
+    #[test]
+    fn a_failed_chain_is_the_enhancements_failure_and_writes_nothing() {
+        let dir = crate::images::record::tests::temp_dir();
+        let target = png_target(dir.path().join("a.png"), false);
+
+        let (outcome, reports) = write_now(
+            Err(InferenceError::Untileable { width: 0, height: 0 }),
+            &target,
+            &opai::CancellationToken::new(),
+        );
+
+        let super::ExportOutcome::Failed(crate::export::batch::Failure::Enhance(reason)) = outcome else {
+            panic!("not an enhancement failure: {outcome:?}");
+        };
+        assert!(reason.contains("0x0"), "{reason}");
+        assert!(reports.is_empty() && names_in(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_missing_folder_fails_the_write_naming_the_destination_and_is_not_created() {
+        use crate::export::batch::Failure;
+
+        let dir = crate::images::record::tests::temp_dir();
+        let out = dir.path().join("gone/a.png");
+
+        let (outcome, _) =
+            write_now(Ok(picture("r", 4, 3)), &png_target(out.clone(), false), &opai::CancellationToken::new());
+
+        let super::ExportOutcome::Failed(Failure::Write { destination, message }) = outcome else {
+            panic!("not a write failure: {outcome:?}");
+        };
+        assert_eq!(destination, out);
+        assert!(!message.is_empty());
+        assert!(!dir.path().join("gone").exists(), "the missing folder was created");
+    }
+
+    /// [`super::export_file`] with a real `Opai` and no operations, over the file at `path` framed as `crop`, into
+    /// `destination` as PNG, under `cancel`.
+    fn export_for_real(
+        path: &std::path::Path,
+        crop: Option<crate::images::crop::Crop>,
+        destination: std::path::PathBuf,
+        cancel: opai::CancellationToken,
+    ) -> (super::ExportOutcome, Vec<super::ExportProgress>) {
+        let identity = opai::image::identity_blocking(path).expect("readable");
+        let request = super::ExportRequest {
+            path: path.to_path_buf(),
+            identity,
+            crop,
+            operations: Vec::new(),
+            provider: opai::ExecutionProvider::Cpu,
+            choice: crate::faces::FaceChoice::default(),
+            destination,
+            format: opai::export::ExportFormat::Png,
+            quality: None,
+            overwrite: false,
+        };
+        let (mailbox, inbox) = crate::enhancements::progress::mailbox_of();
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
+        let outcome = runtime.block_on(async {
+            let opai = opai::Opai::initialize(opai::APP_NAME, None).await.expect("opai initializes");
+            super::export_file(opai, Arc::default(), request, mailbox, cancel).await
+        });
+        let reports = std::iter::from_fn(|| inbox.try_wait().then(|| inbox.take()).flatten()).collect();
+        (outcome, reports)
+    }
+
+    /// Ignored because `Opai::initialize` needs this machine's installed ONNX Runtime (downloaded on first run) and the
+    /// application's claim, which a running copy of the application holds. No model is needed. Run with
+    /// `cargo test -p gui -- --ignored export`.
+    #[test]
+    #[ignore = "initializes a real Opai: needs the installed runtime, and no running copy of the application"]
+    fn a_real_export_with_no_operations_writes_the_framed_source_and_numbers_the_second() {
+        use crate::images::crop::tests::crop;
+
+        let (dir, path, _) = photograph(400, 300);
+        let out = dir.path().join("out.png");
+        let framing = crop(10, 20, 120, 90, 0, false, false);
+
+        let (first, reports) = export_for_real(&path, Some(framing), out.clone(), opai::CancellationToken::new());
+        assert!(matches!(&first, super::ExportOutcome::Exported { path, .. } if *path == out), "{first:?}");
+        assert_eq!(written(&out).0, (120, 90), "the framed source was not what was written");
+        assert_eq!(reports, [super::ExportProgress::Writing], "an empty chain reported something besides Writing");
+
+        let (second, _) = export_for_real(&path, Some(framing), out.clone(), opai::CancellationToken::new());
+        assert!(
+            matches!(&second, super::ExportOutcome::Exported { path, .. } if *path == dir.path().join("out_1.png")),
+            "{second:?}"
+        );
+    }
+
+    #[test]
+    #[ignore = "initializes a real Opai: needs the installed runtime, and no running copy of the application"]
+    fn a_real_export_of_a_sixteen_bit_png_writes_sixteen_bits() {
+        let dir = crate::images::record::tests::temp_dir();
+        let path = dir.path().join("deep.png");
+        let deep = DynamicImage::ImageRgb16(image::ImageBuffer::from_pixel(64, 48, image::Rgb([60_000u16, 300, 9])));
+        opai::image::save_blocking(&deep, &path, opai::ImageFormat::Png, None).expect("writable");
+        let out = dir.path().join("out/deep.png");
+        std::fs::create_dir(dir.path().join("out")).expect("a folder");
+
+        let (outcome, _) = export_for_real(&path, None, out.clone(), opai::CancellationToken::new());
+
+        assert!(matches!(outcome, super::ExportOutcome::Exported { .. }), "{outcome:?}");
+        assert_eq!(written(&out), ((64, 48), image::ColorType::Rgb16));
+    }
+
+    #[test]
+    #[ignore = "initializes a real Opai: needs the installed runtime, and no running copy of the application"]
+    fn a_real_export_stopped_before_it_is_asked_writes_nothing() {
+        let (dir, path, _) = photograph(40, 30);
+        let out_dir = dir.path().join("out");
+        std::fs::create_dir(&out_dir).expect("a folder");
+        let cancel = opai::CancellationToken::new();
+        cancel.cancel();
+
+        let (outcome, reports) = export_for_real(&path, None, out_dir.join("a.png"), cancel);
+
+        assert_eq!(outcome, super::ExportOutcome::Stopped);
+        assert!(reports.is_empty());
+        assert!(names_in(&out_dir).is_empty(), "a stopped export left {:?}", names_in(&out_dir));
+    }
+
+    #[gpui_kit::test]
+    fn the_scripted_backend_records_each_export_passes_its_reports_and_answers_it(cx: &mut gpui_kit::TestAppContext) {
+        use super::{ExportOutcome, ExportProgress};
+
+        let scripted = cx.update(super::scripted::Scripted::install);
+        let (mailbox, inbox) = crate::enhancements::progress::mailbox_of();
+        let cancel = opai::CancellationToken::new();
+        let request = super::ExportRequest {
+            path: "/p/a.jpg".into(),
+            identity: "abc".into(),
+            crop: None,
+            operations: Vec::new(),
+            provider: opai::ExecutionProvider::Cpu,
+            choice: crate::faces::FaceChoice::default(),
+            destination: "/out/a.png".into(),
+            format: opai::export::ExportFormat::Png,
+            quality: None,
+            overwrite: false,
+        };
+        let task = cx.update(|cx| super::backend(cx).export(request, mailbox, cancel.clone(), cx));
+
+        assert_eq!(scripted.export_count(), 1);
+        scripted.last_export(|asked| assert_eq!(asked.request.destination, std::path::Path::new("/out/a.png")));
+        scripted.report_export(ExportProgress::Enhancing(0.3));
+        assert_eq!(inbox.take(), Some(ExportProgress::Enhancing(0.3)), "the report did not reach the caller");
+
+        cancel.cancel();
+        assert!(scripted.last_export(|asked| asked.cancel.is_cancelled()), "the cancel is not visible");
+
+        let landed = ExportOutcome::Exported { path: "/out/a_1.png".into(), bytes: 12 };
+        scripted.answer_export(landed.clone());
+        assert_eq!(cx.foreground_executor().block_test(task), landed);
     }
 
     #[test]
