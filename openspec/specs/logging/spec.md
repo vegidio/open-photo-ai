@@ -1100,8 +1100,8 @@ application's identity. That covers:
 - a promise rejection nothing handled
 - a failure the window catches and continues through
 
-The window's records SHALL be the file's alone. While the window is sending, each of these failures SHALL reach
-Grafana once, through the window's own reporting (see `gui-analytics`), and not a second time as a record.
+While telemetry is running, each of these records SHALL reach the collector once, as every other record does. A
+failure SHALL NOT be sent a second time by any other path.
 
 A record SHALL carry what the window said about the failure, and the error's own text. It SHALL also carry the stack
 and, for a drawing error, the drawn component path, when the error has them. Each SHALL be written on one line of
@@ -1151,7 +1151,8 @@ Recording is not a request of the window's that is sent to the collector as a sp
 
 - **WHEN** the window records a failure while telemetry is running
 - **THEN** the file holds the record
-- **AND** the collector receives no record of it and no span for the recording itself
+- **AND** the collector receives the record once
+- **AND** no span is sent for the recording itself
 
 ### Requirement: The window's records are bounded
 
