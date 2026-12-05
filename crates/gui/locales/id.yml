@@ -256,6 +256,7 @@ dialogs:
     footer: "Apa pun pilihan Anda sekarang, Anda dapat mengubahnya kapan saja pada dialog <b>Pengaturan</b>, di bagian <u>Prosesor AI</u>."
   native:
     selectImage: "Pilih Gambar"
+    selectDirectory: "Pilih Folder"
     imagesFilter: "Gambar"
   deleteModel:
     title: "Hapus %{model}?"
@@ -307,3 +308,29 @@ crop:
   flipHorizontal: "Balik horizontal"
   flipVertical: "Balik vertikal"
   swap: "Tukar lebar dan tinggi"
+export:
+  title: "Ekspor"
+  settings:
+    title: "Pengaturan Ekspor"
+    filename:
+      title: "Nama file"
+      prefix: "Awalan"
+      suffix: "Akhiran"
+      allowOverwrite: "Izinkan menimpa?"
+      sameLocationOverwrite: "Jika lokasi dan ekstensi sama, file asli Anda akan ditimpa. Ini tidak dapat dibatalkan."
+      sameLocationRename: "Jika lokasi dan ekstensi sama, file baru akan diberi nomor alih-alih menimpa file asli."
+    format:
+      title: "Format"
+      preserve: "Pertahankan"
+    quality:
+      title: "Kualitas"
+    location:
+      title: "Simpan ke"
+      original: "Folder asli"
+      browse: "Telusuri..."
+  queue:
+    title: "Antrean (%{count})"
+    pipelineOrder: "dalam urutan pipeline"
+    queued: "Dalam antrean"
+  summary:
+    ready_other: "%{count} file siap · belum ada yang ditulis"

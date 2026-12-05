@@ -11,6 +11,7 @@ mod autopilot;
 mod crop;
 mod drawer;
 mod enhancements;
+mod export;
 mod faces;
 mod file_menu;
 mod fonts;

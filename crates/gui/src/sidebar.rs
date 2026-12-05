@@ -12,6 +12,7 @@ use rust_i18n::t;
 use crate::assets::icon;
 use crate::autopilot;
 use crate::enhancements::{self, menu::AddEnhancement, row};
+use crate::export::OpenExport;
 use crate::i18n::t_plural;
 use crate::images::showing::{Showing, fit_inside};
 use crate::images::views::{self, Viewport};
@@ -66,6 +67,8 @@ pub struct Sidebar {
     /// An analysis starting or ending swaps the analysing row and the list.
     _autopilot: Subscription,
 }
+
+impl EventEmitter<OpenExport> for Sidebar {}
 
 impl Sidebar {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -266,6 +269,7 @@ impl Render for Sidebar {
         let app = cx.app_theme();
         let autopilot = settings::get(cx).autopilot;
         let disabled = Availability::new(has_image, picked);
+        let this = cx.entity().downgrade();
 
         // Fills the place [`place`] gives it.
         div()
@@ -317,19 +321,24 @@ impl Render for Sidebar {
             // The plural form for what is picked, and the singular with nothing picked, as the empty window's design
             // draws it.
             .child(
-                Button::new("export")
-                    .variant(ButtonVariant::Secondary)
-                    .h_12()
-                    .w_full()
-                    .flex_none()
-                    .rounded_none()
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .font_weight(FontWeight::NORMAL)
-                    .icon(Icon::default().path(icon::UPLOAD).size(px(18.0)).text_color(theme.primary))
-                    .label(t_plural("sidebar.exportImage", picked.max(1)))
-                    .disabled(disabled.export)
-                    .disabled_opacity(EXPORT_DISABLED_OPACITY),
+                div().flex_none().w_full().debug_selector(|| "sidebar-export".into()).child(
+                    Button::new("export")
+                        .variant(ButtonVariant::Secondary)
+                        .h_12()
+                        .w_full()
+                        .flex_none()
+                        .rounded_none()
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .font_weight(FontWeight::NORMAL)
+                        .icon(Icon::default().path(icon::UPLOAD).size(px(18.0)).text_color(theme.primary))
+                        .label(t_plural("sidebar.exportImage", picked.max(1)))
+                        .disabled(disabled.export)
+                        .disabled_opacity(EXPORT_DISABLED_OPACITY)
+                        .on_click(move |_, _, cx| {
+                            let _ = this.update(cx, |_, cx| cx.emit(OpenExport));
+                        }),
+                ),
             )
     }
 }

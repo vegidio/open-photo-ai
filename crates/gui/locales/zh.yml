@@ -256,6 +256,7 @@ dialogs:
     footer: "无论现在如何选择，你都可以随时在<b>设置</b>对话框的 <u>AI 处理器</u>中修改。"
   native:
     selectImage: "选择图片"
+    selectDirectory: "选择目录"
     imagesFilter: "图片"
   deleteModel:
     title: "删除 %{model}？"
@@ -307,3 +308,29 @@ crop:
   flipHorizontal: "水平翻转"
   flipVertical: "垂直翻转"
   swap: "交换宽度和高度"
+export:
+  title: "导出"
+  settings:
+    title: "导出设置"
+    filename:
+      title: "文件名"
+      prefix: "前缀"
+      suffix: "后缀"
+      allowOverwrite: "允许覆盖？"
+      sameLocationOverwrite: "位置和扩展名相同时，原始文件将被覆盖，此操作无法撤销。"
+      sameLocationRename: "位置和扩展名相同时，新文件会追加编号，不会覆盖原始文件。"
+    format:
+      title: "格式"
+      preserve: "保持原格式"
+    quality:
+      title: "质量"
+    location:
+      title: "保存到"
+      original: "原始目录"
+      browse: "浏览…"
+  queue:
+    title: "队列（%{count}）"
+    pipelineOrder: "按处理顺序"
+    queued: "排队中"
+  summary:
+    ready_other: "%{count} 个文件就绪 · 尚未写入任何文件"

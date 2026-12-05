@@ -18,7 +18,7 @@ use crate::assets::icon;
 use crate::enhancements::{self, upscale_factor};
 use crate::file_menu::{MenuAnchor, file_menu};
 use crate::images::crop::Crop;
-use crate::images::{Files, ImageRecord, files, framings};
+use crate::images::{Files, ImageRecord, files, format_dimensions, framings, output_dimensions};
 use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::{Button, ButtonSize, ButtonVariant, vertical_separator};
 
@@ -197,18 +197,6 @@ fn current_file(file: &ImageRecord, cx: &App) -> impl IntoElement {
 /// A dimension as the block draws it: `font-mono text-[12px]/[16px] text-muted-foreground`.
 fn mono_value(text: String, font: SharedString, color: Hsla) -> Div {
     div().font_family(font).text_size(px(12.0)).line_height(px(16.0)).text_color(color).child(text)
-}
-
-/// `width x height`, as `gui_tauri`'s `formatDimensions` spells it.
-fn format_dimensions((width, height): (u32, u32)) -> String {
-    format!("{width} x {height}")
-}
-
-/// The size `dimensions` comes out at once its list enlarges it by `scale`: each edge rounded, as `gui_tauri` rounds
-/// it.
-fn output_dimensions((width, height): (u32, u32), scale: f64) -> (u32, u32) {
-    let enlarge = |edge: u32| (f64::from(edge) * scale).round() as u32;
-    (enlarge(width), enlarge(height))
 }
 
 /// The size what is worked on starts at: the framing's where the photograph has one, the `file`'s own otherwise.

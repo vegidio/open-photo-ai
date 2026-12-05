@@ -263,6 +263,7 @@ dialogs:
     footer: "Unabhängig von Ihrer Wahl können Sie diese jederzeit im Dialog <b>Einstellungen</b> unter <u>KI-Prozessor</u> ändern."
   native:
     selectImage: "Bild auswählen"
+    selectDirectory: "Ordner auswählen"
     imagesFilter: "Bilder"
   deleteModel:
     title: "%{model} löschen?"
@@ -316,3 +317,30 @@ crop:
   flipHorizontal: "Horizontal spiegeln"
   flipVertical: "Vertikal spiegeln"
   swap: "Breite und Höhe tauschen"
+export:
+  title: "Exportieren"
+  settings:
+    title: "Exporteinstellungen"
+    filename:
+      title: "Dateiname"
+      prefix: "Präfix"
+      suffix: "Suffix"
+      allowOverwrite: "Überschreiben zulassen?"
+      sameLocationOverwrite: "Bei gleichem Ordner und gleicher Dateiendung wird Ihre Originaldatei überschrieben. Das lässt sich nicht rückgängig machen."
+      sameLocationRename: "Bei gleichem Ordner und gleicher Dateiendung bekommen neue Dateien eine Nummer, statt das Original zu überschreiben."
+    format:
+      title: "Format"
+      preserve: "Beibehalten"
+    quality:
+      title: "Qualität"
+    location:
+      title: "Speichern unter"
+      original: "Originalordner"
+      browse: "Durchsuchen..."
+  queue:
+    title: "Warteschlange (%{count})"
+    pipelineOrder: "in Pipeline-Reihenfolge"
+    queued: "Wartend"
+  summary:
+    ready_one: "%{count} Datei bereit · noch nichts geschrieben"
+    ready_other: "%{count} Dateien bereit · noch nichts geschrieben"

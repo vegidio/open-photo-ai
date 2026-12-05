@@ -1,8 +1,9 @@
 # Copied from crates/gui_tauri/frontend/i18n/locales/pt.json, never retranslated: `{{x}}` became `%{x}` and
 # `<br/>` became `\n`. Plural suffixes are i18next's CLDR categories, resolved by `i18n::t_plural`.
 # `sidebar.exportImage_many`, `setup.installed_many`, `toasts.unsupportedFiles_many`, `enhancements.faces_many`,
-# `enhancements.faces_partial_many` and `faces.apply_many` are not in pt.json: CLDR gives pt a `many` category (exact
-# millions) the i18next catalogue lacks, so each carries this file's own `_other` text, as fr and it already do.
+# `enhancements.faces_partial_many`, `faces.apply_many` and `export.summary.ready_many` are not in pt.json: CLDR
+# gives pt a `many` category (exact millions) the i18next catalogue lacks, so each carries this file's own `_other`
+# text, as fr and it already do.
 navbar:
   about: "Sobre"
   version: "v%{version}"
@@ -273,6 +274,7 @@ dialogs:
     footer: "Independentemente do que você escolher agora, pode mudar essa opção a qualquer momento na janela de <b>Configurações</b>, em <u>Processador de IA</u>."
   native:
     selectImage: "Selecionar imagem"
+    selectDirectory: "Selecionar pasta"
     imagesFilter: "Imagens"
   deleteModel:
     title: "Excluir %{model}?"
@@ -328,3 +330,31 @@ crop:
   flipHorizontal: "Inverter horizontalmente"
   flipVertical: "Inverter verticalmente"
   swap: "Trocar largura e altura"
+export:
+  title: "Exportar"
+  settings:
+    title: "Configurações de exportação"
+    filename:
+      title: "Nome do arquivo"
+      prefix: "Prefixo"
+      suffix: "Sufixo"
+      allowOverwrite: "Permitir sobrescrever?"
+      sameLocationOverwrite: "Se a pasta e a extensão forem as mesmas, o arquivo original será sobrescrito. Isso não pode ser desfeito."
+      sameLocationRename: "Se a pasta e a extensão forem as mesmas, os novos arquivos recebem um número em vez de sobrescrever o original."
+    format:
+      title: "Formato"
+      preserve: "Preservar"
+    quality:
+      title: "Qualidade"
+    location:
+      title: "Salvar em"
+      original: "Pasta original"
+      browse: "Procurar..."
+  queue:
+    title: "Fila (%{count})"
+    pipelineOrder: "na ordem de processamento"
+    queued: "Na fila"
+  summary:
+    ready_many: "%{count} arquivos prontos · nada gravado ainda"
+    ready_one: "%{count} arquivo pronto · nada gravado ainda"
+    ready_other: "%{count} arquivos prontos · nada gravado ainda"

@@ -15,6 +15,9 @@
 //! stopped, and typing reaches nothing. The well and the text are drawn at shadcn's `disabled:opacity-50` here, since
 //! the well set below replaces Kit's disabled fill. The Storage page's days box is disabled while auto-delete is off.
 //!
+//! **A text field** ([`Input::field`]) is the export dialog's affix boxes: the same well and height, with the text in the
+//! interface's face, left-aligned at `px-2.5`, as the reference's `h-8 bg-background px-2.5 text-[13px]` boxes are.
+//!
 //! **Escape is left to an enclosing dialog**, as the reference leaves it: Kit's input clears its text on Escape only when
 //! `clean_on_escape` is set, which it is not here, and otherwise lets the key go on to the dialog, which cancels.
 
@@ -34,12 +37,14 @@ pub struct Input {
     label: Option<SharedString>,
     disabled: bool,
     height: Pixels,
+    /// Left-aligned text in the interface's face at `px-2.5`, rather than centred mono at `px-1`.
+    field: bool,
 }
 
 impl Input {
     /// A box drawing, and editing, the text in `state`.
     pub fn new(id: impl Into<ElementId>, state: &Entity<InputState>) -> Self {
-        Self { id: id.into(), state: state.clone(), label: None, disabled: false, height: HEIGHT }
+        Self { id: id.into(), state: state.clone(), label: None, disabled: false, height: HEIGHT, field: false }
     }
 
     /// Whether the box is disabled: it takes no focus and no input, and is drawn at half opacity.
@@ -51,6 +56,12 @@ impl Input {
     /// The box's height, where it is not the Export boxes' `h-8`: the Storage page's days box is 30px.
     pub fn height(mut self, height: Pixels) -> Self {
         self.height = height;
+        self
+    }
+
+    /// Draws the box as a text field: the text left-aligned in the interface's face, at `px-2.5`.
+    pub fn field(mut self) -> Self {
+        self.field = true;
         self
     }
 
@@ -72,15 +83,17 @@ impl RenderOnce for Input {
         // `Styled::h` by name: Kit's own `h` sets only a multi-line input's height.
         let input = Styled::h(input, self.height)
             .w_full()
-            .px_1()
             .py_0()
             .rounded(RADIUS_MD)
             .border_1()
             .border_color(theme.input)
             .bg(theme.background)
-            .text_size(TEXT_13)
-            .font_family(theme.mono_font_family.clone())
-            .text_center();
+            .text_size(TEXT_13);
+        let input = if self.field {
+            input.px(px(10.0))
+        } else {
+            input.px_1().font_family(theme.mono_font_family.clone()).text_center()
+        };
         if self.disabled { input.opacity(super::DISABLED_OPACITY) } else { input }
     }
 }

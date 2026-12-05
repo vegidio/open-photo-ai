@@ -31,6 +31,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use self::enhancements::{AutopilotExcluded, ModelChoices};
 use self::export::ExportQualities;
+use crate::export::choices::ExportChoices;
 use crate::i18n::Language;
 use crate::preview::PreviewMode;
 
@@ -218,9 +219,9 @@ where
 /// The file's shape: the preferences, flattened, beside the record of the TensorRT question. `gui-settings.json` stays
 /// one flat object, `{ "autopilot": .., "processor": .., "preview_mode": .., "language": .., "background": ..,
 /// "analytics": .., "models": {..}, "autopilot_excluded": [..], "quality": {..}, "auto_delete": ..,
-/// "auto_delete_days": .., "tensorrt_asked": .. }`, the models, the exclusions and the qualities written only while
-/// they hold something.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// "auto_delete_days": .., "tensorrt_asked": .., "export": {..} }`, the models, the exclusions, the qualities and the
+/// export dialog's choices written only while they hold something.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Stored {
     #[serde(flatten)]
@@ -229,6 +230,14 @@ struct Stored {
     /// the preferences leaves it as it is.
     #[serde(deserialize_with = "lenient_asked")]
     tensorrt_asked: bool,
+    /// What the export dialog's settings column remembers. Beside [`Settings`] rather than inside it, as the TensorRT
+    /// record is: the Settings dialog drafts and saves the whole of [`Settings`], and a draft holding stale export
+    /// choices would roll back ones changed meanwhile. Read leniently, field by field.
+    #[serde(
+        deserialize_with = "crate::export::choices::lenient_choices",
+        skip_serializing_if = "ExportChoices::is_default"
+    )]
+    export: ExportChoices,
 }
 
 /// Reads what is stored in `dir`.
@@ -327,6 +336,17 @@ pub fn tensorrt_asked(cx: &App) -> bool {
     cx.global::<Store>().stored.tensorrt_asked
 }
 
+/// What the export dialog remembers: its affixes, folder, overwrite choice and format.
+pub fn export_choices(cx: &App) -> ExportChoices {
+    cx.global::<Store>().stored.export.clone()
+}
+
+/// Changes what the export dialog remembers with `edit` and writes it in the background, as each choice is made: there
+/// is no draft, since the queue's names are drawn from these values. Leaves [`Settings`] as it is.
+pub fn update_export(cx: &mut App, edit: impl FnOnce(&mut ExportChoices)) {
+    update_stored(cx, |stored| edit(&mut stored.export));
+}
+
 /// Changes the settings with `edit` and writes them in the background.
 ///
 /// The in-memory value is authoritative from the moment this returns: a write that fails is logged and the session
@@ -350,19 +370,19 @@ pub fn answer_tensorrt(cx: &mut App, enable: bool) {
 /// Edited on a copy and compared before the global is touched: `global_mut` notifies every observer of the settings
 /// whether or not anything changed, so a Save that changed nothing would refresh the canvas and re-evaluate the run.
 fn update_stored(cx: &mut App, edit: impl FnOnce(&mut Stored)) {
-    let mut stored = cx.global::<Store>().stored;
+    let mut stored = cx.global::<Store>().stored.clone();
     edit(&mut stored);
     if stored == cx.global::<Store>().stored {
         return;
     }
 
     let store = cx.global_mut::<Store>();
-    store.stored = stored;
+    store.stored = stored.clone();
     let Some(dir) = store.dir.clone() else {
         return;
     };
 
-    queue_write(dir, stored);
+    queue_write(dir, stored.clone());
     cx.background_spawn(async { flush_writes() }).detach();
 }
 
@@ -481,7 +501,11 @@ mod tests {
 
     /// The settings with Autopilot as given and every other preference at its default.
     fn autopilot(on: bool) -> Stored {
-        Stored { settings: Settings { autopilot: on, ..Settings::default() }, tensorrt_asked: false }
+        Stored {
+            settings: Settings { autopilot: on, ..Settings::default() },
+            tensorrt_asked: false,
+            ..Stored::default()
+        }
     }
 
     #[test]
@@ -514,6 +538,7 @@ mod tests {
                 ..Settings::default()
             },
             tensorrt_asked: true,
+            ..Stored::default()
         };
 
         write(dir.path(), &stored).unwrap();
@@ -591,6 +616,7 @@ mod tests {
                     ..Settings::default()
                 },
                 tensorrt_asked: true,
+                ..Stored::default()
             }
         );
         assert_eq!(warnings.0.load(Ordering::SeqCst), 1, "the unknown comparison was not reported");
@@ -627,6 +653,7 @@ mod tests {
                 ..Settings::default()
             },
             tensorrt_asked: true,
+            ..Stored::default()
         }
     }
 
@@ -749,6 +776,7 @@ mod tests {
                         ..Settings::default()
                     },
                     tensorrt_asked: true,
+                    ..Stored::default()
                 },
                 "{field}"
             );
@@ -848,6 +876,7 @@ mod tests {
         let stored = Stored {
             settings: Settings { auto_delete: false, auto_delete_days: 90, ..Settings::default() },
             tensorrt_asked: true,
+            ..Stored::default()
         };
         write(dir.path(), &stored).unwrap();
         let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
@@ -1028,6 +1057,48 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.path().join(BACKUP)).unwrap(), "{ not json");
     }
 
+    #[test]
+    fn a_file_without_export_choices_reads_the_defaults_and_writes_none() {
+        let (stored, warnings) = read_with("");
+        assert_eq!((stored.export, warnings), (ExportChoices::default(), 0));
+
+        let dir = temp_dir();
+        write(dir.path(), &Stored::default()).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+        assert!(json.get("export").is_none(), "default export choices were written: {json}");
+    }
+
+    #[test]
+    fn export_choices_round_trip_and_an_unusable_one_keeps_the_rest_of_the_file() {
+        use opai::export::{ExportFormat, FormatChoice};
+
+        let (stored, _) = read_with(r#""export": {"format": "webp", "suffix": "-opai"}"#);
+        let expected = ExportChoices {
+            suffix: "-opai".into(),
+            format: FormatChoice::Format(ExportFormat::Webp),
+            ..ExportChoices::default()
+        };
+        assert_eq!(stored.export, expected);
+        assert_eq!((stored.settings.processor, stored.tensorrt_asked), (ExecutionProvider::Cuda, true));
+
+        let dir = temp_dir();
+        write(dir.path(), &stored).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+        assert_eq!(
+            json["export"],
+            serde_json::json!({"prefix": "", "suffix": "-opai", "overwrite": false, "format": "webp"})
+        );
+        assert_eq!(read(dir.path()).unwrap(), stored);
+
+        // A malformed field costs only itself, and a record of the wrong shape only the record.
+        let (stored, warnings) = read_with(r#""export": {"format": "bogus", "suffix": "-opai", "overwrite": "yes"}"#);
+        assert_eq!(stored.export, ExportChoices { suffix: "-opai".into(), ..ExportChoices::default() });
+        assert_eq!(warnings, 2);
+        let (stored, warnings) = read_with(r#""export": 5"#);
+        assert_eq!((stored.export, warnings), (ExportChoices::default(), 1));
+        assert_eq!((stored.settings.processor, stored.tensorrt_asked), (ExecutionProvider::Cuda, true));
+    }
+
     /// The settings loaded from a fresh directory, with what was written there readable after each step.
     fn store(cx: &mut TestAppContext) -> rust_sak::fs::TempDir {
         let dir = temp_dir();
@@ -1080,5 +1151,27 @@ mod tests {
         let written = read(dir.path()).unwrap();
         assert_eq!(written.settings, Settings::default());
         assert!(written.tensorrt_asked, "the reset cleared the answer on disk");
+    }
+
+    #[gpui::test]
+    fn export_choices_are_written_as_they_change_and_a_settings_save_leaves_them(cx: &mut TestAppContext) {
+        let _serial = ordered_writes();
+        let dir = store(cx);
+
+        cx.update(|cx| update_export(cx, |choices| choices.prefix = "new-".into()));
+        cx.run_until_parked();
+        assert_eq!(read(dir.path()).unwrap().export.prefix, "new-", "the choice was not written as it changed");
+
+        // What the Settings dialog's Save does: the whole of `Settings` replaced.
+        cx.update(|cx| update(cx, |settings| *settings = Settings { autopilot: false, ..Settings::default() }));
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.update(|cx| export_choices(cx)).prefix,
+            "new-",
+            "a Settings save rolled the export choices back"
+        );
+        let written = read(dir.path()).unwrap();
+        assert_eq!((written.export.prefix.as_str(), written.settings.autopilot), ("new-", false));
     }
 }
