@@ -6,8 +6,8 @@ context: |
   Open Photo AI (OPAI) is an open-source alternative to Topaz Photo AI, written in Rust.
 
   The GUI is itself being rewritten: from Tauri 2 + React to GPUI-Kit, so the whole application is
-  Rust and the GUI shares memory with `opai` instead of talking to it across a webview. Use raw GPUI
-  only where GPUI-Kit does not cover a need. See "GUI rewrite" below.
+  Rust and the GUI shares memory with `opai` instead of talking to it across a webview. See "GUI
+  rewrite" below for which GPUI-Kit layer to build each control on.
 
   # Architecture
 
@@ -46,6 +46,14 @@ context: |
     https://claude.ai/design/p/5af0898d-6d54-4b96-b2c7-2e3967dfb75d?file=Open+Photo+AI+%28screens%29.dc.html
     An agent that cannot open it says so instead of guessing.
   - The `gui-*` specs remain the behaviour contract. Port behaviour, not mechanism.
+  - Build every control and surface on GPUI-Kit, in this order of preference:
+    1. Kit's styled component (`gpui_kit::component`), customised through its variants and `Styled`
+       refinements;
+    2. otherwise Kit's unstyled base primitive (`gpui_kit::base`), which owns state, focus, keyboard
+       input and accessibility, with every size and colour set by the application;
+    3. otherwise raw GPUI, only when neither can reproduce the design. The change that does this
+       states which component and which primitive it tried, and what they could not reproduce.
+    A styled component whose sizes are fixed is not a reason to go raw: step 2 comes first.
   - The workarounds `gui_tauri` built for the webview boundary are REDESIGNED for shared memory, not
     ported. Among them: the `opai://` scheme and its re-encoded rendition cache (hand GPUI decoded
     pixels instead); operations "named, not spelled" with a TypeScript catalogue mirror (pass `opai`
