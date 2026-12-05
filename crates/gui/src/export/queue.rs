@@ -60,8 +60,8 @@ pub struct RowFacts {
     /// The framed dimensions and the dimensions after its upscale, each spelled `W x H`; `None` where the file's
     /// header could not be read.
     pub dimensions: Option<(String, String)>,
-    /// The source's type and the written type, upper case: `JPG → WEBP`.
-    pub types: String,
+    /// The source's type and the written type, upper case: `("JPG", "WEBP")`.
+    pub types: (String, String),
     /// The source file's size, or an em dash where it could not be read.
     pub size: String,
 }
@@ -76,7 +76,7 @@ pub fn describe(record: &ImageRecord, framed: Option<(u32, u32)>, list: &[Enhanc
         format: named.format,
         dimensions: framed
             .map(|framed| (format_dimensions(framed), format_dimensions(output_dimensions(framed, scale)))),
-        types: format!("{} → {}", record.extension.to_uppercase(), named.extension.to_uppercase()),
+        types: (record.extension.to_uppercase(), named.extension.to_uppercase()),
         // A dash where the size could not be read, which needs no translation.
         size: record.size.map_or_else(|| "—".to_owned(), format_size),
     }
@@ -181,7 +181,7 @@ mod tests {
         assert_eq!(facts.name, "new-beach-opai.webp");
         assert_eq!(facts.format, ExportFormat::Webp);
         assert_eq!(facts.dimensions, Some(("1000 x 800".into(), "2000 x 1600".into())));
-        assert_eq!(facts.types, "JPG → WEBP");
+        assert_eq!(facts.types, ("JPG".into(), "WEBP".into()));
         assert_eq!(facts.size, "1.50 MB");
     }
 
@@ -190,7 +190,8 @@ mod tests {
         let mut shot = test_record("/photos/shot.nef", 6000, 4000);
         shot.size = None;
         let facts = describe(&shot, Some((6000, 4000)), &[], &naming("", "", FormatChoice::Preserve));
-        assert_eq!((facts.name.as_str(), facts.types.as_str()), ("shot.tiff", "NEF → TIFF"));
+        assert_eq!(facts.name, "shot.tiff");
+        assert_eq!(facts.types, ("NEF".into(), "TIFF".into()));
         assert_eq!(facts.dimensions, Some(("6000 x 4000".into(), "6000 x 4000".into())));
         assert_eq!(facts.size, "—");
 

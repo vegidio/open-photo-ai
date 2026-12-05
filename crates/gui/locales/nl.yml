@@ -296,6 +296,7 @@ errors:
   autopilotFailed: "Er is iets misgegaan. Autopilot kon niet worden uitgevoerd."
   showLogsFailed: "Kan het logbestand niet openen. Je vindt het in de configuratiemap van de app."
   revealFileFailed: "Kon de bestandsbeheerder niet openen."
+  revealFailed: "Kon de bestandsbeheerder niet openen. Het bestand staat nog steeds op de exportlocatie."
   enhanceFailed: "Er is iets misgegaan. De afbeelding kon niet worden verbeterd."
   faceDetectFailed: "Er is iets misgegaan. Gezichten konden niet worden gedetecteerd."
 models:
@@ -348,6 +349,11 @@ export:
     writing: "Schrijven"
     done: "Klaar"
     failed: "Mislukt"
+    writeFailed: "Kan %{name} niet naar %{folder} schrijven."
+    enhanceFailed: "Kan deze afbeelding niet verbeteren."
+    unreadable: "Kan deze afbeelding niet lezen."
+    analysisFailed: "Autopilot kon deze afbeelding niet analyseren."
+    copied: "Gekopieerd naar het klembord"
   summary:
     ready_one: "%{count} bestand klaar · nog niets geschreven"
     ready_other: "%{count} bestanden klaar · nog niets geschreven"

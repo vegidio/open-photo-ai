@@ -332,6 +332,48 @@ mod tests {
         assert!(problems.is_empty(), "{}", problems.join("\n"));
     }
 
+    /// The export results' strings (`gui-export-3`) say in every language what `gui_tauri`'s catalogue says, its
+    /// `{{x}}` read as `%{x}`, and the write failure names its file and folder in `en`, `de` and `ja`.
+    #[test]
+    fn the_export_result_strings_are_in_every_locale_and_interpolate() {
+        const KEYS: [&str; 6] = [
+            "export.queue.writeFailed",
+            "export.queue.enhanceFailed",
+            "export.queue.unreadable",
+            "export.queue.analysisFailed",
+            "export.queue.copied",
+            "errors.revealFailed",
+        ];
+        let reference_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gui_tauri/frontend/i18n/locales");
+        let mut problems = Vec::new();
+
+        for language in LANGUAGES {
+            let ours = catalogue(language);
+            let path = reference_dir.join(format!("{language}.json"));
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let mut theirs = Catalogue::new();
+            flatten("", &value, &mut theirs);
+
+            for key in KEYS {
+                let converted = theirs.get(key).map(|text| text.replace("{{", "%{").replace("}}", "}"));
+                if ours.get(key) != converted.as_ref() {
+                    problems.push(format!("{language}: {key} is {:?}, gui_tauri has {converted:?}", ours.get(key)));
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+
+        for language in ["en", "de", "ja"] {
+            let written =
+                rust_i18n::t!("export.queue.writeFailed", locale = language, name = "photo.webp", folder = "/exports");
+            assert!(
+                written.contains("photo.webp") && written.contains("/exports") && !written.contains("%{"),
+                "{language}: {written}"
+            );
+        }
+    }
+
     #[test]
     fn locales_are_complete() {
         let en = catalogue(DEFAULT_LANGUAGE);

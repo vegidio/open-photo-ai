@@ -19,6 +19,7 @@ mod i18n;
 mod images;
 mod navbar;
 mod preview;
+mod reveal;
 mod runtime;
 mod settings;
 mod setup;

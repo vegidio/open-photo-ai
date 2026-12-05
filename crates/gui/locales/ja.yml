@@ -287,6 +287,7 @@ errors:
   autopilotFailed: "問題が発生しました。自動補正を実行できませんでした。"
   showLogsFailed: "ログファイルを開けませんでした。アプリの設定フォルダー内にあります。"
   revealFileFailed: "ファイルマネージャーを開けませんでした。"
+  revealFailed: "ファイルマネージャーを開けませんでした。ファイルは書き出し先に保存されたままです。"
   enhanceFailed: "問題が発生しました。画像を補正できませんでした。"
   faceDetectFailed: "問題が発生しました。顔を検出できませんでした。"
 models:
@@ -339,6 +340,11 @@ export:
     writing: "書き込み中"
     done: "完了"
     failed: "失敗"
+    writeFailed: "%{name} を %{folder} に書き込めませんでした。"
+    enhanceFailed: "この画像を補正できませんでした。"
+    unreadable: "この画像を読み込めませんでした。"
+    analysisFailed: "Autopilot はこの画像を分析できませんでした。"
+    copied: "クリップボードにコピーしました"
   summary:
     ready_other: "%{count} 個のファイルが準備完了 · まだ何も書き込まれていません"
     running_other: "%{count} 個中 %{written} 個を書き込み済み · 残り %{remaining} 個"

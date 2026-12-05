@@ -30,6 +30,7 @@ use rust_i18n::t;
 
 use crate::assets::icon;
 use crate::images::{ImageRecord, files, reveal};
+use crate::reveal::show_in_key;
 use crate::theme::{RADIUS_MD, RADIUS_SM, TEXT_13};
 use crate::ui::{Button, ButtonSize, ButtonVariant, popup};
 
@@ -101,7 +102,7 @@ fn item_keys() -> [&'static str; ITEMS] {
     ACTIONS.map(|action| match action {
         Action::Close => "menu.file.close",
         Action::CloseAll => "menu.file.closeAll",
-        Action::Reveal => reveal::show_in_key(),
+        Action::Reveal => show_in_key(),
     })
 }
 
@@ -400,7 +401,7 @@ mod tests {
     use super::{FILE_MENU_GAP, item_keys, thumbnail_corner};
     use crate::app::test_frame;
     use crate::drawer::tests::{drawer_frame, is_open, records, settle};
-    use crate::images::{files, reveal, test_admit, test_record};
+    use crate::images::{files, test_admit, test_record};
 
     #[test]
     fn the_thumbnails_corner_is_a_gap_past_the_triggers_upper_trailing_corner() {
@@ -411,7 +412,7 @@ mod tests {
 
     #[test]
     fn the_items_are_close_close_all_and_the_platforms_reveal() {
-        assert_eq!(item_keys(), ["menu.file.close", "menu.file.closeAll", reveal::show_in_key()]);
+        assert_eq!(item_keys(), ["menu.file.close", "menu.file.closeAll", crate::reveal::show_in_key()]);
     }
 
     fn bounds(selector: &'static str, cx: &mut VisualTestContext) -> Bounds<Pixels> {

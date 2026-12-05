@@ -309,6 +309,7 @@ errors:
   autopilotFailed: "Algo ha ido mal. No se ha podido ejecutar el piloto automático."
   showLogsFailed: "No se pudo abrir el archivo de registro. Lo encontrarás en la carpeta de configuración de la app."
   revealFileFailed: "No se pudo abrir el gestor de archivos."
+  revealFailed: "No se pudo abrir el gestor de archivos. El archivo sigue guardado en su ubicación de exportación."
   enhanceFailed: "Algo ha ido mal. No se ha podido mejorar la imagen."
   faceDetectFailed: "Algo ha ido mal. No se han podido detectar rostros."
 models:
@@ -361,6 +362,11 @@ export:
     writing: "Guardando"
     done: "Listo"
     failed: "Error"
+    writeFailed: "No se pudo guardar %{name} en %{folder}."
+    enhanceFailed: "No se pudo mejorar esta imagen."
+    unreadable: "No se pudo leer esta imagen."
+    analysisFailed: "Autopilot no pudo analizar esta imagen."
+    copied: "Copiado al portapapeles"
   summary:
     ready_many: "%{count} archivos listos · aún no se ha guardado nada"
     ready_one: "%{count} archivo listo · aún no se ha guardado nada"

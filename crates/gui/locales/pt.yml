@@ -309,6 +309,7 @@ errors:
   autopilotFailed: "Algo deu errado. Falha ao executar o piloto automático."
   showLogsFailed: "Não foi possível abrir o arquivo de log. Você pode encontrá-lo na pasta de configurações do aplicativo."
   revealFileFailed: "Não foi possível abrir o gerenciador de arquivos."
+  revealFailed: "Não foi possível abrir o gerenciador de arquivos. O arquivo continua salvo no local de exportação."
   enhanceFailed: "Algo deu errado. Falha ao melhorar a imagem."
   faceDetectFailed: "Algo deu errado. Falha ao detectar rostos."
 models:
@@ -361,6 +362,11 @@ export:
     writing: "Gravando"
     done: "Concluído"
     failed: "Falhou"
+    writeFailed: "Não foi possível gravar %{name} em %{folder}."
+    enhanceFailed: "Não foi possível melhorar esta imagem."
+    unreadable: "Não foi possível ler esta imagem."
+    analysisFailed: "O Autopilot não conseguiu analisar esta imagem."
+    copied: "Copiado para a área de transferência"
   summary:
     ready_many: "%{count} arquivos prontos · nada gravado ainda"
     ready_one: "%{count} arquivo pronto · nada gravado ainda"

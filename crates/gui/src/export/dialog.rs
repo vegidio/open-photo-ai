@@ -29,8 +29,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::base::Scrollbar;
 use gpui_kit::base::slider::{SliderEvent, SliderState};
+use gpui_kit::base::{Placement, Scrollbar, TooltipOverlay};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
@@ -42,6 +42,8 @@ use rust_i18n::t;
 use super::batch::{self, Batch, Failure, Phase, Snapshot, Stage, row_fraction};
 use super::choices::ExportChoices;
 use super::queue::{self, RowFacts};
+use super::written;
+use crate::assets::icon;
 use crate::autopilot::{self, Analysed};
 use crate::enhancements::progress::{self, Inbox};
 use crate::enhancements::{self, run};
@@ -49,8 +51,10 @@ use crate::faces;
 use crate::i18n::{t_plural, t_plural_with};
 use crate::images::backend::{self, ExportOutcome, ExportProgress, Keep};
 use crate::images::{Files, Rendition, files, framings};
+use crate::reveal::show_in_key;
 use crate::settings::{self, export::ExportQualities};
 use crate::theme::{ActiveAppTheme, RADIUS_LG, RADIUS_SM, TEXT_13};
+use crate::ui::tooltip::{self, HoverOptions, Tone};
 use crate::ui::{Button, ButtonVariant, Input, Progress, Select, SelectItem, Slider, Switch, modal};
 
 /// The card's `w-280`.
@@ -73,6 +77,8 @@ pub const THUMBNAIL_BOUND: u32 = 96;
 const RIGHT_COLUMN: Pixels = px(190.0);
 /// The reveal control's `size-7`, drawn empty until a file is written.
 const REVEAL: Pixels = px(28.0);
+/// The reveal control's folder: `size-4`.
+const REVEAL_GLYPH: Pixels = px(16.0);
 /// The selects' height: the panel's `h-8` loses to the shadcn trigger's own `data-[size=default]:h-9`, so they are drawn
 /// 36px tall in the reference, while the boxes are 32px.
 const SELECT_HEIGHT: Pixels = px(36.0);
@@ -86,6 +92,8 @@ const CARD_INNER: Pixels = px(340.0 - 32.0 - 2.0 - 24.0);
 const LINE_13: Pixels = px(19.5);
 /// `text-xs`'s line.
 const LINE_XS: Pixels = px(16.0);
+/// The space around the arrow of every before → after pair in a row: dimensions, types and sizes.
+const PAIR_GAP: Pixels = px(6.0);
 
 /// Writes a typed affix into the remembered choices.
 type Affix = fn(&mut ExportChoices, String);
@@ -98,10 +106,23 @@ fn write_suffix(choices: &mut ExportChoices, text: String) {
     choices.suffix = text;
 }
 
-/// The red of the Failed pill's text: `text-red-400`, which has no token.
-const RED_400: u32 = 0xf87171;
+/// The red of the Failed pill's text: `text-red-400`, which has no token. Tailwind 4's oklch value, `gui_tauri`'s
+/// palette, in sRGB.
+const RED_400: u32 = 0xff6467;
 /// The red of the Failed pill's fill, at 14%: `bg-red-500/14`, which has no token.
-const RED_500: u32 = 0xef4444;
+const RED_500: u32 = 0xfb2c36;
+/// The Failed pill's tooltip: `side="left" sideOffset={8}`, `w-75 bg-red-600 px-2.5 py-2 text-left text-white
+/// text-xs/[1.45]`, and controlled, so a press of the pill leaves it up.
+const FAILED_TOOLTIP: HoverOptions = HoverOptions {
+    placement: Placement::Left,
+    offset: px(8.0),
+    max_width: None,
+    tone: Tone::Danger,
+    width: Some(px(300.0)),
+    line_height: Some(px(12.0 * 1.45)),
+    padding: Some((px(10.0), px(8.0))),
+    keep_on_press: true,
+};
 /// How long the progress drain waits after drawing a report before it takes the next: one frame, as the canvas run's.
 const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
 
@@ -158,6 +179,10 @@ pub struct ExportDialog {
     thumbnails: HashMap<PathBuf, Thumb>,
     queue_scroll: ScrollHandle,
     settings_scroll: ScrollHandle,
+    /// The row whose Failed reason was copied: its tooltip reads "Copied to the clipboard" until the pointer leaves.
+    copied: Option<usize>,
+    /// The row whose reveal control the pointer is on, which lights its folder.
+    reveal_hovered: Option<usize>,
     files: Entity<Files>,
     _subscriptions: Vec<Subscription>,
 }
@@ -230,6 +255,8 @@ impl ExportDialog {
             thumbnails: HashMap::new(),
             queue_scroll: ScrollHandle::new(),
             settings_scroll: ScrollHandle::new(),
+            copied: None,
+            reveal_hovered: None,
             files,
             _subscriptions: subscriptions,
         };
@@ -371,6 +398,8 @@ impl ExportDialog {
     fn export_again(&mut self, cx: &mut Context<Self>) {
         if self.batch.phase() == Phase::Ended {
             self.batch.reset();
+            self.copied = None;
+            self.reveal_hovered = None;
             cx.notify();
         }
     }
@@ -702,7 +731,12 @@ async fn export_one(
         let aborted = this.batch.is_aborted();
         let (stage, next) = match outcome {
             // Done even after an Abort: a stop that arrived once the file was being written let the write finish.
-            ExportOutcome::Exported { path, bytes } => (Stage::Done { path, bytes }, Next::Next),
+            ExportOutcome::Exported { path, bytes } => {
+                // Recorded under the path written, the numbered name where one was taken: the only files the row's
+                // reveal control may show.
+                written::keep(path.clone(), cx);
+                (Stage::Done { path, bytes }, Next::Next)
+            }
             // Only Abort stops an export, and the stopped file wrote nothing.
             ExportOutcome::Stopped => (Stage::Queued, Next::Stop),
             ExportOutcome::Failed(failure) => {
@@ -718,18 +752,26 @@ async fn export_one(
 impl Render for ExportDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.rows(cx);
+        // The Failed pills' tooltip: one bubble the rows share, positioned against the pill it is shown for.
+        let overlay = tooltip::overlay("export-tooltip", window, cx);
         div()
             .flex()
             .size_full()
             .min_h_0()
-            .child(self.queue_column(&rows, cx))
+            .child(self.queue_column(&rows, &overlay, cx))
             .child(self.settings_column(&rows, window, cx))
+            .child(overlay)
     }
 }
 
 impl ExportDialog {
     /// The left column: the header and the scrolled list of rows.
-    fn queue_column(&self, rows: &[(PathBuf, RowFacts)], cx: &mut Context<Self>) -> impl IntoElement {
+    fn queue_column(
+        &self,
+        rows: &[(PathBuf, RowFacts)],
+        overlay: &Entity<TooltipOverlay>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let app = cx.app_theme();
         let header = div()
             .flex()
@@ -763,7 +805,7 @@ impl ExportDialog {
             .flex_col()
             .size_full()
             .gap(px(6.0))
-            .children(rows.iter().enumerate().map(|(index, (path, facts))| self.row(index, path, facts, cx)));
+            .children(rows.iter().enumerate().map(|(index, (path, facts))| self.row(index, path, facts, overlay, cx)));
 
         div()
             .debug_selector(|| "export-queue-column".into())
@@ -792,8 +834,16 @@ impl ExportDialog {
     }
 
     /// One queued file: its thumbnail, the name it will be written under, its dimensions before and after, its types,
-    /// its stage and its size, and the reveal control's place.
-    fn row(&self, index: usize, path: &Path, facts: &RowFacts, cx: &App) -> AnyElement {
+    /// its stage, its size and the size written, and the reveal control once it is written.
+    fn row(
+        &self,
+        index: usize,
+        path: &Path,
+        facts: &RowFacts,
+        overlay: &Entity<TooltipOverlay>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let this = cx.entity().downgrade();
         let theme = cx.theme();
         let app = cx.app_theme();
         let stage = self.batch.stage(path);
@@ -821,7 +871,7 @@ impl ExportDialog {
         let info = div()
             .flex()
             .items_center()
-            .gap_2()
+            .gap(PAIR_GAP)
             .text_xs()
             .line_height(LINE_XS)
             .text_color(dim)
@@ -831,7 +881,9 @@ impl ExportDialog {
                     .child(div().text_color(rgb(ZINC_200)).child(output))
                     .child(div().text_color(input).child("·"))
             })
-            .child(facts.types.clone());
+            .child(facts.types.0.clone())
+            .child(arrow())
+            .child(div().text_color(rgb(ZINC_200)).child(facts.types.1.clone()));
 
         let text = div()
             .flex()
@@ -858,17 +910,34 @@ impl ExportDialog {
             .items_end()
             .w(RIGHT_COLUMN)
             .gap(px(3.0))
-            .child(stage_pill(index, stage, cx))
+            .child(stage_pill(index, stage, overlay, &this, cx))
             .child(
                 div()
+                    .debug_selector(move || format!("export-row-size-{index}"))
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(PAIR_GAP)
                     .text_xs()
                     .line_height(LINE_XS)
                     .text_color(dim)
-                    .child(facts.size.clone()),
+                    .child(facts.size.clone())
+                    // The size written, after the source's: a Failed or stopped row shows the source's alone.
+                    .when_some(written_bytes(stage), |line, bytes| {
+                        line.child(arrow()).child(
+                            div()
+                                .debug_selector(move || format!("export-row-written-{index}"))
+                                .text_color(rgb(ZINC_200))
+                                .child(queue::format_size(bytes)),
+                        )
+                    }),
             );
+        let reveal = match stage {
+            Stage::Done { path, .. } => {
+                reveal_button(index, path.clone(), self.reveal_hovered == Some(index), &this, cx).into_any_element()
+            }
+            // The control's place, empty until a file is written.
+            _ => div().flex_none().size(REVEAL).into_any_element(),
+        };
 
         div()
             .debug_selector(move || format!("export-row-{index}"))
@@ -881,17 +950,7 @@ impl ExportDialog {
             .border_1()
             .border_color(theme.border)
             .when(current, |row| row.bg(app.surface_thumbnail))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(thumbnail)
-                    .child(text)
-                    .child(right)
-                    // The reveal control's place, empty until a file is written.
-                    .child(div().flex_none().size(REVEAL)),
-            )
+            .child(div().flex().items_center().gap_3().child(thumbnail).child(text).child(right).child(reveal))
             // Only the row being worked on has a bar of its own.
             .when(current, |row| {
                 row.child(
@@ -1083,6 +1142,7 @@ impl ExportDialog {
         });
 
         let format_card = card()
+            .debug_selector(|| "export-format-card".into())
             .gap(px(10.0))
             .child(
                 div()
@@ -1173,9 +1233,23 @@ impl ExportDialog {
     }
 }
 
+/// The bytes a Done row wrote, which its size line shows after the source's.
+fn written_bytes(stage: &Stage) -> Option<u64> {
+    match stage {
+        Stage::Done { bytes, .. } => Some(*bytes),
+        _ => None,
+    }
+}
+
 /// A row's stage, as a pill: Queued on `secondary`, the three in progress on `primary` at 14%, Done on `success-bright`
-/// at 12%, and Failed in red with its icon. The Failed pill's tooltip and its copy are `gui-export-3-results`'.
-fn stage_pill(index: usize, stage: &Stage, cx: &App) -> impl IntoElement {
+/// at 12%, and Failed in red with its icon, which explains itself ([`failed_pill`]).
+fn stage_pill(
+    index: usize,
+    stage: &Stage,
+    overlay: &Entity<TooltipOverlay>,
+    this: &WeakEntity<ExportDialog>,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     let app = cx.app_theme();
     let (key, background, color) = match stage {
@@ -1184,10 +1258,15 @@ fn stage_pill(index: usize, stage: &Stage, cx: &App) -> impl IntoElement {
         Stage::Enhancing(_) => ("export.queue.enhancing", theme.primary.opacity(0.14), theme.primary),
         Stage::Writing => ("export.queue.writing", theme.primary.opacity(0.14), theme.primary),
         Stage::Done { .. } => ("export.queue.done", app.success_bright.opacity(0.12), app.success_bright),
-        Stage::Failed(_) => ("export.queue.failed", Hsla::from(rgb(RED_500)).opacity(0.14), Hsla::from(rgb(RED_400))),
+        Stage::Failed(failure) => return failed_pill(index, failure, overlay, this),
     };
-    let failed = matches!(stage, Stage::Failed(_));
+    pill(index).bg(background).text_color(color).child(t!(key).to_string()).into_any_element()
+}
+
+/// What every stage's pill shares: `flex h-5 items-center rounded-full px-2 text-xs`.
+fn pill(index: usize) -> Stateful<Div> {
     div()
+        .id(("export-stage", index))
         .debug_selector(move || format!("export-stage-{index}"))
         .flex()
         .items_center()
@@ -1195,14 +1274,106 @@ fn stage_pill(index: usize, stage: &Stage, cx: &App) -> impl IntoElement {
         .h_5()
         .px_2()
         .rounded_full()
-        .bg(background)
         .text_xs()
         .line_height(LINE_XS)
-        .text_color(color)
-        .when(failed, |pill| {
-            pill.child(Icon::default().path("icons/circle-alert.svg").size(px(12.0)).text_color(color))
+}
+
+/// The Failed pill, `gui_tauri`'s `FailedPill`: red-500 at 14%, 24% under the pointer, with red-400 text and its icon.
+///
+/// Hovering it shows [`batch::describe`]'s reason in a red tooltip to its left; clicking it copies that reason to the
+/// clipboard, and the tooltip then reads "Copied to the clipboard" until the pointer leaves. A second hover reads the
+/// reason again. The reference also opens it on keyboard focus, which the queue does not take here, so hover and click
+/// are the only routes.
+fn failed_pill(
+    index: usize,
+    failure: &Failure,
+    overlay: &Entity<TooltipOverlay>,
+    this: &WeakEntity<ExportDialog>,
+) -> AnyElement {
+    let (red, text) = (Hsla::from(rgb(RED_500)), Hsla::from(rgb(RED_400)));
+    let anchor = tooltip::Anchor::default();
+    let pill = pill(index)
+        .cursor_pointer()
+        .bg(red.opacity(0.14))
+        .hover(move |pill| pill.bg(red.opacity(0.24)))
+        .text_color(text)
+        .child(Icon::default().path("icons/circle-alert.svg").size(px(12.0)).text_color(text))
+        .child(t!("export.queue.failed").to_string())
+        .on_click({
+            let (failure, overlay, anchor, this) = (failure.clone(), overlay.clone(), anchor.clone(), this.clone());
+            move |_, window, cx| {
+                // Composed as the bubble's is, so what is copied is what was read.
+                cx.write_to_clipboard(ClipboardItem::new_string(batch::describe(&failure)));
+                let _ = this.update(cx, |dialog, cx| {
+                    dialog.copied = Some(index);
+                    cx.notify();
+                });
+                let copied = t!("export.queue.copied").to_string().into();
+                tooltip::show(&overlay, &anchor, copied, FAILED_TOOLTIP, window, cx);
+            }
+        });
+
+    let this = this.clone();
+    tooltip::hover_anchored(
+        pill,
+        batch::describe(failure).into(),
+        overlay,
+        FAILED_TOOLTIP,
+        anchor,
+        move |entered, _, cx| {
+            if !entered {
+                let _ = this.update(cx, |dialog, cx| {
+                    if dialog.copied == Some(index) {
+                        dialog.copied = None;
+                        cx.notify();
+                    }
+                });
+            }
+        },
+    )
+    .into_any_element()
+}
+
+/// A Done row's reveal control, `gui_tauri`'s `RevealButton`: `size-7 rounded-md` on `secondary` with a
+/// `muted-foreground` folder, `input` and `foreground` under the pointer, named as the drawer's menu names the same
+/// act. Shows `path`, the file written, selected in the file manager, or the notice where it cannot.
+fn reveal_button(
+    index: usize,
+    path: PathBuf,
+    hovered: bool,
+    this: &WeakEntity<ExportDialog>,
+    cx: &App,
+) -> impl IntoElement {
+    let theme = cx.theme();
+    let glyph = if hovered { theme.foreground } else { theme.muted_foreground };
+    let this = this.clone();
+
+    div()
+        .id(("export-reveal-slot", index))
+        .debug_selector(move || format!("export-reveal-{index}"))
+        .flex_none()
+        .size(REVEAL)
+        // The folder lights with the fill, which the button changes on its own.
+        .on_hover(move |hovered, _, cx| {
+            let _ = this.update(cx, |dialog, cx| {
+                let hovered = hovered.then_some(index);
+                if dialog.reveal_hovered != hovered {
+                    dialog.reveal_hovered = hovered;
+                    cx.notify();
+                }
+            });
         })
-        .child(t!(key).to_string())
+        .child(
+            Button::new(("export-reveal", index))
+                .variant(ButtonVariant::Secondary)
+                .hover_bg(theme.input)
+                .w(REVEAL)
+                .h(REVEAL)
+                .px_0()
+                .accessibility_label(t!(show_in_key()).to_string())
+                .icon(Icon::default().path(icon::FOLDER).size(REVEAL_GLYPH).text_color(glyph))
+                .on_click(move |_, window, cx| written::reveal(&path, window, cx)),
+        )
 }
 
 /// What a format choice reads as in the format select: JPEG is `JPG`, as the reference and the design spell it, every
@@ -1808,6 +1979,223 @@ mod tests {
 
         assert!(scripted.last_export(|asked| asked.cancel.is_cancelled()), "the file in progress was left going");
         assert_eq!(scripted.export_count(), 1);
+    }
+
+    // gui-export-3 1.2
+
+    fn recorded(path: &str, cx: &mut VisualTestContext) -> bool {
+        cx.update(|_, cx| {
+            cx.try_global::<crate::export::written::Written>()
+                .is_some_and(|written| written.holds(Path::new(path)))
+        })
+    }
+
+    #[gpui::test]
+    fn a_file_written_under_a_numbered_name_is_recorded_under_that_name(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&["/p/beach.jpg"], cx);
+        open(cx);
+        press("export-save", cx);
+
+        answer(&scripted, ExportOutcome::Exported { path: "/out/beach_1.png".into(), bytes: 2048 }, cx);
+
+        assert!(recorded("/out/beach_1.png", cx), "the path written was not recorded");
+        assert!(!recorded("/out/beach.png", cx), "the name asked for was recorded");
+    }
+
+    #[gpui::test]
+    fn a_stopped_or_failed_file_records_nothing(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&FOUR[..2], cx);
+        open(cx);
+        press("export-save", cx);
+        let failure = Failure::Write { destination: "/out/a.png".into(), message: "denied".into() };
+        answer(&scripted, ExportOutcome::Failed(failure), cx);
+        press("export-abort", cx);
+        answer(&scripted, ExportOutcome::Stopped, cx);
+
+        assert!(
+            !recorded("/out/a.png", cx) && !recorded("/out/b.png", cx),
+            "a file that wrote nothing was recorded"
+        );
+    }
+
+    // gui-export-3 3.1
+
+    const DENIED: &str = "Permission denied";
+
+    /// A batch of one whose write to `/exports` is refused, ended, with the pointer away from the queue.
+    fn failed_write(cx: &mut TestAppContext) -> &mut VisualTestContext {
+        let (scripted, cx) = manual(&["/p/a.jpg"], cx);
+        open(cx);
+        press("export-save", cx);
+        let failure = Failure::Write { destination: "/exports/photo-opai.webp".into(), message: DENIED.into() };
+        answer(&scripted, ExportOutcome::Failed(failure), cx);
+        cx
+    }
+
+    const REASON: &str = "Couldn't write photo-opai.webp to /exports. Permission denied";
+
+    fn bubble(text: &str, cx: &mut VisualTestContext) -> bool {
+        cx.debug_bounds(Box::leak(format!("tooltip:{text}").into_boxed_str())).is_some()
+    }
+
+    fn hover(selector: &'static str, cx: &mut VisualTestContext) {
+        let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not drawn")).center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    fn away(cx: &mut VisualTestContext) {
+        cx.simulate_mouse_move(point(px(4.0), px(4.0)), None, Modifiers::default());
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn hovering_a_failed_write_shows_its_composed_reason_to_the_left(cx: &mut TestAppContext) {
+        let cx = failed_write(cx);
+        assert!(!bubble(REASON, cx), "the reason shows before a hover");
+
+        hover("export-stage-0", cx);
+
+        assert!(bubble(REASON, cx), "the hover did not show the reason");
+        let (tooltip, pill) = (cx.debug_bounds("tooltip").unwrap(), cx.debug_bounds("export-stage-0").unwrap());
+        assert!((tooltip.right() - (pill.left() - px(8.0))).abs() <= px(0.5), "{tooltip:?} beside {pill:?}");
+    }
+
+    #[gpui::test]
+    fn a_click_copies_exactly_the_reason_and_the_bubble_confirms_it(cx: &mut TestAppContext) {
+        let cx = failed_write(cx);
+        hover("export-stage-0", cx);
+
+        press("export-stage-0", cx);
+
+        assert_eq!(
+            cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+            Some(REASON.to_owned())
+        );
+        assert!(bubble("Copied to the clipboard", cx), "the bubble does not confirm the copy");
+        assert!(!bubble(REASON, cx), "the reason is still shown beside the confirmation");
+        let dialog = dialog(cx);
+        assert_eq!(cx.update(|_, cx| dialog.read(cx).copied), Some(0));
+    }
+
+    #[gpui::test]
+    fn leaving_the_pill_and_hovering_again_shows_the_reason(cx: &mut TestAppContext) {
+        let cx = failed_write(cx);
+        hover("export-stage-0", cx);
+        press("export-stage-0", cx);
+
+        away(cx);
+        let dialog = dialog(cx);
+        assert_eq!(cx.update(|_, cx| dialog.read(cx).copied), None, "leaving did not clear the copy");
+        assert!(cx.debug_bounds("tooltip").is_none(), "leaving left the bubble up");
+
+        hover("export-stage-0", cx);
+        assert!(bubble(REASON, cx), "a second hover does not read the reason");
+    }
+
+    // gui-export-3 3.2
+
+    #[gpui::test]
+    fn a_done_row_draws_its_written_size_and_the_reveal_control(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&[], cx);
+        let mut record = test_record("/p/a.jpg", 1000, 800);
+        record.size = Some(1024 * 1024 * 3 / 2);
+        test_admit(vec![record, test_record("/p/b.jpg", 1000, 800), test_record("/p/c.jpg", 1000, 800)], cx);
+        pick_all(cx);
+        open(cx);
+        press("export-save", cx);
+        answer(&scripted, exported("a.png"), cx);
+        answer(&scripted, ExportOutcome::Failed(Failure::Unreadable), cx);
+
+        let line = cx.debug_bounds("export-row-size-0").expect("the size line is drawn");
+        let written = cx.debug_bounds("export-row-written-0").expect("the written size is not drawn");
+        assert!(written.left() > line.left(), "the written size is not after the source's");
+        let dialog = dialog(cx);
+        let texts: Vec<String> = cx.update(|_, cx| {
+            let dialog = dialog.read(cx);
+            let path = PathBuf::from("/p/a.jpg");
+            let bytes = super::written_bytes(dialog.batch().stage(&path));
+            let facts = dialog.rows(cx).into_iter().find(|(row, _)| *row == path).unwrap().1;
+            vec![facts.size, bytes.map(crate::export::queue::format_size).unwrap_or_default()]
+        });
+        assert_eq!(texts, ["1.50 MB", "2.00 KB"]);
+        assert!(cx.debug_bounds("export-reveal-0").is_some(), "the Done row has no reveal control");
+        assert_eq!(cx.debug_bounds("export-reveal-0").unwrap().size, gpui_kit::size(px(28.0), px(28.0)));
+
+        // Failed, and one not yet written, draw neither.
+        for index in [1, 2] {
+            assert!(cx.debug_bounds(Box::leak(format!("export-row-written-{index}").into_boxed_str())).is_none());
+            assert!(cx.debug_bounds(Box::leak(format!("export-reveal-{index}").into_boxed_str())).is_none());
+        }
+    }
+
+    fn revealed(cx: &mut VisualTestContext) -> Vec<PathBuf> {
+        cx.update(|_, cx| {
+            cx.try_global::<crate::export::written::TestRevealed>().map(|r| r.0.clone()).unwrap_or_default()
+        })
+    }
+
+    /// A batch of one written as `beach_1.png` in a real folder, ended: the folder's handle and the path written.
+    fn written_on_disk(cx: &mut TestAppContext) -> (rust_sak::fs::TempDir, PathBuf, &mut VisualTestContext) {
+        let dir = rust_sak::fs::mk_temp_dir("gui-export-reveal").unwrap();
+        let path = dir.path().join("beach_1.png");
+        std::fs::write(&path, b"written").unwrap();
+        let (scripted, cx) = manual(&["/p/beach.jpg"], cx);
+        open(cx);
+        press("export-save", cx);
+        answer(&scripted, ExportOutcome::Exported { path: path.clone(), bytes: 7 }, cx);
+        (dir, path, cx)
+    }
+
+    #[gpui::test]
+    fn the_reveal_control_shows_the_numbered_file_written(cx: &mut TestAppContext) {
+        let (_dir, path, cx) = written_on_disk(cx);
+
+        press("export-reveal-0", cx);
+
+        assert_eq!(revealed(cx), [path]);
+        assert!(cx.debug_bounds("reveal-export-failed-notice").is_none());
+    }
+
+    #[gpui::test]
+    fn a_written_file_deleted_since_raises_the_notice_and_reveals_nothing(cx: &mut TestAppContext) {
+        let (_dir, path, cx) = written_on_disk(cx);
+        std::fs::remove_file(&path).unwrap();
+
+        press("export-reveal-0", cx);
+
+        assert!(revealed(cx).is_empty(), "a deleted file was revealed");
+        assert!(cx.debug_bounds("reveal-export-failed-notice").is_some(), "no notice was raised");
+    }
+
+    // gui-export-3 2.3
+
+    #[gpui::test]
+    fn the_format_menu_flips_above_past_the_card_and_shows_the_checked_format(cx: &mut TestAppContext) {
+        // In the 720px window the nine formats do not fit below the trigger; the reference's Radix popper flips them
+        // above it, where they all fit, and the chosen WebP, the last, is in view with its check.
+        let (_, cx) = frame(&["/p/a.jpg"], cx);
+        cx.update(|_, cx| settings::update_export(cx, |choices| choices.format = ExportFormat::Webp.into()));
+        open(cx);
+        press("export-format-trigger", cx);
+
+        let menu = cx.debug_bounds("export-format-menu").expect("the format menu did not open");
+        let trigger = cx.debug_bounds("export-format-trigger").unwrap();
+        let card = cx.debug_bounds("export-format-card").expect("the format card is drawn");
+        assert!(
+            menu.bottom() <= trigger.top(),
+            "the menu did not flip above the trigger: {menu:?} over {trigger:?}"
+        );
+        assert!(menu.top() < card.top(), "the menu stops at the card: {menu:?} in {card:?}");
+        let check = cx.debug_bounds("export-format-check").expect("the chosen format is not checked");
+        let webp = 1 + ExportFormat::ALL.iter().position(|format| *format == ExportFormat::Webp).unwrap();
+        let item = cx.debug_bounds(Box::leak(format!("export-format-item-{webp}").into_boxed_str())).unwrap();
+        assert!(item.contains(&check.center()), "the check is not on WebP: {check:?} on {item:?}");
+        assert!(
+            item.top() >= menu.top() && item.bottom() <= menu.bottom(),
+            "the checked WebP is cut off: {item:?} in {menu:?}"
+        );
     }
 
     // 3.2
