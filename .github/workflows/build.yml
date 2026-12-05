@@ -1,11 +1,13 @@
 name: build
 
-# Runs only on a tag: the tests gate the builds, and the builds gate the release, so nothing is published unless the
-# whole suite passed on the tagged commit.
+# A tag runs the whole pipeline: the tests gate the builds, and the builds gate the release, so nothing is published
+# unless the whole suite passed on the tagged commit. Started by hand (workflow_dispatch) it is a dry run: the tests and
+# the builds run and the artifacts are kept on the run page, but the release job is skipped and nothing is published.
 on:
   push:
     tags:
       - '*'
+  workflow_dispatch:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -16,11 +18,15 @@ jobs:
     outputs:
       VERSION: ${{ steps.vars.outputs.VERSION }}
     steps:
+      # Only a tag has a version. A dry run outputs none, so its bundles keep Cargo.toml's version: a branch name is
+      # not valid semver, and cargo would reject it.
       - name: Set version
         id: vars
         run: |
-          VERSION=${GITHUB_REF#refs/tags/}
-          echo "VERSION=${VERSION#v}" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            VERSION=${GITHUB_REF#refs/tags/}
+            echo "VERSION=${VERSION#v}" >> "$GITHUB_OUTPUT"
+          fi
 
   test-rust:
     runs-on: ubuntu-latest
@@ -32,79 +38,23 @@ jobs:
       - name: Code checkout
         uses: actions/checkout@v5
 
-      # pnpm's version comes from `packageManager` in the Tauri GUI's package.json, so CI and local builds use the same
-      # one.
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          package_json_file: crates/gui_tauri/package.json
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: pnpm
-          cache-dependency-path: crates/gui_tauri/pnpm-lock.yaml
-
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
 
-      - name: Set up Just
-        uses: taiki-e/install-action@v2
-        with:
-          tool: just
-
-      # `cargo test --workspace` compiles both GUIs: the Tauri packages for `gui_tauri`, and the Vulkan, Wayland,
-      # xkbcommon and fontconfig ones for GPUI in `gui`.
+      # The Vulkan, Wayland, xkbcommon and fontconfig packages GPUI needs to compile `gui`.
       - name: Install dependencies
         run: |
           sudo apt update
-          sudo apt install -y build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
-          sudo apt install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libvulkan-dev
+          sudo apt install -y build-essential pkg-config libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libvulkan-dev
 
-      # Also builds the frontend, which the gui_tauri crate's tests need to compile.
+      # The frozen Tauri GUI is neither released nor edited any more, so it leaves the gate: testing it would need its
+      # frontend built first (`tauri::generate_context!` embeds its dist) and WebKitGTK installed. `just test` still
+      # covers it locally until it is deleted.
       - name: Run Rust tests
-        run: just test rust
-
-      # The test jobs run in parallel outside a matrix, so fail-fast doesn't reach them; cancel the run explicitly.
-      - name: Cancel workflow on failure
-        if: failure()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
-
-  test-node:
-    runs-on: ubuntu-latest
-    # `actions: write` lets the cancel step below stop the whole run.
-    permissions:
-      contents: read
-      actions: write
-    steps:
-      - name: Code checkout
-        uses: actions/checkout@v5
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          package_json_file: crates/gui_tauri/package.json
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: pnpm
-          cache-dependency-path: crates/gui_tauri/pnpm-lock.yaml
-
-      - name: Set up Just
-        uses: taiki-e/install-action@v2
-        with:
-          tool: just
-
-      - name: Run frontend tests
-        run: just test node
+        run: cargo test --workspace --exclude gui_tauri
 
       # The test jobs run in parallel outside a matrix, so fail-fast doesn't reach them; cancel the run explicitly.
       - name: Cancel workflow on failure
@@ -114,7 +64,7 @@ jobs:
         run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
 
   build:
-    needs: [version, test-rust, test-node]
+    needs: [version, test-rust]
     strategy:
       # One broken platform cancels the others; a partial set of binaries can't be released anyway.
       fail-fast: true
@@ -134,22 +84,15 @@ jobs:
     env:
       OPAI_OTEL_ENDPOINT: ${{ secrets.OPAI_OTEL_ENDPOINT }}
       OPAI_OTEL_AUTH: ${{ secrets.OPAI_OTEL_AUTH }}
-      VITE_FARO_URL: ${{ secrets.VITE_FARO_URL }}
     steps:
       - name: Code checkout
         uses: actions/checkout@v5
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          package_json_file: crates/gui_tauri/package.json
-
+      # Only for the "Set app version" one-liner below.
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: pnpm
-          cache-dependency-path: crates/gui_tauri/pnpm-lock.yaml
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -164,20 +107,32 @@ jobs:
         with:
           tool: just
 
-      # What Tauri needs to compile on Linux. The .deb and .rpm bundlers are pure Rust, so no dpkg-deb or rpmbuild.
+      # The Vulkan, Wayland, xkbcommon and fontconfig packages GPUI needs to compile `gui` on Linux.
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt update
-          sudo apt install -y build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+          sudo apt install -y build-essential pkg-config libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libvulkan-dev
 
-      # The crates and tauri.conf.json (which omits `version`) all inherit `[workspace.package]`'s version, so only
-      # Cargo.toml is stamped. Node rather than sed so one step works on every runner.
+      # The two cargo subcommands that make `gui`'s .deb and .rpm; both are pure Rust, so no dpkg-deb or rpmbuild.
+      # Pinned (the versions current in December 2026) so a new packager release can't change the packages between
+      # two tags. cargo-generate-rpm publishes no binaries, so the action may compile it from source.
+      - name: Install Linux packagers
+        if: runner.os == 'Linux'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb@3.8.0,cargo-generate-rpm@0.21.1
+
+      # The crates all inherit `[workspace.package]`'s version, so only Cargo.toml is stamped. Node rather than sed so
+      # one step works on every runner. Skipped on a dry run, which has no version (see the `version` job).
       - name: Set app version
+        if: needs.version.outputs.VERSION != ''
         shell: bash
         env:
           VERSION: ${{ needs.version.outputs.VERSION }}
         run: |
+          # The `${file}` below is a JavaScript template literal, single-quoted on purpose so the shell leaves it alone.
+          # shellcheck disable=SC2016
           node -e '
             const fs = require("fs");
             const v = process.env.VERSION;
@@ -191,9 +146,10 @@ jobs:
           '
           grep -n '^version = ' Cargo.toml
 
-      # The Tauri GUI is the one released until the GPUI-Kit GUI can be packaged.
+      # The GPUI-Kit GUI, released under the `opai-gui_*` names the Tauri GUI used up to 26.11.0, so the install
+      # scripts and package managers upgrade existing installs in place.
       - name: Build and package the GUI
-        run: just package gui_tauri ${{ matrix.arch }}
+        run: just package gui ${{ matrix.arch }}
 
       - name: Build and package the CLI
         run: just package cli ${{ matrix.arch }}
@@ -203,13 +159,16 @@ jobs:
         with:
           name: binaries-${{ runner.os }}-${{ matrix.arch }}
           path: |
-            build/opai-gui_tauri_*.zip
-            build/opai-gui_tauri_*.deb
-            build/opai-gui_tauri_*.rpm
+            build/opai-gui_*.zip
+            build/opai-gui_*.deb
+            build/opai-gui_*.rpm
             build/opai-cli_*.zip
+            !build/opai-gui_tauri_*
           if-no-files-found: error
 
+  # Only a tag publishes; a dry run stops after the builds.
   release:
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     needs: [version, build]
     permissions:
