@@ -30,6 +30,7 @@ use rust_i18n::t;
 
 use crate::assets::icon;
 use crate::enhancements::{self, Enhancement, new_enhancement};
+use crate::events::{self, EnhancementSource};
 use crate::faces;
 use crate::images::backend::{self, SuggestError, SuggestRequest};
 use crate::images::crop::Crop;
@@ -348,6 +349,13 @@ impl Autopilot {
                 let flight = &self.analysing[&path];
                 let (identity, crop, provider) = (flight.identity.clone(), flight.crop, flight.provider);
                 let added = self.apply(&path, &suggested, cx);
+                // The user's analysis only: an export's own is not a decision anyone made about this photograph.
+                if !quiet {
+                    for family in &added {
+                        events::enhancement_added(*family, EnhancementSource::Autopilot);
+                    }
+                    events::autopilot_run(suggested.len());
+                }
                 if added.contains(&Family::FaceRecovery) {
                     record_faces(path.clone(), identity, crop, provider, cx);
                 }
@@ -1067,6 +1075,52 @@ mod tests {
         assert_eq!(list(A, cx), None);
         assert!(!analysing(A, cx));
         assert_eq!(scripted.suggest_count(), 1, "a stop the window did not ask for was retried in a loop");
+    }
+
+    // ── Usage events ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    #[gpui::test]
+    fn the_users_analysis_sends_how_many_it_suggested_and_each_enhancement_autopilot_added(cx: &mut TestAppContext) {
+        let recording = crate::test_log::Recording::start();
+        let scripted = opened(&[A], cx);
+
+        answer(&scripted, suggests([Suggestion::Denoise, Suggestion::Colorization, upscale(2.0)]), cx);
+
+        let seen = recording.recorded();
+        let runs = seen.sent("autopilot_run");
+        let [run] = runs.as_slice() else { panic!("{runs:#?}") };
+        assert_eq!(run.field("count"), Some("3"));
+        let added = seen.sent("enhancement_added");
+        assert_eq!(added.len(), 3, "{added:#?}");
+        assert!(added.iter().all(|event| event.field("source") == Some("autopilot")), "{added:#?}");
+        let mut families: Vec<_> = added.iter().filter_map(|event| event.field("family")).collect();
+        families.sort();
+        assert_eq!(families, ["colorization", "denoise", "upscale"]);
+    }
+
+    #[gpui::test]
+    fn an_analysis_that_suggests_nothing_sends_a_run_of_zero(cx: &mut TestAppContext) {
+        let recording = crate::test_log::Recording::start();
+        let scripted = opened(&[A], cx);
+
+        answer(&scripted, suggests([]), cx);
+
+        let seen = recording.recorded();
+        assert_eq!(seen.sent_names(), ["autopilot_run"]);
+        assert_eq!(seen.sent("autopilot_run")[0].field("count"), Some("0"));
+    }
+
+    #[gpui::test]
+    fn an_exports_own_analysis_sends_no_event(cx: &mut TestAppContext) {
+        let scripted = opened(&[A, B], cx);
+        let recording = crate::test_log::Recording::start();
+
+        let own = for_export(B, cx);
+        answer(&scripted, suggests([Suggestion::Denoise, Suggestion::Sharpen]), cx);
+        assert_eq!(outcome(own, cx), super::Analysed::Added);
+        assert_eq!(families(B, cx).len(), 2, "the export's analysis added nothing");
+
+        assert!(recording.recorded().sent_names().is_empty(), "{:#?}", recording.recorded().sent_names());
     }
 
     // ── For an export ───────────────────────────────────────────────────────────────────────────────────────────────

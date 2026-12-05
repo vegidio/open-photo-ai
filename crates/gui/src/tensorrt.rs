@@ -9,17 +9,23 @@
 //! The reference's paragraphs are `text-pretty`; GPUI wraps greedily (its `WhiteSpace` has only `Normal` and `Nowrap`),
 //! so a paragraph may end on a lone word where the webview would rebalance it.
 //!
-//! Not yet sent: `gui_tauri` tracks `tensorrt_prompt_answered { accepted }`. This crate has no analytics; the
-//! `gui-analytics` port adds the event with the same property.
+//! Answering sends `tensorrt_prompt_answered { accepted }`, as `gui_tauri` does.
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 use rust_i18n::t;
 
 use crate::assets::image;
+use crate::events;
 use crate::settings;
 use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::{Button, ButtonVariant, modal, rich};
+
+/// Records the answer, Yes being `accept`, and sends it.
+fn answer(accept: bool, cx: &mut App) {
+    settings::answer_tensorrt(cx, accept);
+    events::tensorrt_prompt_answered(accept);
+}
 
 /// `w-lg`.
 pub const WIDTH: Pixels = px(512.0);
@@ -85,7 +91,7 @@ fn card(title: SharedString, cx: &App) -> Div {
                                 .variant(ButtonVariant::Secondary)
                                 .min_w(ANSWER_MIN_WIDTH)
                                 .label(t!("common.no").to_string())
-                                .on_click(|_, _, cx| settings::answer_tensorrt(cx, false)),
+                                .on_click(|_, _, cx| answer(false, cx)),
                         ),
                     )
                     .child(
@@ -93,7 +99,7 @@ fn card(title: SharedString, cx: &App) -> Div {
                             Button::new("tensorrt-yes")
                                 .min_w(ANSWER_MIN_WIDTH)
                                 .label(t!("common.yes").to_string())
-                                .on_click(|_, _, cx| settings::answer_tensorrt(cx, true)),
+                                .on_click(|_, _, cx| answer(true, cx)),
                         ),
                     ),
             )

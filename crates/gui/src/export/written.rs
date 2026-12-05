@@ -53,6 +53,15 @@ impl fmt::Display for Refusal {
     }
 }
 
+impl crate::reveal::Refusal for Refusal {
+    fn reason(&self) -> &'static str {
+        match self {
+            Self::NotExported(_) => "not a file this session has exported",
+            Self::Missing(_) => "no longer a file on disk",
+        }
+    }
+}
+
 /// The path to reveal for `path`, or why it may not be revealed: refused when `written` does not hold it, which is
 /// defence in depth since the control is drawn only for a written row, then when it is no longer a file.
 pub fn reveal_target(written: &Written, path: &Path) -> Result<PathBuf, Refusal> {
@@ -91,7 +100,15 @@ pub fn reveal_with(path: &Path, window: &mut Window, cx: &mut App, reveal: impl 
         Some(written) => reveal_target(written, path),
         None => Err(Refusal::NotExported(path.to_path_buf())),
     };
-    crate::reveal::show(target, "errors.revealFailed", "reveal-export-failed-notice", window, cx, reveal);
+    crate::reveal::show(
+        crate::command::Command::RevealExport,
+        target,
+        "errors.revealFailed",
+        "reveal-export-failed-notice",
+        window,
+        cx,
+        reveal,
+    );
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{App, Window};
 
 use super::Files;
+use crate::command::Command;
 
 /// Why a path was not revealed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +26,15 @@ impl fmt::Display for Refusal {
         match self {
             Self::NotOpen(path) => write!(f, "{} is not an open image", path.display()),
             Self::Missing(path) => write!(f, "{} is no longer a file on disk", path.display()),
+        }
+    }
+}
+
+impl crate::reveal::Refusal for Refusal {
+    fn reason(&self) -> &'static str {
+        match self {
+            Self::NotOpen(_) => "not an open image",
+            Self::Missing(_) => "no longer a file on disk",
         }
     }
 }
@@ -53,7 +63,15 @@ pub fn reveal(path: &Path, window: &mut Window, cx: &mut App) {
 /// to the log, and `errors.revealFileFailed` to the user.
 pub fn reveal_with(path: &Path, window: &mut Window, cx: &mut App, reveal: impl FnOnce(&Path, &mut App)) {
     let target = reveal_target(super::files::files(cx).read(cx), path);
-    crate::reveal::show(target, "errors.revealFileFailed", "reveal-file-failed-notice", window, cx, reveal);
+    crate::reveal::show(
+        Command::RevealImage,
+        target,
+        "errors.revealFileFailed",
+        "reveal-file-failed-notice",
+        window,
+        cx,
+        reveal,
+    );
 }
 
 #[cfg(test)]

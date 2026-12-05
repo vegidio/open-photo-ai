@@ -353,8 +353,11 @@ impl DrawerHeader {
         .selected(self.has_image.then_some(settings::get(cx).preview_mode))
         .disabled(disabled)
         .on_change(|mode, _, cx| {
-            // `gui_tauri` tracks `preview_mode_changed { mode }` here. Deferred to the `gui-analytics` port.
             let mode = *mode;
+            // Only a change: the mode already chosen, pressed again, is not one.
+            if settings::get(cx).preview_mode != mode {
+                crate::events::preview_mode_changed(mode);
+            }
             settings::update(cx, |settings| settings.preview_mode = mode);
         })
     }
@@ -424,7 +427,7 @@ impl RenderOnce for DrawerHeader {
                         .font_weight(FontWeight::NORMAL)
                         .icon(Icon::default().path(icon::PLUS).size(px(18.0)))
                         .label(t!("drawer.addImages").to_string())
-                        .on_click(|_, _, cx| crate::images::opening::browse(cx)),
+                        .on_click(|_, _, cx| crate::images::opening::browse(crate::events::Source::Browse, cx)),
                 ),
             )
             .child(vertical_separator(px(20.0), cx))
@@ -812,6 +815,25 @@ pub(crate) mod tests {
 
         assert_eq!(stored_mode(cx), PreviewMode::Side);
         assert!(item(PreviewMode::Side, cx).chosen, "a second press unchose it");
+    }
+
+    #[gpui::test]
+    fn a_new_comparison_is_sent_and_the_chosen_one_pressed_again_is_not(cx: &mut TestAppContext) {
+        let (_, cx) = test_frame(cx);
+        test_admit(records(1), cx);
+        let recording = crate::test_log::Recording::start();
+
+        press(item(PreviewMode::Side, cx).bounds.center(), cx);
+        press(item(PreviewMode::Split, cx).bounds.center(), cx);
+        press(item(PreviewMode::Full, cx).bounds.center(), cx);
+
+        let modes: Vec<_> = recording
+            .recorded()
+            .sent("preview_mode_changed")
+            .iter()
+            .map(|event| event.field("mode").map(str::to_owned))
+            .collect();
+        assert_eq!(modes, [Some("split".to_string()), Some("full".to_string())]);
     }
 
     /// Rests the pointer on `mode`'s item and draws the frame: the tooltip shows with no delay.

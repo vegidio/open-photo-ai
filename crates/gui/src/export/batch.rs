@@ -46,6 +46,20 @@ pub enum Failure {
     Write { destination: PathBuf, message: String },
 }
 
+impl Failure {
+    /// The failure as the `export` action's span carries it: a fixed, untranslated reason. Never the detail, which
+    /// can name the photograph, the destination or a file the library read.
+    pub fn reason(&self) -> &'static str {
+        match self {
+            Self::Unreadable => "the photograph could not be read",
+            Self::NotReady => "the application is not ready to run models",
+            Self::Analysis(_) => "the Autopilot analysis failed",
+            Self::Enhance(_) => "the enhancements could not be run",
+            Self::Write { .. } => "the result could not be written",
+        }
+    }
+}
+
 /// What a Failed row says: the tooltip draws it and a click copies it. `gui_tauri`'s `describeExportError`.
 ///
 /// A translated sentence, then the untranslated detail where there is one: the operating system's or the library's own

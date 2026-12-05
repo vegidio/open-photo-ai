@@ -225,18 +225,15 @@ impl CropDialog {
         let crop = self.cropper.read(cx).crop();
         let before = framings::get(&self.path, cx);
         framings::set(&self.path, crop, cx);
-        // `gui_tauri` tracks `crop_applied` here, only when the framing changed, with `rotated` (the recorded turn is
-        // not zero), `flipped` (either mirror) and `has_ratio` (a ratio is locked). The `gui-analytics` port sends it;
-        // the GPUI `gui` has no analytics yet, so the same properties are only logged.
+        // What cropping is used for, and only for an Apply that changed something: never where on the photograph, or
+        // how large. `rotated` is a recorded turn that is not zero, `flipped` either mirror, `has_ratio` a locked ratio.
         if framings::get(&self.path, cx) != before {
             let cropper = self.cropper.read(cx);
             let (horizontal, vertical) = cropper.flips();
-            tracing::debug!(
-                path = %self.path.display(),
-                rotated = crop.is_some_and(|crop| crop.millidegrees() != 0),
-                flipped = horizontal || vertical,
-                has_ratio = cropper.ratio().is_some(),
-                "a framing was applied"
+            crate::events::crop_applied(
+                crop.is_some_and(|crop| crop.millidegrees() != 0),
+                horizontal || vertical,
+                cropper.ratio().is_some(),
             );
         }
         cx.emit(Closed);

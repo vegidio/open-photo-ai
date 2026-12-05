@@ -379,9 +379,13 @@ impl ExportDialog {
             qualities: settings::get(cx).quality,
         };
 
+        let file_count = self.batch.queue().len();
+        crate::events::export_started(file_count, choices.format, settings::get(cx).processor);
+        // From here, `export_finished` is sent however the batch ends, even if its task is dropped before it runs.
+        let finishing = Finishing::new(file_count);
         self.batch.start();
         self.following = true;
-        self.running = Some(cx.spawn(async move |this, cx| run_batch(this, snapshot, cx).await));
+        self.running = Some(cx.spawn(async move |this, cx| run_batch(this, snapshot, finishing, cx).await));
         cx.notify();
     }
 
@@ -559,23 +563,62 @@ pub fn overlay(dialog: &Entity<ExportDialog>, focus: &FocusHandle, window: &mut 
     modal::overlay("export", focus, Some(title), card, dismissal, cx)
 }
 
+/// `export_finished`, sent when it is dropped: however the batch ends, as `gui_tauri`'s `finally` sent it. Run to the
+/// end, stopped by an Abort or a failure, or dropped with its dialog's window, which cancels the batch's task where it
+/// waits and runs none of what follows the wait.
+struct Finishing {
+    file_count: usize,
+    /// The written count last read from the batch: a file written after the dialog went away is not known here.
+    exported: usize,
+    /// Set only when the queue was worked through.
+    completed: bool,
+    began: std::time::Instant,
+}
+
+impl Finishing {
+    fn new(file_count: usize) -> Self {
+        Self { file_count, exported: 0, completed: false, began: std::time::Instant::now() }
+    }
+}
+
+impl Drop for Finishing {
+    fn drop(&mut self) {
+        crate::events::export_finished(self.file_count, self.exported, self.completed, self.began.elapsed());
+    }
+}
+
 /// Runs the queue one file at a time, in queue order, until it ends: worked through, failed in part, or aborted.
 /// Whatever ends it, the batch is Ended and nothing is current afterwards. `gui_tauri`'s `runBatch`.
-async fn run_batch(this: WeakEntity<ExportDialog>, snapshot: Snapshot, cx: &mut AsyncApp) {
+///
+/// `finishing` sends `export_finished` as it ends, whatever ended it: whether people wait for a batch or abort it.
+/// Failed files are not counted apart: each is already a record of its own.
+async fn run_batch(this: WeakEntity<ExportDialog>, snapshot: Snapshot, mut finishing: Finishing, cx: &mut AsyncApp) {
     let Ok(queue) = this.update(cx, |this, _| this.batch.queue().to_vec()) else { return };
+    let mut completed = true;
     for path in queue {
-        match this.update(cx, |this, _| this.batch.is_aborted()) {
-            Ok(false) => {}
-            Ok(true) => break,
+        match this.update(cx, |this, _| (this.batch.is_aborted(), this.batch.summary().written)) {
+            Ok((aborted, written)) => {
+                finishing.exported = written;
+                if aborted {
+                    completed = false;
+                    break;
+                }
+            }
             Err(_) => return,
         }
         match export_one(&this, &path, &snapshot, cx).await {
             Ok(Next::Next) => {}
-            Ok(Next::Stop) => break,
+            Ok(Next::Stop) => {
+                completed = false;
+                break;
+            }
             Err(Gone) => return,
         }
     }
     let _ = this.update(cx, |this, cx| {
+        finishing.exported = this.batch.summary().written;
+        finishing.completed = completed;
+        drop(finishing);
         this.batch.finish();
         this.drain = None;
         // This task is the one ending: let it finish rather than drop it from inside itself.
@@ -1908,6 +1951,69 @@ mod tests {
         assert_eq!(scripted.export_count(), 3, "a file after the aborted one was asked for");
         assert_eq!(phase(cx), Phase::Ended);
         assert_eq!(summary(cx), "2 of 5 written");
+    }
+
+    #[gpui::test]
+    fn an_aborted_export_sends_five_files_two_exported_and_not_run_to_the_end(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&["/p/a.jpg", "/p/b.jpg", "/p/c.jpg", "/p/d.jpg", "/p/e.jpg"], cx);
+        open(cx);
+        let recording = crate::test_log::Recording::start();
+        press("export-save", cx);
+        answer(&scripted, exported("a.png"), cx);
+        answer(&scripted, exported("b.png"), cx);
+        press("export-abort", cx);
+        answer(&scripted, ExportOutcome::Stopped, cx);
+
+        let seen = recording.recorded();
+        assert_eq!(seen.sent_names(), ["export_started", "export_finished"]);
+        let started = &seen.sent("export_started")[0];
+        assert_eq!((started.field("file_count"), started.field("processor")), (Some("5"), Some("auto")));
+        let expected = cx.update(|_, cx| settings::export_choices(cx).format);
+        assert_eq!(started.field("format"), Some(expected.to_string().as_str()));
+        let finished = &seen.sent("export_finished")[0];
+        assert_eq!(
+            (finished.field("file_count"), finished.field("exported"), finished.field("completed")),
+            (Some("5"), Some("2"), Some("false"))
+        );
+        assert!(finished.field("duration_ms").is_some());
+    }
+
+    #[gpui::test]
+    fn a_batch_whose_dialog_goes_away_still_says_how_it_ended(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&FOUR[..3], cx);
+        open(cx);
+        let recording = crate::test_log::Recording::start();
+        press("export-save", cx);
+        answer(&scripted, exported("a.png"), cx);
+
+        // What the dialog's window closing does to the batch: its task is dropped where it waits on the second file.
+        let dialog = dialog(cx);
+        cx.update(|_, cx| dialog.update(cx, |dialog, _| dialog.running = None));
+        cx.run_until_parked();
+
+        let sent = recording.recorded().sent("export_finished");
+        let [finished] = sent.as_slice() else { panic!("{sent:#?}") };
+        assert_eq!(
+            (finished.field("file_count"), finished.field("exported"), finished.field("completed")),
+            (Some("3"), Some("1"), Some("false"))
+        );
+    }
+
+    #[gpui::test]
+    fn an_export_run_to_the_end_says_so(cx: &mut TestAppContext) {
+        let (scripted, cx) = manual(&FOUR[..2], cx);
+        open(cx);
+        let recording = crate::test_log::Recording::start();
+        press("export-save", cx);
+        answer(&scripted, exported("a.png"), cx);
+        answer(&scripted, exported("b.png"), cx);
+
+        let sent = recording.recorded().sent("export_finished");
+        let [finished] = sent.as_slice() else { panic!("{sent:#?}") };
+        assert_eq!(
+            (finished.field("file_count"), finished.field("exported"), finished.field("completed")),
+            (Some("2"), Some("2"), Some("true"))
+        );
     }
 
     #[gpui::test]

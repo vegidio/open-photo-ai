@@ -890,7 +890,7 @@ fn empty(cx: &App) -> impl IntoElement {
             div().debug_selector(|| "browse-images".into()).child(
                 Button::new("browse-images")
                     .label(t!("preview.empty.browse").to_string())
-                    .on_click(|_, _, cx| opening::browse(cx)),
+                    .on_click(|_, _, cx| opening::browse(crate::events::Source::Empty, cx)),
             ),
         )
 }

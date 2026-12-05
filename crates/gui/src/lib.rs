@@ -4,14 +4,17 @@
 //! Screens are ported in later changes.
 
 mod about;
+mod analytics;
 mod app;
 #[cfg(target_os = "macos")]
 mod app_menu;
 mod assets;
 mod autopilot;
+mod command;
 mod crop;
 mod drawer;
 mod enhancements;
+mod events;
 mod export;
 mod faces;
 mod file_menu;
@@ -58,6 +61,9 @@ const WINDOW_SIZE: Size<Pixels> = size(px(1280.0), px(720.0));
 ///
 /// `prepared` is what `main`'s `opai::prepare_library_path` returned, reported here once the log sink exists.
 pub fn run(prepared: Result<(), opai::InitError>) {
+    // How long the session lasted is what its closing record says.
+    let began = std::time::Instant::now();
+
     // A failure is reported to stderr and the app starts anyway - no log is not fatal for a GUI.
     match opai::logging::init(opai::APP_NAME, opai::GUI) {
         Ok(path) => tracing::debug!(log = %path.display(), "logging to file"),
@@ -75,6 +81,9 @@ pub fn run(prepared: Result<(), opai::InitError>) {
 
     application().with_assets(AppAssets).run(move |cx| {
         gpui_kit::init(cx);
+        // Before the runtime's own quit handler, which shuts the runtime the run cache writes on down: GPUI runs quit
+        // handlers in the order they were registered.
+        analytics::install_quit(began, cx);
         runtime.install(cx);
         // Pages open through the system's opener, which says when it could not, rather than GPUI's, which does not.
         links::install(cx);
@@ -89,6 +98,8 @@ pub fn run(prepared: Result<(), opai::InitError>) {
         enhancements::options::init(cx);
         // The settings first: the language they hold, if the user chose one, is the one the interface starts in.
         settings::init(cx);
+        // Right after the settings that hold the choice, and before setup, so the initialization's records are sent.
+        analytics::begin(settings::get(cx).analytics);
         i18n::init(settings::get(cx).language);
         #[cfg(target_os = "macos")]
         app_menu::init(cx);

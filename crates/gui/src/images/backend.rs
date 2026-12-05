@@ -21,6 +21,7 @@ use super::decoded::Decoded;
 use super::pixels::{reduce, reduce_framed, render_image};
 use super::record::describe_all;
 use super::renditions::{Claim, Rendition, Renditions};
+use crate::command::{self, ActionError, Command, Ended, Outcome};
 use crate::enhancements::progress::Mailbox;
 use crate::export::batch::Failure;
 use crate::faces::FaceChoice;
@@ -37,8 +38,9 @@ pub trait Backend: 'static {
     /// dismissal and a picker that failed to open are both `None`.
     fn pick_folder(&self, title: SharedString, cx: &mut App) -> Task<Option<PathBuf>>;
 
-    /// Describes `paths` off the main thread, ordered by path.
-    fn describe(&self, paths: Vec<PathBuf>, cx: &mut App) -> Task<Vec<ImageRecord>>;
+    /// Describes `paths` off the main thread, ordered by path, as the action `command` names: images picked or
+    /// dropped.
+    fn describe(&self, paths: Vec<PathBuf>, command: Command, cx: &mut App) -> Task<Vec<ImageRecord>>;
 
     /// The photograph at `path` reduced to `rendition`'s bound, or `None` where it could not be read or decoded. `keep`
     /// says whether a decode made for it is kept for the next request.
@@ -199,6 +201,58 @@ pub enum SuggestError {
     Failed(String),
 }
 
+// The spans' reasons are fixed: `opai`'s error text names the files it failed on, and a span carries no path.
+
+impl ActionError for SuggestError {
+    fn ended(&self) -> Ended {
+        match self {
+            Self::Stopped => Ended::Stopped,
+            Self::Failed(_) => Ended::Failed("the Autopilot analysis failed"),
+        }
+    }
+}
+
+impl Outcome for RunOutcome {
+    fn ended(&self) -> Ended {
+        match self {
+            Self::Enhanced { .. } => Ended::Finished,
+            Self::Stopped => Ended::Stopped,
+            Self::Failed(_) => Ended::Failed("the enhancement failed"),
+        }
+    }
+}
+
+impl Outcome for ExportOutcome {
+    fn ended(&self) -> Ended {
+        match self {
+            Self::Exported { .. } => Ended::Finished,
+            Self::Stopped => Ended::Stopped,
+            Self::Failed(failure) => Ended::Failed(failure.reason()),
+        }
+    }
+}
+
+/// A describe's records. Every file is described, read or not, so a describe always finishes.
+struct Described(Vec<ImageRecord>);
+
+impl Outcome for Described {
+    fn ended(&self) -> Ended {
+        Ended::Finished
+    }
+}
+
+/// A face detection's answer, its failure being the detection's text.
+struct Detected(Result<Faces, String>);
+
+impl Outcome for Detected {
+    fn ended(&self) -> Ended {
+        match &self.0 {
+            Ok(_) => Ended::Finished,
+            Err(_) => Ended::Failed("the faces could not be detected"),
+        }
+    }
+}
+
 /// What `opai`'s answer to an analysis comes to, `cancelled` being whether its token was cancelled by the time it
 /// answered: [`outcome`]'s rule for a run. `Cancelled` and `Shutdown`, or suggestions that landed after the stop, are
 /// [`SuggestError::Stopped`]; any other error is a failure, even one that raced a stop.
@@ -308,7 +362,7 @@ impl Backend for Native {
             .spawn(async move { dialog.pick_folder().await.map(|folder| folder.path().to_path_buf()) })
     }
 
-    fn describe(&self, paths: Vec<PathBuf>, cx: &mut App) -> Task<Vec<ImageRecord>> {
+    fn describe(&self, paths: Vec<PathBuf>, command: Command, cx: &mut App) -> Task<Vec<ImageRecord>> {
         let handle = match runtime::handle(cx) {
             Ok(handle) => handle,
             Err(reason) => {
@@ -316,10 +370,10 @@ impl Backend for Native {
                 return Task::ready(Vec::new());
             }
         };
-        let describing = handle.spawn_blocking(move || describe_all(paths));
+        let describing = command::spawn_blocking(command, &handle, move || Described(describe_all(paths)));
 
         cx.foreground_executor().spawn(async move {
-            describing.await.unwrap_or_else(|error| {
+            describing.await.map(|described| described.0).unwrap_or_else(|error| {
                 tracing::error!(%error, "the chosen files could not be described");
                 Vec::new()
             })
@@ -353,7 +407,8 @@ impl Backend for Native {
             Ok(ready) => ready,
             Err(reason) => return Task::ready(RunOutcome::Failed(reason)),
         };
-        let running = handle.spawn(run_chain(opai, self.pipeline.clone(), request, reports, cancel));
+        let running =
+            command::spawn(Command::Enhance, &handle, run_chain(opai, self.pipeline.clone(), request, reports, cancel));
 
         cx.foreground_executor()
             .spawn(async move { running.await.unwrap_or_else(|error| RunOutcome::Failed(error.to_string())) })
@@ -373,7 +428,11 @@ impl Backend for Native {
                 return Task::ready(ExportOutcome::Failed(Failure::NotReady));
             }
         };
-        let exporting = handle.spawn(export_file(opai, self.pipeline.clone(), request, reports, cancel));
+        let exporting = command::spawn(
+            Command::Export,
+            &handle,
+            export_file(opai, self.pipeline.clone(), request, reports, cancel),
+        );
 
         cx.foreground_executor().spawn(async move {
             exporting
@@ -395,10 +454,13 @@ impl Backend for Native {
             Err(reason) => return Task::ready(Err(reason)),
         };
         let options = ExecuteOptions { provider, ..Default::default() };
-        let detecting = handle.spawn(detect_faces(opai, self.pipeline.clone(), path, identity, crop, options));
+        let pipeline = self.pipeline.clone();
+        let detecting = command::spawn(Command::DetectFaces, &handle, async move {
+            Detected(detect_faces(opai, pipeline, path, identity, crop, options).await)
+        });
 
         cx.foreground_executor()
-            .spawn(async move { detecting.await.unwrap_or_else(|error| Err(error.to_string())) })
+            .spawn(async move { detecting.await.map_or_else(|error| Err(error.to_string()), |detected| detected.0) })
     }
 
     fn suggest(
@@ -411,7 +473,8 @@ impl Backend for Native {
             Ok(ready) => ready,
             Err(reason) => return Task::ready(Err(SuggestError::Failed(reason))),
         };
-        let analysing = handle.spawn(analyse(opai, self.pipeline.clone(), request, cancel));
+        let analysing =
+            command::spawn(Command::Suggest, &handle, analyse(opai, self.pipeline.clone(), request, cancel));
 
         cx.foreground_executor()
             .spawn(async move { analysing.await.unwrap_or_else(|error| Err(SuggestError::Failed(error.to_string()))) })
@@ -1128,7 +1191,7 @@ pub(crate) mod scripted {
             Task::ready(self.0.folder.borrow_mut().take())
         }
 
-        fn describe(&self, paths: Vec<PathBuf>, _: &mut App) -> Task<Vec<ImageRecord>> {
+        fn describe(&self, paths: Vec<PathBuf>, _: crate::command::Command, _: &mut App) -> Task<Vec<ImageRecord>> {
             self.0.described.borrow_mut().push(paths.clone());
             let known = self.0.records.borrow();
             let mut records: Vec<_> = paths
@@ -1233,6 +1296,39 @@ mod tests {
     use opai::{ChainFaces, Faces, InferenceError, Picture};
 
     use super::{Keep, Pipeline, RunOutcome, Slots, outcome, picker_extensions};
+
+    /// `gui-analytics`: a failure whose text names a file still marks its action's span as failed, with a reason that
+    /// names none. `opai`'s errors carry the path they failed on.
+    #[test]
+    fn a_failures_span_reason_never_names_the_file_its_text_does() {
+        use std::path::PathBuf;
+
+        use super::{Detected, ExportOutcome, SuggestError};
+        use crate::command::{Ended, Outcome};
+        use crate::export::batch::Failure;
+
+        let text = || "failed to read /Users/me/Holiday Photos/a.jpg: No such file or directory".to_string();
+        let failures: [Box<dyn Outcome>; 9] = [
+            Box::new(RunOutcome::Failed(text())),
+            Box::new(Err::<(), _>(SuggestError::Failed(text()))),
+            Box::new(Detected(Err(text()))),
+            Box::new(ExportOutcome::Failed(Failure::Unreadable)),
+            Box::new(ExportOutcome::Failed(Failure::NotReady)),
+            Box::new(ExportOutcome::Failed(Failure::Analysis(Some(text())))),
+            Box::new(ExportOutcome::Failed(Failure::Analysis(None))),
+            Box::new(ExportOutcome::Failed(Failure::Enhance(text()))),
+            Box::new(ExportOutcome::Failed(Failure::Write {
+                destination: PathBuf::from("/Users/me/out/a.png"),
+                message: text(),
+            })),
+        ];
+
+        for failure in &failures {
+            let Ended::Failed(reason) = failure.ended() else { panic!("a failure did not end as failed") };
+            assert!(!reason.is_empty());
+            assert!(!reason.contains('/') && !reason.contains("Holiday"), "the span's reason names a file: {reason}");
+        }
+    }
     use crate::images::Rendition;
 
     fn picture(identity: &str, width: u32, height: u32) -> Picture {
