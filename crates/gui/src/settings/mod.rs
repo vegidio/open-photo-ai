@@ -85,8 +85,8 @@ pub struct Settings {
     /// What the canvas draws behind the image. The particle field unless the user chose the dots.
     #[serde(deserialize_with = "lenient_background")]
     pub background: Background,
-    /// Whether the application may send anonymous usage analytics. On unless the user turned it off. Nothing is sent
-    /// yet: the `gui-analytics` port reads this when it starts telemetry.
+    /// Whether the application may send anonymous usage analytics. On unless the user turned it off. Read at launch to
+    /// decide whether telemetry starts, and on a Save that turns it off to stop it: see [`crate::analytics`].
     #[serde(deserialize_with = "lenient_analytics")]
     pub analytics: bool,
     /// The model each enhancement starts with, where the user chose one; a family never chosen reads as

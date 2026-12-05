@@ -186,7 +186,11 @@ impl Render for UpdateButton {
                     .variant(ButtonVariant::Default)
                     .size(ButtonSize::Sm)
                     .label(t!("navbar.updateAvailable").to_string())
-                    .on_click(|_, _, cx| links::open(Link::Releases, cx)),
+                    .on_click(|_, _, cx| {
+                        // Whether people act on the notice.
+                        crate::events::update_opened();
+                        links::open(Link::Releases, cx);
+                    }),
             )
             // Reports the width, which follows the language, for the navbar's slot. Only a change notifies.
             .child(

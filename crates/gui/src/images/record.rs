@@ -84,14 +84,21 @@ pub fn extension_of(path: &Path) -> String {
 /// A worker per CPU pulling from one queue rather than a thread per file, as `gui_tauri` learned: each describe holds a
 /// file open, and a thread per file ran past macOS's 256-descriptor default on a large folder. Ordered by path rather
 /// than by completion, so the same selection lists the same way twice.
+///
+/// Each worker runs inside the span current where this is called, the `open_images` or `describe_images` action's, so
+/// the library's work for every file is beneath it: a span does not follow work onto another thread by itself.
 pub fn describe_all(paths: Vec<PathBuf>) -> Vec<ImageRecord> {
     let workers = workers(paths.len());
     let queue = Mutex::new(paths.into_iter());
+    let span = tracing::Span::current();
+    let dispatch = tracing::dispatcher::get_default(Clone::clone);
 
     let mut records: Vec<ImageRecord> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
                 scope.spawn(|| {
+                    let _dispatch = tracing::dispatcher::set_default(&dispatch);
+                    let _entered = span.enter();
                     let mut done = Vec::new();
                     loop {
                         // Its own statement, so the guard drops before the describe rather than living through it.
@@ -211,6 +218,44 @@ pub(crate) mod tests {
         assert_eq!(forwards.iter().map(|record| record.path.clone()).collect::<Vec<_>>(), paths);
         assert_eq!(forwards, backwards, "the same selection listed two ways");
         assert!(forwards.iter().all(|record| record.identity.is_some()), "a file was left undescribed");
+    }
+
+    #[test]
+    fn every_files_work_is_beneath_the_action_that_described_it() {
+        use crate::command::{self, Command, Ended, Outcome};
+
+        struct Described(Vec<ImageRecord>);
+        impl Outcome for Described {
+            fn ended(&self) -> Ended {
+                Ended::Finished
+            }
+        }
+
+        let dir = temp_dir();
+        let paths: Vec<_> = (0..4)
+            .map(|index| write_image(dir.path(), &format!("{index}.png"), 8, 8, opai::ImageFormat::Png))
+            .collect();
+        let recording = crate::test_log::Recording::start();
+        let runtime = tokio::runtime::Builder::new_current_thread().build().expect("a runtime");
+
+        let described = runtime
+            .block_on(command::spawn_blocking(Command::OpenImages, runtime.handle(), move || {
+                Described(describe_all(paths))
+            }))
+            .expect("the describe ran");
+        assert_eq!(described.0.len(), 4);
+
+        let seen = recording.recorded();
+        let action = seen.spans.iter().find(|span| span.name == "open_images").expect("the action's span");
+        let units: Vec<_> = seen.spans.iter().filter(|span| span.target == "opai::unit").collect();
+        assert!(!units.is_empty(), "the library opened no span");
+        for unit in units {
+            let mut parent = unit.parent;
+            while let Some(id) = parent.filter(|id| *id != action.id) {
+                parent = seen.spans.iter().find(|span| span.id == id).and_then(|span| span.parent);
+            }
+            assert_eq!(parent, Some(action.id), "`{}` is not beneath the action", unit.name);
+        }
     }
 
     #[test]

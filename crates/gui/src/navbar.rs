@@ -592,6 +592,7 @@ mod tests {
     fn update_available_opens_the_releases_page(cx: &mut TestAppContext) {
         let (_, cx) = test_frame(cx);
         answer(crate::update::UpdateCheck::Outdated, cx);
+        let recording = crate::test_log::Recording::start();
 
         let at = cx.debug_bounds("navbar-update").expect("drawn").center();
         cx.simulate_click(at, Default::default());
@@ -599,6 +600,7 @@ mod tests {
 
         assert_eq!(cx.opened_url().as_deref(), Some("https://github.com/vegidio/open-photo-ai/releases"));
         assert!(cx.debug_bounds("navbar-update").is_some(), "the button went away when pressed");
+        assert_eq!(recording.recorded().sent_names(), ["update_opened"]);
     }
 
     /// `gui-shell`: a releases page the system would not open leaves the window as it was and the control shown, and the

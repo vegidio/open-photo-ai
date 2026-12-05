@@ -289,7 +289,15 @@ fn remove_button(
         .track_focus(focus)
         .on_click({
             let path = path.to_path_buf();
-            move |_, _, cx| super::update(cx, |list| list.remove(&path, family))
+            move |_, _, cx| {
+                super::update(cx, |list| {
+                    let removed = list.remove(&path, family);
+                    if removed {
+                        crate::events::enhancement_removed(family);
+                    }
+                    removed
+                })
+            }
         })
 }
 
@@ -439,6 +447,24 @@ mod tests {
 
         assert_eq!(families("/photos/a.jpg", cx), [Family::Denoise, Family::Upscale]);
         assert!(cx.debug_bounds("enhancement-options").is_none(), "the press on the control opened the options");
+    }
+
+    #[gpui::test]
+    fn removing_a_row_sends_its_family(cx: &mut TestAppContext) {
+        let cx = shell(cx);
+        add("/photos/a.jpg", Family::Sharpen, cx);
+        let recording = crate::test_log::Recording::start();
+
+        let sharpen = row(Family::Sharpen, cx).unwrap();
+        cx.simulate_mouse_move(sharpen.center(), None, Modifiers::default());
+        cx.run_until_parked();
+        let remove = cx.debug_bounds(selector("remove", Family::Sharpen)).expect("hovering did not reveal it");
+        cx.simulate_click(remove.center(), Modifiers::default());
+        cx.run_until_parked();
+
+        let sent = recording.recorded().sent("enhancement_removed");
+        let [removed] = sent.as_slice() else { panic!("{sent:#?}") };
+        assert_eq!(removed.field("family"), Some("sharpen"));
     }
 
     /// The fills painted exactly over `bounds` in the last frame, in paint order.

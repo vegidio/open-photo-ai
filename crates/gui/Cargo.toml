@@ -104,6 +104,10 @@ gpui-kit = { version = "=0.11.0", features = ["test-support"] }
 # fallback to `en`, and the catalogues are parsed exactly as the runtime parses them.
 serde-saphyr = "1.3.0"
 
+# The `span::Current` a test subscriber answers `Span::current()` with (`test_log::Recorder`), which `tracing` does not
+# re-export. Already in the graph at this version through `tracing`, so it adds nothing to the build.
+tracing-core = "0.1.36"
+
 # The icon and VERSIONINFO `build.rs` embeds into the Windows binary. Already in the lock file at this version through
 # GPUI, which embeds its manifest with it. Only built on a Windows host: see `build.rs`.
 [target.'cfg(windows)'.build-dependencies]

@@ -140,7 +140,12 @@ fn add(index: usize, cx: &mut App) {
         return;
     };
     super::update(cx, |list| match list.add(&record.path, enhancement) {
-        Ok(added) => added,
+        Ok(added) => {
+            if added {
+                crate::events::enhancement_added(family, crate::events::EnhancementSource::Manual);
+            }
+            added
+        }
         Err(error) => {
             tracing::warn!(?family, %error, "the enhancement could not be added");
             false
@@ -416,6 +421,20 @@ mod tests {
         assert!(cx.debug_bounds("enhancement-row-6").is_some(), "the upscale's row is not drawn");
         assert!((0..6).all(|index| cx.debug_bounds(item_row(index)).is_none()), "another row is drawn");
         assert!(cx.debug_bounds("enhancement-options").is_none(), "choosing opened the options");
+    }
+
+    #[gpui::test]
+    fn choosing_an_entry_sends_that_the_user_added_it_and_an_unavailable_one_sends_nothing(cx: &mut TestAppContext) {
+        let cx = shell(cx);
+        let recording = crate::test_log::Recording::start();
+        click_on("add-enhancement", cx);
+        click_on(item(6), cx);
+        click_on("add-enhancement", cx);
+        click_on(item(6), cx);
+
+        let sent = recording.recorded().sent("enhancement_added");
+        let [added] = sent.as_slice() else { panic!("{sent:#?}") };
+        assert_eq!((added.field("family"), added.field("source")), (Some("upscale"), Some("manual")));
     }
 
     #[gpui::test]

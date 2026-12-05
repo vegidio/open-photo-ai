@@ -12,7 +12,9 @@ use rust_i18n::t;
 
 use super::record::extension_of;
 use super::{backend, files};
+use crate::command::Command;
 use crate::drawer::{DRAWER_BLEEDING, DRAWER_HEIGHT};
+use crate::events::{self, Source};
 use crate::i18n::t_plural_with_in;
 use crate::ui::tinted_notice;
 
@@ -23,11 +25,11 @@ const NOTICE_GAP: gpui_kit::Pixels = px(24.0);
 const NOTICE_WIDTH: gpui_kit::Pixels = px(356.0);
 
 /// Opens the platform's picker and adds whatever the user chose. Browse images and Add images both call this: one
-/// behaviour drawn in two places.
+/// behaviour drawn in two places, told apart by `source` in the `files_added` event.
 ///
 /// A dismissal is not a failure: nothing changes and the user is told nothing, since a notice about them changing their
 /// mind is noise. It is logged, with both of the reasons it may have been.
-pub fn browse(cx: &mut App) {
+pub fn browse(source: Source, cx: &mut App) {
     let backend = backend::backend(cx);
     let picking = backend.pick(t!("dialogs.native.selectImage").into(), t!("dialogs.native.imagesFilter").into(), cx);
 
@@ -38,7 +40,7 @@ pub fn browse(cx: &mut App) {
             return;
         }
         tracing::debug!(count = paths.len(), ?paths, "the file picker chose files");
-        cx.update(|cx| open(paths, cx));
+        cx.update(|cx| open(paths, source, cx));
     })
     .detach();
 }
@@ -53,23 +55,37 @@ pub fn drop_paths(paths: &[PathBuf], window: &mut Window, cx: &mut App) {
     // Ahead of the describe: the notice is about what was dropped, and should not wait on hashing the rest.
     if !refused.is_empty() {
         notify_unsupported(&refused, window, cx);
+        // Which formats people want that this application does not open. Their types only.
+        events::files_refused(&refused);
     }
     if !accepted.is_empty() {
-        open(accepted, cx);
+        open(accepted, Source::Drop, cx);
     }
 }
 
-/// Describes `paths` and admits what they describe to, making the first new file current. Paths already open are left
-/// out before the describe, which reads every byte of a file.
-fn open(paths: Vec<PathBuf>, cx: &mut App) {
+/// Describes `paths` and admits what they describe to, making the first new file current, and sends `files_added` for
+/// them as having come in by `source`. Paths already open are left out before the describe, which reads every byte of
+/// a file.
+///
+/// The describe is the `open_images` action for the picker's files and `describe_images` for a drop's, as `gui_tauri`
+/// named the two commands.
+fn open(paths: Vec<PathBuf>, source: Source, cx: &mut App) {
     let paths = files::files(cx).read(cx).unopened(paths);
     if paths.is_empty() {
         return;
     }
-    let describing = backend::backend(cx).describe(paths, cx);
+    let command = match source {
+        Source::Browse | Source::Empty => Command::OpenImages,
+        Source::Drop => Command::DescribeImages,
+    };
+    let describing = backend::backend(cx).describe(paths, command, cx);
 
     cx.spawn(async move |cx| {
         let records = describing.await;
+        if !records.is_empty() {
+            let admitted: Vec<PathBuf> = records.iter().map(|record| record.path.clone()).collect();
+            events::files_added(&admitted, source);
+        }
         cx.update(|cx| {
             files::files(cx).update(cx, |files, cx| {
                 if files.admit(records) {

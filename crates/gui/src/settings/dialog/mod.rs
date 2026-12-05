@@ -27,6 +27,7 @@ use super::export::{self, ExportControls};
 use super::pages::{self, Page, PageId};
 use super::storage::{self, StoragePage};
 use super::{Settings, enhancements, general, performance};
+use crate::analytics;
 use crate::i18n::{self, Language};
 use crate::settings;
 use crate::theme::{RADIUS_MD, TEXT_13};
@@ -162,22 +163,26 @@ impl SettingsDialog {
     /// Only the fields the surface holds are copied ([`pages::merge`]), so a preference outside it that changed while
     /// the dialog was open keeps its newer value.
     ///
-    /// Not yet sent: `gui_tauri` tracks one event here, `settings_saved { changed }`, only when Save changed something.
-    /// `changed` lists, sorted, the keys of the preferences that changed among `language`, `background`, `processor`,
-    /// `models`, `autopilotExcluded`, `quality`, `autoDelete` and `autoDeleteDays`; `analytics` is never listed. This
-    /// crate has no analytics; the `gui-analytics` port adds it.
+    /// What the Save does to analytics is [`analytics::saved`]'s: `settings_saved` names the preferences that changed,
+    /// if any did, and never the analytics choice. A Save that turns analytics off first stops telemetry, off the main
+    /// thread, and only then puts the settings in force: the dialog closes at once, and the settings follow when the
+    /// stop has sent what it held.
     pub fn save(&mut self, cx: &mut Context<Self>) {
         // A quality or a number of days typed but not yet committed is kept, as leaving its box would keep it.
         self.flush(cx);
-        let before = settings::get(cx).language;
+        let before = settings::get(cx);
         let draft = self.draft;
-        settings::update(cx, |settings| *settings = pages::merge(*settings, &draft));
+        let after = pages::merge(before, &draft);
+        analytics::saved(before, after, cx, move |cx| {
+            let language = settings::get(cx).language;
+            settings::update(cx, |settings| *settings = pages::merge(*settings, &draft));
 
-        let after = settings::get(cx).language;
-        if after != before {
-            i18n::apply(general::shown_language(after));
-            cx.refresh_windows();
-        }
+            let after = settings::get(cx).language;
+            if after != language {
+                i18n::apply(general::shown_language(after));
+                cx.refresh_windows();
+            }
+        });
         cx.emit(Closed);
     }
 

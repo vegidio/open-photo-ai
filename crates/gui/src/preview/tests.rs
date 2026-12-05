@@ -131,6 +131,70 @@ fn a_mixed_drop_opens_what_it_can_and_names_the_rest_clear_of_the_drawer(cx: &mu
 }
 
 #[gpui::test]
+fn a_mixed_drop_sends_what_it_refused_and_what_it_admitted_by_type_alone(cx: &mut TestAppContext) {
+    let (scripted, cx) = test_frame(cx);
+    scripted.know([test_record("/photos/Holiday.JPG", 40, 30), test_record("/photos/IMG_2.jpg", 40, 30)]);
+    let recording = crate::test_log::Recording::start();
+
+    drop_at(
+        canvas_centre(cx),
+        &[
+            "/photos/Holiday.JPG",
+            "/photos/notes.txt",
+            "/photos/IMG_2.jpg",
+            "/photos/clip.mov",
+            "/photos/b.TXT",
+        ],
+        cx,
+    );
+
+    let seen = recording.recorded();
+    let files: Vec<_> = seen.sent_names().into_iter().filter(|name| name.starts_with("files_")).collect();
+    assert_eq!(files, ["files_refused", "files_added"]);
+    let refused = &seen.sent("files_refused")[0];
+    assert_eq!((refused.field("count"), refused.field("formats")), (Some("3"), Some("mov,txt")));
+    let added = &seen.sent("files_added")[0];
+    assert_eq!(
+        (added.field("count"), added.field("source"), added.field("formats")),
+        (Some("2"), Some("drop"), Some("jpg"))
+    );
+    for event in [refused, added] {
+        assert!(
+            event
+                .fields
+                .iter()
+                .all(|(_, value)| !value.contains("photos") && !value.contains("Holiday") && !value.contains("notes")),
+            "an event names a file: {event:#?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn each_picker_sends_how_its_files_came_in(cx: &mut TestAppContext) {
+    let (scripted, cx) = test_frame(cx);
+    let recording = crate::test_log::Recording::start();
+
+    scripted.know([test_record("/photos/a.jpg", 40, 30), test_record("/photos/b.png", 40, 30)]);
+    scripted.pick_next(["/photos/a.jpg"]);
+    click("browse-images", cx);
+    scripted.pick_next(["/photos/b.png"]);
+    click("drawer-add-images", cx);
+    // Dismissed: nothing is sent.
+    click("drawer-add-images", cx);
+
+    let sources: Vec<_> = recording
+        .recorded()
+        .sent("files_added")
+        .iter()
+        .map(|event| (event.field("source").map(str::to_owned), event.field("formats").map(str::to_owned)))
+        .collect();
+    assert_eq!(
+        sources,
+        [(Some("empty".into()), Some("jpg".into())), (Some("browse".into()), Some("png".into()))]
+    );
+}
+
+#[gpui::test]
 fn an_all_refused_drop_changes_nothing_and_says_so(cx: &mut TestAppContext) {
     let (scripted, cx) = test_frame(cx);
 

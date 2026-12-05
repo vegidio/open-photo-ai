@@ -135,6 +135,8 @@ pub struct Shell {
     export: Option<(Entity<ExportDialog>, [Subscription; 2])>,
     /// Whether the About dialog is open. It holds no state of its own, so a flag is all the shell keeps.
     about_open: bool,
+    /// Whether `app_ready` was sent: once per launch, at the first success of setup.
+    announced_ready: bool,
     /// The navbar's Settings button.
     _open_settings: Subscription,
     /// The navbar's About button.
@@ -185,7 +187,10 @@ impl Shell {
     /// The shell, which starts the application: `Opai::initialize` begins as soon as the window exists, with no prompt.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let setup = cx.new(|_| Setup::default());
-        let subscription = cx.observe_in(&setup, window, |this, _, window, cx| this.follow_modal(window, cx));
+        let subscription = cx.observe_in(&setup, window, |this, _, window, cx| {
+            this.announce_ready(window, cx);
+            this.follow_modal(window, cx);
+        });
         let settings = settings::observe_in(window, cx, |this, window, cx| this.follow_modal(window, cx));
         // Runs start once setup is ready, on the processors it found.
         run::follow_setup(&setup, cx);
@@ -248,6 +253,7 @@ impl Shell {
             crop: None,
             export: None,
             about_open: false,
+            announced_ready: false,
             _open_settings: open_settings,
             _open_about: open_about,
             _setup: subscription,
@@ -379,6 +385,26 @@ impl Shell {
     fn close_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.about_open = false;
         self.follow_modal(window, cx);
+    }
+
+    /// Sends `app_ready` the first time setup is ready: what this launch runs with, counting every user rather than
+    /// those who changed something, and the window's size.
+    fn announce_ready(&mut self, window: &Window, cx: &App) {
+        if self.announced_ready || self.setup.read(cx).status() != Status::Ready {
+            return;
+        }
+        self.announced_ready = true;
+
+        let settings = settings::get(cx);
+        let size = window.viewport_size();
+        crate::events::app_ready(
+            settings.processor,
+            settings.language.unwrap_or_else(crate::i18n::Language::detected),
+            settings.background,
+            settings.autopilot,
+            f32::from(size.width).round() as u32,
+            f32::from(size.height).round() as u32,
+        );
     }
 
     /// Moves focus with the dialogs, which have no "is open" flag of their own: into whichever is up, and out when the
@@ -1491,6 +1517,93 @@ mod tests {
         assert_eq!(written["analytics"], false);
     }
 
+    // ── Usage events ──
+
+    #[gpui::test]
+    fn the_application_becomes_ready_once_with_what_it_runs_with_and_the_windows_size(cx: &mut TestAppContext) {
+        let recording = crate::test_log::Recording::start();
+        let (shell, cx) = shell(cx);
+        cx.update(|_, cx| settings::update(cx, |settings| settings.background = settings::Background::Dotted));
+        assert!(recording.recorded().sent("app_ready").is_empty(), "sent before setup was ready");
+
+        ready(&shell, SupportedProviders::detect(false, false), cx);
+        ready(&shell, SupportedProviders::detect(false, false), cx);
+
+        let sent = recording.recorded().sent("app_ready");
+        let [ready] = sent.as_slice() else { panic!("expected one app_ready: {sent:#?}") };
+        let expected = settings::Settings::default();
+        assert_eq!(ready.field("processor"), Some("auto"));
+        assert_eq!(ready.field("background"), Some("dotted"));
+        assert_eq!(ready.field("autopilot"), Some(expected.autopilot.to_string().as_str()));
+        assert_eq!(ready.field("language"), Some(crate::i18n::Language::detected().tag()));
+        assert_eq!((ready.field("window_width"), ready.field("window_height")), (Some("1280"), Some("720")));
+    }
+
+    #[gpui::test]
+    fn a_save_that_changes_nothing_sends_nothing(cx: &mut TestAppContext) {
+        let (_, cx) = settings_shell(None, cx);
+        let recording = crate::test_log::Recording::start();
+
+        press("navbar-settings", cx);
+        press("settings-save", cx);
+
+        assert!(!settings_up(cx));
+        assert!(recording.recorded().sent_names().is_empty(), "{:?}", recording.recorded().sent_names());
+    }
+
+    #[gpui::test]
+    fn a_save_that_turns_analytics_on_and_changes_the_language_names_only_the_language(cx: &mut TestAppContext) {
+        let (shell, cx) = settings_shell(None, cx);
+        cx.update(|_, cx| settings::update(cx, |settings| settings.analytics = false));
+        let recording = crate::test_log::Recording::start();
+
+        press("navbar-settings", cx);
+        let dialog = cx.update(|_, cx| shell.read(cx).settings.as_ref().expect("the dialog is open").0.clone());
+        cx.update(|_, cx| {
+            dialog.update(cx, |dialog, cx| {
+                dialog.edit(
+                    |draft| {
+                        draft.analytics = true;
+                        draft.language = crate::i18n::Language::from_tag("de");
+                    },
+                    cx,
+                )
+            })
+        });
+        press("settings-save", cx);
+
+        let sent = recording.recorded().sent("settings_saved");
+        let [saved] = sent.as_slice() else { panic!("{sent:#?}") };
+        assert_eq!(saved.field("changed"), Some("language"));
+        assert!(cx.update(|_, cx| settings::get(cx).analytics));
+    }
+
+    #[gpui::test]
+    fn a_save_that_turns_analytics_off_sends_no_event_and_still_saves(cx: &mut TestAppContext) {
+        let (shell, cx) = settings_shell(None, cx);
+        let recording = crate::test_log::Recording::start();
+
+        press("navbar-settings", cx);
+        edit_general(&shell, cx);
+        press("settings-save", cx);
+
+        assert!(recording.recorded().sent_names().is_empty(), "{:?}", recording.recorded().sent_names());
+        let saved = cx.update(|_, cx| settings::get(cx));
+        assert!(!saved.analytics);
+        assert_eq!(saved.background, settings::Background::Dotted);
+    }
+
+    #[gpui::test]
+    fn answering_the_tensorrt_question_sends_the_answer(cx: &mut TestAppContext) {
+        let recording = crate::test_log::Recording::start();
+
+        answer_sets("tensorrt-no", opai::ExecutionProvider::Cuda, cx);
+
+        let sent = recording.recorded().sent("tensorrt_prompt_answered");
+        let [answered] = sent.as_slice() else { panic!("{sent:#?}") };
+        assert_eq!(answered.field("accepted"), Some("false"));
+    }
+
     #[gpui::test]
     fn save_keeps_a_preference_outside_the_surface_that_changed_while_it_was_open(cx: &mut TestAppContext) {
         let (shell, cx) = settings_shell(None, cx);
@@ -1934,6 +2047,38 @@ mod crop_tests {
         open(cx);
         press("crop-apply", cx);
         assert_eq!((reframed.get(), framing(cx)), (0, Some(recorded)), "an untouched framed image was reframed");
+    }
+
+    #[gpui::test]
+    fn applying_an_unchanged_framing_sends_nothing(cx: &mut TestAppContext) {
+        let cx = frame(cx);
+        let recording = crate::test_log::Recording::start();
+        open(cx);
+        press("crop-apply", cx);
+
+        set_framing(Some(crop(37, 41, 2111, 1333, -45_000, true, false)), cx);
+        open(cx);
+        press("crop-apply", cx);
+
+        assert!(recording.recorded().sent("crop_applied").is_empty(), "{:#?}", recording.recorded().events);
+    }
+
+    #[gpui::test]
+    fn applying_a_mirror_sends_what_the_framing_does_and_not_where(cx: &mut TestAppContext) {
+        let cx = frame(cx);
+        let recording = crate::test_log::Recording::start();
+        open(cx);
+        press("crop-flip-horizontal", cx);
+        press("crop-apply", cx);
+
+        let sent = recording.recorded().sent("crop_applied");
+        let [applied] = sent.as_slice() else { panic!("{sent:#?}") };
+        let mut fields: Vec<_> = applied.fields.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+        fields.sort();
+        assert_eq!(
+            fields,
+            [("flipped", "true"), ("has_ratio", "false"), ("message", "crop_applied"), ("rotated", "false")]
+        );
     }
 
     #[gpui::test]
