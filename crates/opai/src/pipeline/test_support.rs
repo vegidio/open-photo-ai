@@ -57,6 +57,15 @@ macro_rules! stub_backend_runs {
             unreachable!($why)
         }
     };
+    (@seam run_named, $why:literal) => {
+        fn run_named(
+            _handle: &$crate::sessions::SessionHandle<Self::Session>,
+            _inputs: &[$crate::pipeline::session::NamedInput<'_>],
+            _outputs: &mut [$crate::pipeline::session::NamedOutput<'_>],
+        ) -> Result<(), Self::Error> {
+            unreachable!($why)
+        }
+    };
     (@seam run_weighted, $why:literal) => {
         fn run_weighted(
             _handle: &$crate::sessions::SessionHandle<Self::Session>,
@@ -98,7 +107,7 @@ impl super::Backend for NoBackend {
         unreachable!("the dispatch seams are asked which pipeline an operation reaches, never for a session")
     }
 
-    stub_backend_runs!("the dispatch seams run nothing"; run_tile, run_graph, run_named_outputs, run_weighted);
+    stub_backend_runs!("the dispatch seams run nothing"; run_tile, run_graph, run_named_outputs, run_weighted, run_named);
 }
 
 /// What the fake filter model does to every value it is shown, in the graph's own `[0, 1]` range.
@@ -172,7 +181,7 @@ impl super::Backend for Fake {
         Ok(())
     }
 
-    stub_backend_runs!("a filter run takes the tile seam"; run_graph, run_named_outputs, run_weighted);
+    stub_backend_runs!("a filter run takes the tile seam"; run_graph, run_named_outputs, run_weighted, run_named);
 }
 
 /// A handle on a fake filter session, exploding to `explodes` on the tile it names.

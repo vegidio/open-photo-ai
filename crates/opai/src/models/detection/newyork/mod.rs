@@ -32,7 +32,7 @@ use crate::models::ArtifactId;
 use crate::models::face::Faces;
 use crate::pipeline::Backend;
 use crate::pipeline::session::{GraphShape, NamedOutput};
-use crate::pipeline::{DataPipeline, OnOneGraph, SharedData, SingleGraph, checkpoint, reporter};
+use crate::pipeline::{DataPipeline, Keep, OnOneGraph, SharedData, SingleGraph, checkpoint, reporter};
 use crate::sessions::SessionHandle;
 use rust_sak::ai::Tuning;
 
@@ -61,7 +61,12 @@ const AFTER_GRAPH: f64 = 0.6;
 const AFTER_DECODE: f64 = 1.0;
 
 /// The pipeline running `operation`, as the family's contract seam hands it back.
-pub(crate) fn pipeline<B: Backend>(operation: Detection) -> SharedData<B, Faces> {
+pub(crate) fn pipeline<B: Backend>(operation: Detection<Faces>) -> SharedData<B, Faces> {
+    Arc::new(NewYork::new(operation.artifact(), operation.profile(), operation.display_name()))
+}
+
+/// The pipeline preparing `operation`: opening its one session, with nothing to compute ahead of a run.
+pub(crate) fn preparation<B: Backend>(operation: Detection<Faces>) -> crate::pipeline::SharedPrepare<B> {
     Arc::new(NewYork::new(operation.artifact(), operation.profile(), operation.display_name()))
 }
 
@@ -91,6 +96,7 @@ impl<B: Backend> DataPipeline<B> for NewYork {
         &self,
         input: &DynamicImage,
         sessions: &[SessionHandle<B::Session>],
+        _keep: Keep<'_>,
         progress: Option<&dyn Fn(f64)>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Faces, InferenceError> {
@@ -235,7 +241,7 @@ mod tests {
 
         // The three seams a detection run never takes — its graph is fed the letterboxed image and nothing beside
         // it, and it asks for several outputs back. See `stub_backend_runs`.
-        stub_backend_runs!("a detection run takes the named-output seam"; run_tile, run_graph, run_weighted);
+        stub_backend_runs!("a detection run takes the named-output seam"; run_tile, run_graph, run_weighted, run_named);
     }
 
     /// A handle on a fake session with a confident face at `face_at`, and the log it records into.
@@ -246,9 +252,14 @@ mod tests {
         (handle, log)
     }
 
+    /// Where a run may keep things: nowhere, which New York ignores anyway.
+    fn keep() -> Keep<'static> {
+        Keep { store: crate::pipeline::Retained::nothing(), identity: "photo" }
+    }
+
     /// The pipeline under test, at FP32.
     fn newyork() -> NewYork {
-        let operation = Detection::new(DetectionVariant::NewYork(FloatPrecision::Fp32));
+        let operation = Detection::newyork(FloatPrecision::Fp32);
 
         NewYork::new(operation.artifact(), operation.profile(), operation.display_name())
     }
@@ -266,8 +277,8 @@ mod tests {
         // Anchor 0 is the stride-8 cell at the origin at 16/640, so with zero offsets its box decodes back to itself:
         // centred at 0.5*8/640 with an extent of 16/640, scaled by 640 and then into the source's pixels.
         let (handle, _log) = session(Some(0));
-        let found =
-            DataPipeline::<Fake>::run(&newyork(), &source(1280, 640), &[handle], None, &|| false).expect("a run");
+        let found = DataPipeline::<Fake>::run(&newyork(), &source(1280, 640), &[handle], keep(), None, &|| false)
+            .expect("a run");
 
         assert_eq!(found.len(), 1, "one confident anchor did not produce one face");
 
@@ -287,8 +298,8 @@ mod tests {
     fn an_image_the_graph_finds_nothing_in_produces_an_empty_set_rather_than_an_error() {
         let (handle, _log) = session(None);
 
-        let found =
-            DataPipeline::<Fake>::run(&newyork(), &source(800, 600), &[handle], None, &|| false).expect("a run");
+        let found = DataPipeline::<Fake>::run(&newyork(), &source(800, 600), &[handle], keep(), None, &|| false)
+            .expect("a run");
 
         assert!(found.is_empty(), "an image with no face produced something other than an empty set");
     }
@@ -299,7 +310,7 @@ mod tests {
         // positionally makes the result depend on the order a re-export happened to declare them in.
         let (handle, log) = session(Some(0));
 
-        DataPipeline::<Fake>::run(&newyork(), &source(640, 640), &[handle], None, &|| false).expect("a run");
+        DataPipeline::<Fake>::run(&newyork(), &source(640, 640), &[handle], keep(), None, &|| false).expect("a run");
 
         let asked = &log.lock().unwrap().asked;
         assert_eq!(asked.len(), 1, "a whole-image detection is one graph run");
@@ -316,6 +327,7 @@ mod tests {
             &newyork(),
             &source(640, 640),
             &[handle],
+            keep(),
             Some(&|fraction: f64| sink.lock().unwrap().push(fraction)),
             &|| false,
         )
@@ -333,7 +345,7 @@ mod tests {
             let checks = std::cell::Cell::new(0_usize);
             let (handle, _log) = session(Some(0));
 
-            let outcome = DataPipeline::<Fake>::run(&newyork(), &source(640, 640), &[handle], None, &|| {
+            let outcome = DataPipeline::<Fake>::run(&newyork(), &source(640, 640), &[handle], keep(), None, &|| {
                 let seen = checks.get();
                 checks.set(seen + 1);
                 seen >= after
@@ -353,7 +365,7 @@ mod tests {
         let (handle, log) = session(Some(0));
         let empty = DynamicImage::ImageRgb8(image::ImageBuffer::new(0, 480));
 
-        let outcome = DataPipeline::<Fake>::run(&newyork(), &empty, &[handle], None, &|| false);
+        let outcome = DataPipeline::<Fake>::run(&newyork(), &empty, &[handle], keep(), None, &|| false);
 
         assert!(matches!(outcome, Err(InferenceError::Untileable { width: 0, height: 480 })), "{outcome:?}");
         assert!(log.lock().unwrap().asked.is_empty(), "the graph was run for an image with no area");
@@ -362,7 +374,7 @@ mod tests {
     #[test]
     fn the_pipeline_names_its_one_artifact_and_the_profile_measured_for_it() {
         for precision in FloatPrecision::ALL {
-            let operation = Detection::new(DetectionVariant::NewYork(precision));
+            let operation = Detection::newyork(precision);
             let pipeline = NewYork::new(operation.artifact(), operation.profile(), operation.display_name());
 
             assert_eq!(Model::<Fake>::required(&pipeline), &[operation.artifact()]);

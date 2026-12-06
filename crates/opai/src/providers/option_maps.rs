@@ -12,7 +12,7 @@ use rust_sak::ai::{self, CachePaths, ExecutionMode, ExecutionProvider, Tuning};
 
 use crate::models::operation::sealed::DataModel as _;
 use crate::models::test_support::{every_analysis, every_operation};
-use crate::models::{ArtifactId, FloatPrecision, OsakaPrecision, Scale, Upscale, UpscaleVariant};
+use crate::models::{Analysis, ArtifactId, FloatPrecision, OsakaPrecision, Scale, Upscale, UpscaleVariant};
 use crate::pipeline::test_support::NoBackend;
 
 const ACCELERATORS: [ExecutionProvider; 4] = [
@@ -43,9 +43,19 @@ fn every_session() -> Vec<(ArtifactId, Tuning)> {
         }
     }
     for analysis in every_analysis() {
-        let pipeline = analysis.pipeline::<NoBackend>().expect("every analysis reaches a pipeline");
-        for (artifact, tuning) in pipeline.sessions() {
-            push(artifact, tuning);
+        match analysis {
+            Analysis::Detection(detection) => {
+                let pipeline = detection.pipeline::<NoBackend>().expect("every analysis reaches a pipeline");
+                for (artifact, tuning) in pipeline.sessions() {
+                    push(artifact, tuning);
+                }
+            }
+            Analysis::Selection(selection) => {
+                let pipeline = selection.pipeline::<NoBackend>().expect("every analysis reaches a pipeline");
+                for (artifact, tuning) in pipeline.sessions() {
+                    push(artifact, tuning);
+                }
+            }
         }
     }
 

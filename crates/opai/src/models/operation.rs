@@ -23,7 +23,7 @@ use super::artifact::{ArtifactId, Family};
 use super::color_balance::ColorBalance;
 use super::colorization::Colorization;
 use super::denoise::Denoise;
-use super::detection::{Detection, DetectionVariant};
+use super::detection::{Detection, DetectionVariant, Silhouette};
 use super::face::Faces;
 use super::face_recovery::FaceRecovery;
 use super::light_adjustment::LightAdjustment;
@@ -228,11 +228,12 @@ impl Operation {
     }
 }
 
-/// An operation of any family whose result is **not** an image, and what [`Opai::execute`](crate::Opai::execute)
-/// takes.
+/// An operation of any family whose result is **not** an image, as it is kept: stored, serialized, reported or
+/// matched on.
 ///
-/// [`Operation`]'s counterpart. [`Detection::newyork`] returns one of these;
-/// the other nineteen constructors return an [`Operation`].
+/// [`Operation`]'s counterpart. What [`Opai::execute`](crate::Opai::execute) **runs** is the typed
+/// [`Detection`] itself, so that each run's result type follows from it; `.into()` turns either instantiation into one
+/// of these.
 ///
 /// # What it reports
 ///
@@ -249,24 +250,55 @@ impl Operation {
 /// [`Opai::process`](crate::Opai::process) takes — which is the same statement the first makes, read from this end.
 ///
 /// ```compile_fail,E0308
-/// # use opai::{Detection, FloatPrecision, Operation};
+/// # use opai::{Analysis, Detection, FloatPrecision, Operation};
 /// // A chain is homogeneous, and this is the type `Opai::process` takes. The error is a mismatch rather than an
 /// // unsatisfied bound: what refuses it is that the two carriers are two types, with nothing converting either way.
-/// let chain: Vec<Operation> = vec![Detection::newyork(FloatPrecision::Fp32)];
+/// let chain: Vec<Operation> = vec![Analysis::from(Detection::newyork(FloatPrecision::Fp32))];
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "family", rename_all = "snake_case")]
 pub enum Analysis {
-    // One arm, and not speculative structure: it is not here for a second family whose result is not an image. It is
-    // what lets every model's constructor return "the carrier for the path it runs on" without detection reading as an
-    // exception: `Operation` could not be `execute`'s parameter, because one result type for seven image families is
-    // either wrong or an enum, and an `Operation` carrying an `Upscale` would reach `execute` freely. The alternatives
-    // are an eighth family that reads differently from the other seven, or a refusal reported at run time.
-    //
-    // A second arm here would force `execute`'s return to become an enum the caller matches on, or force a generic
-    // bound back onto it. That cost is deferred rather than avoided.
+    // Two arms, one per result type, and that is why this no longer implements `DataModel`: one carrier with two
+    // outputs would have to return an enum the caller matches on. `execute` takes the typed `Detection<O>` instead,
+    // and this stays the value a front end keeps.
     /// A face-detection run, whose result is the set of [`Faces`] found.
-    Detection(Detection),
+    Detection(Detection<Faces>),
+    /// An object selection, whose result is the [`Silhouette`] of the object under its point.
+    Selection(Detection<Silhouette>),
+}
+
+impl From<Detection<Faces>> for Analysis {
+    fn from(detection: Detection<Faces>) -> Self {
+        Self::Detection(detection)
+    }
+}
+
+impl From<Detection<Silhouette>> for Analysis {
+    fn from(selection: Detection<Silhouette>) -> Self {
+        Self::Selection(selection)
+    }
+}
+
+impl From<Detection<Faces>> for crate::models::Subject {
+    fn from(detection: Detection<Faces>) -> Self {
+        Self::Analysis(detection.into())
+    }
+}
+
+impl From<Detection<Silhouette>> for crate::models::Subject {
+    fn from(selection: Detection<Silhouette>) -> Self {
+        Self::Analysis(selection.into())
+    }
+}
+
+/// Forwards a question both of [`Analysis`]'s arms answer to the one being carried.
+macro_rules! forward_analysis {
+    ($analysis:ident, $question:ident) => {
+        match $analysis {
+            Self::Detection(operation) => operation.$question(),
+            Self::Selection(operation) => operation.$question(),
+        }
+    };
 }
 
 impl Analysis {
@@ -274,37 +306,29 @@ impl Analysis {
     pub const fn family(&self) -> Family {
         // A match over the arms rather than a field, for the reason `Operation::family` gives.
         match self {
-            Self::Detection(_) => Family::Detection,
+            Self::Detection(_) | Self::Selection(_) => Family::Detection,
         }
     }
 
     /// The precision this operation runs at, widened to the common currency artifact names are composed from.
     pub fn precision(&self) -> Precision {
-        match self {
-            Self::Detection(operation) => operation.precision(),
-        }
+        forward_analysis!(self, precision)
     }
 
     /// The name a user interface shows for this operation: `New York (FP32)`.
     pub fn display_name(&self) -> String {
-        match self {
-            Self::Detection(operation) => operation.display_name(),
-        }
+        forward_analysis!(self, display_name)
     }
 
     /// The artifacts that must be on disk before this operation can run.
     pub fn required_artifacts(&self) -> Vec<ArtifactId> {
-        match self {
-            Self::Detection(operation) => operation.required_artifacts(),
-        }
+        forward_analysis!(self, required_artifacts)
     }
 
     /// The key the store keeps this operation's result under, in one namespace shared with every enhancement
     /// family's.
     pub fn cache_tag(&self) -> String {
-        match self {
-            Self::Detection(operation) => operation.cache_tag(),
-        }
+        forward_analysis!(self, cache_tag)
     }
     /// The execution-provider tuning measured for the model this operation runs: [`Operation::profile`]'s
     /// counterpart.
@@ -318,9 +342,7 @@ impl Analysis {
     pub(crate) fn profile(&self) -> Tuning {
         // `pub(crate)` for the reason `Operation::profile` gives: what it returns is provider vocabulary this crate
         // configures a session with, not something a front end offers or stores.
-        match self {
-            Self::Detection(operation) => operation.profile(),
-        }
+        forward_analysis!(self, profile)
     }
 }
 
@@ -346,9 +368,18 @@ pub(crate) mod sealed {
         //
         // `Send + 'static` is part of the same statement: the result crosses to a blocking thread to be produced and
         // again to be written, and a type that could not make that crossing could not be produced on this path at all.
-        /// What one run of this operation produces. [`Detection`](super::Detection) names
-        /// [`Faces`](super::Faces).
+        /// What one run of this operation produces. [`Detection<Faces>`](super::Detection) names
+        /// [`Faces`](super::Faces), and [`Detection<Silhouette>`](super::Detection) a
+        /// [`Silhouette`](super::Silhouette).
         type Output: serde::Serialize + serde::de::DeserializeOwned + Send + 'static;
+
+        // The other half of the storability bound above. Storable is a property every result type proves; kept is a
+        // decision each operation makes, and a selection makes the other one — see `Opai::execute`.
+        /// Whether a run's result is read from and written to the store. Declining is decided exactly as
+        /// [`ExecuteOptions::cache`](crate::ExecuteOptions::cache) set to `false` decides it.
+        fn kept(&self) -> bool {
+            true
+        }
 
         // The one place the two spellings meet. The bar's label and the log's fields name a run through `Subject`, which
         // carries an operation of either path — so a detection reports exactly as an upscale does, and neither
@@ -380,25 +411,27 @@ pub(crate) mod sealed {
 /// **This crate is the only implementor**, and the trait is sealed so it stays that way: what an implementing type
 /// provides is the vocabulary of this crate's own inference seam, which is not public API. What it gives a caller is
 /// the bound on `execute` and the associated `Output` that bound resolves — so
-/// `opai.execute(&picture, &analysis, None).await?.value` is a [`Faces`] with nothing to state and nothing to
-/// unwrap, and an operation that produces an image cannot be handed to `execute` at all:
+/// `opai.execute(&picture, &Detection::newyork(..), None).await?.value` is a [`Faces`] with nothing to state and nothing
+/// to unwrap, `Detection::losangeles(..)` gives a [`Silhouette`] the same way, and an operation that produces an image
+/// cannot be handed to `execute` at all:
 ///
 /// ```compile_fail
 /// # use opai::{DataOperation, FloatPrecision, Scale, Upscale};
-/// // An upscale produces an image, so it is carried in `Operation` rather than `Analysis` and the bound does not
-/// // hold. It is also what `Opai::process` takes, which is the other half of the same statement.
+/// // An upscale produces an image, so it is an `Operation` and the bound does not hold. It is also what
+/// // `Opai::process` takes, which is the other half of the same statement.
 /// fn only_data<O: DataOperation>(_operation: &O) {}
 /// only_data(&Upscale::kyoto(FloatPrecision::Fp32, Scale::new(4.0).unwrap()));
 /// ```
 ///
-/// [`Analysis`] is the only implementor, with `Output = `[`Faces`].
+/// The implementors are the two instantiations of [`Detection`]: `Detection<Faces>` with `Output = `[`Faces`], and
+/// `Detection<Silhouette>` with `Output = `[`Silhouette`].
 ///
 /// It renders in rustdoc with a supertrait from a private module and no visible methods. What an implementing type
 /// provides is: the result type a run of it produces, the [`Subject`](crate::Subject) it is reported as, and the
 /// pipeline that runs it.
 //
-// The implementor is the carrier rather than `Detection` itself, which is what makes `execute`'s parameter one type
-// per path rather than one type per family. The rustdoc rendering is the cost of not making the whole inference seam
+// The implementors are the typed operations rather than the `Analysis` carrier, because the carrier holds two result
+// types and a binding has to name one. The rustdoc rendering is the cost of not making the whole inference seam
 // public to avoid the seal.
 pub trait DataOperation: sealed::DataModel {}
 
@@ -418,25 +451,47 @@ impl<T: sealed::DataModel> DataOperation for T {}
     private_interfaces,
     reason = "the seal is the point: these methods speak the crate-private `pipeline` vocabulary and are unreachable outside it"
 )]
-impl sealed::DataModel for Analysis {
-    // One arm, so one concrete type. A second arm is what would force this to become an enum — see `Analysis`.
-    /// A set of faces — the [`DetectionOutput`](super::face::DetectionOutput) of the one family this carrier holds —
-    /// so a caller's `execute` result is a [`Faces`] with nothing to state and nothing to unwrap.
+impl sealed::DataModel for Detection<Faces> {
+    /// A set of faces, so a caller's `execute` result is a [`Faces`] with nothing to state and nothing to unwrap.
     type Output = Faces;
 
     fn as_subject(&self) -> crate::models::Subject {
-        crate::models::Subject::Analysis(*self)
+        (*self).into()
     }
 
     /// The family's model, through the family's one contract.
     fn pipeline<B: Backend>(&self) -> Result<SharedData<B, Self::Output>, InferenceError> {
-        // The counterpart of `Operation::pipeline`'s upscale arm, at one remove: this carrier's arm hands to the
-        // family, and the family's match names the pipeline. A second detection model is one arm in that inner match
-        // and a directory of its own, and the outer match over the carrier does not change.
-        match self {
-            Self::Detection(detection) => match detection.variant() {
-                DetectionVariant::NewYork(_) => Ok(super::detection::newyork::pipeline::<B>(*detection)),
-            },
+        match self.variant() {
+            DetectionVariant::NewYork(_) => Ok(super::detection::newyork::pipeline::<B>(*self)),
+            DetectionVariant::LosAngeles(_) => unreachable!("a face detection is only ever built for New York"),
+        }
+    }
+}
+
+#[expect(
+    private_bounds,
+    private_interfaces,
+    reason = "the seal is the point: these methods speak the crate-private `pipeline` vocabulary and are unreachable outside it"
+)]
+impl sealed::DataModel for Detection<Silhouette> {
+    /// The silhouette of the object under the point.
+    type Output = Silhouette;
+
+    // Declined, because what is worth keeping is the photograph's encoding, which the pipeline keeps in memory itself.
+    // What remains is a decoder pass of a few milliseconds — cheaper than a store round trip — asked for at pointer
+    // rate at points that are rarely asked for twice.
+    fn kept(&self) -> bool {
+        false
+    }
+
+    fn as_subject(&self) -> crate::models::Subject {
+        (*self).into()
+    }
+
+    fn pipeline<B: Backend>(&self) -> Result<SharedData<B, Self::Output>, InferenceError> {
+        match self.variant() {
+            DetectionVariant::LosAngeles(_) => Ok(super::detection::losangeles::pipeline::<B>(*self)),
+            DetectionVariant::NewYork(_) => unreachable!("a selection is only ever built for Los Angeles"),
         }
     }
 }
@@ -462,52 +517,77 @@ pub(crate) mod tests {
     use crate::providers::profile::PROVIDER_OPTION_LIMIT;
 
     #[test]
-    fn a_detection_run_produces_faces_and_the_binding_is_the_operations_own() {
+    fn each_detection_names_its_own_result_and_neither_can_be_asked_for_the_other() {
         // The requirement `data-inference` states as "the result type is the operation's own, not the caller's to
         // choose", checked the only way it can be: by naming the type the trait resolves to. A caller has no second
         // place to state it, so there is nothing to state wrongly — and the `compile_fail` doctest on
         // `DataOperation` is the other half, that an operation producing an image cannot reach this path at all.
         fn faces_of<O: DataOperation<Output = Faces>>(_operation: &O) {}
+        fn silhouette_of<O: DataOperation<Output = Silhouette>>(_operation: &O) {}
 
         faces_of(&Detection::newyork(FloatPrecision::Fp32));
+        silhouette_of(&Detection::losangeles(FloatPrecision::Fp16, crate::models::Point::new(1.0, 2.0)));
 
-        // And the same statement as an equality the compiler checks rather than as a bound it happens to satisfy.
-        // The bound is on the **carrier**, which is what makes `execute`'s parameter one type per path: a caller
-        // holding an `Analysis` has a `Faces` coming back with nothing to unwrap.
-        let produced: <Analysis as sealed::DataModel>::Output = Faces::empty();
-        assert!(produced.is_empty());
+        let faces: <Detection<Faces> as sealed::DataModel>::Output = Faces::empty();
+        let silhouette: <Detection<Silhouette> as sealed::DataModel>::Output = Silhouette::empty((4, 3));
+        assert!(faces.is_empty() && silhouette.is_empty());
+    }
+
+    #[test]
+    fn a_face_detection_is_kept_and_a_selection_is_not() {
+        use sealed::DataModel as _;
+
+        assert!(Detection::newyork(FloatPrecision::Fp32).kept());
+        assert!(!Detection::losangeles(FloatPrecision::Fp32, crate::models::Point::new(1.0, 2.0)).kept());
     }
 
     #[test]
     fn naming_a_model_decides_which_path_it_runs_on() {
-        // The requirement `data-inference` states as "naming a model decides its path". A caller names New York and
-        // gets the carrier `execute` takes; it names Kyoto and gets the carrier `process` takes. There is no third
-        // argument saying which, so there is nothing to answer wrongly — and the two carriers are different types,
-        // so neither can be handed to the other's entry point. That half is checked by the compiler rather than
-        // here: `Opai::execute` takes `&Analysis` and `Opai::process` takes `&[Operation]`.
-        let analysis = Detection::newyork(FloatPrecision::Fp32);
+        // A caller names New York and gets what `execute` takes; it names Kyoto and gets what `process` takes. There
+        // is no third argument saying which, so there is nothing to answer wrongly.
+        let analysis: Analysis = Detection::newyork(FloatPrecision::Fp32).into();
         let enhancement = Upscale::kyoto(FloatPrecision::Fp32, Scale::new(4.0).expect("a scale in range"));
 
-        assert_eq!(analysis, Analysis::Detection(Detection::new(DetectionVariant::NewYork(FloatPrecision::Fp32))));
+        assert_eq!(
+            analysis,
+            Analysis::Detection(Detection::new(DetectionVariant::NewYork(FloatPrecision::Fp32), None))
+        );
         assert!(matches!(enhancement, Operation::Upscale(_)));
     }
 
     #[test]
     fn a_data_operation_reports_itself_as_the_subject_the_records_name_it_by() {
-        // The one place the two spellings meet: a run's progress label, its log fields and its failure all speak
-        // `Subject`, so the driver needs this and must get the value carrying the very operation it was handed.
         let detection = Detection::newyork(FloatPrecision::Fp16);
 
-        assert_eq!(sealed::DataModel::as_subject(&detection), crate::models::Subject::Analysis(detection));
+        assert_eq!(
+            sealed::DataModel::as_subject(&detection),
+            crate::models::Subject::Analysis(Analysis::Detection(detection))
+        );
         assert_eq!(sealed::DataModel::as_subject(&detection).cache_tag(), detection.cache_tag());
+
+        let selection = Detection::losangeles(FloatPrecision::Fp16, crate::models::Point::new(3.0, 4.0));
+        assert_eq!(
+            sealed::DataModel::as_subject(&selection),
+            crate::models::Subject::Analysis(Analysis::Selection(selection))
+        );
     }
 
     #[test]
     fn the_analysis_carrier_reports_exactly_what_the_typed_operation_reports() {
         // The same contract `Operation`'s arms are held to: carrying an operation changes none of its answers.
         for precision in [FloatPrecision::Fp32, FloatPrecision::Fp16] {
-            let typed = Detection::new(DetectionVariant::NewYork(precision));
+            let typed = Detection::newyork(precision);
             let carried = Analysis::Detection(typed);
+
+            assert_eq!(carried.family(), Family::Detection);
+            assert_eq!(carried.precision(), typed.precision());
+            assert_eq!(carried.display_name(), typed.display_name());
+            assert_eq!(carried.required_artifacts(), typed.required_artifacts());
+            assert_eq!(carried.cache_tag(), typed.cache_tag());
+            assert_eq!(carried.profile(), typed.profile());
+
+            let typed = Detection::losangeles(precision, crate::models::Point::new(7.0, 8.0));
+            let carried = Analysis::Selection(typed);
 
             assert_eq!(carried.family(), Family::Detection);
             assert_eq!(carried.precision(), typed.precision());
@@ -519,21 +599,40 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn both_analysis_arms_round_trip_and_a_published_detection_still_deserializes() {
+        // The `Detection` arm's form is the one published before Los Angeles existed, and must still read back.
+        let published = r#"{"family":"detection","variant":{"codename":"newyork","precision":"fp32"}}"#;
+        assert_eq!(
+            serde_json::from_str::<Analysis>(published).expect("a published detection deserializes"),
+            Analysis::Detection(Detection::newyork(FloatPrecision::Fp32))
+        );
+        assert_eq!(
+            serde_json::to_string(&Analysis::Detection(Detection::newyork(FloatPrecision::Fp32))).expect("ok"),
+            published
+        );
+
+        for analysis in [
+            Analysis::Detection(Detection::newyork(FloatPrecision::Fp16)),
+            Analysis::Selection(Detection::losangeles(FloatPrecision::Fp32, crate::models::Point::new(1.25, 9.5))),
+        ] {
+            let json = serde_json::to_string(&analysis).expect("serializes");
+            assert_eq!(serde_json::from_str::<Analysis>(&json).expect("deserializes"), analysis, "{json}");
+        }
+    }
+
+    #[test]
     fn a_detection_row_builds_the_carrier_for_its_own_path() {
-        // The catalogue's inverse, split the same way the carriers are: resolving detection's row and calling the
-        // constructor it names produces an `Analysis`, which is the value `execute` takes — and there is no way for
-        // it to produce an `Operation`, because `Detection::newyork` does not return one.
         let variant =
             DetectionVariant::from_codename("newyork", Precision::Fp32).expect("detection publishes New York at FP32");
+        assert_eq!(variant, DetectionVariant::NewYork(FloatPrecision::Fp32));
 
-        match variant {
-            DetectionVariant::NewYork(precision) => {
-                assert_eq!(Detection::newyork(precision), Analysis::Detection(Detection::new(variant)));
-            }
-        }
+        let variant =
+            DetectionVariant::from_codename("losangeles", Precision::Fp16).expect("detection publishes Los Angeles");
+        assert_eq!(variant, DetectionVariant::LosAngeles(FloatPrecision::Fp16));
 
         // An unpublished pairing names no variant at all, so there is nothing to call a constructor on.
         assert_eq!(DetectionVariant::from_codename("newyork", Precision::Int8), None);
+        assert_eq!(DetectionVariant::from_codename("losangeles", Precision::Int8), None);
         assert_eq!(DetectionVariant::from_codename("helsinki", Precision::Fp32), None);
     }
 
@@ -655,7 +754,7 @@ pub(crate) mod tests {
         let bias = Bias::new(-0.5).expect("in range");
         let scale = Scale::new(2.5).expect("in range");
 
-        let detection = Detection::new(DetectionVariant::NewYork(FloatPrecision::Fp32));
+        let detection = Detection::newyork(FloatPrecision::Fp32);
         let denoise = Denoise::new(DenoiseVariant::Stockholm(FloatPrecision::Fp32), strength);
         let recovery = match FaceRecovery::athens(FloatPrecision::Fp16, Faces::empty(), fidelity()) {
             Operation::FaceRecovery(operation) => operation,
@@ -794,7 +893,8 @@ pub(crate) mod tests {
         // The analysis carrier is tagged the same way and by the same rule, so a front end switches on one field
         // whichever path a run took.
         assert_eq!(
-            serde_json::to_string(&Detection::newyork(FloatPrecision::Fp32)).expect("an analysis serializes"),
+            serde_json::to_string(&Analysis::from(Detection::newyork(FloatPrecision::Fp32)))
+                .expect("an analysis serializes"),
             r#"{"family":"detection","variant":{"codename":"newyork","precision":"fp32"}}"#
         );
 
@@ -933,8 +1033,22 @@ pub(crate) mod tests {
         // New York is measured at **both** precisions, unlike every upscale arm below — which is the whole of what
         // makes it a traversal of its own carrier rather than an arm in the one below. See `DetectionVariant::profile`
         // for why the layout is declared at FP32 as well as FP16.
+        // Los Angeles is the exception, and measured too: slice 1 measured it on the defaults, and the one setting it
+        // must never take is pinned in `detection::variant`.
         for analysis in every_analysis() {
-            assert_ne!(analysis.profile(), Tuning::default(), "{} lost its measured profile", analysis.display_name());
+            match analysis {
+                Analysis::Detection(_) => {
+                    assert_ne!(
+                        analysis.profile(),
+                        Tuning::default(),
+                        "{} lost its measured profile",
+                        analysis.display_name()
+                    );
+                }
+                Analysis::Selection(_) => {
+                    assert_eq!(analysis.profile(), Tuning::default(), "{} left the defaults", analysis.display_name());
+                }
+            }
         }
 
         for operation in every_operation() {

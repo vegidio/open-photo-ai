@@ -66,7 +66,7 @@ use tokio_util::sync::CancellationToken;
 use crate::error::InferenceError;
 use crate::image::Picture;
 use crate::inference::execute::{ExecuteOptions, Executed, execute};
-use crate::models::{Analysis, Detection, Face, Family, Scale};
+use crate::models::{Detection, Face, Faces, Family, Scale};
 use crate::pipeline::Backend;
 use crate::task::spawn_blocking;
 use crate::telemetry::unit::{self, Outcome, Unit, unit_span};
@@ -400,12 +400,12 @@ async fn face<B: Backend>(
     // The detection every face-recovery caller shares, rather than a precision chosen here: autopilot runs before any
     // face-recovery operation exists to take one from, and detecting with anything else would download a second
     // detection graph to answer a question the first one already answered. See `Detection::for_face_recovery`.
-    let detection: Analysis = Detection::for_face_recovery();
+    let detection: Detection<Faces> = Detection::for_face_recovery();
 
     // An empty set is a legitimate finding rather than a signal that could not be read — which is exactly the
     // distinction `execute` keeps by refusing to stand an empty `Faces` in for an error. So is a set of faces that are
     // all too large to restore.
-    match execute::<B, Analysis>(backend, cache, source, &detection, Some(options)).await {
+    match execute::<B, Detection<Faces>>(backend, cache, source, &detection, Some(options)).await {
         Ok(Executed { value: faces, .. }) => Ok(faces.iter().any(Face::restorable).then_some(Suggestion::FaceRecovery)),
         Err(error @ (InferenceError::Cancelled | InferenceError::Shutdown)) => Err(Unread::Withdrawn(error)),
         Err(error) => Err(Unread::Reported(error)),
@@ -733,10 +733,10 @@ mod tests {
     /// never reached is the assertion, not a limitation.
     fn store_holding(source: &Picture, faces: &Faces) -> Memo {
         let memo = Memo::memory(CacheOpts::new()).expect("a memory store");
-        let detection: Analysis = Detection::for_face_recovery();
+        let detection: Detection<Faces> = Detection::for_face_recovery();
         // Derived by the same function the read and the write both call, so a hit here is a hit for the reason a
         // repeated analysis in production is one rather than because the suite arranged a special case.
-        let key = identity_of_data(source.identity(), &Subject::Analysis(detection));
+        let key = identity_of_data(source.identity(), &Subject::from(detection));
 
         RunCache::new(memo.clone(), source.identity()).put_value(&key, faces);
 
@@ -815,7 +815,7 @@ mod tests {
         }
 
         // Only the named-output seam below is answered: the detection graph is the one thing this suite runs.
-        stub_backend_runs!("this suite drives the analysis, not a model"; run_tile, run_graph);
+        stub_backend_runs!("this suite drives the analysis, not a model"; run_tile, run_graph, run_named);
 
         /// The one seam a detection run takes, answered through the model's own fixture.
         fn run_named_outputs(
@@ -1024,10 +1024,11 @@ mod tests {
         assert_eq!(backend.acquired(), ["dt_newyork_fp32"]);
 
         // Exactly what the analysis asked, asked again by the caller accepting its answer.
-        let detection: Analysis = Detection::for_face_recovery();
-        let Executed { value: faces, .. } = execute::<Fake, Analysis>(&backend, Some(&memo), &source, &detection, None)
-            .await
-            .expect("the faces the analysis already found");
+        let detection: Detection<Faces> = Detection::for_face_recovery();
+        let Executed { value: faces, .. } =
+            execute::<Fake, Detection<Faces>>(&backend, Some(&memo), &source, &detection, None)
+                .await
+                .expect("the faces the analysis already found");
 
         assert_eq!(faces.len(), 1, "accepting the suggestion did not get the face the analysis found");
         assert_eq!(

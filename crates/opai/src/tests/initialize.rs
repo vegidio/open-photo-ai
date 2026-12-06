@@ -446,6 +446,40 @@ async fn releasing_the_sessions_says_what_went() {
 }
 
 #[tokio::test]
+async fn releasing_the_sessions_drops_every_kept_encoding() {
+    let server = HfServer::start();
+    let root = tempfile::tempdir().unwrap();
+    let app_dir = root.path().join("opai-release-encodings-test");
+
+    let (opai, _) = Opai::install(
+        "opai-release-encodings-test",
+        app_dir.clone(),
+        claimed(&app_dir),
+        runtime_only(&server),
+        ModelTrust::Published,
+        None,
+    )
+    .await
+    .unwrap();
+
+    // What a Los Angeles run keeps: the store is type-erased, so any value stands in for an encoding.
+    let never = || false;
+    opai.inner
+        .retained
+        .get_or_compute("photo|dt_losangeles_encoder_fp32|cpu", &never, || Ok(0_u8))
+        .unwrap();
+    assert_eq!(opai.inner.retained.len(), 1);
+
+    opai.release_sessions();
+
+    assert_eq!(
+        opai.inner.retained.len(),
+        0,
+        "an encoding computed with the released sessions survived the release, so the next point would not re-encode"
+    );
+}
+
+#[tokio::test]
 async fn a_finished_initialization_is_one_span_holding_its_installs() {
     let server = HfServer::start();
     let root = tempfile::tempdir().unwrap();

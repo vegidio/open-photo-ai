@@ -401,7 +401,7 @@ impl Backend for Fake {
     stub_backend_runs!(
         "nothing here runs a graph with more than one output, or one fed a value beside its image";
         run_named_outputs,
-        run_weighted,
+        run_weighted, run_named,
     );
 }
 

@@ -260,6 +260,164 @@ pub(crate) fn run_named_outputs(
     accept_named(outputs, &extracted).map_err(|error| ort::Error::new(error.to_string()))
 }
 
+/// One input to a graph with several, addressed by the name the graph declares it under.
+///
+/// The values are numbers rather than a typed buffer: the graph states each input's element type, and
+/// [`run_named`] builds the tensor in that type, so a caller never restates — and can never contradict — a dtype the
+/// graph already declares. Los Angeles's decoder declares its label `int64` and its point `float`, and a caller
+/// hands over `1.0` and `[x, y]` alike.
+pub(crate) struct NamedInput<'a> {
+    /// The input's name, as the graph declares it.
+    pub(crate) name: &'a str,
+    /// Its shape, including the batch axis.
+    pub(crate) shape: &'a [usize],
+    /// Its values, row-major.
+    pub(crate) values: &'a [f32],
+}
+
+/// The element types [`run_named`] can build an input in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InputType {
+    /// `float`, built from the values as they are.
+    Float32,
+    /// `int64`, built from the values rounded to the nearest integer.
+    Int64,
+}
+
+/// What `run_named` refuses before running anything.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum NamedInputError {
+    /// The graph declares no input of that name.
+    #[error("the model declares no input named {name}")]
+    Absent {
+        /// What was asked for.
+        name: String,
+    },
+    /// The graph declares the input in a type this cannot build.
+    #[error("the model declares {name} as {declared}, which no input here is built as")]
+    Unsupported {
+        /// The input.
+        name: String,
+        /// What the graph declares, as the runtime spells it.
+        declared: String,
+    },
+    /// The values do not fill the shape.
+    #[error("{name} holds {values} values, but its shape {shape:?} needs {expected}")]
+    Length {
+        /// The input.
+        name: String,
+        /// How many values were handed over.
+        values: usize,
+        /// The shape they were declared at.
+        shape: Vec<usize>,
+        /// How many that shape holds.
+        expected: usize,
+    },
+}
+
+/// The element type `name` is built in, from what the graph declares for it. Pure, so the decision is tested without a
+/// runtime.
+pub(crate) fn input_type(
+    name: &str,
+    declared: Option<Option<ort::value::TensorElementType>>,
+) -> Result<InputType, NamedInputError> {
+    use ort::value::TensorElementType;
+
+    match declared {
+        None => Err(NamedInputError::Absent { name: name.to_string() }),
+        Some(Some(TensorElementType::Float32)) => Ok(InputType::Float32),
+        Some(Some(TensorElementType::Int64)) => Ok(InputType::Int64),
+        Some(other) => Err(NamedInputError::Unsupported {
+            name: name.to_string(),
+            declared: other.map_or_else(|| "a non-tensor".to_string(), |ty| format!("{ty:?}")),
+        }),
+    }
+}
+
+/// Checks that `input`'s values fill its shape.
+fn check_length(input: &NamedInput<'_>) -> Result<(), NamedInputError> {
+    let expected = input.shape.iter().product::<usize>();
+
+    if input.values.len() == expected {
+        return Ok(());
+    }
+
+    Err(NamedInputError::Length {
+        name: input.name.to_string(),
+        values: input.values.len(),
+        shape: input.shape.to_vec(),
+        expected,
+    })
+}
+
+/// Runs `inputs` against `handle`, each fed to the graph input it names in the element type the graph declares for it,
+/// and writes each of `outputs` back by its name.
+///
+/// [`run_named_outputs`]' counterpart for a graph with several inputs. Every output is extracted and checked before
+/// any is written, exactly as there, so **no buffer is written on any failure**.
+///
+/// # Errors
+///
+/// [`ort::Error`] where an input is absent, declared in a type not built here, or does not fill its shape; where the
+/// run itself failed; or where [`accept_named`] rejects what came back.
+pub(crate) fn run_named(
+    handle: &SessionHandle<Session>,
+    inputs: &[NamedInput<'_>],
+    outputs: &mut [NamedOutput<'_>],
+) -> Result<(), ort::Error> {
+    let refused = |error: NamedInputError| ort::Error::new(error.to_string());
+
+    let mut session = handle.session();
+
+    // Built before the run and held for it: an `int64` input is a fresh buffer the tensor view borrows.
+    let mut floats: Vec<(&str, &NamedInput<'_>)> = Vec::new();
+    let mut integers: Vec<(&str, &NamedInput<'_>, Vec<i64>)> = Vec::new();
+
+    for input in inputs {
+        check_length(input).map_err(refused)?;
+
+        let declared = session
+            .inputs()
+            .iter()
+            .find(|outlet| outlet.name() == input.name)
+            .map(|outlet| outlet.dtype().tensor_type());
+
+        match input_type(input.name, declared).map_err(refused)? {
+            InputType::Float32 => floats.push((input.name, input)),
+            InputType::Int64 => {
+                integers.push((input.name, input, input.values.iter().map(|value| value.round() as i64).collect()));
+            }
+        }
+    }
+
+    let mut fed: Vec<(std::borrow::Cow<'_, str>, ort::session::SessionInputValue<'_>)> =
+        Vec::with_capacity(inputs.len());
+
+    for (name, input) in &floats {
+        let tensor = TensorRef::from_array_view((input.shape.to_vec(), input.values))?;
+        fed.push(((*name).into(), tensor.into()));
+    }
+
+    for (name, input, values) in &integers {
+        let tensor = TensorRef::from_array_view((input.shape.to_vec(), values.as_slice()))?;
+        fed.push(((*name).into(), tensor.into()));
+    }
+
+    let produced = session.run(fed)?;
+
+    let mut extracted: Vec<(&str, Option<&[f32]>)> = Vec::with_capacity(outputs.len());
+    for output in outputs.iter() {
+        let value = match produced.get(output.name) {
+            Some(value) => Some(value.try_extract_tensor::<f32>()?.1),
+            None => None,
+        };
+
+        extracted.push((output.name, value));
+    }
+
+    accept_named(outputs, &extracted).map_err(|error| ort::Error::new(error.to_string()))
+}
+
 // This crate's own error rather than an `ort::Error`, for the reason `GraphOutput` gives. Naming the output is the whole
 // point of addressing them by name: "the model returned 33600 floats where 67200 were expected" says nothing about
 // which of three tensors is wrong.
@@ -758,6 +916,42 @@ mod tests {
         assert!(
             matches!(error, super::GraphOutput::Length { .. }),
             "reported as something other than the model's: {error}"
+        );
+    }
+
+    #[test]
+    fn an_input_is_built_in_the_type_its_graph_declares() {
+        use super::{InputType, NamedInputError, input_type};
+        use rust_sak::ai::ort::value::TensorElementType;
+
+        assert_eq!(input_type("input_points", Some(Some(TensorElementType::Float32))), Ok(InputType::Float32));
+        assert_eq!(input_type("input_labels", Some(Some(TensorElementType::Int64))), Ok(InputType::Int64));
+
+        assert_eq!(
+            input_type("input_labels", None),
+            Err(NamedInputError::Absent { name: "input_labels".to_string() })
+        );
+        assert!(matches!(
+            input_type("mask", Some(Some(TensorElementType::Bool))),
+            Err(NamedInputError::Unsupported { .. })
+        ));
+        assert!(matches!(input_type("sequence", Some(None)), Err(NamedInputError::Unsupported { .. })));
+    }
+
+    #[test]
+    fn an_input_whose_values_do_not_fill_its_shape_is_refused() {
+        use super::{NamedInput, NamedInputError, check_length};
+
+        let shape = [1, 1, 1, 2];
+        assert_eq!(check_length(&NamedInput { name: "input_points", shape: &shape, values: &[1.0, 2.0] }), Ok(()));
+        assert_eq!(
+            check_length(&NamedInput { name: "input_points", shape: &shape, values: &[1.0] }),
+            Err(NamedInputError::Length {
+                name: "input_points".to_string(),
+                values: 1,
+                shape: vec![1, 1, 1, 2],
+                expected: 2
+            })
         );
     }
 }

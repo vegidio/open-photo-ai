@@ -82,7 +82,7 @@ impl Point {
     }
 
     /// This point rounded to a hundredth of a pixel on each axis, which is what [`Face::new`] accepts.
-    fn quantized(self) -> Self {
+    pub(crate) fn quantized(self) -> Self {
         Self { x: quantize(self.x), y: quantize(self.y) }
     }
 

@@ -27,7 +27,7 @@ use super::color_balance::{ColorBalance, ColorBalanceVariant};
 use super::colorization::{Colorization, ColorizationVariant};
 use super::denoise::{Denoise, DenoiseVariant};
 use super::detection::{Detection, DetectionVariant};
-use super::face::Faces;
+use super::face::{Faces, Point};
 use super::face_recovery::{FaceRecovery, FaceRecoveryVariant};
 use super::fidelity::Fidelity;
 use super::light_adjustment::{LightAdjustment, LightAdjustmentVariant};
@@ -41,8 +41,9 @@ use super::subject::Subject;
 
 /// Why a request naming a model could not be turned into a run.
 ///
-/// The two ways a request can be wrong, and there is no third: what a caller supplies beyond the codename and the
-/// precision is values that were bounded when they were built. See this module's header.
+/// A request can name the wrong model or precision, name a parameter nothing takes, or leave out the one parameter
+/// that has no neutral value: the point an object selection is made at. Everything else a caller supplies beyond the
+/// codename and the precision is values that were bounded when they were built. See this module's header.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BuildError {
     /// No variant of that family carries that codename.
@@ -71,6 +72,16 @@ pub enum BuildError {
         /// What was asked for, as the caller spelled it.
         name: String,
     },
+
+    /// The model requires a parameter that has no neutral value, and none was supplied: Los Angeles built without
+    /// the point whose object it selects.
+    #[error("`{codename}` cannot be built without a `{name}`")]
+    MissingParameter {
+        /// The model that requires it, borrowed from the row that publishes it.
+        codename: &'static str,
+        /// The parameter's published name.
+        name: &'static str,
+    },
 }
 
 /// The per-run values a model is built with, as distinct from the bounds the catalogue publishes for them.
@@ -96,6 +107,11 @@ pub struct ParameterValues {
     fidelity: Fidelity,
     /// The faces a face-recovery run restores, as a detection run found them.
     faces: Faces,
+    /// The point an object selection is made at, in the photograph's own pixels.
+    ///
+    /// The one value with no neutral default, so it is optional here and a row that requires it is refused without
+    /// it rather than built at an invented point.
+    point: Option<Point>,
 }
 
 impl ParameterValues {
@@ -114,6 +130,7 @@ impl ParameterValues {
             bias: Bias::clamped(0.0),
             fidelity: Fidelity::MAXIMUM,
             faces: Faces::empty(),
+            point: None,
         }
     }
 
@@ -149,6 +166,13 @@ impl ParameterValues {
     #[must_use]
     pub fn with_faces(mut self, faces: Faces) -> Self {
         self.faces = faces;
+        self
+    }
+
+    /// These values with `point` as the point an object selection is made at, in the photograph's own pixels.
+    #[must_use]
+    pub fn with_point(mut self, point: Point) -> Self {
+        self.point = Some(point);
         self
     }
 
@@ -270,7 +294,15 @@ impl VariantEntry {
                 let variant = DetectionVariant::from_codename(codename, precision).ok_or_else(unpublished)?;
 
                 return Ok(Subject::Analysis(match variant {
-                    DetectionVariant::NewYork(precision) => Detection::newyork(precision),
+                    DetectionVariant::NewYork(precision) => Detection::newyork(precision).into(),
+                    DetectionVariant::LosAngeles(precision) => {
+                        let point = values.point.ok_or(BuildError::MissingParameter {
+                            codename,
+                            name: super::catalogue::POINT_PARAMETER_NAME,
+                        })?;
+
+                        Detection::losangeles(precision, point).into()
+                    }
                 }));
             }
             Family::Denoise => match DenoiseVariant::from_codename(codename, precision).ok_or_else(unpublished)? {
@@ -524,6 +556,36 @@ mod tests {
 
         let kyoto = upscale("kyoto").build(Precision::Fp32, &values_for(upscale("kyoto"))).expect("published");
         assert!(matches!(kyoto, Subject::Enhancement(_)), "an upscale was carried as an analysis");
+    }
+
+    #[test]
+    fn a_point_taking_row_built_without_a_point_is_refused_naming_the_point() {
+        let losangeles = VariantEntry::published(Family::Detection, "losangeles").expect("detection publishes it");
+
+        for precision in [Precision::Fp32, Precision::Fp16] {
+            let refused = losangeles.build(precision, &ParameterValues::new()).expect_err("there is no neutral point");
+
+            assert_eq!(refused, BuildError::MissingParameter { codename: "losangeles", name: "point" });
+            assert_eq!(refused.to_string(), "`losangeles` cannot be built without a `point`");
+        }
+    }
+
+    #[test]
+    fn a_point_taking_row_built_with_a_point_is_the_selection_at_that_point() {
+        let losangeles = VariantEntry::published(Family::Detection, "losangeles").expect("detection publishes it");
+        let point = Point::new(120.5, 64.25);
+
+        let built = losangeles
+            .build(Precision::Fp16, &ParameterValues::new().with_point(point))
+            .expect("Los Angeles is published at FP16");
+
+        assert_eq!(
+            built,
+            Subject::Analysis(super::super::operation::Analysis::Selection(Detection::losangeles(
+                FloatPrecision::Fp16,
+                point
+            )))
+        );
     }
 
     #[test]

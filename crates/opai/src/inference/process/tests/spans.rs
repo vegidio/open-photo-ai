@@ -60,7 +60,7 @@ impl Backend for Through {
         <Fake as Backend>::run_tile(handle, input, output)
     }
 
-    stub_backend_runs!("a Kyoto pass takes the tile seam"; run_graph, run_named_outputs, run_weighted);
+    stub_backend_runs!("a Kyoto pass takes the tile seam"; run_graph, run_named_outputs, run_weighted, run_named);
 }
 
 /// The one child of `parent` named `name`.

@@ -26,8 +26,10 @@
 //! What is loaded is independent of both: a resident session is filed under its artifact and provider, so
 //! every operation needing one graph shares it.
 //!
-//! [`Detection`] is the one family whose result is not an image: it produces a [`DetectionOutput`] (a set of
-//! [`Face`]s), which [`FaceRecovery`] takes as the faces to restore.
+//! [`Detection`] is the one family whose result is not an image. New York produces a [`DetectionOutput`] (a set of
+//! [`Face`]s), which [`FaceRecovery`] takes as the faces to restore; Los Angeles produces the [`Silhouette`] of the
+//! object under a point. Both run through [`Opai::execute`], and which of the two a run returns follows from the
+//! constructor that built it.
 //!
 //! # Putting a model on disk
 //!
@@ -125,6 +127,36 @@
 //! A stop also withdraws a run from a shared model transfer rather than aborting it outright — bytes already
 //! moved stay on disk for the next run to resume onto.
 //!
+//! # Selecting an object
+//!
+//! [`Detection::losangeles`] selects the object under a point of the photograph, in the photograph's own pixels — the
+//! unframed photograph, as decoded. [`Opai::prepare`] installs and opens the model and encodes the photograph ahead of
+//! the first point, so each point after it runs only the decoder, a few milliseconds. The encoding is kept in memory,
+//! shared by every point on that photograph, and released with the sessions.
+//!
+//! A [`Silhouette`] is added to or subtracted from a [`Mask`]: 8-bit coverage at the photograph's size, independent of
+//! framing, which [`Mask::to_binary`] exports as a black-and-white image cut at half coverage.
+//!
+//! ```no_run
+//! # async fn run(opai: &opai::Opai, picture: &opai::Picture) -> Result<(), Box<dyn std::error::Error>> {
+//! use opai::{Detection, DetectionVariant, Executed, FloatPrecision, ImageFormat, Mask, Point};
+//!
+//! // When the surface that asks for points opens: install, open, encode.
+//! opai.prepare(picture, DetectionVariant::LosAngeles(FloatPrecision::Fp16), None).await?;
+//!
+//! // Each click: only the decoder runs.
+//! let click = Detection::losangeles(FloatPrecision::Fp16, Point::new(812.0, 440.5));
+//! let Executed { value: silhouette, .. } = opai.execute(picture, &click, None).await?;
+//!
+//! let (width, height) = picture.dimensions();
+//! let mut mask = Mask::new(width, height);
+//! silhouette.add_to(&mut mask);
+//!
+//! opai::image::save(std::sync::Arc::new(mask.to_binary()), "mask.png", ImageFormat::Png, None).await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! # The run cache
 //!
 //! Each step's result is kept, so repeating a step already seen is a read, not a run — no model installed,
@@ -134,7 +166,9 @@
 //! depth. The execution provider is deliberately excluded — same enhancement, same key, whichever processor
 //! made it — and a caller needing a real run per provider turns the cache off.
 //!
-//! An analysis is kept too, under its own encoding, and the two kinds of entry cannot be read as one another.
+//! An analysis is kept too, under its own encoding, and the two kinds of entry cannot be read as one another. An
+//! object selection is the exception: it is never stored, because what is worth keeping is the photograph's encoding,
+//! which it keeps in memory itself.
 //!
 //! An entry expires 24 hours after being stored; space is reclaimed by a sweep on store open. Nothing bounds
 //! the store by size.
@@ -212,7 +246,9 @@ pub use error::{InferenceError, InitError, StorageError, UnsupportedReason};
 use rust_sak::ai::ort;
 // Re-exported so a caller of this crate's image functions doesn't need `rust-sak` in its own manifest — it's
 // pinned by git tag and unpublished.
-pub use image::{EncodeOptions, ImageError, ImageFormat, ImageInfo, ImageIoError, Picture, RawFormat, RawImageInfo};
+pub use image::{
+    EncodeOptions, ImageError, ImageFormat, ImageInfo, ImageIoError, Mask, Picture, RawFormat, RawImageInfo,
+};
 /// The inference vocabulary needed to ask for a run or read its report. The module stays private.
 pub use inference::depth::OutputDepth;
 pub use inference::execute::{ExecuteOptions, Executed};
@@ -229,8 +265,8 @@ pub use models::{
     DetectionVariant, Face, FaceRecovery, FaceRecoveryParams, FaceRecoveryVariant, Faces, Family, FamilyEntry,
     Fidelity, FloatPrecision, GraphRole, GraphSet, LightAdjustment, LightAdjustmentParams, LightAdjustmentVariant,
     Operation, OsakaPrecision, ParameterEntry, ParameterKind, ParameterValues, Pass, Point, Precision, RangeError,
-    Rect, Resolution, Scale, Sharpen, SharpenParams, SharpenVariant, Strength, Subject, UnknownRole, Upscale,
-    UpscaleParams, UpscaleVariant, VariantEntry, catalogue,
+    Rect, Resolution, Scale, Sharpen, SharpenParams, SharpenVariant, Silhouette, Strength, Subject, UnknownRole,
+    Upscale, UpscaleParams, UpscaleVariant, VariantEntry, catalogue,
 };
 pub use pipeline::TileCount;
 pub use progress::{Dependency, OnPlan, OnProgress, Phase, PlannedDependency, Progress};
@@ -394,6 +430,9 @@ struct Inner {
     /// Not a `static`: built against *this* initialization's provider report, since two `Opai`s in one process
     /// are two applications with two configuration directories.
     sessions: Sessions,
+    /// What data pipelines keep in memory between runs over one photograph — Los Angeles's encoding — so a second
+    /// click on it decodes without encoding again. Cleared with the sessions, and swept on their schedule.
+    retained: Arc<pipeline::Retained>,
     /// The results of enhancements already carried out, so repeating one is a read rather than a run.
     ///
     /// Opening the same directory twice in one process yields one shared store rather than a lock failure.
@@ -464,6 +503,18 @@ impl pipeline::Backend for Opai {
         outputs: &mut [pipeline::session::NamedOutput<'_>],
     ) -> Result<(), Self::Error> {
         pipeline::session::run_named_outputs(handle, input, input_shape, outputs)
+    }
+
+    fn run_named(
+        handle: &sessions::SessionHandle<Self::Session>,
+        inputs: &[pipeline::session::NamedInput<'_>],
+        outputs: &mut [pipeline::session::NamedOutput<'_>],
+    ) -> Result<(), Self::Error> {
+        pipeline::session::run_named(handle, inputs, outputs)
+    }
+
+    fn retained(&self) -> &Arc<pipeline::Retained> {
+        &self.inner.retained
     }
 
     fn run_weighted(
@@ -799,10 +850,11 @@ impl Opai {
     /// **One operation, not a chain** — chaining is a property of pixels, and there's nothing to chain when the
     /// result is a measurement.
     ///
-    /// **The result type is the operation's own.** [`Analysis`] carries this path and [`DataOperation`] names
-    /// what it produces (e.g. detection produces [`Faces`]); a picture-producing operation can't be put here at
-    /// all, since it's typed as [`Operation`] and this takes [`Analysis`] — a compile-time distinction, not a
-    /// runtime refusal.
+    /// **The result type is the operation's own.** [`DataOperation`] names what each operation produces —
+    /// [`Detection::newyork`] produces [`Faces`] and [`Detection::losangeles`] a [`Silhouette`] — so the result is
+    /// `Executed<O::Output>` with nothing to state and nothing to unwrap. A picture-producing operation can't be put
+    /// here at all, since it is an [`Operation`] and does not satisfy the bound — a compile-time distinction, not a
+    /// runtime refusal. [`Analysis`] is what to keep a detection in, not what to run.
     ///
     /// ```no_run
     /// # async fn run(opai: &opai::Opai, picture: &opai::Picture) -> Result<(), opai::InferenceError> {
@@ -812,6 +864,11 @@ impl Opai {
     /// let Executed { value: faces, .. } = opai.execute(picture, &detection, None).await?;
     ///
     /// println!("{} faces", faces.len());
+    ///
+    /// let selection = Detection::losangeles(FloatPrecision::Fp16, opai::Point::new(320.0, 240.0));
+    /// let Executed { value: silhouette, .. } = opai.execute(picture, &selection, None).await?;
+    ///
+    /// println!("selected with a score of {}", silhouette.score());
     /// # Ok(())
     /// # }
     /// ```
@@ -825,19 +882,52 @@ impl Opai {
     /// transfers or opens — reporting [`ProviderVerdict::NothingExecuted`], with progress still reaching its
     /// maximum. Set [`ExecuteOptions::cache`] to `false` for a run that must actually execute.
     ///
+    /// **A selection is never stored.** A [`Detection::losangeles`] run declines the store as though
+    /// [`ExecuteOptions::cache`] were `false`: its expensive half, the photograph's encoding, is kept in memory by the
+    /// selection itself (see [`prepare`](Self::prepare)), and what remains is a decoder pass cheaper than a store round
+    /// trip, asked for at points that are rarely asked for twice.
+    ///
     /// Losing the store just costs a re-run, never surfaces as an error.
     ///
     /// # Errors
     ///
     /// [`InferenceError`], and in every case **no result at all** — an empty [`Faces`] is a legitimate finding,
     /// so it can't be substituted for an error.
-    pub async fn execute(
+    pub async fn execute<O: DataOperation>(
         &self,
         source: &Picture,
-        analysis: &Analysis,
+        operation: &O,
         options: Option<ExecuteOptions>,
-    ) -> Result<Executed<Faces>, InferenceError> {
-        inference::execute::execute(self, self.inner.cache.handle().as_ref(), source, analysis, options).await
+    ) -> Result<Executed<O::Output>, InferenceError> {
+        inference::execute::execute(self, self.inner.cache.handle().as_ref(), source, operation, options).await
+    }
+
+    /// Gets a detection variant ready for `source` before it is first run, and reports what its sessions opened on.
+    ///
+    /// Installs the variant's graphs, reporting the transfer as progress exactly as a run does, and opens their
+    /// sessions. For [`DetectionVariant::LosAngeles`] it also **encodes the photograph**, so the first point
+    /// [`execute`](Self::execute)d on it pays only for the decoder. For New York, preparing is installing and opening.
+    ///
+    /// It takes the variant rather than an operation because no point exists yet: call it when the surface that will
+    /// ask for points opens.
+    ///
+    /// Nothing is pinned. The sessions stay resident, and the encoding kept, under the same fifteen-minute idle rule
+    /// as any other session, and both go on [`release_sessions`](Self::release_sessions). A point after that rebuilds
+    /// and re-encodes, which is correct and only slower.
+    ///
+    /// `options` is [`ExecuteOptions`]; its `cache` field is not read, as nothing here is stored.
+    ///
+    /// # Errors
+    ///
+    /// [`InferenceError`]: [`Cancelled`](InferenceError::Cancelled) where `options.cancel` was cancelled, and then
+    /// **no encoding is kept**, as none is for any other failure.
+    pub async fn prepare(
+        &self,
+        source: &Picture,
+        variant: DetectionVariant,
+        options: Option<ExecuteOptions>,
+    ) -> Result<ProviderReport, InferenceError> {
+        inference::prepare::prepare(self, source, variant, options).await
     }
 
     /// Analyses `source` and returns the enhancements that photograph calls for.
@@ -930,6 +1020,9 @@ impl Opai {
     /// drops. Where nothing is in use, native resources free **before this returns**.
     pub fn release_sessions(&self) {
         self.inner.sessions.cache().clear();
+        // What was computed with those sessions goes with them: a photograph encoded before the release is encoded
+        // again on its next point.
+        self.inner.retained.clear();
     }
 }
 

@@ -174,7 +174,13 @@ impl Opai {
             models,
             std::sync::Arc::clone(&usage),
         );
-        let inner = Inner { name: name.to_string(), config_dir: app_dir, claim, models, sessions, cache, usage };
+        // Beside the sessions and on their schedule: what a data pipeline kept for a photograph lives as long as the
+        // model that computed it would, and is swept by the same idle rule.
+        let retained = std::sync::Arc::new(crate::pipeline::Retained::default());
+        crate::pipeline::retained::spawn_sweeper(&retained);
+
+        let inner =
+            Inner { name: name.to_string(), config_dir: app_dir, claim, models, sessions, retained, cache, usage };
 
         Ok((Self { inner: std::sync::Arc::new(inner) }, installed))
     }

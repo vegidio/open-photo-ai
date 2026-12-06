@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::super::catalogue::POINT_PARAMETER;
 use super::super::precision::{FloatPrecision, Precision};
 use super::super::simple::SimpleVariant;
 
@@ -13,26 +14,34 @@ use rust_sak::ai::{ExecutionMode, Tuning};
 /// New York, the RetinaFace detector and the only face-detection model published.
 pub(crate) const NEW_YORK: SimpleVariant = SimpleVariant { codename: "newyork", label: "New York", parameters: &[] };
 
+/// Los Angeles, the SlimSAM-77 object segmenter: an image encoder and a one-point prompt decoder.
+///
+/// The one detection row that takes a parameter: the point whose object it selects, supplied by a click.
+pub(crate) const LOS_ANGELES: SimpleVariant =
+    SimpleVariant { codename: "losangeles", label: "Los Angeles", parameters: &POINT_PARAMETER };
+
 /// Every detection row, in the order a chooser should offer them. Read by the catalogue.
-pub(crate) const ALL: [SimpleVariant; 1] = [NEW_YORK];
+pub(crate) const ALL: [SimpleVariant; 2] = [NEW_YORK, LOS_ANGELES];
 
 // The precision travels inside the variant rather than beside it as one shared enum plus a check.
 /// Which detection model an operation runs, and at which precision.
 ///
-/// The precision travels **inside** the variant, in the domain this model is published in. New York ships FP32 and
+/// The precision travels **inside** the variant, in the domain this model is published in. Both models ship FP32 and
 /// FP16 and nothing else, so `dt_newyork_int8` is not a request this refuses — it does not compile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "codename", content = "precision", rename_all = "lowercase")]
 pub enum DetectionVariant {
-    /// New York.
+    /// New York, the face detector.
     NewYork(FloatPrecision),
+    /// Los Angeles, the object segmenter.
+    LosAngeles(FloatPrecision),
 }
 
 impl DetectionVariant {
     /// The precision this variant was asked for, widened to the common currency artifact names are composed from.
     pub fn precision(self) -> Precision {
         match self {
-            Self::NewYork(precision) => precision.into(),
+            Self::NewYork(precision) | Self::LosAngeles(precision) => precision.into(),
         }
     }
 
@@ -71,6 +80,14 @@ impl DetectionVariant {
             Self::NewYork(_) => {
                 Tuning { cuda_prefer_nhwc: true, execution_mode: ExecutionMode::Sequential, ..Tuning::default() }
             }
+            // Los Angeles: the defaults everywhere, which on CoreML are an MLProgram over **all** compute units — the
+            // configuration slice 1 (`object-removal-1-model`) measured, at 76 / 4.10 ms (FP32) and 65 / 3.27 ms (FP16)
+            // per encode / click, each graph one partition.
+            //
+            // The setting that must never be added is `CPUAndNeuralEngine`: under it the FP16 decoder's IoU scores
+            // collapse, so the best of the three masks is picked from noise and the selection is wrong while still
+            // looking like a selection. CUDA and TensorRT are untested here and stay on the defaults.
+            Self::LosAngeles(_) => Tuning::default(),
         }
     }
 
@@ -85,7 +102,28 @@ impl DetectionVariant {
     pub fn from_codename(codename: &str, precision: Precision) -> Option<Self> {
         let precision = FloatPrecision::narrow(precision)?;
 
-        [Self::NewYork(precision)].into_iter().find(|variant| variant.codename() == codename)
+        [Self::NewYork(precision), Self::LosAngeles(precision)]
+            .into_iter()
+            .find(|variant| variant.codename() == codename)
+    }
+
+    /// What preparing this variant runs, beside the subject its progress is reported as. The family's seam for
+    /// [`Opai::prepare`](crate::Opai::prepare), one arm per model.
+    pub(crate) fn preparation<B: crate::pipeline::Backend>(
+        self,
+    ) -> (crate::pipeline::SharedPrepare<B>, crate::models::Subject) {
+        use super::Detection;
+
+        match self {
+            Self::NewYork(precision) => {
+                let operation = Detection::newyork(precision);
+                (super::newyork::preparation(operation), operation.into())
+            }
+            Self::LosAngeles(precision) => (
+                super::losangeles::preparation(precision),
+                Detection::losangeles(precision, crate::models::Point::new(0.0, 0.0)).into(),
+            ),
+        }
     }
 
     /// The row backing this variant.
@@ -93,6 +131,7 @@ impl DetectionVariant {
         // An exhaustive match rather than a lookup, so a variant added later cannot compile without one.
         match self {
             Self::NewYork(_) => NEW_YORK,
+            Self::LosAngeles(_) => LOS_ANGELES,
         }
     }
 
@@ -113,13 +152,18 @@ pub(crate) mod tests {
 
     /// Every variant and precision pairing this family publishes.
     pub(crate) fn every_variant() -> Vec<DetectionVariant> {
-        FloatPrecision::ALL.iter().map(|precision| DetectionVariant::NewYork(*precision)).collect()
+        FloatPrecision::ALL
+            .iter()
+            .flat_map(|precision| [DetectionVariant::NewYork(*precision), DetectionVariant::LosAngeles(*precision)])
+            .collect()
     }
 
     #[test]
     fn every_variant_reports_its_label_codename_and_precision() {
         assert_eq!(DetectionVariant::NewYork(FloatPrecision::Fp32).label(), "New York");
         assert_eq!(DetectionVariant::NewYork(FloatPrecision::Fp32).codename(), "newyork");
+        assert_eq!(DetectionVariant::LosAngeles(FloatPrecision::Fp16).label(), "Los Angeles");
+        assert_eq!(DetectionVariant::LosAngeles(FloatPrecision::Fp16).codename(), "losangeles");
 
         for variant in every_variant() {
             assert!(
@@ -131,12 +175,30 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_family_publishes_exactly_one_variant_at_both_float_precisions() {
-        assert_eq!(ALL.len(), 1);
-        assert_eq!(
-            every_variant().iter().map(|variant| variant.precision()).collect::<Vec<_>>(),
-            vec![Precision::Fp32, Precision::Fp16]
-        );
+    fn the_family_publishes_two_variants_each_at_both_float_precisions() {
+        assert_eq!(ALL.map(|row| row.codename), ["newyork", "losangeles"]);
+
+        for row in ALL {
+            let precisions: Vec<Precision> =
+                every_variant().iter().filter(|v| v.codename() == row.codename).map(|v| v.precision()).collect();
+
+            assert_eq!(precisions, vec![Precision::Fp32, Precision::Fp16], "{}", row.codename);
+        }
+    }
+
+    #[test]
+    fn los_angeles_is_left_on_the_defaults_and_never_on_the_neural_engine_alone() {
+        // Slice 1 measured every graph as one partition under MLProgram on all compute units, and found that
+        // `CPUAndNeuralEngine` makes the FP16 decoder's IoU scores collapse — a wrong selection that still looks like
+        // one. The whole profile is pinned so that setting, added for symmetry with another model, fails here.
+        use rust_sak::ai::CoreMlComputeUnits;
+
+        for precision in FloatPrecision::ALL {
+            let profile = DetectionVariant::LosAngeles(precision).profile();
+
+            assert_ne!(profile.coreml_compute_units, CoreMlComputeUnits::CpuAndNeuralEngine, "at {precision:?}");
+            assert_eq!(profile, Tuning::default(), "at {precision:?}");
+        }
     }
 
     #[test]

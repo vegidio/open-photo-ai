@@ -150,7 +150,7 @@ mod tests {
         let handover = Handover::new(&inner, operations);
 
         let detecting = handover.detection();
-        let subject = Arc::new(Subject::Analysis(Detection::for_face_recovery()));
+        let subject = Arc::new(Subject::from(Detection::for_face_recovery()));
         for stage in detection {
             // The detection's own single-operation run, as `execute` reports it.
             detecting(&reported(&subject, stage.clone(), 1.0));

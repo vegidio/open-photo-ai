@@ -132,7 +132,7 @@ fn the_composed_identity_is_the_same_fixed_width_however_long_the_chain() {
 /// A detection operation, which is what the data path actually runs — the one family whose result is not a
 /// picture — as the subject a report and a key name it by.
 fn newyork() -> crate::models::Subject {
-    crate::models::Subject::Analysis(crate::models::Detection::newyork(FloatPrecision::Fp32))
+    crate::models::Subject::from(crate::models::Detection::newyork(FloatPrecision::Fp32))
 }
 
 #[test]

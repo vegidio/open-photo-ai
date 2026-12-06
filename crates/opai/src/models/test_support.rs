@@ -31,6 +31,7 @@ pub(crate) fn published_values(variant: &catalogue::VariantEntry) -> ParameterVa
     for parameter in variant.parameters {
         values = match parameter.kind {
             ParameterKind::Faces => values.with_faces(Faces::new([face::tests::face_at(12.34, 56.78, 90.12, 34.56)])),
+            ParameterKind::Point => values.with_point(face::Point::new(12.34, 56.78)),
             ParameterKind::Range { min, max, .. } => {
                 let midpoint = f64::midpoint(min, max);
 
@@ -152,7 +153,12 @@ pub(crate) fn every_operation() -> Vec<Operation> {
 pub(crate) fn every_analysis() -> Vec<Analysis> {
     detection::variant::tests::every_variant()
         .into_iter()
-        .map(|variant| Analysis::Detection(Detection::new(variant)))
+        .map(|variant| match variant {
+            detection::DetectionVariant::NewYork(precision) => Analysis::Detection(Detection::newyork(precision)),
+            detection::DetectionVariant::LosAngeles(precision) => {
+                Analysis::Selection(Detection::losangeles(precision, face::Point::new(12.34, 56.78)))
+            }
+        })
         .collect()
 }
 

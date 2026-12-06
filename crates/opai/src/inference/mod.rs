@@ -16,6 +16,7 @@ pub(crate) mod faces;
 pub(crate) mod handover;
 #[cfg(test)]
 mod live;
+pub(crate) mod prepare;
 pub(crate) mod process;
 pub(crate) mod progress;
 #[cfg(test)]

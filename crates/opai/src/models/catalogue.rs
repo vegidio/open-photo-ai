@@ -76,6 +76,12 @@ pub enum ParameterKind {
     /// There is no range to publish and no slider to draw. What it tells a front end is that this variant needs
     /// another operation's output before it can be built at all.
     Faces,
+    /// A point on the photograph, supplied by a click rather than by a control.
+    ///
+    /// Like [`Faces`](Self::Faces), there is no range and no slider. Unlike a range there is no neutral value either,
+    /// so a variant requiring one cannot be built without it: see
+    /// [`BuildError::MissingParameter`](super::build::BuildError::MissingParameter).
+    Point,
 }
 
 /// One parameter a variant takes, and what kind of value it is.
@@ -159,6 +165,13 @@ pub(crate) const FACES_AND_FIDELITY_PARAMETERS: [ParameterEntry; 2] = [
         kind: ParameterKind::Range { min: Fidelity::MIN, max: Fidelity::MAX, default: FIDELITY_DEFAULT },
     },
 ];
+
+/// What Los Angeles takes: the point on the photograph whose object it selects.
+pub(crate) const POINT_PARAMETER: [ParameterEntry; 1] =
+    [ParameterEntry { name: POINT_PARAMETER_NAME, kind: ParameterKind::Point }];
+
+/// How the point an object selection takes is named.
+pub(crate) const POINT_PARAMETER_NAME: &str = "point";
 
 /// How the set of faces a face-recovery run takes is named.
 ///
@@ -310,7 +323,7 @@ mod tests {
             .iter()
             .map(|entry| match entry.kind {
                 ParameterKind::Range { min, max, .. } => (entry.name, min, max),
-                ParameterKind::Faces => panic!("{} is not a range", entry.name),
+                ParameterKind::Faces | ParameterKind::Point => panic!("{} is not a range", entry.name),
             })
             .collect()
     }
@@ -457,7 +470,13 @@ mod tests {
         for entry in catalogue() {
             for variant in &entry.variants {
                 let precision = *variant.precisions.first().expect("a published variant offers a precision");
-                let neutral = ParameterValues::new();
+                // A point is supplied wherever one is published, because a row requiring one has no neutral value to
+                // fall back to and is refused without it. It is the one parameter this traversal does not move: a
+                // selection is never compared with another here, only built.
+                let neutral = match variant.parameters.iter().any(|parameter| parameter.kind == ParameterKind::Point) {
+                    true => ParameterValues::new().with_point(crate::models::Point::new(1.0, 2.0)),
+                    false => ParameterValues::new(),
+                };
                 let baseline = variant
                     .build(precision, &neutral)
                     .unwrap_or_else(|error| panic!("{} at {precision}: {error}", variant.codename));
@@ -566,16 +585,23 @@ mod tests {
     fn the_catalogue_names_the_model_that_detects_faces_and_the_two_that_restore_them() {
         // The reason detection is published at all: a front end that pre-detects reads the variant and its precisions
         // from here rather than naming that model itself, which is what the reference's frontend has to do.
-        assert_eq!(variants(Family::Detection), vec![("newyork", "New York")]);
-        assert_eq!(family_entry(Family::Detection).variants[0].precisions, vec![Precision::Fp32, Precision::Fp16]);
+        assert_eq!(variants(Family::Detection), vec![("newyork", "New York"), ("losangeles", "Los Angeles")]);
+        for entry in &family_entry(Family::Detection).variants {
+            assert_eq!(entry.precisions, vec![Precision::Fp32, Precision::Fp16], "{}", entry.codename);
+        }
 
         assert_eq!(variants(Family::FaceRecovery), vec![("athens", "Athens"), ("santorini", "Santorini")]);
     }
 
     #[test]
     fn the_catalogue_reports_that_detection_takes_no_parameter() {
-        // Because a detection run is its variant and precision alone.
-        assert!(parameters(Family::Detection).is_empty(), "detection published a parameter it does not take");
+        // Because a New York run is its variant and precision alone.
+        assert!(parameters(Family::Detection).is_empty(), "New York published a parameter it does not take");
+    }
+
+    #[test]
+    fn los_angeles_reports_the_point_it_needs_and_no_range() {
+        assert_eq!(variant_parameters(Family::Detection, "losangeles"), vec![("point", ParameterKind::Point)]);
     }
 
     #[test]
@@ -637,6 +663,11 @@ mod tests {
                     (Family::FaceRecovery, "faces"),
                     "{codename} published a set of faces outside the family that consumes one"
                 ),
+                ParameterKind::Point => assert_eq!(
+                    (family, codename, parameter.name),
+                    (Family::Detection, "losangeles", "point"),
+                    "a point was published by a model that selects nothing"
+                ),
             }
         }
     }
@@ -660,7 +691,7 @@ mod tests {
             .flat_map(|family| family_entry(family).variants[0].parameters.iter())
             .filter_map(|parameter| match parameter.kind {
                 ParameterKind::Range { default, .. } => Some((parameter.name, default)),
-                ParameterKind::Faces => None,
+                ParameterKind::Faces | ParameterKind::Point => None,
             })
             .collect();
 

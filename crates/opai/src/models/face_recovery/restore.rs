@@ -276,7 +276,7 @@ mod tests {
             unreachable!("the pipeline is handed its sessions; it never acquires one")
         }
 
-        stub_backend_runs!("a restoration run takes a declared-shape seam"; run_tile);
+        stub_backend_runs!("a restoration run takes a declared-shape seam"; run_tile, run_named);
 
         /// The single-input call, which is the one Santorini's graph takes. See [`Fake::run_weighted`].
         fn run_graph(

@@ -275,7 +275,7 @@ mod tests {
             unreachable!("the pipeline is handed its sessions; it never acquires one")
         }
 
-        stub_backend_runs!("a colour balance run takes a declared-shape seam"; run_tile);
+        stub_backend_runs!("a colour balance run takes a declared-shape seam"; run_tile, run_named);
 
         /// The single-input call, which is the only one this family's graphs take.
         fn run_graph(

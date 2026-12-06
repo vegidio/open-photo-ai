@@ -28,6 +28,8 @@ use opai::{
 // a published parameter reports, and the value a progress report names a run by — each reached only through the
 // crate root, as a front end reaches it.
 use opai::{Analysis, Fidelity, ParameterKind, Subject};
+// What object selection added: the silhouette a Los Angeles run produces and the mask it is accumulated into.
+use opai::{Mask, Silhouette};
 // What this slice added: the catalogue's inverse - the refusal a lookup or a build answers with, and the per-run
 // values a build is handed - reached only through the crate root, as a front end reaches them.
 use opai::{BuildError, ParameterValues};
@@ -330,9 +332,10 @@ fn the_face_vocabulary_is_reachable_from_the_crate_root() {
 /// Detection and face recovery, reached the way a front end that pre-detects and then restores would reach them.
 #[test]
 fn the_two_face_families_are_reachable_from_the_crate_root() {
-    // Detection's constructor returns an `Analysis`, because its result is a set of faces rather than an image — so
-    // naming the model is what decides which of the two run paths it is on, and a caller is never asked.
-    let detection: Analysis = Detection::newyork(FloatPrecision::Fp32);
+    // Detection's constructor returns a `Detection<Faces>`, because its result is a set of faces rather than an image
+    // — so naming the model is what decides which of the two run paths it is on, and a caller is never asked. `.into()`
+    // gives the carrier a front end keeps.
+    let detection: Analysis = Detection::newyork(FloatPrecision::Fp32).into();
     assert_eq!(detection.display_name(), "New York (FP32)");
     assert_eq!(detection.precision(), Precision::Fp32);
     assert_eq!(detection.cache_tag(), "dt-newyork-fp32");
@@ -343,9 +346,20 @@ fn the_two_face_families_are_reachable_from_the_crate_root() {
     );
 
     // The typed value is reachable by matching the carrier, exactly as an enhancement's is.
-    let Analysis::Detection(typed) = detection;
-    let typed: Detection = typed;
+    let Analysis::Detection(typed) = detection else {
+        panic!("a face detection was carried as a selection")
+    };
+    let typed: Detection<Faces> = typed;
     assert_eq!(typed.artifact().as_str(), "dt_newyork_fp32");
+
+    // Los Angeles, the other detection model, takes the point whose object it selects, and is carried in its own arm.
+    let selection: Detection<Silhouette> = Detection::losangeles(FloatPrecision::Fp16, Point::new(10.0, 20.0));
+    assert_eq!(selection.display_name(), "Los Angeles (FP16)");
+    assert_eq!(
+        selection.required_artifacts().iter().map(ArtifactId::as_str).collect::<Vec<_>>(),
+        vec!["dt_losangeles_encoder_fp16", "dt_losangeles_decoder_fp16"]
+    );
+    assert_eq!(Analysis::from(selection), Analysis::Selection(selection));
 
     let faces: Faces = Faces::new([face_at(12.34, 56.78, 90.12, 34.56), face_at(200.0, 100.5, 260.25, 170.75)]);
     let fidelity: Fidelity = Fidelity::new(0.5).expect("0.5 is in range");
@@ -487,7 +501,7 @@ fn the_catalogue_publishes_all_eight_families_to_the_crate_root() {
 
         match parameter.kind {
             ParameterKind::Range { min, max, .. } => (min, max),
-            ParameterKind::Faces => panic!("{name} is not a range"),
+            ParameterKind::Faces | ParameterKind::Point => panic!("{name} is not a range"),
         }
     };
 
@@ -505,6 +519,15 @@ fn the_catalogue_publishes_all_eight_families_to_the_crate_root() {
     assert_eq!((detection.codename, detection.label), ("newyork", "New York"));
     assert_eq!(detection.precisions, vec![Precision::Fp32, Precision::Fp16]);
     assert!(detection.parameters.is_empty(), "a detection run is its variant and precision alone");
+
+    // And which model selects objects: Los Angeles, whose one parameter is a point supplied by a click.
+    let losangeles: &VariantEntry = &entry(Family::Detection).variants[1];
+    assert_eq!((losangeles.codename, losangeles.label), ("losangeles", "Los Angeles"));
+    assert_eq!(losangeles.precisions, vec![Precision::Fp32, Precision::Fp16]);
+    assert_eq!(
+        losangeles.parameters.iter().map(|parameter| parameter.kind).collect::<Vec<_>>(),
+        vec![ParameterKind::Point]
+    );
 
     assert_eq!(
         entry(Family::FaceRecovery).variants.iter().map(|variant| variant.label).collect::<Vec<_>>(),
@@ -595,7 +618,7 @@ fn the_operation_seam_is_reachable_from_the_crate_root() {
 
     // The other carrier, for the other path. Both report the same five questions, which is what lets a consumer that
     // only reports on a run be written once over either — see `Subject`.
-    let analysis: Analysis = Detection::newyork(FloatPrecision::Fp32);
+    let analysis: Analysis = Detection::newyork(FloatPrecision::Fp32).into();
     let subject: Subject = Subject::Analysis(analysis);
     assert_eq!(subject.family(), Family::Detection);
     assert_eq!(subject.display_name(), analysis.display_name());
@@ -632,6 +655,7 @@ fn a_published_catalogue_row_can_be_turned_back_into_an_operation_from_the_crate
         for parameter in variant.parameters {
             values = match parameter.kind {
                 ParameterKind::Faces => values.with_faces(Faces::new([face_at(12.34, 56.78, 90.12, 34.56)])),
+                ParameterKind::Point => values.with_point(Point::new(12.34, 56.78)),
                 ParameterKind::Range { min, max, .. } => {
                     let midpoint = f64::midpoint(min, max);
 
@@ -1231,16 +1255,14 @@ async fn a_chain_can_be_built_and_run_through_the_public_surface_alone() {
 /// produces follows from the operation being run. There is no second parameter for a caller to state it in.
 #[tokio::test]
 async fn a_non_image_operation_can_be_built_and_run_through_the_public_surface_alone() {
-    // The operation, through the model's own constructor — detection takes no parameter, so its precision is all
-    // there is to give. What comes back is an `Analysis`, which is what `execute` takes: naming the model is what
-    // decided the path, so there was nothing for the caller to state and nothing to state wrongly.
-    let detection: Analysis = Detection::newyork(FloatPrecision::Fp32);
-    assert_eq!(detection.family(), Family::Detection);
-
-    // The typed value is still reachable by matching the carrier, exactly as an enhancement's is.
-    let Analysis::Detection(typed) = detection;
-    assert_eq!(Analysis::Detection(typed), detection);
-    assert_eq!(typed.artifact().as_str(), "dt_newyork_fp32");
+    // The operation, through the model's own constructor — New York takes no parameter, so its precision is all there
+    // is to give. What comes back is a `Detection<Faces>`, which is what `execute` takes and what decides its result
+    // type: naming the model is what decided the path, so there was nothing for the caller to state wrongly.
+    let detection: Detection<Faces> = Detection::newyork(FloatPrecision::Fp32);
+    let carried: Analysis = detection.into();
+    assert_eq!(carried.family(), Family::Detection);
+    assert_eq!(carried, Analysis::Detection(detection));
+    assert_eq!(detection.artifact().as_str(), "dt_newyork_fp32");
 
     let source = Picture::new(
         "/pictures/portrait.jpg",
@@ -1283,9 +1305,21 @@ async fn a_non_image_operation_can_be_built_and_run_through_the_public_surface_a
     // The entry point itself, pinned through a function pointer so that a change to any part of its signature stops
     // compiling here — including the `Executed<Faces>` that the operation, rather than this call site, decided.
     type Run<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Executed<Faces>, InferenceError>> + Send + 'a>>;
-    let execute: for<'a> fn(&'a Opai, &'a Picture, &'a Analysis, Option<ExecuteOptions>) -> Run<'a> =
-        |opai, source, analysis, options| Box::pin(opai.execute(source, analysis, options));
+    let execute: for<'a> fn(&'a Opai, &'a Picture, &'a Detection<Faces>, Option<ExecuteOptions>) -> Run<'a> =
+        |opai, source, detection, options| Box::pin(opai.execute(source, detection, options));
     let _ = execute;
+
+    // And a selection, whose result type is a silhouette for the same reason.
+    type Select<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Executed<Silhouette>, InferenceError>> + Send + 'a>>;
+    let select: for<'a> fn(&'a Opai, &'a Picture, &'a Detection<Silhouette>, Option<ExecuteOptions>) -> Select<'a> =
+        |opai, source, selection, options| Box::pin(opai.execute(source, selection, options));
+    let _ = select;
+
+    // Preparing takes the variant, because no point exists yet when the surface asking for one opens.
+    type Prepare<'a> = std::pin::Pin<Box<dyn Future<Output = Result<ProviderReport, InferenceError>> + Send + 'a>>;
+    let prepare: for<'a> fn(&'a Opai, &'a Picture, DetectionVariant, Option<ExecuteOptions>) -> Prepare<'a> =
+        |opai, source, variant, options| Box::pin(opai.prepare(source, variant, options));
+    let _ = prepare;
 
     // The picture the call above would be given, built the way `image::load` produces one. Named here rather than
     // only inside the pointer so that a change to what `execute` accepts on the way in stops compiling too.
@@ -1603,4 +1637,21 @@ fn the_storage_requests_are_reachable_from_the_crate_root() {
 
     fn error<E: std::error::Error + Send + Sync + 'static>() {}
     error::<StorageError>();
+}
+
+/// A mask, reached and exported through the crate root as a front end would: coverage in, black and white out.
+#[test]
+fn a_mask_is_built_and_exported_through_the_public_surface_alone() {
+    let mut mask: Mask = Mask::new(4, 2);
+    assert!(mask.is_empty());
+
+    mask.coverage_mut().put_pixel(1, 0, image::Luma([127]));
+    mask.coverage_mut().put_pixel(2, 1, image::Luma([128]));
+    assert!(!mask.is_empty());
+
+    let exported = mask.to_binary();
+    assert_eq!(exported.as_bytes(), &[0, 0, 0, 0, 0, 0, 255, 0]);
+
+    mask.clear();
+    assert!(mask.is_empty());
 }

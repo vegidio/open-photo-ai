@@ -136,7 +136,7 @@ pub use catalogue::{FamilyEntry, ParameterEntry, ParameterKind, VariantEntry, ca
 pub use color_balance::{ColorBalance, ColorBalanceParams, ColorBalanceVariant};
 pub use colorization::{Colorization, ColorizationVariant};
 pub use denoise::{Denoise, DenoiseParams, DenoiseVariant};
-pub use detection::{Detection, DetectionVariant};
+pub use detection::{Detection, DetectionVariant, Silhouette};
 pub use face::{Confidence, DetectionOutput, Face, Faces, Point, Rect};
 pub use face_recovery::{FaceRecovery, FaceRecoveryParams, FaceRecoveryVariant};
 pub use fidelity::Fidelity;

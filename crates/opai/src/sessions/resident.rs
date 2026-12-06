@@ -23,7 +23,7 @@ use super::flight::{Flight, Install, Interest};
 /// the build cost, capped at thirty minutes — because that scaling exists to cooperate with a memory budget this
 /// series defers, and carrying it without its reason would make "why is this model still resident" a calculation
 /// rather than a fact. Fifteen minutes is inside the range the reference's own floor and ceiling bracket.
-pub(super) const IDLE_LIFE: Duration = Duration::from_secs(15 * 60);
+pub(crate) const IDLE_LIFE: Duration = Duration::from_secs(15 * 60);
 
 /// How often the background task looks for sessions to release.
 ///
@@ -33,7 +33,7 @@ pub(super) const IDLE_LIFE: Duration = Duration::from_secs(15 * 60);
 /// use" would mean anything up to thirty. A quarter bounds that overshoot at under four minutes, and what it costs is
 /// three extra passes an hour over a map that holds a handful of entries and is already behind a lock a session build
 /// takes anyway.
-pub(super) const SWEEP_INTERVAL: Duration = Duration::from_secs(IDLE_LIFE.as_secs() / 4);
+pub(crate) const SWEEP_INTERVAL: Duration = Duration::from_secs(IDLE_LIFE.as_secs() / 4);
 
 /// What a resident session is filed under: the artifact, the provider it was actually built on, and whether it was
 /// built as a rung of the `Auto` ladder.

@@ -705,7 +705,7 @@ pub(crate) mod tests {
     #[test]
     fn a_detection_reads_as_face_recovery() {
         let mut image = ImageProgress::new(1, Path::new("a.jpg"));
-        image.report(&inference(Subject::Analysis(Detection::for_face_recovery()), Stage::Running, 0.03));
+        image.report(&inference(Subject::from(Detection::for_face_recovery()), Stage::Running, 0.03));
 
         assert_eq!(image.row(false).to_string(), "🖼️ [  3%] Applying Face Recovery to     a.jpg");
     }
@@ -929,7 +929,7 @@ pub(crate) mod tests {
     fn a_cached_enhancement_is_counted_once_and_a_cached_detection_not_at_all() {
         let denoise =
             Subject::Enhancement(opai::Denoise::stockholm(FloatPrecision::Fp32, opai::Strength::clamped(1.0)));
-        let detection = Subject::Analysis(Detection::for_face_recovery());
+        let detection = Subject::from(Detection::for_face_recovery());
         let mut image = ImageProgress::new(1, Path::new("a.jpg"));
 
         image.report(&inference(detection, Stage::Cached, 0.1));

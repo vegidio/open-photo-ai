@@ -150,7 +150,7 @@ impl Backend for Filtering {
         <test_support::Fake as Backend>::run_tile(handle, input, output)
     }
 
-    stub_backend_runs!("a denoise takes the tile seam"; run_graph, run_named_outputs, run_weighted);
+    stub_backend_runs!("a denoise takes the tile seam"; run_graph, run_named_outputs, run_weighted, run_named);
 }
 
 /// One finished enhancement over a small picture, through [`Filtering`].

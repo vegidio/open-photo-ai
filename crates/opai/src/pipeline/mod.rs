@@ -26,6 +26,7 @@
 // network.
 
 mod backend;
+pub(crate) mod retained;
 pub(crate) mod session;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -38,6 +39,7 @@ use imaging::present::{Plan, plan, presented};
 use imaging::tensor::{Channel, Normalisation};
 
 pub(crate) use backend::Backend;
+pub(crate) use retained::{Keep, Retained};
 use session::GraphShape;
 
 use crate::error::InferenceError;
@@ -175,6 +177,9 @@ pub(crate) trait DataPipeline<B: Backend>: Model<B> {
     /// `sessions` are the handles [`sessions`](Model::sessions) asked for, acquired in that order and borrowed for
     /// the duration of the call, exactly as [`ImagePipeline::run`]'s are and with the same guarantee behind the borrow.
     ///
+    /// `keep` is where the pipeline may keep what it computed from this photograph for its next run over it — Los
+    /// Angeles's encoding — and is ignored by a pipeline with nothing worth keeping.
+    ///
     /// `progress` is reported over the whole operation, `0.0..=1.0`, and is `None` where nobody is listening.
     /// `cancelled` is checked on whatever schedule the pipeline's own unit of work gives it.
     ///
@@ -186,9 +191,28 @@ pub(crate) trait DataPipeline<B: Backend>: Model<B> {
         &self,
         input: &DynamicImage,
         sessions: &[SessionHandle<B::Session>],
+        keep: Keep<'_>,
         progress: Option<&dyn Fn(f64)>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Self::Output, InferenceError>;
+
+    /// Does whatever can be done for `input` before the operation's parameters are known, so the first run pays less:
+    /// Los Angeles encodes the photograph into `keep`. Sessions are as [`run`](Self::run)'s.
+    ///
+    /// A default that does nothing, which is right for every pipeline whose work all depends on its parameters.
+    ///
+    /// # Errors
+    ///
+    /// [`InferenceError`], and then nothing is kept.
+    fn prepare(
+        &self,
+        _input: &DynamicImage,
+        _sessions: &[SessionHandle<B::Session>],
+        _keep: Keep<'_>,
+        _cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), InferenceError> {
+        Ok(())
+    }
 }
 
 // An `Arc` rather than a `Box` for one mechanical reason: the run is handed to a blocking thread, which takes a
@@ -203,6 +227,40 @@ pub(crate) type Shared<B> = Arc<dyn ImagePipeline<B>>;
 // reporting on the runtime.
 /// A data pipeline as the execute driver holds it.
 pub(crate) type SharedData<B, T> = Arc<dyn DataPipeline<B, Output = T>>;
+
+/// What preparing an operation reaches, whatever its result type: its sessions, and [`DataPipeline::prepare`].
+///
+/// Object-safe and free of `Output`, which is what lets one driver prepare New York and Los Angeles alike, though a
+/// run of each produces something different.
+pub(crate) trait Preparable<B: Backend>: Model<B> {
+    /// [`DataPipeline::prepare`].
+    ///
+    /// # Errors
+    ///
+    /// As [`DataPipeline::prepare`].
+    fn prepare(
+        &self,
+        input: &DynamicImage,
+        sessions: &[SessionHandle<B::Session>],
+        keep: Keep<'_>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), InferenceError>;
+}
+
+impl<B: Backend, P: DataPipeline<B>> Preparable<B> for P {
+    fn prepare(
+        &self,
+        input: &DynamicImage,
+        sessions: &[SessionHandle<B::Session>],
+        keep: Keep<'_>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), InferenceError> {
+        DataPipeline::prepare(self, input, sessions, keep, cancelled)
+    }
+}
+
+/// A preparation as the driver holds it, shared with the blocking thread that runs it.
+pub(crate) type SharedPrepare<B> = Arc<dyn Preparable<B>>;
 
 /// A pipeline's own progress callback, with the `Option` unwrapped once.
 pub(crate) fn reporter(progress: Option<&dyn Fn(f64)>) -> impl Fn(f64) + '_ {

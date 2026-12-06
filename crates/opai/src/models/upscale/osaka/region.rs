@@ -239,7 +239,7 @@ mod tests {
             unreachable!("the region is handed sessions the chain already acquired")
         }
 
-        stub_backend_runs!("a region takes the shaped seam, never the tiled one"; run_tile);
+        stub_backend_runs!("a region takes the shaped seam, never the tiled one"; run_tile, run_named);
 
         fn run_graph(
             handle: &SessionHandle<Self::Session>,

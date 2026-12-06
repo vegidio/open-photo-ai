@@ -155,7 +155,9 @@ pub(crate) async fn execute<B: Backend, O: DataOperation>(
     // no runtime.
     let options = options.unwrap_or_default();
 
-    let cache = RunCache::for_run(cache, options.cache, source);
+    // An operation that declines the store is run exactly as a caller asking for no store would be: one branch, decided
+    // once for the whole run. A selection declines it — see `Opai::execute`.
+    let cache = RunCache::for_run(cache, options.cache && operation.kept(), source);
 
     // The run as everything that reports speaks it. One value, read by the records below and by the progress label,
     // so the two cannot name the run differently.
@@ -308,6 +310,8 @@ async fn run<B: Backend, O: DataOperation>(
         acquire::run_declining(backend, pipeline.as_ref(), &reporter, provider, cancel, |sessions| {
             let running = Arc::clone(&pipeline);
             let input = source.shared_pixels();
+            let retained = Arc::clone(backend.retained());
+            let identity = source.identity().to_string();
             let cancelled = cancel.clone();
             let reported = Arc::clone(&reporter);
             let wanted = progress.wanted();
@@ -331,7 +335,8 @@ async fn run<B: Backend, O: DataOperation>(
                 let report = wanted.then_some(&report as &dyn Fn(f64));
                 let stopped = || cancelled.is_cancelled();
 
-                let produced = running.run(&input, &sessions, report, &stopped);
+                let keep = pipeline::Keep { store: &retained, identity: &identity };
+                let produced = running.run(&input, &sessions, keep, report, &stopped);
 
                 // Inside the same blocking call the run happened on, as the chain's write is: encoding and storing is
                 // I/O and belongs nowhere near the runtime, and there is a blocking thread here already.
@@ -389,7 +394,7 @@ mod tests {
     use crate::logging::{self, field, records};
     use crate::models::artifact::Family;
     use crate::models::face::{Confidence, Face, Faces, Point, Rect};
-    use crate::models::{Analysis, ArtifactId, Detection, FloatPrecision, Precision};
+    use crate::models::{ArtifactId, Detection, FloatPrecision, Precision};
     use crate::pipeline::{DataPipeline, Model, SharedData};
     use crate::progress::{Dependency, Phase, Progress};
     use crate::task::lock;
@@ -503,7 +508,7 @@ mod tests {
             run_tile,
             run_graph,
             run_named_outputs,
-            run_weighted,
+            run_weighted, run_named,
         );
     }
 
@@ -560,6 +565,7 @@ mod tests {
             &self,
             _input: &DynamicImage,
             sessions: &[SessionHandle<()>],
+            _keep: pipeline::Keep<'_>,
             progress: Option<&dyn Fn(f64)>,
             cancelled: &dyn Fn() -> bool,
         ) -> Result<Faces, InferenceError> {
@@ -609,15 +615,15 @@ mod tests {
         }
     }
 
-    /// The operation every run below is reported as, in the carrier its own path takes.
-    fn detection() -> Analysis {
+    /// The operation every run below is reported as.
+    fn detection() -> Detection<Faces> {
         Detection::newyork(FloatPrecision::Fp32)
     }
 
     /// The same, as the [`Subject`](crate::models::Subject) the driver is handed — which is the form the key
     /// is folded from and the form the records name.
     fn asked() -> crate::models::Subject {
-        crate::models::Subject::Analysis(detection())
+        detection().into()
     }
 
     /// A picture to run over. Nothing here reads its pixels; what matters is that it has an identity to record.
@@ -683,7 +689,7 @@ mod tests {
     ) -> Result<(Faces, ProviderReport), InferenceError> {
         let cache = RunCache::for_run(memo, options.cache, source);
 
-        run::<Fake, Analysis>(
+        run::<Fake, Detection<Faces>>(
             backend,
             source,
             pipeline,
@@ -1038,7 +1044,7 @@ mod tests {
 
         // A different question of the same photograph. The two `NewYork` precisions are genuinely two operations —
         // they carry different cache tags — which is what lets this be a run rather than an assertion about a string.
-        let other = crate::models::Subject::Analysis(Detection::newyork(FloatPrecision::Fp16));
+        let other: crate::models::Subject = Detection::newyork(FloatPrecision::Fp16).into();
         assert_ne!(other.cache_tag(), asked().cache_tag());
 
         let backend = Fake::new();
@@ -1438,5 +1444,102 @@ mod tests {
         assert!(field(warnings[0], "error").is_some(), "{}", warnings[0]);
         assert!(field(warnings[0], "duration").is_some(), "{}", warnings[0]);
         assert!(records(&log, "analysis stopped").is_empty(), "{log}");
+    }
+
+    /// `execute` over Los Angeles and New York through [`SamFake`](crate::inference::test_support::SamFake), whose
+    /// store and graph counts are what the selection requirements are about.
+    mod selection {
+        use super::*;
+
+        use crate::inference::test_support::SamFake;
+        use crate::models::detection::Silhouette;
+
+        fn at(x: f32, y: f32) -> Detection<Silhouette> {
+            Detection::losangeles(FloatPrecision::Fp32, Point::new(x, y))
+        }
+
+        #[tokio::test]
+        async fn ten_points_run_the_encoder_once_and_the_decoder_ten_times() {
+            let backend = SamFake::new();
+            let picture = SamFake::picture();
+
+            for index in 0..10 {
+                let Executed { value, .. } =
+                    execute(&backend, None, &picture, &at(20.0 + index as f32 * 35.0, 100.0), None)
+                        .await
+                        .expect("ran");
+                assert!(!value.is_empty(), "point {index} selected nothing");
+            }
+
+            assert_eq!(backend.encodes(), 1);
+            assert_eq!(backend.decodes(), 10);
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn two_concurrent_selections_on_one_photograph_share_one_encode() {
+            let backend = SamFake::new();
+            backend.slow_encoder();
+            let picture = SamFake::picture();
+
+            let (first, second) = (at(100.0, 100.0), at(300.0, 200.0));
+
+            let (one, two) = tokio::join!(
+                execute(&backend, None, &picture, &first, None),
+                execute(&backend, None, &picture, &second, None),
+            );
+
+            assert!(!one.expect("the first ran").value.is_empty());
+            assert!(!two.expect("the second ran").value.is_empty());
+            assert_eq!(backend.encodes(), 1, "two concurrent selections each encoded the photograph");
+            assert_eq!(backend.decodes(), 2);
+        }
+
+        #[tokio::test]
+        async fn a_selection_is_never_stored_even_with_the_store_enabled() {
+            let backend = SamFake::new();
+            let picture = SamFake::picture();
+            let memo = Memo::memory(CacheOpts::new()).expect("a memory store");
+            let selection = at(200.0, 150.0);
+
+            for _ in 0..2 {
+                execute(&backend, Some(&memo), &picture, &selection, Some(ExecuteOptions::default()))
+                    .await
+                    .expect("ran");
+            }
+
+            assert_eq!(backend.decodes(), 2, "the second click was served from the store");
+
+            let key = identity_of_data(picture.identity(), &selection.into());
+            let stored: Option<Silhouette> = RunCache::new(memo.clone(), picture.identity()).get_value(&key);
+            assert!(stored.is_none(), "a selection was written to the store");
+        }
+
+        #[tokio::test]
+        async fn a_cancel_while_encoding_skips_the_decoder() {
+            let backend = SamFake::new();
+            let options = ExecuteOptions::default();
+            backend.cancel_on_acquire(options.cancel.clone());
+
+            let outcome = execute(&backend, None, &SamFake::picture(), &at(200.0, 150.0), Some(options)).await;
+
+            assert!(matches!(outcome, Err(InferenceError::Cancelled)), "{outcome:?}");
+            assert_eq!(backend.decodes(), 0, "a cancelled point paid for the decoder");
+            assert_eq!(backend.kept(), 0, "an encode cancelled before the encoder ran was kept");
+        }
+
+        #[tokio::test]
+        async fn a_face_detection_still_returns_faces() {
+            let backend = SamFake::new();
+
+            // The type is the compiler's to check; what runs here is that New York still reaches its own pipeline.
+            let Executed { value, .. }: Executed<Faces> =
+                execute(&backend, None, &SamFake::picture(), &Detection::newyork(FloatPrecision::Fp32), None)
+                    .await
+                    .expect("a face detection runs");
+
+            assert!(value.is_empty());
+            assert_eq!(backend.acquired(), vec!["dt_newyork_fp32".to_string()]);
+            assert_eq!(backend.encodes(), 0);
+        }
     }
 }

@@ -2,7 +2,10 @@
 
 use std::future::Future;
 
-use super::session::{GraphShape, NamedOutput};
+use std::sync::Arc;
+
+use super::retained::Retained;
+use super::session::{GraphShape, NamedInput, NamedOutput};
 use crate::error::SessionError;
 use crate::models::ArtifactId;
 use crate::providers::ExecutionProvider;
@@ -81,6 +84,29 @@ pub(crate) trait Backend: Send + Sync + 'static {
         input_shape: GraphShape,
         outputs: &mut [NamedOutput<'_>],
     ) -> Result<(), Self::Error>;
+
+    /// Runs `inputs` against `handle`, each fed to the graph input it names, writing each of `outputs` back by the
+    /// name it carries.
+    ///
+    /// For a graph with **several** inputs as well as several outputs — Los Angeles's decoder takes a point, a label
+    /// and two embeddings. Each input is built in the element type the graph declares for it, so a caller hands over
+    /// numbers and never decides a dtype the graph already states.
+    ///
+    /// Nothing is written on a failure, including for the outputs that were present.
+    fn run_named(
+        handle: &SessionHandle<Self::Session>,
+        inputs: &[NamedInput<'_>],
+        outputs: &mut [NamedOutput<'_>],
+    ) -> Result<(), Self::Error>;
+
+    /// Where a data pipeline keeps what it computed for a photograph between runs over it. See
+    /// [`Retained`](super::Retained).
+    ///
+    /// A default that keeps nothing, so every run computes its own: right for a backend that never runs a pipeline
+    /// with anything worth keeping, which is every fake but the ones that test keeping.
+    fn retained(&self) -> &Arc<Retained> {
+        Retained::nothing()
+    }
 
     /// Runs one tensor of `input_shape` against `handle` **with `weight` beside it**, writing a result of
     /// `output_shape` into `output`.

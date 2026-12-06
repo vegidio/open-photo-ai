@@ -301,6 +301,7 @@ pub fn listing() -> String {
                 .map(|parameter| match parameter.kind {
                     ParameterKind::Range { min, max, .. } => format!("--{} {min}..{max}", parameter.name),
                     ParameterKind::Faces => format!("{} (from a detection run)", parameter.name),
+                    ParameterKind::Point => format!("{} (from a click on the photograph)", parameter.name),
                 })
                 .collect();
             let note = if parameters.is_empty() { "no parameter".to_string() } else { parameters.join(", ") };
