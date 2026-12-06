@@ -66,10 +66,7 @@ pub struct Navbar {
     _framings: Subscription,
     /// Whether a newer release is published, which decides whether the slot for "Update Available" is kept.
     update: Entity<UpdateCheck>,
-    /// The width of the button the shell lays over that slot.
-    update_width: Entity<Pixels>,
     _update: Subscription,
-    _update_width: Subscription,
 }
 
 impl Navbar {
@@ -80,8 +77,6 @@ impl Navbar {
         let framings_changed = cx.observe(&framings::framings(cx), |_, _, cx| cx.notify());
         let update = update::check(cx);
         let update_changed = cx.observe(&update, |_, _, cx| cx.notify());
-        let update_width = update::width(cx);
-        let update_width_changed = cx.observe(&update_width, |_, _, cx| cx.notify());
         Self {
             files,
             should_move: false,
@@ -91,9 +86,7 @@ impl Navbar {
             _enhancements: enhancements_changed,
             _framings: framings_changed,
             update,
-            update_width,
             _update: update_changed,
-            _update_width: update_width_changed,
         }
     }
 }
@@ -181,10 +174,16 @@ impl Render for Navbar {
                     .child(t!("navbar.version", version = opai::version()).to_string()),
             )
             // "Update Available"'s place, 4px after the version, kept only once the check has answered that a newer
-            // release is published. Empty: the shell lays the pulsing button over it (see `crate::update`).
+            // release is published. It holds an invisible copy of the button, so the row lays it out as wide as the
+            // button in the current language; the shell lays the pulsing button over it (see `crate::update`).
             .when(outdated, |this| {
                 this.child(
-                    div().debug_selector(|| "navbar-update-slot".into()).ml_1().w(*self.update_width.read(cx)).h_8(),
+                    div().debug_selector(|| "navbar-update-slot".into()).ml_1().invisible().child(
+                        Button::new("navbar-update-placeholder")
+                            .variant(ButtonVariant::Default)
+                            .size(ButtonSize::Sm)
+                            .label(t!("navbar.updateAvailable").to_string()),
+                    ),
                 )
             })
     }

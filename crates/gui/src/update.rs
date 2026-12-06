@@ -13,9 +13,9 @@
 //! that drew it every frame, and GPUI redraws every view above a redrawn one too. Inside
 //! [`Navbar`](crate::navbar::Navbar), even as a view of its own, it would redraw the navbar every frame, which the
 //! navbar's place as a cached view in the shell exists to prevent. So [`UpdateButton`] is the shell's child, laid over
-//! the navbar's right end, and the navbar keeps an empty slot as wide as the button in its row. The button reports its
-//! width to [`width`], which the navbar reads, so the navbar is redrawn only when the width changes: when the button
-//! first lays out, and when the language changes.
+//! the navbar's right end, and the navbar keeps a slot for it in its row holding an invisible copy of the button, so the
+//! row lays the slot out as wide as the button in whatever language it is drawn in, and Settings, About and the version
+//! move with it.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -44,8 +44,6 @@ pub enum UpdateCheck {
 /// The application's [`UpdateCheck`], as a global handle, and whether the launch has asked yet.
 struct Checked {
     state: Entity<UpdateCheck>,
-    /// The button's width as last laid out, which the navbar keeps its slot at.
-    width: Entity<Pixels>,
     asked: bool,
 }
 
@@ -57,15 +55,8 @@ pub fn check(cx: &mut App) -> Entity<UpdateCheck> {
         return checked.state.clone();
     }
     let state = cx.new(|_| UpdateCheck::Unknown);
-    let width = cx.new(|_| px(0.0));
-    cx.set_global(Checked { state: state.clone(), width, asked: false });
+    cx.set_global(Checked { state: state.clone(), asked: false });
     state
-}
-
-/// The width of [`UpdateButton`] as last laid out: what the navbar's slot for it is as wide as. Zero before it has been.
-pub fn width(cx: &mut App) -> Entity<Pixels> {
-    check(cx);
-    cx.global::<Checked>().width.clone()
 }
 
 /// Sets the answer, notifying its observers only when it changes.
@@ -164,20 +155,17 @@ fn pulse_opacity(progress: f32, ease: &impl Fn(f32) -> f32) -> f32 {
 /// The navbar's "Update Available" button: a small, pulsing button in the default variant. Pressing it opens the
 /// project's releases page and leaves it up. Its 4px left margin is the navbar's slot's: the shell sets this button over
 /// that slot.
-pub struct UpdateButton {
-    width: Entity<Pixels>,
-}
+pub struct UpdateButton;
 
 impl UpdateButton {
-    pub fn new(cx: &mut App) -> Self {
-        Self { width: width(cx) }
+    pub fn new(_: &mut App) -> Self {
+        Self
     }
 }
 
 impl Render for UpdateButton {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let ease = cubic_bezier(0.4, 0.0, 0.6, 1.0);
-        let width = self.width.clone();
 
         div()
             .debug_selector(|| "navbar-update".into())
@@ -192,22 +180,6 @@ impl Render for UpdateButton {
                         crate::events::update_opened();
                         links::open(Link::Releases, cx);
                     }),
-            )
-            // Reports the width, which follows the language, for the navbar's slot. Only a change notifies.
-            .child(
-                canvas(
-                    move |bounds, _, cx| {
-                        if *width.read(cx) != bounds.size.width {
-                            width.update(cx, |width, cx| {
-                                *width = bounds.size.width;
-                                cx.notify();
-                            });
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
             )
             .with_animation("navbar-update-pulse", Animation::new(PULSE).repeat(), move |this, delta| {
                 this.opacity(pulse_opacity(delta, &ease))
