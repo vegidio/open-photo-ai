@@ -127,6 +127,7 @@ preview:
   divider: "Séparateur"
   progress:
     downloading: "Téléchargement %{percent} %"
+    objectRemoval: "Suppression d'objets"
     denoise: "Débruitage"
     faceRecovery: "Visages"
     colorization: "Colorisation"
@@ -194,6 +195,10 @@ enhancements:
     max: "Max"
     custom: "Personnalisée"
     shortcut: "%{scale}x"
+  objectRemoval:
+    name: "Suppression d'objets"
+    models:
+      dubai: "Utilisez ce modèle pour supprimer les personnes, objets et imperfections que vous avez marqués. Il remplit chaque zone masquée à partir du décor environnant, en prolongeant textures, motifs et lignes à travers le vide, pour que le résultat semble n'avoir jamais rien contenu."
   denoise:
     name: "Débruitage"
     models:

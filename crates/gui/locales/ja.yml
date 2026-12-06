@@ -123,6 +123,7 @@ preview:
   divider: "分割線"
   progress:
     downloading: "ダウンロード中 %{percent}%"
+    objectRemoval: "オブジェクト除去"
     denoise: "ノイズ除去"
     faceRecovery: "顔の復元"
     colorization: "カラー化"
@@ -184,6 +185,10 @@ enhancements:
     max: "最大"
     custom: "カスタム"
     shortcut: "%{scale}倍"
+  objectRemoval:
+    name: "オブジェクト除去"
+    models:
+      dubai: "マークした人物、物体、汚れを取り除くときに使うモデルです。マスクした各領域を周囲の景色から埋め、テクスチャや模様、線をすき間の向こうまでつなげるので、最初から何もなかったかのような仕上がりになります。"
   denoise:
     name: "ノイズ除去"
     models:

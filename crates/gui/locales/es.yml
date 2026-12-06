@@ -131,6 +131,7 @@ preview:
   divider: "Divisor"
   progress:
     downloading: "Descargando %{percent}%"
+    objectRemoval: "Eliminar objetos"
     denoise: "Reducir ruido"
     faceRecovery: "Rostros"
     colorization: "Colorizar"
@@ -198,6 +199,10 @@ enhancements:
     max: "Máx"
     custom: "Personalizada"
     shortcut: "%{scale}x"
+  objectRemoval:
+    name: "Eliminar objetos"
+    models:
+      dubai: "Usa este modelo para eliminar las personas, los objetos y las imperfecciones que marcaste. Rellena cada zona enmascarada a partir del entorno, continuando texturas, patrones y líneas a través del hueco, para que el resultado parezca que allí nunca hubo nada."
   denoise:
     name: "Reducción de ruido"
     models:

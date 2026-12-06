@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use opai::TileCount;
+use opai::{Operation, TileCount};
 use rust_i18n::t;
 
 use super::Enhancement;
@@ -26,14 +26,24 @@ pub fn first_skipped(tiles: &[Option<TileCount>]) -> Option<usize> {
     tiles.iter().position(|tiles| skipped(*tiles))
 }
 
-/// Whether the row at `index` of `list`, the list of the image at `path` framed at `crop`, is marked skipped by the
-/// result `held`.
+/// Whether the row at `index` of `list`, the list of the image at `path` with the mask whose removal is `removal` and
+/// framed at `crop`, is marked skipped by the result `held`.
 ///
 /// A mark follows the result it came from: it is shown only while that row and every row before it are the ones the
-/// result was made with, at the framing it was made at. A change after the row leaves the mark, since that step is not
-/// what a later step changes; a change to the row or before it clears it until a result for the new list lands.
-pub fn marked(held: &Held, path: &Path, crop: Option<Crop>, list: &[Enhancement], index: usize) -> bool {
+/// result was made with, at the removal and the framing it was made at. A change after the row leaves the mark, since
+/// that step is not what a later step changes; a change to the row or before it clears it until a result for the new
+/// list lands. The removal runs before every row, so a mask change clears every mark. The removal itself reports no
+/// tile counts and is never marked.
+pub fn marked(
+    held: &Held,
+    path: &Path,
+    removal: Option<&Operation>,
+    crop: Option<Crop>,
+    list: &[Enhancement],
+    index: usize,
+) -> bool {
     held.path == path
+        && held.removal.as_ref() == removal
         && held.crop == crop
         && index < list.len()
         && held.operations.get(..=index) == Some(&list[..=index])

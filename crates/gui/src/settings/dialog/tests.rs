@@ -373,15 +373,28 @@ fn choosing_a_card_changes_only_the_draft(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|_, cx| settings::get(cx).processor), ExecutionProvider::Auto);
 }
 
+/// The page's rows in the order it draws them: Object Removal, then the seven.
+fn page_rows() -> Vec<&'static crate::settings::enhancements::Enhancement> {
+    std::iter::once(&crate::settings::enhancements::OBJECT_REMOVAL)
+        .chain(ENHANCEMENTS.iter())
+        .collect()
+}
+
 #[gpui::test]
-fn the_enhancements_page_has_seven_rows_in_apply_order(cx: &mut TestAppContext) {
+fn the_enhancements_page_has_eight_rows_in_apply_order_with_object_removal_first(cx: &mut TestAppContext) {
     let (_, _, cx) = dialog(rtx(), cx);
     show(PageId::Enhancements, cx);
 
-    let rows: Vec<_> = (0..ENHANCEMENTS.len())
+    let rows: Vec<_> = (0..page_rows().len())
         .map(|index| bounds(&format!("settings-enhancement-{index}"), cx).expect("a row is missing"))
         .collect();
-    assert!(cx.debug_bounds("settings-enhancement-7").is_none(), "an eighth row is drawn");
+    assert_eq!(rows.len(), 8);
+    assert!(cx.debug_bounds("settings-enhancement-8").is_none(), "a ninth row is drawn");
+    assert_eq!(
+        page_rows().iter().map(|row| row.family).collect::<Vec<_>>(),
+        Family::APPLY_ORDER,
+        "the rows are not in apply order"
+    );
     assert!(
         rows.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()),
         "the rows are not stacked in order"
@@ -399,7 +412,7 @@ fn each_select_shows_its_resolved_model_and_lists_every_option_with_rules_betwee
     show(PageId::Enhancements, cx);
     let choices = draft(&dialog, cx).models;
 
-    for (index, enhancement) in ENHANCEMENTS.iter().enumerate() {
+    for (index, enhancement) in page_rows().into_iter().enumerate() {
         let options = model_options(enhancement.family);
         let shown = resolved(&choices, enhancement.family);
         let at = options.iter().position(|option| Some(option.choice) == shown).expect("the default is offered");
@@ -431,15 +444,66 @@ fn choosing_a_model_and_toggling_a_switch_change_only_the_draft(cx: &mut TestApp
     show(PageId::Enhancements, cx);
     let second = model_options(Family::Denoise)[1].choice;
 
-    click("settings-model-0-trigger", cx);
-    click("settings-model-0-item-1", cx);
-    click("settings-autopilot-2", cx);
+    click("settings-model-1-trigger", cx);
+    click("settings-model-1-item-1", cx);
+    click("settings-autopilot-3", cx);
 
     let draft = draft(&dialog, cx);
     assert_eq!(draft.models.get(Family::Denoise), Some(second));
     assert!(draft.autopilot_excluded.contains(Family::Colorization));
     assert_eq!(draft.autopilot_excluded.iter().count(), 1);
     assert_eq!(cx.update(|_, cx| settings::get(cx)), Settings::default(), "an edit reached the store");
+}
+
+#[gpui::test]
+fn object_removal_offers_dubai_hd_and_sd_and_has_no_autopilot_switch(cx: &mut TestAppContext) {
+    let (_, _, cx) = dialog(rtx(), cx);
+    show(PageId::Enhancements, cx);
+
+    let options = model_options(Family::ObjectRemoval);
+    assert_eq!(options.iter().map(|option| option.label_in("en")).collect::<Vec<_>>(), ["Dubai HD", "Dubai SD"]);
+    click("settings-model-0-trigger", cx);
+    assert!(bounds("settings-model-0-item-1", cx).is_some(), "SD is not offered");
+    assert!(bounds("settings-model-0-item-2", cx).is_none(), "more than HD and SD is offered");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("settings-autopilot-0").is_none(), "Object Removal has an Autopilot switch");
+    assert!(cx.debug_bounds("settings-autopilot-1").is_some(), "Denoise lost its Autopilot switch");
+}
+
+#[gpui::test]
+fn choosing_dubai_sd_then_cancel_restores_the_choice(cx: &mut TestAppContext) {
+    let (dialog, _, cx) = dialog(rtx(), cx);
+    show(PageId::Enhancements, cx);
+    let sd = model_options(Family::ObjectRemoval)[1].choice;
+
+    click("settings-model-0-trigger", cx);
+    click("settings-model-0-item-1", cx);
+    assert_eq!(draft(&dialog, cx).models.get(Family::ObjectRemoval), Some(sd));
+
+    click("settings-cancel", cx);
+    assert_eq!(
+        cx.update(|_, cx| settings::get(cx)).models.get(Family::ObjectRemoval),
+        None,
+        "Cancel kept the choice"
+    );
+}
+
+#[gpui::test]
+fn saving_dubai_sd_writes_its_stored_spelling(cx: &mut TestAppContext) {
+    let _serial = settings::test_ordered_writes();
+    let dir = rust_sak::fs::mk_temp_dir("gui-settings-dialog-test").unwrap();
+    let (_, closed, cx) = dialog_with(rtx(), Some(dir.path().into()), |_| {}, cx);
+    show(PageId::Enhancements, cx);
+
+    click("settings-model-0-trigger", cx);
+    click("settings-model-0-item-1", cx);
+    click("settings-save", cx);
+
+    assert!(closed.get());
+    let json = written(&dir).expect("Save wrote nothing");
+    assert_eq!(json["models"], serde_json::json!({"object_removal": "dubai_fp16"}));
 }
 
 /// The Export page's row for JPEG: AVIF, HEIC, JPEG, WEBP.
@@ -747,9 +811,9 @@ fn change_the_three(cx: &mut VisualTestContext) {
     show(PageId::Performance, cx);
     click("settings-processor-card-2", cx);
     show(PageId::Enhancements, cx);
-    click("settings-model-0-trigger", cx);
-    click("settings-model-0-item-1", cx);
-    click("settings-autopilot-2", cx);
+    click("settings-model-1-trigger", cx);
+    click("settings-model-1-item-1", cx);
+    click("settings-autopilot-3", cx);
 }
 
 #[gpui::test]
@@ -793,6 +857,9 @@ fn reset_on_enhancements_then_save_writes_neither_models_nor_exclusions(cx: &mut
     let (_, _, cx) = dialog_with(rtx(), Some(dir.path().into()), |_| {}, cx);
 
     change_the_three(cx);
+    // Object Removal's choice too: the reset clears it with the others.
+    click("settings-model-0-trigger", cx);
+    click("settings-model-0-item-1", cx);
     click("settings-reset", cx);
     click("settings-save", cx);
 

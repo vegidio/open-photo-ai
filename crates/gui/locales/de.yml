@@ -125,6 +125,7 @@ preview:
   divider: "Trennlinie"
   progress:
     downloading: "Herunterladen %{percent}%"
+    objectRemoval: "Objekte entfernen"
     denoise: "Entrauschen"
     faceRecovery: "Gesichter"
     colorization: "Kolorierung"
@@ -189,6 +190,10 @@ enhancements:
     max: "Max"
     custom: "Benutzerdefiniert"
     shortcut: "%{scale}x"
+  objectRemoval:
+    name: "Objekte entfernen"
+    models:
+      dubai: "Verwende dieses Modell, um markierte Personen, Objekte und Makel zu entfernen. Es füllt jeden maskierten Bereich aus der Umgebung auf und führt Texturen, Muster und Linien über die Lücke fort, sodass das Ergebnis aussieht, als wäre dort nie etwas gewesen."
   denoise:
     name: "Rauschreduzierung"
     models:

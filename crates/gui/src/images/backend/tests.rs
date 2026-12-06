@@ -176,6 +176,7 @@ fn a_denoise_on_the_fixture_runs_on_the_cpu_and_keeps_the_sources_dimensions() {
     let request = super::RunRequest {
         path,
         identity,
+        removal: None,
         crop: None,
         operations: vec![enhancement.operation().expect("the default denoise builds")],
         provider: ExecutionProvider::Cpu,
@@ -214,8 +215,9 @@ fn the_scripted_backend_records_each_detection_and_answers_it_on_demand(cx: &mut
     use crate::faces::choice::tests::face;
 
     let scripted = cx.update(super::scripted::Scripted::install);
-    let task = cx
-        .update(|cx| super::backend(cx).detect("/photos/a.jpg".into(), "abc".into(), None, ExecutionProvider::Cpu, cx));
+    let task = cx.update(|cx| {
+        super::backend(cx).detect("/photos/a.jpg".into(), "abc".into(), None, None, ExecutionProvider::Cpu, cx)
+    });
 
     assert_eq!(scripted.detection_count(), 1);
     {
@@ -236,7 +238,7 @@ fn detect_on_the_fixture(provider: opai::ExecutionProvider) -> Faces {
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
     runtime.block_on(async {
         let opai = opai::Opai::initialize(opai::APP_NAME, None).await.expect("opai initializes");
-        super::detect_faces(opai, Arc::default(), path, identity, None, options)
+        super::detect_faces(opai, Arc::default(), path, identity, None, None, options)
             .await
             .expect("the detection ran")
     })
@@ -288,6 +290,7 @@ fn framed_run_on_the_fixture(provider: opai::ExecutionProvider) {
     let request = super::RunRequest {
         path: path.clone(),
         identity: identity.clone(),
+        removal: None,
         crop: Some(framing),
         operations: operations.clone(),
         provider,
@@ -350,7 +353,7 @@ fn framed_detection_on_the_fixture(provider: opai::ExecutionProvider) {
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
     let framed = runtime.block_on(async {
         let opai = opai::Opai::initialize(opai::APP_NAME, None).await.expect("opai initializes");
-        super::detect_faces(opai, Arc::default(), path, identity, Some(framing), options)
+        super::detect_faces(opai, Arc::default(), path, identity, None, Some(framing), options)
             .await
             .expect("the framed detection ran")
     });
@@ -719,6 +722,7 @@ fn export_for_real(
     let request = super::ExportRequest {
         path: path.to_path_buf(),
         identity,
+        removal: None,
         crop,
         operations: Vec::new(),
         provider: opai::ExecutionProvider::Cpu,
@@ -804,6 +808,7 @@ fn the_scripted_backend_records_each_export_passes_its_reports_and_answers_it(cx
     let request = super::ExportRequest {
         path: "/p/a.jpg".into(),
         identity: "abc".into(),
+        removal: None,
         crop: None,
         operations: Vec::new(),
         provider: opai::ExecutionProvider::Cpu,
@@ -958,4 +963,360 @@ fn a_selection_at_the_fixtures_centre_finds_an_object_on_the_cpu() {
 fn a_selection_at_the_fixtures_centre_finds_an_object_on_coreml() {
     let silhouette = select_on_the_fixture(opai::ExecutionProvider::CoreMl);
     assert!(!silhouette.is_empty(), "nothing was selected at the fixture's centre");
+}
+
+// ── Removal before framing ──────────────────────────────────────────────────────────────────────────────────────────
+
+/// The fractions a run with a removal (or without, for `removal: false`) and `operations` enhancements draws, when the
+/// removal and the chain each report `0, 0.25, .., 1`: the removal's mapped, then the chain's, unless the removal is
+/// the whole run.
+fn drawn(removal: bool, operations: usize) -> Vec<f64> {
+    let stages = super::Stages::new(removal, operations);
+    let steps = [0.0, 0.25, 0.5, 0.75, 1.0];
+    let mut fractions = Vec::new();
+    if removal {
+        fractions.extend(steps.map(|fraction| stages.removal_fraction(fraction)));
+    }
+    if !stages.removal_alone() {
+        fractions.extend(steps.map(|fraction| stages.chain_fraction(fraction)));
+    }
+    fractions
+}
+
+#[test]
+fn the_shared_fraction_never_decreases_and_reaches_one_once() {
+    for (removal, operations) in [(true, 0), (true, 3), (false, 3)] {
+        let fractions = drawn(removal, operations);
+        assert!(
+            fractions.windows(2).all(|pair| pair[1] >= pair[0]),
+            "removal {removal}, k = {operations}: the fraction went back: {fractions:?}"
+        );
+        assert_eq!(
+            fractions.iter().filter(|fraction| **fraction == 1.0).count(),
+            1,
+            "removal {removal}, k = {operations}: 1 was not reached exactly once: {fractions:?}"
+        );
+        assert_eq!(fractions.last(), Some(&1.0));
+    }
+    // One share each: with three enhancements, the removal's end is a quarter of the way.
+    let stages = super::Stages::new(true, 3);
+    assert_eq!(stages.removal_fraction(1.0), 0.25);
+    assert_eq!(stages.chain_fraction(0.0), 0.25);
+    assert_eq!(stages.chain_fraction(1.0 / 3.0), 0.5);
+    // No removal: the chain's reports pass as they are.
+    assert_eq!(super::Stages::new(false, 3).chain_fraction(0.4), 0.4);
+}
+
+#[test]
+fn a_load_with_no_removal_is_the_framed_load_under_the_same_identities() {
+    use crate::images::crop::tests::crop;
+
+    let (_dir, path, identity) = photograph(400, 300);
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
+    let pipeline = Arc::new(Pipeline::default());
+    for framing in [None, Some(crop(10, 20, 120, 90, 12_000, false, true))] {
+        let source = runtime
+            .block_on(super::load_source(pipeline.clone(), path.clone(), identity.clone(), None, framing))
+            .expect("the source loads");
+        let framed = runtime
+            .block_on(super::load_framed(pipeline.clone(), path.clone(), identity.clone(), framing))
+            .expect("the framing loads");
+        assert_eq!(source.identity(), framed.identity(), "{framing:?}: the identity changed with no removal");
+        assert_eq!(source.pixels(), framed.pixels(), "{framing:?}: the pixels changed with no removal");
+    }
+}
+
+/// A mask over a 120-pixel square in the middle of the 640×640 fixture.
+fn fixture_mask() -> opai::Mask {
+    let mut mask = opai::Mask::new(640, 640);
+    for y in 260..380 {
+        for x in 260..380 {
+            mask.coverage_mut().put_pixel(x, y, image::Luma([255]));
+        }
+    }
+    mask
+}
+
+/// A [`super::Removal`] of [`fixture_mask`] by Dubai FP32 on `provider`, at 8 bits, whose reports' stages are pushed
+/// onto `stages`.
+fn removing(
+    opai: &opai::Opai,
+    provider: opai::ExecutionProvider,
+    stages: Arc<std::sync::Mutex<Vec<opai::Stage>>>,
+) -> super::Removal {
+    super::Removal {
+        opai: opai.clone(),
+        operation: opai::ObjectRemoval::dubai(opai::FloatPrecision::Fp32, &fixture_mask()),
+        options: opai::ProcessOptions {
+            provider,
+            on_progress: Some(Arc::new(move |report: &opai::InferenceProgress| {
+                stages.lock().unwrap().push(report.stage.clone());
+            })),
+            ..Default::default()
+        },
+    }
+}
+
+/// Two framings of the masked fixture on `provider`: the first removes the objects, under an identity other than the
+/// unremoved framing's; the second is served the removal from `opai`'s run store, so Dubai reports only `Cached`.
+fn removal_on_the_fixture(provider: opai::ExecutionProvider) {
+    use crate::images::crop::Crop;
+
+    let (path, identity) = fixture();
+    let first = Crop::new(100, 100, 400, 360, 15_000, false, false).expect("legal");
+    let second = Crop::new(150, 120, 380, 300, 0, true, false).expect("legal");
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let opai = opai::Opai::initialize(opai::APP_NAME, None).await.expect("opai initializes");
+        let pipeline: Arc<Pipeline> = Arc::default();
+        let load = |removal, crop| super::load_source(pipeline.clone(), path.clone(), identity.clone(), removal, crop);
+
+        let stages = Arc::default();
+        let removed = load(Some(removing(&opai, provider, Arc::clone(&stages))), Some(first)).await.expect("removed");
+        let unremoved = load(None, Some(first)).await.expect("loaded");
+        assert_eq!(removed.dimensions(), unremoved.dimensions(), "the removal changed the framing's size");
+        assert_ne!(removed.identity(), unremoved.identity(), "the removed framing kept the unremoved identity");
+
+        let again: Arc<std::sync::Mutex<Vec<opai::Stage>>> = Arc::default();
+        let reframed = load(Some(removing(&opai, provider, Arc::clone(&again))), Some(second)).await.expect("removed");
+        assert_eq!(reframed.dimensions(), (380, 300));
+        let again = again.lock().unwrap();
+        assert!(!again.is_empty(), "the second removal reported nothing");
+        assert!(
+            again.iter().all(|stage| matches!(stage, opai::Stage::Cached)),
+            "the second framing ran Dubai again: {again:?}"
+        );
+    });
+}
+
+/// Ignored: it runs Dubai, which needs the installed runtime and the model on disk (downloaded on first run). Run with
+/// `cargo test -p gui -- --ignored removal_on_the_fixture`.
+#[test]
+#[ignore = "runs a real model: needs the installed runtime and Dubai (downloaded on first run)"]
+fn removal_on_the_fixture_is_made_once_for_two_framings_on_the_cpu() {
+    removal_on_the_fixture(opai::ExecutionProvider::Cpu);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "runs a real model: needs the installed runtime and Dubai (downloaded on first run)"]
+fn removal_on_the_fixture_is_made_once_for_two_framings_on_coreml() {
+    removal_on_the_fixture(opai::ExecutionProvider::CoreMl);
+}
+
+/// A run whose token is cancelled by the time its removal answers stops there: the chain after it never reports, and
+/// the run is stopped rather than failed. Cancelled before it starts, which `opai` notices before Dubai runs, so the
+/// mailbox's latest report, if any, is the removal's.
+#[test]
+#[ignore = "initializes a real Opai: needs the installed runtime, and no running copy of the application"]
+fn removal_on_the_fixture_cancelled_during_the_removal_stops_before_the_chain() {
+    use opai::Family;
+
+    let (path, identity) = fixture();
+    let record = crate::images::ImageRecord {
+        path: path.clone(),
+        identity: Some(identity.clone()),
+        dimensions: Some((640, 640)),
+        extension: "jpg".into(),
+        size: None,
+    };
+    let denoise = crate::enhancements::new_enhancement(Family::Denoise, &record, &crate::settings::Settings::default())
+        .expect("denoise is published");
+    let cancel = opai::CancellationToken::new();
+    cancel.cancel();
+    let request = super::RunRequest {
+        path,
+        identity,
+        removal: Some(opai::ObjectRemoval::dubai(opai::FloatPrecision::Fp32, &fixture_mask())),
+        crop: None,
+        operations: vec![denoise.operation().expect("the default denoise builds")],
+        provider: opai::ExecutionProvider::Cpu,
+        choice: crate::faces::FaceChoice::default(),
+    };
+    let (mailbox, inbox) = crate::enhancements::progress::mailbox();
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
+    let landed = runtime.block_on(async {
+        let opai = opai::Opai::initialize(opai::APP_NAME, None).await.expect("opai initializes");
+        super::run_chain(opai, Arc::default(), request, mailbox, cancel).await
+    });
+
+    assert!(matches!(landed, RunOutcome::Stopped), "a run cancelled during its removal was {landed:?}");
+    let latest = inbox.try_wait().then(|| inbox.take()).flatten();
+    assert!(
+        latest.is_none_or(|report| report.subject.family() == Family::ObjectRemoval),
+        "the chain after the removal reported"
+    );
+}
+
+// ── 5.1: a masked photograph through the native backend ────────────────────────────────────────────────────────────
+
+/// [`fixture_mask`] with one more covered pixel, chosen from the clock, so `opai`'s run store has never seen it and
+/// Dubai really runs on the provider under test.
+fn unseen_mask() -> opai::Mask {
+    let mut mask = fixture_mask();
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
+    mask.coverage_mut().put_pixel(380 + nanos % 40, 300 + (nanos / 40) % 40, image::Luma([255]));
+    mask
+}
+
+/// The smallest rectangle holding every pixel of `framed` (a framed mask) at or above 1, grown by `margin`: what is
+/// "near the mask" in the framed photograph.
+fn near(framed: &image::GrayImage, margin: u32) -> Option<(u32, u32, u32, u32)> {
+    let covered = framed.enumerate_pixels().filter(|(_, _, value)| value.0[0] > 0);
+    let (mut left, mut top, mut right, mut bottom) = (u32::MAX, u32::MAX, 0, 0);
+    let mut any = false;
+    for (x, y, _) in covered {
+        any = true;
+        (left, top, right, bottom) = (left.min(x), top.min(y), right.max(x), bottom.max(y));
+    }
+    any.then(|| (left.saturating_sub(margin), top.saturating_sub(margin), right + margin, bottom + margin))
+}
+
+/// The run of `request` through the native backend's chain.
+async fn run_now(opai: &opai::Opai, pipeline: &Arc<Pipeline>, request: super::RunRequest) -> Picture {
+    let (mailbox, _inbox) = crate::enhancements::progress::mailbox();
+    let cancel = opai::CancellationToken::new();
+    match super::run_chain(opai.clone(), pipeline.clone(), request, mailbox, cancel).await {
+        RunOutcome::Enhanced { picture, .. } => picture,
+        other => panic!("the run did not land: {other:?}"),
+    }
+}
+
+/// The masked fixture framed by a 15° turn whose cut crosses the mask, run through the native backend on `provider`:
+///
+/// - the result has the framing's size, and differs from the unmasked run where the mask is;
+/// - every pixel more than 48 px from the framed mask matches the unmasked run of the same framing within 1/255;
+/// - a second framing is served the removal from the run store: Dubai reports only `Cached`;
+/// - an export of a 16-bit copy at 16 bits writes a 16-bit file with the region changed.
+fn masked_fixture_through_the_backend(provider: opai::ExecutionProvider) {
+    use crate::images::crop::{Crop, cropped};
+
+    let (path, identity) = fixture();
+    let mask = unseen_mask();
+    let removal = opai::ObjectRemoval::dubai(opai::FloatPrecision::Fp32, &mask);
+    // A cut whose left edge, at x = 300 before the turn, runs through the 260..380 square.
+    let framing = Crop::new(300, 140, 300, 360, 15_000, false, false).expect("a legal framing");
+    let request = |removal: Option<opai::Operation>| super::RunRequest {
+        path: path.clone(),
+        identity: identity.clone(),
+        removal,
+        crop: Some(framing),
+        operations: Vec::new(),
+        provider,
+        choice: crate::faces::FaceChoice::default(),
+    };
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let opai = opai::Opai::initialize(opai::APP_NAME, None).await.expect("opai initializes");
+        let pipeline: Arc<Pipeline> = Arc::default();
+
+        let masked = run_now(&opai, &pipeline, request(Some(removal.clone()))).await;
+        let unmasked = run_now(&opai, &pipeline, request(None)).await;
+        assert_eq!(masked.dimensions(), (framing.width(), framing.height()), "the result is not the framing's size");
+        assert_eq!(masked.dimensions(), unmasked.dimensions());
+
+        let coverage = Picture::new("/mask", DynamicImage::ImageLuma8(mask.coverage().clone()), "mask");
+        let framed_mask = cropped(&coverage, framing).pixels().to_luma8();
+        let (left, top, right, bottom) = near(&framed_mask, 48).expect("the cut keeps part of the mask");
+        let (masked_rgb, unmasked_rgb) = (masked.pixels().to_rgb8(), unmasked.pixels().to_rgb8());
+        let (mut far, mut worst, mut changed) = (0usize, 0u8, 0usize);
+        for (x, y, pixel) in masked_rgb.enumerate_pixels() {
+            let other = unmasked_rgb.get_pixel(x, y);
+            let difference = pixel.0.iter().zip(other.0).map(|(a, b)| a.abs_diff(b)).max().unwrap();
+            if (left..=right).contains(&x) && (top..=bottom).contains(&y) {
+                changed += usize::from(framed_mask.get_pixel(x, y).0[0] >= 128 && difference > 8);
+            } else {
+                far += 1;
+                worst = worst.max(difference);
+            }
+        }
+        assert!(far > 10_000, "too few pixels far from the mask to compare: {far}");
+        assert!(worst <= 1, "a pixel far from the mask changed by {worst}/255");
+        assert!(changed > 100, "the masked region was not changed: {changed} pixels");
+
+        // Another framing reuses the removal.
+        let stages = Arc::default();
+        let mut again = removing(&opai, provider, Arc::clone(&stages));
+        again.operation = removal.clone();
+        let second = Crop::new(200, 200, 300, 300, 0, true, false).expect("legal");
+        super::load_source(pipeline.clone(), path.clone(), identity.clone(), Some(again), Some(second))
+            .await
+            .expect("the second framing loads");
+        let stages = stages.lock().unwrap();
+        assert!(
+            !stages.is_empty() && stages.iter().all(|stage| matches!(stage, opai::Stage::Cached)),
+            "{stages:?}"
+        );
+    });
+
+    // A 16-bit copy of the fixture, exported with its removal at 16 bits.
+    let dir = crate::images::record::tests::temp_dir();
+    let sixteen = dir.path().join("sixteen.png");
+    let source = opai::image::load_blocking(&path).expect("the fixture decodes");
+    DynamicImage::ImageRgb16(source.pixels().to_rgb16())
+        .save(&sixteen)
+        .expect("the 16-bit copy is written");
+    let sixteen_identity = opai::image::identity_blocking(&sixteen).expect("readable");
+    let destination = dir.path().join("exported.png");
+    let request = super::ExportRequest {
+        path: sixteen.clone(),
+        identity: sixteen_identity,
+        removal: Some(removal),
+        crop: Some(framing),
+        operations: Vec::new(),
+        provider,
+        choice: crate::faces::FaceChoice::default(),
+        destination: destination.clone(),
+        format: opai::export::ExportFormat::Png,
+        quality: None,
+        overwrite: true,
+    };
+    let (mailbox, _inbox) = crate::enhancements::progress::mailbox_of();
+    let outcome = runtime.block_on(async {
+        let opai = opai::Opai::initialize(opai::APP_NAME, None).await.expect("opai initializes");
+        super::export_file(opai, Arc::default(), request, mailbox, opai::CancellationToken::new()).await
+    });
+    assert!(matches!(outcome, super::ExportOutcome::Exported { .. }), "the export failed: {outcome:?}");
+    let ((width, height), color) = written(&destination);
+    assert_eq!((width, height), (framing.width(), framing.height()));
+    // A turned framing has transparent corners, so the file carries alpha.
+    assert_eq!(
+        color.bytes_per_pixel() / color.channel_count(),
+        2,
+        "the export was not written at 16 bits: {color:?}"
+    );
+
+    let exported = opai::image::load_blocking(&destination).expect("decodes").pixels().to_rgb16();
+    let unremoved = cropped(&opai::image::load_blocking(&sixteen).expect("decodes"), framing).pixels().to_rgb16();
+    let framed_mask = square_framed(framing);
+    let changed = exported
+        .enumerate_pixels()
+        .filter(|(x, y, pixel)| {
+            framed_mask.get_pixel(*x, *y).0[0] >= 128
+                && pixel.0.iter().zip(unremoved.get_pixel(*x, *y).0).any(|(a, b)| a.abs_diff(b) > 8 * 257)
+        })
+        .count();
+    assert!(changed > 100, "the exported region was not changed: {changed} pixels");
+}
+
+/// [`fixture_mask`] framed as `framing`: where the square lands in the framed photograph.
+fn square_framed(framing: crate::images::crop::Crop) -> image::GrayImage {
+    let coverage = Picture::new("/mask", DynamicImage::ImageLuma8(fixture_mask().coverage().clone()), "mask");
+    crate::images::crop::cropped(&coverage, framing).pixels().to_luma8()
+}
+
+/// Ignored: it runs Dubai, which needs the installed runtime and the model on disk (downloaded on first run). Run with
+/// `cargo test -p gui -- --ignored masked_fixture`.
+#[test]
+#[ignore = "runs a real model: needs the installed runtime and Dubai (downloaded on first run)"]
+fn masked_fixture_through_the_backend_on_the_cpu() {
+    masked_fixture_through_the_backend(opai::ExecutionProvider::Cpu);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "runs a real model: needs the installed runtime and Dubai (downloaded on first run)"]
+fn masked_fixture_through_the_backend_on_coreml() {
+    masked_fixture_through_the_backend(opai::ExecutionProvider::CoreMl);
 }

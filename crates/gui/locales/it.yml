@@ -127,6 +127,7 @@ preview:
   divider: "Divisore"
   progress:
     downloading: "Download %{percent}%"
+    objectRemoval: "Rimozione oggetti"
     denoise: "Riduzione rumore"
     faceRecovery: "Recupero volti"
     colorization: "Colorazione"
@@ -194,6 +195,10 @@ enhancements:
     max: "Max"
     custom: "Personalizzata"
     shortcut: "%{scale}x"
+  objectRemoval:
+    name: "Rimozione oggetti"
+    models:
+      dubai: "Usa questo modello per rimuovere le persone, gli oggetti e le imperfezioni che hai segnato. Riempie ogni area mascherata partendo dalla scena circostante, proseguendo texture, motivi e linee attraverso il vuoto, così che il risultato sembri non aver mai contenuto nulla."
   denoise:
     name: "Riduzione rumore"
     models:

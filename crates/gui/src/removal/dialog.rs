@@ -267,7 +267,8 @@ impl RemovalDialog {
         self.prefs
     }
 
-    /// Apply: records the mask as the image's and closes. Nothing while the mask is empty.
+    /// Apply: records the mask as the image's and closes. Nothing while the mask is empty. The image's first mask is an
+    /// Object Removal the user added, for analytics; an edited mask applied again is not.
     pub fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // An opacity typed but not yet committed is kept, as leaving its field would keep it.
         if self.opacity.read(cx).focus_handle(cx).is_focused(window)
@@ -280,7 +281,11 @@ impl RemovalDialog {
             return;
         }
         let mask = canvas.mask().clone();
+        let had_one = store::contains(&self.path, cx);
         store::set(&self.path, mask, cx);
+        if !had_one && store::contains(&self.path, cx) {
+            crate::events::enhancement_added(opai::Family::ObjectRemoval, crate::events::EnhancementSource::Manual);
+        }
         self.remember(cx);
         cx.emit(Closed);
     }

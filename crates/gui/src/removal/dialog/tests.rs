@@ -272,6 +272,51 @@ fn cancel_after_clear_and_paint_leaves_the_stored_mask_as_it_was(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn apply_then_an_edit_then_removing_the_row_sends_one_added_and_one_removed(cx: &mut TestAppContext) {
+    let (dialog, cx) = open(None, cx);
+    let recording = crate::test_log::Recording::start();
+    stroke(&dialog, 0.0, cx);
+    click("removal-apply:enabled", cx);
+
+    // An edit applied again is not an addition.
+    let dialog = reopen(cx).expect("the dialog reopened");
+    stroke(&dialog, 100.0, cx);
+    click("removal-apply:enabled", cx);
+    assert!(stored(cx).is_some());
+
+    let row = cx.debug_bounds("removal-row").expect("the row is drawn").center();
+    cx.simulate_mouse_move(row, None, Modifiers::default());
+    cx.run_until_parked();
+    click("removal-remove", cx);
+    assert!(stored(cx).is_none(), "the row's ✕ did not discard the mask");
+
+    let recorded = recording.recorded();
+    let added = recorded.sent("enhancement_added");
+    let [added] = added.as_slice() else { panic!("not one enhancement_added: {added:#?}") };
+    assert_eq!(added.field("family"), Some("object_removal"));
+    assert_eq!(added.field("source"), Some("manual"));
+    let removed = recorded.sent("enhancement_removed");
+    let [removed] = removed.as_slice() else { panic!("not one enhancement_removed: {removed:#?}") };
+    assert_eq!(removed.field("family"), Some("object_removal"));
+}
+
+#[gpui::test]
+fn cancel_sends_nothing(cx: &mut TestAppContext) {
+    let (dialog, cx) = open(None, cx);
+    let recording = crate::test_log::Recording::start();
+    stroke(&dialog, 0.0, cx);
+
+    click("removal-cancel", cx);
+
+    assert!(!up(cx));
+    let names = recording.recorded().sent_names();
+    assert!(
+        !names.iter().any(|name| name.starts_with("enhancement_")),
+        "Cancel sent an enhancement event: {names:?}"
+    );
+}
+
+#[gpui::test]
 fn an_empty_mask_makes_apply_and_clear_unavailable(cx: &mut TestAppContext) {
     let (dialog, cx) = open(None, cx);
     assert!(cx.debug_bounds("removal-apply:disabled").is_some());

@@ -11,7 +11,8 @@ use image::{DynamicImage, Rgb, RgbImage, RgbaImage};
 use std::cell::Cell;
 
 use opai::{
-    CancellationToken, ExecutionProvider, Faces, InferenceProgress, Picture, Silhouette, Suggestion, Suggestions,
+    CancellationToken, ExecutionProvider, Faces, InferenceProgress, Operation, Picture, Silhouette, Suggestion,
+    Suggestions,
 };
 
 use super::{
@@ -76,6 +77,8 @@ pub fn enhanced(identity: &str, (width, height): (u32, u32)) -> RunOutcome {
 pub struct AskedDetection {
     pub path: PathBuf,
     pub identity: String,
+    /// The removal it was asked to make before the framing.
+    pub removal: Option<Operation>,
     pub crop: Option<Crop>,
     pub provider: ExecutionProvider,
     answer: async_channel::Sender<Result<Faces, String>>,
@@ -421,12 +424,16 @@ impl Backend for Scripted {
         &self,
         path: PathBuf,
         identity: String,
+        removal: Option<Operation>,
         crop: Option<Crop>,
         provider: ExecutionProvider,
         cx: &mut App,
     ) -> Task<Result<Faces, String>> {
         let (answer, answered) = async_channel::bounded(1);
-        self.0.detections.borrow_mut().push(AskedDetection { path, identity, crop, provider, answer });
+        self.0
+            .detections
+            .borrow_mut()
+            .push(AskedDetection { path, identity, removal, crop, provider, answer });
         // Dropped unanswered, it is a failure, as a runtime going down is.
         cx.foreground_executor()
             .spawn(async move { answered.recv().await.unwrap_or_else(|_| Err("the detection was dropped".into())) })

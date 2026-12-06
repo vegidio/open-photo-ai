@@ -249,6 +249,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_object_removal_report_reads_its_short_name() {
+        let mut mask = opai::Mask::new(8, 8);
+        mask.coverage_mut().put_pixel(2, 2, image::Luma([255]));
+        let subject = Subject::from(opai::ObjectRemoval::dubai(opai::FloatPrecision::Fp32, &mask));
+        let report = InferenceProgress {
+            subject: Arc::new(subject),
+            stage: Stage::Running,
+            operation_fraction: 0.5,
+            chain_fraction: 0.2,
+        };
+
+        let indicator = Indicator::of(&report);
+
+        assert_eq!(indicator, Indicator { label: Label::Named(Family::ObjectRemoval), fraction: 0.2 });
+        assert_eq!(indicator.text(), "Object Removal");
+    }
+
+    #[test]
     fn nothing_reported_yet_is_enhancing_at_zero() {
         assert_eq!(Indicator::WAITING.fraction, 0.0);
         assert_eq!(Indicator::WAITING.text(), "Enhancing");

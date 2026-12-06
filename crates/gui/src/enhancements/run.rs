@@ -3,8 +3,9 @@
 //!
 //! - **What starts a run** is decided in one place: [`Run`] observes the window's [`Files`], its
 //!   [`Enhancements`](super::Enhancements), its [`Faces`](crate::faces::Faces), its
-//!   [`Framings`](crate::images::framings::Framings), the settings and the setup, and on
-//!   every notification works out the run it wants. A different one stops the run in flight and starts it; none stops
+//!   [`Framings`](crate::images::framings::Framings), its [`Masks`](crate::removal::store::Masks), the settings and the
+//!   setup, and on every notification works out the run it wants. An image's mask counts among its enhancements: one
+//!   whose only change is a mask is run, its objects removed. A different one stops the run in flight and starts it; none stops
 //!   the run in flight and starts nothing; the same one does nothing, so picking a file or folding the drawer re-runs
 //!   nothing.
 //! - **One run at a time.** The window holds the run's [`CancellationToken`] rather than a run id, and each run has a
@@ -20,7 +21,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, Global, Subscription, Task};
-use opai::{CancellationToken, ExecutionProvider, Family, Picture, SupportedProviders, TileCount};
+use opai::{CancellationToken, ExecutionProvider, Family, Operation, Picture, SupportedProviders, TileCount};
 
 use super::Enhancement;
 use super::progress::{self, Indicator};
@@ -28,6 +29,7 @@ use crate::faces::{self, FaceChoice};
 use crate::images::backend::{self, RunOutcome, RunRequest};
 use crate::images::crop::Crop;
 use crate::images::{Files, files, framings};
+use crate::removal::store as masks;
 use crate::settings;
 use crate::settings::performance;
 use crate::setup::Setup;
@@ -38,6 +40,9 @@ pub struct Wanted {
     pub path: PathBuf,
     /// The identity of the photograph's bytes when it was opened.
     pub identity: String,
+    /// The image's removal, made before the framing: a mask recorded, changed or discarded is a new run. Compared by
+    /// its mask's digest, so an evaluation never walks a mask.
+    pub removal: Option<Operation>,
     /// The image's framing, which the chain runs over: a new framing is a new run.
     pub crop: Option<Crop>,
     /// The image's list, in apply order.
@@ -56,6 +61,9 @@ pub struct Held {
     pub path: PathBuf,
     pub source_identity: String,
     pub crop: Option<Crop>,
+    /// The removal it was made with, which says whether its skip marks still describe the rows: a removal runs before
+    /// every one of them.
+    pub removal: Option<Operation>,
     /// The enhanced pixels, shared rather than copied.
     pub picture: Picture,
     /// The list it was made with, in apply order, which says which rows its report still describes.
@@ -134,21 +142,22 @@ impl Run {
         performance::effective(|| settings::get(cx).processor, self.providers.as_ref())
     }
 
-    /// The run the window wants now, or `None`: no current image, one whose bytes could not be read, an empty list, or
-    /// setup not ready.
+    /// The run the window wants now, or `None`: no current image, one whose bytes could not be read, an empty list and
+    /// no mask, or setup not ready.
     fn wanted(&self, cx: &App) -> Option<Wanted> {
         let provider = self.provider(cx)?;
         let files = files::files(cx);
         let record = files.read(cx).current()?;
         let identity = record.identity.clone()?;
         let operations = super::enhancements(cx).read(cx).get(&record.path).to_vec();
-        if operations.is_empty() {
+        let removal = masks::removal(&record.path, cx);
+        if operations.is_empty() && removal.is_none() {
             return None;
         }
         let restores_faces = operations.iter().any(|enhancement| enhancement.family == Family::FaceRecovery);
         let choice = restores_faces.then(|| faces::faces(cx).read(cx).choice(&record.path));
         let crop = framings::get(&record.path, cx);
-        Some(Wanted { path: record.path.clone(), identity, crop, operations, provider, choice })
+        Some(Wanted { path: record.path.clone(), identity, removal, crop, operations, provider, choice })
     }
 
     /// Works out the run wanted now, and starts, replaces or stops runs to match. Releases the held result once it no
@@ -198,6 +207,7 @@ impl Run {
                 let request = RunRequest {
                     path: wanted.path.clone(),
                     identity: wanted.identity.clone(),
+                    removal: wanted.removal.clone(),
                     crop: wanted.crop,
                     operations,
                     provider: wanted.provider,
@@ -256,10 +266,11 @@ impl Run {
                 tracing::debug!(path = %path.display(), result = picture.identity(), "an enhancement run landed");
                 // Before the picture: the faces it found are what its row counts. Recording them leaves the choice as
                 // it is, so the run wanted afterwards is this one and nothing starts.
-                // Under the framed identity: the faces are in the framed photograph, and `record` refuses them once
-                // the framing has moved on.
+                // Under the key of the removed, framed photograph the run was made for: the faces are in it, and
+                // `record` refuses them once the mask or the framing has moved on.
                 if let Some(found) = found {
-                    let framed = framings::identity_under(&flight.wanted.identity, flight.wanted.crop);
+                    let wanted = &flight.wanted;
+                    let framed = faces::key(&wanted.identity, wanted.removal.as_ref(), wanted.crop);
                     faces::record(&path, &framed, found.iter().copied().collect(), cx);
                 }
                 // The previous result goes with its renditions and their sprites: nothing can draw them again, and left
@@ -272,6 +283,7 @@ impl Run {
                     path: path.clone(),
                     source_identity: flight.wanted.identity.clone(),
                     crop: flight.wanted.crop,
+                    removal: flight.wanted.removal.clone(),
                     picture,
                     operations: flight.wanted.operations.clone(),
                     tiles,
@@ -306,16 +318,19 @@ struct WindowRun(Entity<Run>);
 
 impl Global for WindowRun {}
 
-/// Creates the window's [`Run`], following [`Files`], the framings, the enhancement lists, the faces and the settings.
-/// Nothing runs until [`follow_setup`] reports a ready setup. Needs [`files::init`], [`framings::init`],
-/// [`super::init`] and [`faces::init`].
+/// Creates the window's [`Run`], following [`Files`], the framings, the masks, the enhancement lists, the faces and the
+/// settings. Nothing runs until [`follow_setup`] reports a ready setup. Needs [`files::init`], [`framings::init`],
+/// [`crate::removal::init`], [`super::init`] and [`faces::init`].
 pub fn init(cx: &mut App) {
     let files: Entity<Files> = files::files(cx);
     let enhancements = super::enhancements(cx);
     let faces = faces::faces(cx);
     let framings = framings::framings(cx);
+    let masks = masks::masks(cx);
     let run = cx.new(|cx| Run {
         _subscriptions: vec![
+            // A mask recorded with Apply, changed or discarded is a new run; painting records nothing until Apply.
+            cx.observe(&masks, |run: &mut Run, _, cx| run.evaluate(cx)),
             // A new framing is a new run of the same list, and lets go of the result made at the previous one.
             cx.observe(&framings, |run: &mut Run, _, cx| run.evaluate(cx)),
             cx.observe(&files, |run: &mut Run, _, cx| run.evaluate(cx)),
@@ -586,6 +601,161 @@ mod tests {
         assert_eq!(scripted.run_count(), 1, "a settled run was asked for again");
     }
 
+    // ── The mask ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// A 40×30 mask, the test records' size, with its first `rows` rows covered.
+    fn mask(rows: u32) -> opai::Mask {
+        let mut mask = opai::Mask::new(40, 30);
+        for y in 0..rows {
+            for x in 0..40 {
+                mask.coverage_mut().put_pixel(x, y, image::Luma([255]));
+            }
+        }
+        mask
+    }
+
+    /// Applies `rows` of mask to the image at `path`, as the dialog's Apply does.
+    fn apply_mask(path: &str, rows: u32, cx: &mut TestAppContext) {
+        cx.update(|cx| crate::removal::store::set(Path::new(path), mask(rows), cx));
+        cx.run_until_parked();
+    }
+
+    fn discard_mask(path: &str, cx: &mut TestAppContext) {
+        cx.update(|cx| crate::removal::store::remove(Path::new(path), cx));
+        cx.run_until_parked();
+    }
+
+    fn stored_removal(path: &str, cx: &mut TestAppContext) -> Option<opai::Operation> {
+        cx.update(|cx| crate::removal::store::removal(Path::new(path), cx))
+    }
+
+    #[gpui::test]
+    fn applying_a_mask_to_an_image_with_no_list_starts_one_run_that_carries_the_removal(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A], cx);
+
+        apply_mask(A, 10, cx);
+
+        assert_eq!(scripted.run_count(), 1, "a mask alone did not start exactly one run");
+        let removal = stored_removal(A, cx).expect("the mask was recorded");
+        scripted.last_run(|run| {
+            assert_eq!(run.request.removal.as_ref(), Some(&removal));
+            assert!(run.request.operations.is_empty());
+        });
+        land(&scripted, enhanced("removed", (40, 30)), cx);
+        assert_eq!(held_identity(cx).as_deref(), Some("removed"), "the removal's result is not drawn");
+    }
+
+    #[gpui::test]
+    fn applying_an_identical_mask_starts_nothing(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A], cx);
+        apply_mask(A, 10, cx);
+
+        apply_mask(A, 10, cx);
+
+        assert_eq!(scripted.run_count(), 1, "the same mask applied again started a run");
+        assert!(!token_cancelled(&scripted, 0), "the same mask applied again stopped the run");
+    }
+
+    #[gpui::test]
+    fn a_changed_mask_cancels_the_run_in_flight_and_starts_one(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::Denoise, cx);
+        apply_mask(A, 10, cx);
+        assert_eq!(scripted.run_count(), 2);
+
+        apply_mask(A, 20, cx);
+
+        assert_eq!(scripted.run_count(), 3);
+        assert!(token_cancelled(&scripted, 1), "the run with the previous mask was not stopped");
+        let removal = stored_removal(A, cx);
+        scripted.last_run(|run| {
+            assert_eq!(run.request.removal, removal, "the new run does not carry the new mask");
+            assert_eq!(run.request.operations.len(), 1, "the denoise was lost");
+        });
+    }
+
+    #[gpui::test]
+    fn removing_the_row_of_an_image_with_an_upscale_runs_it_without_a_removal(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::Upscale, cx);
+        apply_mask(A, 10, cx);
+        land(&scripted, enhanced("r1", (80, 60)), cx);
+
+        discard_mask(A, cx);
+
+        assert_eq!(scripted.run_count(), 3);
+        scripted.last_run(|run| {
+            assert_eq!(run.request.removal, None);
+            assert_eq!(run.request.operations.len(), 1);
+        });
+        assert_eq!(held_identity(cx).as_deref(), Some("r1"), "the result went before the next one landed");
+    }
+
+    #[gpui::test]
+    fn removing_the_row_of_an_image_with_only_a_mask_stops_the_run_and_lets_the_result_go(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A], cx);
+        apply_mask(A, 10, cx);
+        land(&scripted, enhanced("removed", (40, 30)), cx);
+        apply_mask(A, 20, cx);
+        assert_eq!(scripted.run_count(), 2);
+
+        discard_mask(A, cx);
+
+        assert!(token_cancelled(&scripted, 1), "the run in flight was not stopped");
+        assert_eq!(scripted.run_count(), 2, "an image with nothing left was run");
+        assert_eq!(held_identity(cx), None, "the removal's result is still drawn");
+        assert_eq!(*scripted.state().forgotten.borrow(), ["removed"]);
+    }
+
+    #[gpui::test]
+    fn a_mask_set_on_an_image_that_is_not_current_starts_nothing(cx: &mut TestAppContext) {
+        let (scripted, _setup) = ready(&[A, B], cx);
+        select(A, cx);
+
+        apply_mask(B, 10, cx);
+
+        assert_eq!(scripted.run_count(), 0, "masking an image that is not current ran something");
+        select(B, cx);
+        assert_eq!(scripted.run_count(), 1);
+        scripted.last_run(|run| assert!(run.request.removal.is_some()));
+    }
+
+    #[gpui::test]
+    fn a_mask_change_clears_the_skip_marks(cx: &mut TestAppContext) {
+        use crate::images::backend::scripted::enhanced_with_tiles;
+
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::Denoise, cx);
+        add(A, Family::Upscale, cx);
+        land(&scripted, enhanced_with_tiles("r1", (80, 60), vec![kept(6, 6), None]), cx);
+        assert!(marked(A, 0, cx));
+
+        apply_mask(A, 10, cx);
+
+        assert!(!marked(A, 0, cx), "a mask change kept a mark the removal may have changed");
+        land(&scripted, enhanced_with_tiles("r2", (80, 60), vec![kept(6, 6), None]), cx);
+        assert!(marked(A, 0, cx), "the result made with the mask does not mark its skipped step");
+    }
+
+    #[gpui::test]
+    fn a_runs_faces_are_recorded_under_the_key_of_the_removal_it_was_made_with(cx: &mut TestAppContext) {
+        use crate::faces::choice::tests::face;
+        use crate::images::backend::scripted::enhanced_with_faces;
+
+        let (scripted, _setup) = ready(&[A], cx);
+        add(A, Family::FaceRecovery, cx);
+        apply_mask(A, 10, cx);
+        let identity = test_record(A, 40, 30).identity.unwrap();
+        let removal = stored_removal(A, cx);
+
+        land(&scripted, enhanced_with_faces("r1", (40, 30), vec![face(1.0, 1.0, 9.0)]), cx);
+
+        let recorded =
+            cx.update(|cx| crate::faces::faces(cx).read(cx).get(Path::new(A)).map(|image| image.identity.clone()));
+        assert_eq!(recorded, Some(crate::faces::key(&identity, removal.as_ref(), None)));
+        assert_eq!(found(cx, A), Some(vec![face(1.0, 1.0, 9.0)]));
+    }
+
     // ── The held result ─────────────────────────────────────────────────────────────────────────────────────────────
 
     #[gpui::test]
@@ -830,10 +1000,10 @@ mod tests {
         cx.update(|cx| {
             let list = crate::enhancements::enhancements(cx).read(cx).get(Path::new(path)).to_vec();
             let crop = crate::images::framings::get(Path::new(path), cx);
-            run(cx)
-                .read(cx)
-                .held()
-                .is_some_and(|held| crate::enhancements::skipped::marked(held, Path::new(path), crop, &list, index))
+            let removal = crate::removal::store::removal(Path::new(path), cx);
+            run(cx).read(cx).held().is_some_and(|held| {
+                crate::enhancements::skipped::marked(held, Path::new(path), removal.as_ref(), crop, &list, index)
+            })
         })
     }
 

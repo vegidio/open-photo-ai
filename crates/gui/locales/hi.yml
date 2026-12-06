@@ -125,6 +125,7 @@ preview:
   divider: "विभाजक"
   progress:
     downloading: "डाउनलोड हो रहा है %{percent}%"
+    objectRemoval: "ऑब्जेक्ट हटाना"
     denoise: "नॉइज़"
     faceRecovery: "चेहरे"
     colorization: "रंगीकरण"
@@ -189,6 +190,10 @@ enhancements:
     max: "अधिकतम"
     custom: "कस्टम"
     shortcut: "%{scale}x"
+  objectRemoval:
+    name: "ऑब्जेक्ट हटाना"
+    models:
+      dubai: "आपके चिह्नित किए गए लोगों, वस्तुओं और दाग-धब्बों को हटाने के लिए इस मॉडल का उपयोग करें। यह हर मास्क किए गए हिस्से को आसपास के दृश्य से भरता है और बनावट, पैटर्न और रेखाओं को खाली जगह के पार जारी रखता है, ताकि नतीजा ऐसा लगे जैसे वहाँ कभी कुछ था ही नहीं।"
   denoise:
     name: "नॉइज़ हटाना"
     models:

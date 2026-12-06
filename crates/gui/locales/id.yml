@@ -123,6 +123,7 @@ preview:
   divider: "Pembatas"
   progress:
     downloading: "Mengunduh %{percent}%"
+    objectRemoval: "Penghapusan Objek"
     denoise: "Reduksi Noise"
     faceRecovery: "Wajah"
     colorization: "Pewarnaan"
@@ -184,6 +185,10 @@ enhancements:
     max: "Maks"
     custom: "Kustom"
     shortcut: "%{scale}x"
+  objectRemoval:
+    name: "Penghapusan Objek"
+    models:
+      dubai: "Gunakan model ini untuk menghapus orang, objek, dan noda yang Anda tandai. Model ini mengisi setiap area yang dimasker dari pemandangan di sekitarnya, melanjutkan tekstur, pola, dan garis melintasi celah, sehingga hasilnya tampak seolah tidak pernah ada apa-apa di sana."
   denoise:
     name: "Reduksi Noise"
     models:

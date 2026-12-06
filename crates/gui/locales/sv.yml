@@ -125,6 +125,7 @@ preview:
   divider: "Avdelare"
   progress:
     downloading: "Laddar ner %{percent} %"
+    objectRemoval: "Objektborttagning"
     denoise: "Brusreducering"
     faceRecovery: "Ansikten"
     colorization: "Kolorering"
@@ -189,6 +190,10 @@ enhancements:
     max: "Max"
     custom: "Anpassad"
     shortcut: "%{scale}x"
+  objectRemoval:
+    name: "Objektborttagning"
+    models:
+      dubai: "Använd den här modellen för att ta bort de personer, föremål och skavanker du har markerat. Den fyller varje maskerat område utifrån omgivningen och för texturer, mönster och linjer vidare över luckan, så att resultatet ser ut som om ingenting någonsin funnits där."
   denoise:
     name: "Brusreducering"
     models:

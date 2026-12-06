@@ -79,8 +79,13 @@ pub(crate) const WARNING_TOOLTIP: HoverOptions = HoverOptions {
 /// mask, then its enhancements.
 pub fn list(path: &Path, cx: &App) -> Option<Div> {
     let entries = enhancements(cx).read(cx).get(path).to_vec();
-    let removal =
-        crate::removal::store::get(path, cx).map(|kept| RemovalRow { path: path.to_path_buf(), covered: kept.covered });
+    let kept = crate::removal::store::get(path, cx);
+    let removal = kept.as_ref().map(|kept| RemovalRow {
+        path: path.to_path_buf(),
+        model: kept.model_name(),
+        covered: kept.covered,
+    });
+    let operation = kept.as_ref().map(|kept| &kept.removal);
     if entries.is_empty() && removal.is_none() {
         return None;
     }
@@ -89,7 +94,7 @@ pub fn list(path: &Path, cx: &App) -> Option<Div> {
     let held = run.as_ref().and_then(|run| run.read(cx).held());
     let crop = crate::images::framings::get(path, cx);
     let marks: Vec<bool> = (0..entries.len())
-        .map(|index| held.is_some_and(|held| skipped::marked(held, path, crop, &entries, index)))
+        .map(|index| held.is_some_and(|held| skipped::marked(held, path, operation, crop, &entries, index)))
         .collect();
     Some(
         div()
@@ -106,12 +111,14 @@ pub fn list(path: &Path, cx: &App) -> Option<Div> {
     )
 }
 
-/// The Object Removal row of an image that carries a mask: the eraser, the name and the share of the photograph the
-/// mask covers. It runs nothing yet. Operating it opens the Object Removal dialog on the mask, and its ✕ discards the
-/// mask. Drawn with the hover, focus and ✕ reveal of every other row.
+/// The Object Removal row of an image that carries a mask: the eraser, the name, the model that removes what is masked
+/// and the share of the photograph the mask covers. Operating it opens the Object Removal dialog on the mask, and its ✕
+/// discards the mask. Drawn with the hover, focus and ✕ reveal of every other row.
 #[derive(IntoElement)]
 struct RemovalRow {
     path: PathBuf,
+    /// The catalogue's name of the model the removal runs at.
+    model: &'static str,
     /// The share of the photograph the mask covers.
     covered: f64,
 }
@@ -139,12 +146,17 @@ impl RenderOnce for RemovalRow {
         let theme = cx.theme();
         let app = cx.app_theme();
         let (border, secondary, input, foreground) = (theme.border, theme.secondary, theme.input, theme.foreground);
-        let line = crate::removal::store::coverage_line(self.covered);
+        let line = crate::removal::store::coverage_line(self.model, self.covered);
         let name = t!("removal.name").to_string();
 
         let remove = remove_button(&key, &remove_focus, (secondary, input, foreground), {
             let path = self.path.clone();
-            move |cx| crate::removal::store::remove(&path, cx)
+            move |cx| {
+                if crate::removal::store::contains(&path, cx) {
+                    crate::events::enhancement_removed(Family::ObjectRemoval);
+                }
+                crate::removal::store::remove(&path, cx);
+            }
         });
         let trigger = BaseButton::new(ElementId::Name(format!("{key}-trigger").into()))
             .debug_selector(|| "removal-row-trigger".into())
@@ -1138,7 +1150,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_rows_remove_control_discards_the_mask_and_starts_no_run(cx: &mut TestAppContext) {
+    fn the_rows_remove_control_discards_the_mask_and_wakes_the_run(cx: &mut TestAppContext) {
         let cx = removal_frame(cx);
         add("/photos/a.jpg", Family::Upscale, cx);
         let woken = std::rc::Rc::new(std::cell::Cell::new(0));
@@ -1159,7 +1171,8 @@ mod tests {
 
         assert!(cx.debug_bounds("removal-row").is_none(), "the row is still drawn");
         assert!(!cx.update(|_, cx| crate::removal::store::contains(Path::new("/photos/a.jpg"), cx)));
-        assert_eq!(woken.get(), 0, "applying or discarding a mask woke the run");
+        // What the run then wants is `run.rs`'s to test; here, only that the mask is something it follows.
+        assert!(woken.get() > 0, "applying and discarding a mask did not wake the run");
 
         // The menu offers Object Removal again.
         let trigger = cx.debug_bounds("add-enhancement").unwrap().center();

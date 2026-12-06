@@ -125,6 +125,7 @@ preview:
   divider: "Divider"
   progress:
     downloading: "Downloading %{percent}%"
+    objectRemoval: "Object Removal"
     denoise: "Denoise"
     faceRecovery: "Face Recovery"
     colorization: "Colorize"
@@ -189,6 +190,10 @@ enhancements:
     max: "Max"
     custom: "Custom"
     shortcut: "%{scale}x"
+  objectRemoval:
+    name: "Object Removal"
+    models:
+      dubai: "Use this model to remove the people, objects and blemishes you marked. It fills each masked area from the scenery around it, continuing textures, patterns and lines across the gap, so the result looks as if nothing had been there."
   denoise:
     name: "Denoise"
     models:

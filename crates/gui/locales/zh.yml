@@ -123,6 +123,7 @@ preview:
   divider: "分隔线"
   progress:
     downloading: "下载中 %{percent}%"
+    objectRemoval: "对象移除"
     denoise: "降噪"
     faceRecovery: "人脸修复"
     colorization: "上色"
@@ -184,6 +185,10 @@ enhancements:
     max: "最大"
     custom: "自定义"
     shortcut: "%{scale}倍"
+  objectRemoval:
+    name: "对象移除"
+    models:
+      dubai: "使用此模型移除你标记的人物、物体和瑕疵。它会根据周围的景物填充每个蒙版区域，让纹理、图案和线条自然延续过去，使结果看起来就像那里从未有过任何东西。"
   denoise:
     name: "降噪"
     models:

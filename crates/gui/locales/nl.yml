@@ -125,6 +125,7 @@ preview:
   divider: "Scheidingslijn"
   progress:
     downloading: "Downloaden %{percent}%"
+    objectRemoval: "Objecten verwijderen"
     denoise: "Ruis"
     faceRecovery: "Gezichten"
     colorization: "Inkleuren"
@@ -189,6 +190,10 @@ enhancements:
     max: "Max"
     custom: "Aangepast"
     shortcut: "%{scale}x"
+  objectRemoval:
+    name: "Objecten verwijderen"
+    models:
+      dubai: "Gebruik dit model om de personen, objecten en oneffenheden die je hebt gemarkeerd te verwijderen. Het vult elk gemaskeerd gebied aan vanuit de omgeving en zet texturen, patronen en lijnen door over de opening, zodat het lijkt alsof er nooit iets heeft gestaan."
   denoise:
     name: "Ruisonderdrukking"
     models:

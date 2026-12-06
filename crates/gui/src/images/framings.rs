@@ -9,7 +9,8 @@
 //! (both subscribed to the event), then [`Autopilot`](crate::autopilot::Autopilot) re-asks an analysis in flight and
 //! [`Run`](crate::enhancements::run::Run) starts the run the new framing wants (both observing the entity).
 //!
-//! [`framed_identity`] and [`framed_dimensions`] are what every reader uses, so none of them spells the rule twice.
+//! [`identity_under`] and [`framed_dimensions`] are what every reader uses, so none of them spells the rule twice. The
+//! faces' key ([`crate::faces::key`]) frames the removed photograph's identity through [`identity_under`].
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -75,6 +76,7 @@ impl Framings {
 
 /// The identity of what `record` frames to under `framings`: the file's own where it has no framing, and otherwise the
 /// one [`cropped`](super::crop::cropped) gives the framed pixels. `None` for a file whose bytes could not be read.
+#[cfg(test)]
 pub fn framed_identity(record: &ImageRecord, framings: &Framings) -> Option<String> {
     Some(identity_under(record.identity.as_deref()?, framings.get(&record.path)))
 }
@@ -139,11 +141,6 @@ pub fn set(path: &Path, crop: Option<Crop>, cx: &mut App) {
             cx.notify();
         }
     });
-}
-
-/// [`framed_identity`] of `record` under the window's framings.
-pub fn identity(record: &ImageRecord, cx: &App) -> Option<String> {
-    framed_identity(record, framings(cx).read(cx))
 }
 
 /// [`framed_dimensions`] of `record` under the window's framings.

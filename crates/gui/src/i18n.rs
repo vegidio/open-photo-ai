@@ -636,10 +636,10 @@ mod tests {
     #[test]
     fn the_options_strings_and_every_model_description_are_in_every_locale() {
         use crate::enhancements::model_tray::description_key;
-        use crate::settings::enhancements::ENHANCEMENTS;
+        use crate::settings::enhancements::{ENHANCEMENTS, OBJECT_REMOVAL};
 
-        let descriptions: Vec<String> = ENHANCEMENTS
-            .iter()
+        let descriptions: Vec<String> = std::iter::once(&OBJECT_REMOVAL)
+            .chain(ENHANCEMENTS.iter())
             .flat_map(|enhancement| {
                 opai::catalogue()
                     .iter()
@@ -648,7 +648,7 @@ mod tests {
                     .map(move |variant| description_key(enhancement.family, variant.codename).unwrap())
             })
             .collect();
-        assert_eq!(descriptions.len(), 19, "the catalogue publishes {descriptions:?}");
+        assert_eq!(descriptions.len(), 20, "the catalogue publishes {descriptions:?}");
         let keys = [
             "enhancements.modelSelector",
             "enhancements.bias",
@@ -689,8 +689,9 @@ mod tests {
 
     #[test]
     fn the_run_strings_are_in_every_locale_with_rust_i18n_placeholders() {
-        const KEYS: [&str; 11] = [
+        const KEYS: [&str; 12] = [
             "preview.progress.downloading",
+            "preview.progress.objectRemoval",
             "preview.progress.denoise",
             "preview.progress.faceRecovery",
             "preview.progress.colorization",

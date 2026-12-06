@@ -24,9 +24,9 @@ use crate::ui::{Select, SelectItem};
 /// Removal.
 ///
 /// Object Removal is applied first, but this application presents it through the image's mask — its own row and its
-/// own dialog — rather than as an entry with a starting model and an Autopilot switch, so it has no row on the
-/// Enhancements page and Autopilot never suggests it. Whether Settings offers a Dubai precision is decided with the
-/// change that makes the row remove anything.
+/// own dialog — rather than as an entry a user adds from the menu, so it is not in this list and Autopilot never
+/// suggests it. It still has a starting model: [`ModelChoices`] is indexed by [`Family::APPLY_ORDER`], and the
+/// Enhancements page draws its row first, from [`OBJECT_REMOVAL`], with no Autopilot switch.
 pub const ENHANCEMENT_ORDER: [Family; FAMILIES] = {
     assert!(
         matches!(Family::APPLY_ORDER[0], Family::ObjectRemoval),
@@ -41,6 +41,14 @@ const FAMILIES: usize = Family::APPLY_ORDER.len() - 1;
 /// Where `family` sits in [`ENHANCEMENT_ORDER`], or `None` for detection and Object Removal, which are not in it.
 pub fn position(family: Family) -> Option<usize> {
     ENHANCEMENT_ORDER.iter().position(|candidate| *candidate == family)
+}
+
+/// How many families have a starting model: [`Family::APPLY_ORDER`]'s length, Object Removal included.
+const CHOOSABLE: usize = Family::APPLY_ORDER.len();
+
+/// Where `family` sits in [`Family::APPLY_ORDER`], or `None` for detection, which has no starting model.
+pub fn choice_position(family: Family) -> Option<usize> {
+    Family::APPLY_ORDER.iter().position(|candidate| *candidate == family)
 }
 
 /// One model at one precision: what a family starts with when the user chose it.
@@ -77,23 +85,23 @@ impl ModelChoice {
     }
 }
 
-/// The model each enhancement family starts with, where the user chose one. Indexed by [`Family::APPLY_ORDER`]
-/// position; `None` is "never chosen", which reads as [`default_model`].
+/// The model each family starts with, where the user chose one: the seven enhancements and Object Removal. Indexed by
+/// [`Family::APPLY_ORDER`] position ([`choice_position`]); `None` is "never chosen", which reads as [`default_model`].
 ///
 /// Stored as an object keyed by family, `{"denoise": "stockholm_fp32"}`, with only the chosen families written, and
 /// left out of the file while none is. Read by [`lenient_models`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ModelChoices([Option<ModelChoice>; FAMILIES]);
+pub struct ModelChoices([Option<ModelChoice>; CHOOSABLE]);
 
 impl ModelChoices {
     /// What the user chose for `family`. `None` for a family never chosen, and for detection, which has no row.
     pub fn get(&self, family: Family) -> Option<ModelChoice> {
-        position(family).and_then(|index| self.0[index])
+        choice_position(family).and_then(|index| self.0[index])
     }
 
     /// Records `choice` for `family`; `None` clears it. Detection is ignored.
     pub fn set(&mut self, family: Family, choice: Option<ModelChoice>) {
-        if let Some(index) = position(family) {
+        if let Some(index) = choice_position(family) {
             self.0[index] = choice;
         }
     }
@@ -107,7 +115,7 @@ impl ModelChoices {
 impl Serialize for ModelChoices {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let chosen: Vec<_> =
-            ENHANCEMENT_ORDER.into_iter().filter_map(|family| Some((family, self.get(family)?))).collect();
+            Family::APPLY_ORDER.into_iter().filter_map(|family| Some((family, self.get(family)?))).collect();
         let mut map = serializer.serialize_map(Some(chosen.len()))?;
         for (family, choice) in chosen {
             map.serialize_entry(&family, &choice.spelling())?;
@@ -116,12 +124,20 @@ impl Serialize for ModelChoices {
     }
 }
 
-/// The enhancement family `value` names in `Family`'s spelling, or `None` for anything else, detection included.
+/// The enhancement family `value` names in `Family`'s spelling, or `None` for anything else, detection and Object
+/// Removal included.
 fn enhancement(value: &serde_json::Value) -> Option<Family> {
     Family::deserialize(value).ok().filter(|family| position(*family).is_some())
 }
 
-/// Reads the stored model choices, keeping an entry only where its key is an enhancement family and its value a model
+/// The family with a starting model `value` names in `Family`'s spelling, Object Removal included, or `None` for
+/// anything else, detection included.
+fn choosable(value: &serde_json::Value) -> Option<Family> {
+    Family::deserialize(value).ok().filter(|family| choice_position(*family).is_some())
+}
+
+/// Reads the stored model choices, keeping an entry only where its key is a family with a starting model (the seven
+/// enhancements and Object Removal) and its value a model
 /// and precision the catalogue publishes for it. Anything else is dropped with a warning, which reads as that family's
 /// default, and costs the file nothing more. A value that is not an object reads as no choice.
 ///
@@ -136,7 +152,7 @@ pub(super) fn lenient_models<'de, D: Deserializer<'de>>(deserializer: D) -> Resu
     };
 
     for (key, stored) in entries {
-        let family = enhancement(&serde_json::Value::String(key.clone()));
+        let family = choosable(&serde_json::Value::String(key.clone()));
         match (family, stored.as_str().and_then(|value| ModelChoice::parse(family?, value))) {
             (Some(family), Some(choice)) => choices.set(family, Some(choice)),
             _ => tracing::warn!(%key, %stored, "unknown model choice in the GUI settings; using the default"),
@@ -286,8 +302,21 @@ pub const ENHANCEMENTS: [Enhancement; FAMILIES] = [
     },
 ];
 
+/// Object Removal as this application presents it: kept beside [`ENHANCEMENTS`] rather than in it, because it is not
+/// an entry a user adds from the menu (see [`ENHANCEMENT_ORDER`]). The Enhancements page, the progress chip and the
+/// model storage table read it through [`presented`].
+pub const OBJECT_REMOVAL: Enhancement = Enhancement {
+    family: Family::ObjectRemoval,
+    icon: icon::ERASER,
+    name: "enhancements.objectRemoval.name",
+    short_name: "preview.progress.objectRemoval",
+};
+
 /// The presented entry of `family`, or `None` for one with no entry (Detection).
 pub fn presented(family: Family) -> Option<&'static Enhancement> {
+    if family == Family::ObjectRemoval {
+        return Some(&OBJECT_REMOVAL);
+    }
     let all: &'static [Enhancement] = &ENHANCEMENTS;
     all.iter().find(|enhancement| enhancement.family == family)
 }
@@ -338,7 +367,7 @@ impl ModelOption {
     }
 
     /// [`Self::label`] in `locale`.
-    fn label_in(&self, locale: &str) -> String {
+    pub(crate) fn label_in(&self, locale: &str) -> String {
         let quality = match self.quality {
             None => return self.model.to_string(),
             Some(Quality::Tier(key)) => t!(key, locale = locale).to_string(),
@@ -401,14 +430,17 @@ pub fn body(draft: &Settings, dialog: &WeakEntity<SettingsDialog>, cx: &App) -> 
     .text_color(cx.app_theme().foreground_dim)
     .into_any_element();
 
-    let rows = ENHANCEMENTS
-        .iter()
+    // In apply order: Object Removal first, because it runs first, then the seven. A row's index is its family's
+    // place in that order.
+    let rows = std::iter::once(&OBJECT_REMOVAL)
+        .chain(ENHANCEMENTS.iter())
         .enumerate()
         .map(|(index, enhancement)| row(index, enhancement, draft, dialog, cx));
     card(std::iter::once(header).chain(rows), cx)
 }
 
-/// One enhancement: its icon and name, the select of its default model, and its Autopilot switch.
+/// One enhancement: its icon and name, the select of its default model, and its Autopilot switch. Object Removal's
+/// Autopilot cell is empty: Autopilot never suggests it, because what it removes only the user can mark.
 fn row(
     index: usize,
     enhancement: &Enhancement,
@@ -457,6 +489,12 @@ fn row(
                 edit(&dialog, cx, |draft| draft.models.set(family, Some(choice)));
             }
         });
+
+    if position(family).is_none() {
+        return columns(ROW_HEIGHT, label, select, div())
+            .debug_selector(move || format!("settings-enhancement-{index}"))
+            .into_any_element();
+    }
 
     // Named for its family: seven switches that all announce "Autopilot" could not be told apart.
     let selector = format!("settings-autopilot-{index}");
@@ -664,5 +702,54 @@ mod tests {
     #[test]
     fn the_enhancements_cover_the_apply_order_exactly() {
         assert_eq!(ENHANCEMENTS.map(|enhancement| enhancement.family), ENHANCEMENT_ORDER);
+        assert_eq!(
+            &Family::APPLY_ORDER[1..],
+            ENHANCEMENT_ORDER,
+            "the seven are the apply order after Object Removal"
+        );
+    }
+
+    #[test]
+    fn object_removal_is_presented_beside_the_seven_not_among_them() {
+        assert!(ENHANCEMENTS.iter().all(|enhancement| enhancement.family != Family::ObjectRemoval));
+        let presented = super::presented(Family::ObjectRemoval).expect("Object Removal is presented");
+        assert_eq!(presented.family, Family::ObjectRemoval);
+        assert_eq!(presented.short_name, "preview.progress.objectRemoval");
+        assert!(super::presented(Family::Detection).is_none());
+    }
+
+    #[test]
+    fn a_file_without_object_removal_reads_dubai_at_its_first_precision_and_keeps_the_rest() {
+        let read = models(serde_json::json!({"denoise": "gothenburg_fp16"}));
+
+        assert_eq!(read.get(Family::ObjectRemoval), None);
+        let dubai = resolved(&read, Family::ObjectRemoval).expect("Object Removal has a default");
+        assert_eq!((dubai.codename, dubai.precision), ("dubai", Precision::Fp32));
+        assert_eq!(read.get(Family::Denoise), Some(choice(Family::Denoise, "gothenburg", Precision::Fp16)));
+    }
+
+    #[test]
+    fn an_object_removal_choice_round_trips() {
+        let read = models(serde_json::json!({"object_removal": "dubai_fp16", "upscale": "osaka_int8"}));
+        assert_eq!(read.get(Family::ObjectRemoval), Some(choice(Family::ObjectRemoval, "dubai", Precision::Fp16)));
+
+        let json = serde_json::to_value(read).unwrap();
+        assert_eq!(json, serde_json::json!({"object_removal": "dubai_fp16", "upscale": "osaka_int8"}));
+        assert_eq!(models(json), read);
+
+        // A precision Dubai is not published at, and another family's model, are dropped.
+        assert_eq!(models(serde_json::json!({"object_removal": "dubai_int8"})).get(Family::ObjectRemoval), None);
+        assert_eq!(models(serde_json::json!({"object_removal": "kyoto_fp32"})).get(Family::ObjectRemoval), None);
+    }
+
+    #[test]
+    fn object_removal_in_the_autopilot_exclusions_is_dropped_and_the_rest_kept() {
+        let read = excluded(serde_json::json!(["object_removal", "sharpen"]));
+        assert_eq!(read.iter().collect::<Vec<_>>(), [Family::Sharpen]);
+        assert!(!read.contains(Family::ObjectRemoval));
+
+        let mut set = AutopilotExcluded::default();
+        set.set(Family::ObjectRemoval, true);
+        assert!(set.is_empty(), "Object Removal was recorded as an exclusion");
     }
 }

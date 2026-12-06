@@ -601,6 +601,26 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_pickers_detection_of_a_masked_image_carries_its_removal(cx: &mut TestAppContext) {
+        let (scripted, cx) = shell(cx);
+        let path = std::path::Path::new(super::testing::A);
+        let mut mask = opai::Mask::new(1600, 1200);
+        for x in 0..1600 {
+            mask.coverage_mut().put_pixel(x, 0, image::Luma([255]));
+        }
+        cx.update(|_, cx| crate::removal::store::set(path, mask, cx));
+        cx.run_until_parked();
+        let removal = cx.update(|_, cx| crate::removal::store::removal(path, cx)).expect("the mask was recorded");
+        add(Family::FaceRecovery, cx);
+
+        open(Family::FaceRecovery, cx);
+
+        assert_eq!(scripted.detection_count(), 1);
+        let asked = scripted.state().detections.borrow()[0].removal.clone();
+        assert_eq!(asked, Some(removal), "the picker asked for faces in the photograph before its removal");
+    }
+
+    #[gpui::test]
     fn a_failed_picker_detection_leaves_the_button_off_and_raises_no_notice(cx: &mut TestAppContext) {
         let (scripted, cx) = shell(cx);
         add(Family::FaceRecovery, cx);

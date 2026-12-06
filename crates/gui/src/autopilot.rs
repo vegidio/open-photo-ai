@@ -419,14 +419,17 @@ impl Autopilot {
     }
 }
 
-/// Asks for the faces of the photograph at `path`, whose bytes are `identity`, framed as `crop` describes, after a
-/// face-recovery suggestion, and records them under the framed identity, so its row's face count and Select faces are
-/// ready at once. `opai`'s run store serves it from the analysis's own detection. Not part of the analysis: the row does
-/// not wait for it, and it cannot be stopped, as the picker's detection cannot. A failure records nothing and is
+/// Asks for the faces of the photograph at `path`, whose bytes are `identity`, with its masked objects removed and
+/// framed as `crop` describes, after a face-recovery suggestion, and records them under that photograph's key
+/// ([`faces::key`]), so its row's face count and Select faces are ready at once. Without a mask, `opai`'s run store
+/// serves it from the analysis's own detection; with one, from the run's removal. Not part of the analysis: the row
+/// does not wait for it, and it cannot be stopped, as the picker's detection cannot. A failure records nothing and is
 /// logged; the face recovery's run detects again and says so.
 fn record_faces(path: PathBuf, identity: String, crop: Option<Crop>, provider: ExecutionProvider, cx: &mut App) {
-    let detecting = backend::backend(cx).detect(path.clone(), identity.clone(), crop, provider, cx);
-    let identity = framings::identity_under(&identity, crop);
+    let removal = crate::removal::store::removal(&path, cx);
+    let key = faces::key(&identity, removal.as_ref(), crop);
+    let detecting = backend::backend(cx).detect(path.clone(), identity, removal, crop, provider, cx);
+    let identity = key;
     cx.spawn(async move |cx| {
         let answer = detecting.await;
         match answer {
@@ -827,6 +830,7 @@ mod tests {
             .filter(|family| *family != Family::Colorization)
             .collect();
         assert_eq!(asked, expected);
+        assert!(!asked.contains(&Family::ObjectRemoval), "Autopilot was asked about Object Removal");
     }
 
     #[gpui::test]

@@ -129,6 +129,7 @@ preview:
   divider: "Разделитель"
   progress:
     downloading: "Загрузка %{percent} %"
+    objectRemoval: "Удаление объектов"
     denoise: "Шумоподавление"
     faceRecovery: "Лица"
     colorization: "Колоризация"
@@ -199,6 +200,10 @@ enhancements:
     max: "Макс"
     custom: "Свой"
     shortcut: "%{scale}x"
+  objectRemoval:
+    name: "Удаление объектов"
+    models:
+      dubai: "Используйте эту модель, чтобы удалить отмеченных людей, объекты и дефекты. Она заполняет каждую область маски по окружающей сцене, продолжая текстуры, узоры и линии через пробел, так что кажется, будто там ничего и не было."
   denoise:
     name: "Шумоподавление"
     models:

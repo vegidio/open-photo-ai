@@ -12,6 +12,11 @@
 //!
 //! **The choice belongs to the image, not to the enhancement**: removing a face recovery and adding another keeps it,
 //! and an entry on the list stays comparable to the one the add menu made.
+//!
+//! **Which pixels they are found in.** The photograph with its masked objects removed, then framed: what a face
+//! recovery is applied to and what the window draws. So faces are recorded under [`key`], the framed identity of the
+//! removed photograph, and a change to the mask discards them, choice and all, as a face that may have been removed
+//! cannot keep a choice.
 
 pub mod choice;
 pub mod dialog;
@@ -20,19 +25,42 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, AppContext, Entity, EventEmitter, Global, Subscription};
-use opai::Face;
+use opai::{Face, Operation};
 
 pub use choice::FaceChoice;
 
 use crate::enhancements::run;
-use crate::images::framings::{self, Framings, Reframed, framed_identity};
-use crate::images::{Files, backend, files};
+use crate::images::crop::Crop;
+use crate::images::framings::{self, Framings, Reframed};
+use crate::images::{Files, ImageRecord, backend, files};
+use crate::removal::store::{self as masks, Masks};
+
+/// The identity faces are recorded under for the file whose bytes are `identity`, with `removal` made and then framed
+/// as `crop` describes: the file's identity folded with the removal's cache tag, or the file's own where there is no
+/// mask, then framed as [`framings::identity_under`] frames it. A key only: no picture carries it.
+pub fn key(identity: &str, removal: Option<&Operation>, crop: Option<Crop>) -> String {
+    let removed = match removal {
+        Some(removal) => rust_sak::crypto::xxh3_string(&format!("{identity}+{}", removal.cache_tag())),
+        None => identity.to_string(),
+    };
+    framings::identity_under(&removed, crop)
+}
+
+/// [`key`] for `record` as `framings` and `masks` hold it now. `None` for a file whose bytes could not be read.
+pub fn current_key(record: &ImageRecord, framings: &Framings, masks: &Masks) -> Option<String> {
+    Some(key(record.identity.as_deref()?, masks.removal(&record.path), framings.get(&record.path)))
+}
+
+/// [`current_key`] under the window's framings and masks.
+fn current_key_in(record: &ImageRecord, cx: &App) -> Option<String> {
+    current_key(record, framings::framings(cx).read(cx), masks::masks(cx).read(cx))
+}
 
 /// What is known about one open image's faces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageFaces {
-    /// The identity of the pixels the faces were found in: the framed photograph's
-    /// ([`framed_identity`](crate::images::framings::framed_identity)), which is the file's own where it has no framing.
+    /// The identity of the pixels the faces were found in: the removed, framed photograph's [`key`], which is the
+    /// file's own where it has no mask and no framing.
     pub identity: String,
     /// The faces found, in detector order: `None` while not known yet, and empty for a photograph with nobody in it
     /// or whose detection failed.
@@ -54,6 +82,7 @@ pub struct Faces {
     detecting: HashSet<(PathBuf, String)>,
     _files: Option<Subscription>,
     _framings: Option<Subscription>,
+    _masks: Option<Subscription>,
 }
 
 /// Asks the shell to open the Select faces dialog over the image at `path`.
@@ -81,22 +110,24 @@ impl Faces {
         self.get(path).map(|image| image.choice.clone()).unwrap_or_default()
     }
 
-    /// Records `found` as the faces of the image at `path` whose framed pixels are `identity`. Answers whether
-    /// anything changed.
+    /// Records `found` as the faces of the image at `path` whose removed, framed pixels are `identity` ([`key`]).
+    /// Answers whether anything changed.
     ///
-    /// Refused where the path is not open in `files`, or where the open record framed as `framings` says is not
-    /// `identity`: the file was rewritten since, or the framing has moved on, and these faces are not in what is
-    /// framed now. The same faces already recorded change nothing. A record for other pixels than the stored ones
-    /// replaces the whole entry, choice included. Otherwise the choice is never touched: a detection does not write one.
+    /// Refused where the path is not open in `files`, or where the open record, with the mask `masks` holds and framed
+    /// as `framings` says, is not `identity`: the file was rewritten since, or the mask or the framing has moved on,
+    /// and these faces are not in what is drawn now. The same faces already recorded change nothing. A record for other
+    /// pixels than the stored ones replaces the whole entry, choice included. Otherwise the choice is never touched: a
+    /// detection does not write one.
     pub fn record(
         &mut self,
         files: &Files,
         framings: &Framings,
+        masks: &Masks,
         path: &Path,
         identity: &str,
         found: Vec<Face>,
     ) -> bool {
-        let framed = files.record(path).and_then(|record| framed_identity(record, framings));
+        let framed = files.record(path).and_then(|record| current_key(record, framings, masks));
         if framed.as_deref() != Some(identity) {
             return false;
         }
@@ -153,6 +184,17 @@ impl Faces {
         true
     }
 
+    /// Forgets the faces and the choice of the image at `path` where the pixels they were found in are no longer
+    /// `identity`: its mask changed, and a face that may have been removed cannot keep a choice. Answers whether
+    /// anything was forgotten.
+    pub fn unmask(&mut self, path: &Path, identity: &str) -> bool {
+        if self.images.get(path).is_none_or(|image| image.identity == identity) {
+            return false;
+        }
+        self.images.remove(path);
+        true
+    }
+
     /// Forgets the faces and the choice of every image that is no longer open. Answers whether anything was
     /// forgotten. Every remover of [`Files`] reaches this through one rule, so a closed image's faces cannot outlive it.
     pub fn prune(&mut self, files: &Files) -> bool {
@@ -169,11 +211,13 @@ struct OpenFaces(Entity<Faces>);
 
 impl Global for OpenFaces {}
 
-/// Creates the window's [`Faces`], empty, forgetting an image's faces as soon as [`Files`] closes it, and the faces
-/// found at a framing as soon as it changes. Needs [`files::init`] and [`framings::init`].
+/// Creates the window's [`Faces`], empty, forgetting an image's faces as soon as [`Files`] closes it, the faces found
+/// at a framing as soon as it changes, and the faces and the choice as soon as its mask changes. Needs
+/// [`files::init`], [`framings::init`] and [`crate::removal::init`].
 pub fn init(cx: &mut App) {
     let files = files::files(cx);
     let framings = framings::framings(cx);
+    let masks = masks::masks(cx);
     let faces = cx.new(|cx| Faces {
         _files: Some(cx.observe(&files, |faces: &mut Faces, files, cx| {
             if faces.prune(files.read(cx)) {
@@ -183,12 +227,27 @@ pub fn init(cx: &mut App) {
         // The faces of the previous framing are not in the new one. The run's own detection, or the picker's while its
         // panel is open, finds them again where an enhancement needs them.
         _framings: Some(cx.subscribe(&framings, |faces: &mut Faces, _, Reframed(path), cx| {
-            let Some(identity) =
-                files::files(cx).read(cx).record(path).and_then(|record| framings::identity(record, cx))
+            let Some(identity) = files::files(cx).read(cx).record(path).and_then(|record| current_key_in(record, cx))
             else {
                 return;
             };
             if faces.reframe(path, &identity) {
+                cx.notify();
+            }
+        })),
+        // A mask recorded, changed or discarded: the faces found before may have been removed.
+        _masks: Some(cx.observe(&masks, |faces: &mut Faces, _, cx| {
+            let files = files::files(cx);
+            let keys: Vec<(PathBuf, String)> = faces
+                .images
+                .keys()
+                .filter_map(|path| Some((path.clone(), current_key_in(files.read(cx).record(path)?, cx)?)))
+                .collect();
+            let mut changed = false;
+            for (path, identity) in keys {
+                changed |= faces.unmask(&path, &identity);
+            }
+            if changed {
                 cx.notify();
             }
         })),
@@ -211,13 +270,14 @@ pub fn update(cx: &mut App, write: impl FnOnce(&mut Faces) -> bool) {
     });
 }
 
-/// Records `found` as the faces of the image at `path` whose framed pixels are `identity`, as [`Faces::record`]
-/// decides.
+/// Records `found` as the faces of the image at `path` whose removed, framed pixels are `identity` ([`key`]), as
+/// [`Faces::record`] decides.
 pub fn record(path: &Path, identity: &str, found: Vec<Face>, cx: &mut App) {
     let files = files::files(cx);
     let framings = framings::framings(cx);
+    let masks = masks::masks(cx);
     faces(cx).update(cx, |faces, cx| {
-        if faces.record(files.read(cx), framings.read(cx), path, identity, found) {
+        if faces.record(files.read(cx), framings.read(cx), masks.read(cx), path, identity, found) {
             cx.notify();
         }
     });
@@ -237,11 +297,12 @@ pub fn open(path: &Path, cx: &mut App) {
 pub fn detect_unknown(path: &Path, cx: &mut App) {
     let files = files::files(cx);
     let Some(open) = files.read(cx).record(path).cloned() else { return };
-    // The file's bytes, which the backend checks, and the framed pixels', which the faces are recorded under.
-    let (Some(source), Some(identity)) = (open.identity.clone(), framings::identity(&open, cx)) else {
+    // The file's bytes, which the backend checks, and the removed, framed pixels', which the faces are recorded under.
+    let (Some(source), Some(identity)) = (open.identity.clone(), current_key_in(&open, cx)) else {
         return;
     };
     let crop = framings::get(path, cx);
+    let removal = masks::removal(path, cx);
     let faces = faces(cx);
     if faces
         .read(cx)
@@ -256,7 +317,7 @@ pub fn detect_unknown(path: &Path, cx: &mut App) {
     }
 
     tracing::debug!(path = %path.display(), "the faces are detected for the picker");
-    let detecting = backend::backend(cx).detect(path.to_path_buf(), source, crop, provider, cx);
+    let detecting = backend::backend(cx).detect(path.to_path_buf(), source, removal, crop, provider, cx);
     let path = path.to_path_buf();
     cx.spawn(async move |cx| {
         let answer = detecting.await;
@@ -299,6 +360,7 @@ mod tests {
         cx.update(|cx| {
             files::init(cx);
             crate::images::framings::init(cx);
+            crate::removal::store::init(cx);
             super::init(cx);
         });
         update_files(cx, |files| {
@@ -466,6 +528,87 @@ mod tests {
         let current = identity_under(&identity(A), after);
         cx.update(|cx| super::record(Path::new(A), &current, vec![face(0.0, 0.0, 1.0)], cx));
         assert_eq!(found(A, cx), Some(vec![face(0.0, 0.0, 1.0)]), "faces found at the framing were refused");
+    }
+
+    // ── The mask ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// Records a 4×3 mask with its first `rows` rows covered on the image at `path`, at Dubai's default.
+    fn apply_mask(path: &str, rows: u32, cx: &mut TestAppContext) {
+        let mut mask = opai::Mask::new(4, 3);
+        for y in 0..rows {
+            for x in 0..4 {
+                mask.coverage_mut().put_pixel(x, y, image::Luma([255]));
+            }
+        }
+        let default = crate::settings::enhancements::default_model(opai::Family::ObjectRemoval).unwrap();
+        cx.update(|cx| {
+            let files = files::files(cx);
+            crate::removal::store::masks(cx).update(cx, |masks, cx| {
+                if masks.set(files.read(cx), Path::new(path), mask, default) {
+                    cx.notify();
+                }
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    /// The key faces of the image at `path` are recorded under now.
+    fn current(path: &str, cx: &mut TestAppContext) -> String {
+        cx.update(|cx| {
+            let record = files::files(cx).read(cx).record(Path::new(path)).cloned().unwrap();
+            super::current_key_in(&record, cx).unwrap()
+        })
+    }
+
+    #[test]
+    fn the_key_is_the_files_identity_without_a_mask_and_another_with_one() {
+        let mut mask = opai::Mask::new(4, 3);
+        mask.coverage_mut().put_pixel(1, 1, image::Luma([255]));
+        let removal = opai::ObjectRemoval::dubai(opai::FloatPrecision::Fp32, &mask);
+
+        assert_eq!(super::key("abc", None, None), "abc");
+        let masked = super::key("abc", Some(&removal), None);
+        assert_ne!(masked, "abc");
+        assert_eq!(masked, super::key("abc", Some(&removal.clone()), None), "the key is not stable");
+        mask.coverage_mut().put_pixel(2, 1, image::Luma([255]));
+        let other = opai::ObjectRemoval::dubai(opai::FloatPrecision::Fp32, &mask);
+        assert_ne!(super::key("abc", Some(&other), None), masked, "two masks share a key");
+    }
+
+    #[gpui::test]
+    fn faces_recorded_under_the_unmasked_key_are_refused_after_a_mask_is_applied(cx: &mut TestAppContext) {
+        setup(cx);
+        apply_mask(A, 1, cx);
+
+        record(A, vec![face(0.0, 0.0, 10.0)], cx);
+        assert!(!known(A, cx), "faces found before the removal were kept");
+
+        let masked = current(A, cx);
+        assert_ne!(masked, identity(A));
+        cx.update(|cx| super::record(Path::new(A), &masked, vec![face(0.0, 0.0, 10.0)], cx));
+        assert_eq!(found(A, cx), Some(vec![face(0.0, 0.0, 10.0)]), "faces under the masked key were refused");
+    }
+
+    #[gpui::test]
+    fn a_mask_change_discards_the_faces_found_and_resets_the_choice(cx: &mut TestAppContext) {
+        setup(cx);
+        let small = face(0.0, 0.0, 1.0);
+        record(A, vec![small], cx);
+        cx.update(|cx| super::update(cx, |faces| faces.set_choice(Path::new(A), skipping(small))));
+        record(B, vec![small], cx);
+
+        apply_mask(A, 1, cx);
+
+        assert!(!known(A, cx), "the faces and the choice survived a mask change");
+        assert_eq!(cx.update(|cx| faces(cx).read(cx).choice(Path::new(A))), FaceChoice::default());
+        assert_eq!(found(B, cx), Some(vec![small]), "another image's faces went with the mask");
+
+        // Recorded again under the masked key, then the mask changes once more: gone again.
+        let masked = current(A, cx);
+        cx.update(|cx| super::record(Path::new(A), &masked, vec![small], cx));
+        assert!(known(A, cx));
+        apply_mask(A, 2, cx);
+        assert!(!known(A, cx), "an edited mask kept the faces found under the previous one");
     }
 
     #[test]

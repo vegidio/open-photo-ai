@@ -129,7 +129,9 @@ async fn export_one(
         let record = files::files(cx).read(cx).record(path).cloned().ok_or(Failure::Unreadable)?;
         let stack = enhancements::enhancements(cx).read(cx).get(path).to_vec();
         let choice = faces::faces(cx).read(cx).choice(path);
-        batch::request(&record, &stack, framings::get(path, cx), choice, provider, snapshot)
+        // The mask as it stands now, as the stack and the framing are: one applied while earlier files ran is used.
+        let removal = crate::removal::store::removal(path, cx);
+        batch::request(&record, &stack, removal, framings::get(path, cx), choice, provider, snapshot)
             .map(|request| (request, stack))
     });
     // The stack is kept for what a skipped step's warning says about it: the one the request was built from.
@@ -250,17 +252,18 @@ async fn ensure_faces(
             .iter()
             .any(|enhancement| enhancement.family == Family::FaceRecovery);
         let crop = framings::get(path, cx);
-        let framed = framings::identity_under(identity, crop);
+        let removal = crate::removal::store::removal(path, cx);
+        let framed = faces::key(identity, removal.as_ref(), crop);
         let known = faces::faces(cx)
             .read(cx)
             .get(path)
             .is_some_and(|image| image.identity == framed && image.found.is_some());
-        (restores && !known).then_some((crop, framed))
+        (restores && !known).then_some((removal, crop, framed))
     });
-    if let Some((crop, framed)) = unknown_faces {
+    if let Some((removal, crop, framed)) = unknown_faces {
         let detecting = update(this, cx, |this, cx| {
             this.set_stage(path, Stage::Analysing, cx);
-            backend::backend(cx).detect(path.to_path_buf(), identity.to_owned(), crop, provider, cx)
+            backend::backend(cx).detect(path.to_path_buf(), identity.to_owned(), removal, crop, provider, cx)
         })?;
         match detecting.await {
             // Recorded for the face picker too; refused where the framing moved on meanwhile.

@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use opai::export::{Naming, destination_for};
-use opai::{CancellationToken, ExecutionProvider};
+use opai::{CancellationToken, ExecutionProvider, Operation};
 use rust_i18n::t;
 
 use crate::enhancements::Enhancement;
@@ -359,8 +359,8 @@ pub fn colliding(queue: &[PathBuf], naming: &Naming, folder: Option<&Path>) -> H
     numbered
 }
 
-/// The request a file is exported with, built at its turn: its live `record`, `stack`, framing (`crop`) and face
-/// `choice`, the `provider` read then, and what Save was pressed with.
+/// The request a file is exported with, built at its turn: its live `record`, `stack`, `removal` (its mask's, if it
+/// carries one), framing (`crop`) and face `choice`, the `provider` read then, and what Save was pressed with.
 ///
 /// The destination and the format are `opai::export::destination_for`'s. The quality is the committed one for a format
 /// that takes a quality, and `None` for a lossless one.
@@ -372,6 +372,7 @@ pub fn colliding(queue: &[PathBuf], naming: &Naming, folder: Option<&Path>) -> H
 pub fn request(
     record: &ImageRecord,
     stack: &[Enhancement],
+    removal: Option<Operation>,
     crop: Option<Crop>,
     choice: FaceChoice,
     provider: ExecutionProvider,
@@ -389,6 +390,7 @@ pub fn request(
     Ok(ExportRequest {
         path: record.path.clone(),
         identity,
+        removal,
         crop,
         operations,
         provider,
@@ -581,8 +583,16 @@ mod tests {
     }
 
     fn built(path: &str, snapshot: &Snapshot) -> ExportRequest {
-        request(&test_record(path, 400, 300), &[], None, FaceChoice::default(), ExecutionProvider::Cpu, snapshot)
-            .expect("the request builds")
+        request(
+            &test_record(path, 400, 300),
+            &[],
+            None,
+            None,
+            FaceChoice::default(),
+            ExecutionProvider::Cpu,
+            snapshot,
+        )
+        .expect("the request builds")
     }
 
     #[test]
@@ -646,7 +656,8 @@ mod tests {
         let snapshot = Snapshot { overwrite: true, ..snapshot(ExportFormat::Png.into(), None, Default::default()) };
 
         let request =
-            request(&record, &stack, Some(framing), FaceChoice::default(), ExecutionProvider::Auto, &snapshot).unwrap();
+            request(&record, &stack, None, Some(framing), FaceChoice::default(), ExecutionProvider::Auto, &snapshot)
+                .unwrap();
 
         assert_eq!(request.operations, [stack[0].operation().unwrap()]);
         assert_eq!(request.crop, Some(framing));
@@ -661,7 +672,7 @@ mod tests {
         record.identity = None;
         let snapshot = snapshot(ExportFormat::Png.into(), None, ExportQualities::default());
 
-        let refused = request(&record, &[], None, FaceChoice::default(), ExecutionProvider::Cpu, &snapshot);
+        let refused = request(&record, &[], None, None, FaceChoice::default(), ExecutionProvider::Cpu, &snapshot);
 
         assert_eq!(refused.unwrap_err(), Failure::Unreadable);
     }

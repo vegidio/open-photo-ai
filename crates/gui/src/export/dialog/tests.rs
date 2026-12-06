@@ -228,6 +228,61 @@ fn four_files_are_exported_one_at_a_time_in_queue_order(cx: &mut TestAppContext)
     assert_eq!(cx.update(|_, cx| dialog.read(cx).batch().overall_fraction()), 1.0);
 }
 
+/// A 1000×800 mask, the export tests' record size, with its first `rows` rows covered.
+fn mask(rows: u32) -> opai::Mask {
+    let mut mask = opai::Mask::new(1000, 800);
+    for y in 0..rows {
+        for x in 0..1000 {
+            mask.coverage_mut().put_pixel(x, y, image::Luma([255]));
+        }
+    }
+    mask
+}
+
+fn apply_mask(path: &str, rows: u32, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| crate::removal::store::set(Path::new(path), mask(rows), cx));
+    cx.run_until_parked();
+}
+
+fn stored_removal(path: &str, cx: &mut VisualTestContext) -> Option<opai::Operation> {
+    cx.update(|_, cx| crate::removal::store::removal(Path::new(path), cx))
+}
+
+#[gpui::test]
+fn a_masked_images_request_carries_its_removal_and_an_unmasked_ones_none(cx: &mut TestAppContext) {
+    let (scripted, cx) = manual(&FOUR[..2], cx);
+    apply_mask(FOUR[0], 100, cx);
+    let removal = stored_removal(FOUR[0], cx).expect("the mask was recorded");
+    open(cx);
+    press("export-save", cx);
+
+    scripted.last_export(|asked| assert_eq!(asked.request.removal.as_ref(), Some(&removal)));
+    answer(&scripted, exported("a.png"), cx);
+    scripted.last_export(|asked| {
+        assert_eq!(asked.request.path, Path::new(FOUR[1]));
+        assert_eq!(asked.request.removal, None, "an unmasked image was exported with a removal");
+    });
+}
+
+#[gpui::test]
+fn a_mask_applied_while_the_batch_waits_on_earlier_files_is_the_one_used(cx: &mut TestAppContext) {
+    let (scripted, cx) = manual(&FOUR[..2], cx);
+    apply_mask(FOUR[1], 100, cx);
+    open(cx);
+    press("export-save", cx);
+    assert_eq!(asked_paths(&scripted), [PathBuf::from(FOUR[0])]);
+
+    // While the first file runs, the second's mask is edited.
+    apply_mask(FOUR[1], 300, cx);
+    let edited = stored_removal(FOUR[1], cx).expect("the mask was recorded");
+    answer(&scripted, exported("a.png"), cx);
+
+    scripted.last_export(|asked| {
+        assert_eq!(asked.request.path, Path::new(FOUR[1]));
+        assert_eq!(asked.request.removal.as_ref(), Some(&edited), "the mask from before Save was used");
+    });
+}
+
 #[gpui::test]
 fn a_failed_second_file_reads_failed_and_the_third_still_runs(cx: &mut TestAppContext) {
     let (scripted, cx) = manual(&FOUR[..3], cx);

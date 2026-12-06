@@ -1,32 +1,75 @@
 //! Each open image's mask, kept in memory beside [`Files`] as the framings are, and forgotten when the image closes, by
 //! any route. Nothing is persisted.
 //!
-//! Its own entity, not an entry in [`Enhancements`](crate::enhancements::Enhancements): an enhancement builds an
-//! `opai::Operation` and `opai` has no removal family yet. So the run and Autopilot, which observe the enhancements and
-//! the framings, never observe this, and a mask changes no output by construction.
+//! Its own entity, not an entry in [`Enhancements`](crate::enhancements::Enhancements): an enhancement is `Copy` and
+//! keyed by family and amount, and a mask is megabytes. The run, the export and face detection read an image's removal
+//! from here ([`removal`]), and the run and the faces observe this entity, so a recorded mask change is a change to the
+//! image's output. Autopilot does not observe it: a mask never makes Autopilot analyse again.
 //!
-//! A mask is held at the unframed photograph's size, in its own pixels, as [`opai::Mask`] is. The share covered is
-//! counted once, when it is set, so the row never scans the mask to draw.
+//! A mask is held at the unframed photograph's size, in its own pixels, as [`opai::Mask`] is. Beside it are kept the
+//! share covered, counted once when it is set so the row never scans the mask to draw, the model it was first applied
+//! with, and the removal operation built from both, so its digest is computed once per Apply rather than on every
+//! evaluation of the run.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::{App, AppContext, Entity, Global, Subscription};
-use opai::Mask;
+use opai::{Family, Mask, Operation, ParameterValues, Subject, VariantEntry};
 use rust_i18n::t;
 
 use crate::images::{Files, files};
+use crate::settings;
+use crate::settings::enhancements::{ModelChoice, model_options, resolved};
 
 /// The level at and above which a pixel counts as covered, as [`Mask::is_empty`] counts it.
 const COVERED: u8 = 128;
 
-/// One image's mask, and the share of the photograph it covers.
+/// One image's mask, the share of the photograph it covers, and the removal it runs.
 #[derive(Debug, Clone)]
 pub struct Kept {
     pub mask: Arc<Mask>,
     /// The share of pixels covered, in `[0, 1]`.
     pub covered: f64,
+    /// The Object Removal model and precision the image's removal runs at: Settings' default when the image first got
+    /// a mask, kept across later edits as an enhancement keeps the model it was added with.
+    pub model: ModelChoice,
+    /// The removal operation built from the mask and the model: what the run, the export and face detection run.
+    pub removal: Operation,
+}
+
+impl Kept {
+    /// The model's name, as the catalogue gives it: "Dubai".
+    pub fn model_name(&self) -> &'static str {
+        model_name(self.model)
+    }
+}
+
+/// The name the catalogue gives `model`, never translated, or its codename where the catalogue no longer offers it.
+pub fn model_name(model: ModelChoice) -> &'static str {
+    model_options(Family::ObjectRemoval)
+        .into_iter()
+        .find(|option| option.choice == model)
+        .map_or(model.codename, |option| option.model)
+}
+
+/// The removal `model` runs over `mask`, built through the catalogue's seam as an enhancement's operation is, so this
+/// crate never names the model. `None`, logged, where the catalogue refuses it.
+fn build(model: ModelChoice, mask: &Mask) -> Option<Operation> {
+    let built = VariantEntry::published(Family::ObjectRemoval, model.codename)
+        .and_then(|variant| variant.build(model.precision, &ParameterValues::new().with_mask(mask)));
+    match built {
+        Ok(Subject::Enhancement(operation)) => Some(operation),
+        Ok(Subject::Analysis(_)) => {
+            tracing::error!(codename = model.codename, "the Object Removal model built an analysis; no mask recorded");
+            None
+        }
+        Err(error) => {
+            tracing::error!(%error, "the removal could not be built; no mask recorded");
+            None
+        }
+    }
 }
 
 /// The mask of every open image that has one, keyed by path.
@@ -49,18 +92,32 @@ impl Masks {
         self.masks.contains_key(path)
     }
 
-    /// Records `mask` as the mask of the image at `path`, counting what it covers. An empty mask records none. Refused
-    /// where the path is not open in `files`. Answers whether anything changed.
-    pub fn set(&mut self, files: &Files, path: &Path, mask: Mask) -> bool {
+    /// The removal the image at `path` runs, or `None` where it carries no mask.
+    pub fn removal(&self, path: &Path) -> Option<&Operation> {
+        self.masks.get(path).map(|kept| &kept.removal)
+    }
+
+    /// Records `mask` as the mask of the image at `path`, counting what it covers and building its removal. An empty
+    /// mask records none. Refused where the path is not open in `files`, or where the removal cannot be built.
+    ///
+    /// The model is the one already kept for `path`, or `default` (Settings' Object Removal choice now) on a path with
+    /// no mask. Answers whether anything changed: a mask whose removal is the one already kept, same covered pixels
+    /// and same model, is not a change, though it is kept.
+    pub fn set(&mut self, files: &Files, path: &Path, mask: Mask, default: ModelChoice) -> bool {
         if files.record(path).is_none() {
             return false;
         }
         if mask.is_empty() {
             return self.remove(path);
         }
+        let model = self.masks.get(path).map_or(default, |kept| kept.model);
+        let Some(removal) = build(model, &mask) else {
+            return false;
+        };
+        let unchanged = self.masks.get(path).is_some_and(|kept| kept.removal == removal);
         let covered = covered(&mask);
-        self.masks.insert(path.to_path_buf(), Kept { mask: Arc::new(mask), covered });
-        true
+        self.masks.insert(path.to_path_buf(), Kept { mask: Arc::new(mask), covered, model, removal });
+        !unchanged
     }
 
     /// Discards the mask of the image at `path`. Answers whether it had one.
@@ -86,16 +143,12 @@ pub fn covered(mask: &Mask) -> f64 {
     raw.iter().filter(|value| **value >= COVERED).count() as f64 / raw.len() as f64
 }
 
-/// The model that will remove what a mask covers, as the row names it. A placeholder: Dubai is not implemented yet,
-/// and the change that adds it takes the name from its catalogue entry instead.
-pub const REMOVAL_MODEL: &str = "Dubai";
-
-/// The row's line for a mask covering `covered` of the photograph: the model, then a whole percentage, or "< 1%"
-/// where that rounds to nothing.
-pub fn coverage_line(covered: f64) -> String {
+/// The row's line for a mask covering `covered` of the photograph, removed by `model`: the model's name, then a whole
+/// percentage, or "< 1%" where that rounds to nothing.
+pub fn coverage_line(model: &str, covered: f64) -> String {
     match (covered * 100.0).round() as u32 {
-        0 => t!("removal.coversLittle", model = REMOVAL_MODEL).to_string(),
-        percent => t!("removal.covers", model = REMOVAL_MODEL, percent = percent).to_string(),
+        0 => t!("removal.coversLittle", model = model).to_string(),
+        percent => t!("removal.covers", model = model, percent = percent).to_string(),
     }
 }
 
@@ -134,11 +187,22 @@ pub fn contains(path: &Path, cx: &App) -> bool {
     masks(cx).read(cx).contains(path)
 }
 
-/// Records `mask` for the image at `path`, as [`Masks::set`] decides, and notifies on a change.
+/// The removal the image at `path` runs, or `None` where it carries no mask: what the run, the export and face
+/// detection read.
+pub fn removal(path: &Path, cx: &App) -> Option<Operation> {
+    masks(cx).read(cx).removal(path).cloned()
+}
+
+/// Records `mask` for the image at `path`, as [`Masks::set`] decides, at Settings' Object Removal default where the
+/// image had no mask, and notifies on a change.
 pub fn set(path: &Path, mask: Mask, cx: &mut App) {
+    let Some(default) = resolved(&settings::get(cx).models, Family::ObjectRemoval) else {
+        tracing::error!("the catalogue publishes no Object Removal model; no mask recorded");
+        return;
+    };
     let files = files::files(cx);
     masks(cx).update(cx, |masks, cx| {
-        if masks.set(files.read(cx), path, mask) {
+        if masks.set(files.read(cx), path, mask, default) {
             cx.notify();
         }
     });
@@ -192,10 +256,107 @@ mod tests {
 
     #[test]
     fn the_line_is_a_whole_percentage_or_less_than_one() {
-        assert_eq!(coverage_line(0.25), "Dubai, 25% removed");
-        assert_eq!(coverage_line(0.996), "Dubai, 100% removed");
-        assert_eq!(coverage_line(0.0149), "Dubai, 1% removed");
-        assert_eq!(coverage_line(0.0049), "Dubai, < 1% removed");
+        assert_eq!(coverage_line("Dubai", 0.25), "Dubai, 25% removed");
+        assert_eq!(coverage_line("Dubai", 0.996), "Dubai, 100% removed");
+        assert_eq!(coverage_line("Dubai", 0.0149), "Dubai, 1% removed");
+        assert_eq!(coverage_line("Dubai", 0.0049), "Dubai, < 1% removed");
+    }
+
+    /// Dubai at the catalogue's `index`th option: 0 is HD (FP32), 1 is SD (FP16).
+    fn dubai(index: usize) -> ModelChoice {
+        model_options(Family::ObjectRemoval)[index].choice
+    }
+
+    /// `files` with A and B open.
+    fn open_files() -> Files {
+        let mut files = Files::default();
+        files.admit(vec![test_record(A, 100, 100), test_record(B, 100, 100)]);
+        files
+    }
+
+    #[test]
+    fn the_first_mask_takes_the_default_and_a_later_one_keeps_it() {
+        let files = open_files();
+        let mut masks = Masks::default();
+
+        assert!(masks.set(&files, Path::new(A), rows(25), dubai(0)));
+        assert_eq!(masks.get(Path::new(A)).unwrap().model, dubai(0));
+
+        // The default changes; the edited mask keeps the model the image first got.
+        assert!(masks.set(&files, Path::new(A), rows(40), dubai(1)));
+        let kept = masks.get(Path::new(A)).unwrap();
+        assert_eq!(kept.model, dubai(0));
+        assert_eq!(kept.removal.precision(), dubai(0).precision);
+        assert_eq!(kept.removal.family(), Family::ObjectRemoval);
+    }
+
+    #[test]
+    fn removing_then_setting_takes_the_new_default() {
+        let files = open_files();
+        let mut masks = Masks::default();
+        masks.set(&files, Path::new(A), rows(25), dubai(0));
+
+        assert!(masks.remove(Path::new(A)));
+        assert!(masks.set(&files, Path::new(A), rows(25), dubai(1)));
+
+        assert_eq!(masks.get(Path::new(A)).unwrap().model, dubai(1));
+        assert_eq!(masks.get(Path::new(A)).unwrap().removal.precision(), dubai(1).precision);
+    }
+
+    #[test]
+    fn an_identical_mask_is_no_change_and_a_different_one_is() {
+        let files = open_files();
+        let mut masks = Masks::default();
+        assert!(masks.set(&files, Path::new(A), rows(25), dubai(0)));
+        let first = masks.removal(Path::new(A)).cloned();
+
+        assert!(!masks.set(&files, Path::new(A), rows(25), dubai(0)), "the same mask was a change");
+        // Coverage below half is not part of the removal, so it is no change either.
+        let mut faint = rows(25);
+        faint.coverage_mut().put_pixel(0, 80, Luma([100]));
+        assert!(!masks.set(&files, Path::new(A), faint, dubai(0)), "a sub-half pixel was a change");
+        assert_eq!(masks.removal(Path::new(A)).cloned(), first);
+
+        assert!(masks.set(&files, Path::new(A), rows(26), dubai(0)), "another row covered was no change");
+        assert_ne!(masks.removal(Path::new(A)).cloned(), first);
+    }
+
+    #[test]
+    fn the_line_names_the_kept_model_from_the_catalogue() {
+        let files = open_files();
+        let mut masks = Masks::default();
+        masks.set(&files, Path::new(A), rows(25), dubai(1));
+
+        let kept = masks.get(Path::new(A)).unwrap();
+        assert_eq!(kept.model_name(), "Dubai");
+        assert_eq!(coverage_line(kept.model_name(), kept.covered), "Dubai, 25% removed");
+    }
+
+    /// Times [`Masks::set`] on a 6000×4000 mask with three objects, the design's 16 ms budget for doing it on the UI
+    /// thread. Release only: `cargo test --release -p gui -- --ignored masks_set_timing --nocapture`.
+    #[test]
+    #[ignore = "a timing, meaningful in release only"]
+    fn masks_set_timing() {
+        let mut files = Files::default();
+        files.admit(vec![test_record(A, 6000, 4000)]);
+        let mut mask = Mask::new(6000, 4000);
+        for (left, top, size) in [(500, 400, 900), (2500, 1500, 1200), (4300, 2600, 1000)] {
+            for y in top..top + size {
+                for x in left..left + size {
+                    mask.coverage_mut().put_pixel(x, y, Luma([255]));
+                }
+            }
+        }
+        let mut times = Vec::new();
+        for attempt in 0..5 {
+            let mut masks = Masks::default();
+            let mask = mask.clone();
+            let started = std::time::Instant::now();
+            assert!(masks.set(&files, Path::new(A), mask, dubai(attempt % 2)));
+            times.push(started.elapsed());
+        }
+        times.sort();
+        println!("Masks::set on 6000×4000, three objects: median {:?}, all {times:?}", times[2]);
     }
 
     fn admitted(cx: &mut TestAppContext) -> &mut gpui_kit::VisualTestContext {
@@ -235,13 +396,13 @@ mod tests {
     }
 
     #[gpui::test]
-    fn setting_a_mask_wakes_neither_the_run_nor_autopilot(cx: &mut TestAppContext) {
+    fn setting_a_mask_wakes_the_run_and_not_autopilot(cx: &mut TestAppContext) {
         let cx = admitted(cx);
-        let woken = Rc::new(Cell::new(0));
+        let (run_woken, autopilot_woken) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
         let _held = cx.update(|_, cx| {
             let run = crate::enhancements::run::run(cx);
             let autopilot = crate::autopilot::autopilot(cx);
-            let (first, second) = (woken.clone(), woken.clone());
+            let (first, second) = (run_woken.clone(), autopilot_woken.clone());
             (
                 cx.observe(&run, move |_, _| first.set(first.get() + 1)),
                 cx.observe(&autopilot, move |_, _| second.set(second.get() + 1)),
@@ -253,6 +414,7 @@ mod tests {
         cx.update(|_, cx| remove(Path::new(A), cx));
         cx.run_until_parked();
 
-        assert_eq!(woken.get(), 0, "a mask change woke the run or Autopilot");
+        assert!(run_woken.get() > 0, "a mask change did not wake the run");
+        assert_eq!(autopilot_woken.get(), 0, "a mask change woke Autopilot");
     }
 }

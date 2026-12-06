@@ -12,9 +12,10 @@ use gpui_kit::{App, Global, RenderImage, SharedString, Task};
 use opai::export::{ExportFormat, WriteError, WriteOptions, Written};
 use opai::{
     CancellationToken, ChainFaces, Detection, DetectionVariant, ExecuteOptions, ExecutionProvider, FaceSelection,
-    Faces, Family, InferenceError, InferenceProgress, Operation, OutputDepth, Picture, ProcessOptions, Silhouette,
-    Suggestions, TileCount,
+    Faces, Family, InferenceError, InferenceProgress, OnInference, Operation, OutputDepth, Picture, ProcessOptions,
+    Silhouette, Suggestions, TileCount,
 };
+use tracing::Instrument;
 use tracing::instrument::WithSubscriber;
 
 use super::ImageRecord;
@@ -70,15 +71,17 @@ pub trait Backend: 'static {
         cx: &mut App,
     ) -> Task<ExportOutcome>;
 
-    /// The faces in the file at `path`, whose bytes are `identity`, framed as `crop` describes, found on `provider` by
-    /// the detection a face recovery's run makes: the Select faces picker's own detection, asked for when its panel
-    /// opens over an image whose faces are not known yet, and Autopilot's after a face-recovery suggestion. The faces'
-    /// boxes are in the framed photograph. It reports no progress and cannot be stopped: the detector sees one fixed
-    /// square whatever the photograph's size. The error is its reason, for the log.
+    /// The faces in the file at `path`, whose bytes are `identity`, with what `removal` covers removed and then framed
+    /// as `crop` describes, found on `provider` by the detection a face recovery's run makes: the Select faces picker's
+    /// own detection, asked for when its panel opens over an image whose faces are not known yet, and Autopilot's after
+    /// a face-recovery suggestion. The faces' boxes are in the framed photograph. It reports no progress and cannot be
+    /// stopped: the detector sees one fixed square whatever the photograph's size, and a removal it needs is the run's
+    /// own, served from `opai`'s run store once either has made it. The error is its reason, for the log.
     fn detect(
         &self,
         path: PathBuf,
         identity: String,
+        removal: Option<Operation>,
         crop: Option<Crop>,
         provider: ExecutionProvider,
         cx: &mut App,
@@ -191,6 +194,9 @@ pub struct RunRequest {
     pub path: PathBuf,
     /// The identity the window was told about when it opened the file. A file rewritten since is refused.
     pub identity: String,
+    /// The image's removal, run over the whole, unframed photograph before the framing: `None` for an image with no
+    /// mask.
+    pub removal: Option<Operation>,
     /// The image's framing, which the chain is run over: `None` runs over the whole file.
     pub crop: Option<Crop>,
     /// The chain, built from the image's list.
@@ -222,6 +228,9 @@ pub struct ExportRequest {
     /// The photograph's file, and the identity the window was told about when it opened it.
     pub path: PathBuf,
     pub identity: String,
+    /// The image's removal, run over the whole, unframed photograph at the source's depth before the framing: `None`
+    /// for an image with no mask.
+    pub removal: Option<Operation>,
     /// The framing the chain runs over: `None` runs over the whole file.
     pub crop: Option<Crop>,
     /// The chain, built from the image's list.
@@ -526,6 +535,7 @@ impl Backend for Native {
         &self,
         path: PathBuf,
         identity: String,
+        removal: Option<Operation>,
         crop: Option<Crop>,
         provider: ExecutionProvider,
         cx: &mut App,
@@ -537,7 +547,7 @@ impl Backend for Native {
         let options = ExecuteOptions { provider, ..Default::default() };
         let pipeline = self.pipeline.clone();
         let detecting = command::spawn(Command::DetectFaces, &handle, async move {
-            Detected(detect_faces(opai, pipeline, path, identity, crop, options).await)
+            Detected(detect_faces(opai, pipeline, path, identity, removal, crop, options).await)
         });
 
         cx.foreground_executor()
@@ -640,8 +650,9 @@ async fn prepare_selector(
     reports: Mailbox,
     cancel: CancellationToken,
 ) -> Result<Selector, String> {
-    // A selection in other pixels than the window was told about would mask the wrong photograph.
-    let picture = load_framed(pipeline, path, identity, None).await?;
+    // A selection in other pixels than the window was told about would mask the wrong photograph. The mask is drawn
+    // over the photograph as it was opened, so nothing is removed from it first.
+    let picture = load_source(pipeline, path, identity, None, None).await.map_err(SourceError::into_reason)?;
     let options = ExecuteOptions { provider, on_progress: Some(reports.callback()), cancel, ..Default::default() };
     let report = opai
         .prepare(&picture, DetectionVariant::LosAngeles(PRECISION), Some(options))
@@ -668,7 +679,8 @@ async fn select_object(
 }
 
 /// One run, on the tokio runtime: the source read through the shared decoded cache, so the run reuses the decode the
-/// canvas already made, then `opai`'s chain at 8 bits, reporting progress.
+/// canvas already made, its objects removed and framed ([`load_source`]), then `opai`'s chain at 8 bits, reporting
+/// progress across both stages ([`Stages`]).
 async fn run_chain(
     opai: opai::Opai,
     pipeline: Arc<Pipeline>,
@@ -676,19 +688,41 @@ async fn run_chain(
     reports: Mailbox,
     cancel: CancellationToken,
 ) -> RunOutcome {
-    let RunRequest { path, identity, crop, operations, provider, choice } = request;
+    let RunRequest { path, identity, removal, crop, operations, provider, choice } = request;
+    let stages = Stages::new(removal.is_some(), operations.len());
+    let progress = reports.callback();
 
     // Pixels other than the ones the window was told about are not enhanced under that name. The chain runs over the
-    // framed photograph, under the identity its framing derives, so `opai`'s run store serves a framing already run.
-    let source = match load_framed(pipeline, path, identity, crop).await {
+    // framed photograph, under the identity its removal and its framing derive, so `opai`'s run store serves a removal
+    // and a framing already run.
+    let removing = removal.map(|operation| Removal {
+        opai: opai.clone(),
+        operation,
+        options: ProcessOptions {
+            provider,
+            depth: OutputDepth::Eight,
+            on_progress: Some(stages.removal(progress.clone())),
+            cancel: cancel.clone(),
+            ..Default::default()
+        },
+    });
+    let source = match load_source(pipeline, path, identity, removing, crop).await {
         Ok(source) => source,
-        Err(reason) => return RunOutcome::Failed(reason),
+        Err(SourceError::Stopped) => return RunOutcome::Stopped,
+        Err(error) => return RunOutcome::Failed(error.into_reason()),
     };
+    if cancel.is_cancelled() {
+        return RunOutcome::Stopped;
+    }
+    // A removal alone: the removed, framed photograph is the result, and the bar already reached its end.
+    if stages.removal_alone() {
+        return RunOutcome::Enhanced { picture: source, faces_failed: false, found: None, tiles: Vec::new() };
+    }
 
     let options = ProcessOptions {
         provider,
         depth: OutputDepth::Eight,
-        on_progress: Some(reports.callback()),
+        on_progress: Some(stages.chain(progress)),
         cancel: cancel.clone(),
         faces: keeping(choice),
         ..Default::default()
@@ -697,10 +731,67 @@ async fn run_chain(
     outcome(result.map(|enhanced| (enhanced.picture, enhanced.faces, enhanced.tiles)), cancel.is_cancelled())
 }
 
+/// How one indicator is shared between a removal and the chain after it: `opai`'s own rule, one equal share per
+/// operation. With a removal and `k` enhancements there are `k + 1` shares; the removal's report `f` reads `f / (k+1)`
+/// and the chain's `(1 + f·k) / (k+1)`, so the fraction never decreases and reaches 1 once, at the chain's end. With no
+/// removal the chain's reports pass unchanged.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Stages {
+    removal: bool,
+    operations: usize,
+}
+
+impl Stages {
+    fn new(removal: bool, operations: usize) -> Self {
+        Self { removal, operations }
+    }
+
+    /// Whether the removal is the whole run: no chain is run after it.
+    fn removal_alone(self) -> bool {
+        self.removal && self.operations == 0
+    }
+
+    /// How many equal shares the indicator is cut into.
+    fn shares(self) -> f64 {
+        (self.operations + usize::from(self.removal)) as f64
+    }
+
+    /// Where the removal's report `fraction` is on the shared indicator.
+    fn removal_fraction(self, fraction: f64) -> f64 {
+        fraction / self.shares()
+    }
+
+    /// Where the chain's report `fraction` is on the shared indicator.
+    fn chain_fraction(self, fraction: f64) -> f64 {
+        match self.removal {
+            true => (1.0 + fraction * self.operations as f64) / self.shares(),
+            false => fraction,
+        }
+    }
+
+    /// `inner`, receiving the removal's reports mapped by [`Self::removal_fraction`].
+    fn removal(self, inner: OnInference) -> OnInference {
+        Arc::new(move |report: &InferenceProgress| {
+            inner(&InferenceProgress { chain_fraction: self.removal_fraction(report.chain_fraction), ..report.clone() })
+        })
+    }
+
+    /// `inner`, receiving the chain's reports mapped by [`Self::chain_fraction`].
+    fn chain(self, inner: OnInference) -> OnInference {
+        if !self.removal {
+            return inner;
+        }
+        Arc::new(move |report: &InferenceProgress| {
+            inner(&InferenceProgress { chain_fraction: self.chain_fraction(report.chain_fraction), ..report.clone() })
+        })
+    }
+}
+
 /// One export, on the tokio runtime, in this order:
 ///
 /// 1. A stop asked already reads nothing.
-/// 2. The source is read and framed through the shared decoded cache, as [`run_chain`] reads it.
+/// 2. The source is read through the shared decoded cache, its objects removed at the source's own depth, and framed,
+///    as [`run_chain`] reads it.
 /// 3. The chain runs at the source's own depth, under the export's own token, reporting into its own mailbox.
 /// 4. Then [`write_result`]: the last stop check, Writing, and the write.
 async fn export_file(
@@ -713,32 +804,65 @@ async fn export_file(
     if cancel.is_cancelled() {
         return ExportOutcome::Stopped;
     }
-    let ExportRequest { path, identity, crop, operations, provider, choice, destination, format, quality, overwrite } =
-        request;
+    let ExportRequest {
+        path,
+        identity,
+        removal,
+        crop,
+        operations,
+        provider,
+        choice,
+        destination,
+        format,
+        quality,
+        overwrite,
+    } = request;
+    let stages = Stages::new(removal.is_some(), operations.len());
+    let progress = reports.clone();
+    let enhancing: OnInference = Arc::new(move |report: &InferenceProgress| {
+        progress.post(&ExportProgress::Enhancing(report.chain_fraction));
+    });
 
-    let source = match load_framed(pipeline, path.clone(), identity, crop).await {
+    let removing = removal.map(|operation| Removal {
+        opai: opai.clone(),
+        operation,
+        options: ProcessOptions {
+            provider,
+            // Removed at the depth the file is written at, so a 16-bit source keeps its 16 bits through the removal.
+            depth: OutputDepth::Source,
+            on_progress: Some(stages.removal(enhancing.clone())),
+            cancel: cancel.clone(),
+            ..Default::default()
+        },
+    });
+    let source = match load_source(pipeline, path.clone(), identity, removing, crop).await {
         Ok(source) => source,
-        Err(reason) => {
+        Err(SourceError::Stopped) => return ExportOutcome::Stopped,
+        Err(SourceError::Removal(error)) => return ExportOutcome::Failed(Failure::Enhance(error.to_string())),
+        Err(error) => {
+            let reason = error.into_reason();
             tracing::error!(target: opai::logging::LOCAL_TARGET, path = %path.display(), %reason, "a file could not be exported");
             return ExportOutcome::Failed(Failure::Unreadable);
         }
     };
 
-    let progress = reports.clone();
     let options = ProcessOptions {
         provider,
         // A file keeps its depth: a 16-bit source is written at 16 bits. The canvas draws at 8.
         depth: OutputDepth::Source,
-        on_progress: Some(Arc::new(move |report: &InferenceProgress| {
-            progress.post(&ExportProgress::Enhancing(report.chain_fraction));
-        })),
+        on_progress: Some(stages.chain(enhancing)),
         cancel: cancel.clone(),
         faces: keeping(choice),
         ..Default::default()
     };
-    let (enhanced, tiles) = match process(&opai, source, &operations, options, "export").await {
-        Ok(enhanced) => (Ok(enhanced.picture), enhanced.tiles),
-        Err(error) => (Err(error), Vec::new()),
+    // A removal alone: the removed, framed photograph is what is written.
+    let (enhanced, tiles) = if stages.removal_alone() {
+        (Ok(source), Vec::new())
+    } else {
+        match process(&opai, source, &operations, options, "export").await {
+            Ok(enhanced) => (Ok(enhanced.picture), enhanced.tiles),
+            Err(error) => (Err(error), Vec::new()),
+        }
     };
     let target = Target { destination, format, quality, overwrite };
     write_result(enhanced, tiles, &target, &reports, &cancel).await
@@ -842,19 +966,27 @@ async fn write_result(
     }
 }
 
-/// The picker's detection, on the tokio runtime: the source read and framed as [`run_chain`] reads it, then `opai`'s
-/// detection for a face recovery under `options`: the window passes no progress and no cancellation. The same
-/// detection a run makes, so `opai`'s run store serves whichever asks second.
+/// The picker's detection, on the tokio runtime: the source read, its objects removed and framed as [`run_chain`]
+/// reads it, then `opai`'s detection for a face recovery under `options`: the window passes no progress and no
+/// cancellation. The same removal and the same detection a run makes, so `opai`'s run store serves whichever asks
+/// second.
 async fn detect_faces(
     opai: opai::Opai,
     pipeline: Arc<Pipeline>,
     path: PathBuf,
     identity: String,
+    removal: Option<Operation>,
     crop: Option<Crop>,
     options: ExecuteOptions,
 ) -> Result<Faces, String> {
-    // Faces found in other pixels than the window was told about would be recorded under the wrong name.
-    let source = load_framed(pipeline, path, identity, crop).await?;
+    // Faces found in other pixels than the window was told about would be recorded under the wrong name. A face the
+    // mask covers is removed before the detector sees the photograph, so it is never found.
+    let removing = removal.map(|operation| Removal {
+        opai: opai.clone(),
+        operation,
+        options: ProcessOptions { provider: options.provider, depth: OutputDepth::Eight, ..Default::default() },
+    });
+    let source = load_source(pipeline, path, identity, removing, crop).await.map_err(SourceError::into_reason)?;
 
     let executed = opai.execute(&source, &Detection::for_face_recovery(), Some(options)).await;
     executed.map(|executed| executed.value).map_err(|error| error.to_string())
@@ -870,8 +1002,11 @@ async fn analyse(
 ) -> Result<Suggestions, SuggestError> {
     let SuggestRequest { path, identity, crop, families, provider } = request;
 
-    // Suggestions for other pixels than the window was told about would be applied under the wrong name.
-    let source = load_framed(pipeline, path, identity, crop).await.map_err(SuggestError::Failed)?;
+    // Suggestions for other pixels than the window was told about would be applied under the wrong name. Autopilot
+    // analyses the photograph as framed, without removing its masked objects: a mask never makes it analyse again.
+    let source = load_source(pipeline, path, identity, None, crop)
+        .await
+        .map_err(|error| SuggestError::Failed(error.into_reason()))?;
     let options = ExecuteOptions { provider, cancel: cancel.clone(), ..Default::default() };
     let result = opai.suggest(&source, Some(&families), Some(options)).await;
     suggestion(result, cancel.is_cancelled())
@@ -896,7 +1031,7 @@ fn opai_and_runtime(cx: &App) -> Result<(opai::Opai, tokio::runtime::Handle), St
     Ok((opai, handle))
 }
 
-/// Why [`load_framed`] has no picture.
+/// Why [`load_source`] has no picture.
 enum LoadError {
     /// The file's bytes are no longer the ones it was opened with.
     Changed,
@@ -904,9 +1039,83 @@ enum LoadError {
     Unreadable(opai::image::ImageIoError),
 }
 
+/// Why [`load_source`] answered no picture.
+#[derive(Debug)]
+enum SourceError {
+    /// The file could not be read, decoded or framed, or changed since it was opened: the reason, for the log.
+    Load(String),
+    /// The removal was stopped, or the runtime went down under it.
+    Stopped,
+    /// The removal failed.
+    Removal(InferenceError),
+}
+
+impl SourceError {
+    /// The reason, for a caller that tells no failure apart: the log's text.
+    fn into_reason(self) -> String {
+        match self {
+            Self::Load(reason) => reason,
+            Self::Stopped => "the removal was stopped".into(),
+            Self::Removal(error) => error.to_string(),
+        }
+    }
+}
+
+/// The removal [`load_source`] runs before the framing: `operation` over the whole, unframed photograph, through
+/// `opai`, under `options` (the reader's processor, depth, token and progress).
+struct Removal {
+    opai: opai::Opai,
+    operation: Operation,
+    options: ProcessOptions,
+}
+
+/// The photograph every reader starts from, in this order:
+///
+/// 1. The file at `path`, read through the shared decoded cache on the blocking pool, refused where its bytes are no
+///    longer `identity`.
+/// 2. With a `removal`, what its mask covers removed from the whole, unframed photograph by one `opai` process call,
+///    inside a `remove_objects` span. The result's identity is the one `opai` composes from the file's and the
+///    operation, so its run store serves the same removal to every later framing.
+/// 3. Framed as `crop` describes: [`cropped`]'s picture, under the identity its framing derives from the photograph it
+///    framed, so a removed photograph's framing is never mistaken for the unremoved one's.
+///
+/// Without a removal, steps 1 and 3 run on the same blocking thread, as they always have. The one loader a run, an
+/// export, a detection, an analysis and a preparation reach their input through.
+async fn load_source(
+    pipeline: Arc<Pipeline>,
+    path: PathBuf,
+    identity: String,
+    removal: Option<Removal>,
+    crop: Option<Crop>,
+) -> Result<Picture, SourceError> {
+    let Some(Removal { opai, operation, options }) = removal else {
+        return load_framed(pipeline, path, identity, crop).await.map_err(SourceError::Load);
+    };
+
+    let unframed = load_framed(pipeline, path, identity, None).await.map_err(SourceError::Load)?;
+    let cancel = options.cancel.clone();
+    let span = tracing::info_span!(target: command::TARGET, "remove_objects");
+    let removed = match opai.process(&unframed, std::slice::from_ref(&operation), Some(options)).instrument(span).await
+    {
+        Err(InferenceError::Cancelled | InferenceError::Shutdown) => return Err(SourceError::Stopped),
+        Err(error) => return Err(SourceError::Removal(error)),
+        Ok(_) if cancel.is_cancelled() => return Err(SourceError::Stopped),
+        Ok(removed) => removed.picture,
+    };
+    drop(unframed);
+
+    let Some(crop) = crop else {
+        return Ok(removed);
+    };
+    // As in `load_framed`: a framing is the expensive part, so it runs on the blocking pool.
+    tokio::task::spawn_blocking(move || cropped(&removed, crop))
+        .await
+        .map_err(|error| SourceError::Load(error.to_string()))
+}
+
 /// The photograph at `path`, read through the shared decoded cache on the blocking pool, refused where its bytes are no
 /// longer `identity`, then framed as `crop` describes on the same blocking thread: [`cropped`]'s picture, under the
-/// identity its framing derives. The one loader a run, a detection and an analysis reach their input through.
+/// identity its framing derives. [`load_source`]'s first step, and its whole work where there is no removal.
 async fn load_framed(
     pipeline: Arc<Pipeline>,
     path: PathBuf,
