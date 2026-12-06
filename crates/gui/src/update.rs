@@ -157,10 +157,13 @@ fn pulse_opacity(progress: f32, ease: &impl Fn(f32) -> f32) -> f32 {
 /// that slot.
 pub struct UpdateButton;
 
-impl UpdateButton {
-    pub fn new(_: &mut App) -> Self {
-        Self
-    }
+/// The button's look without its action: the one [`UpdateButton`] draws, and the invisible copy the navbar's slot
+/// holds so it lays out exactly as wide.
+pub(crate) fn styled(id: &'static str) -> Button {
+    Button::new(id)
+        .variant(ButtonVariant::Default)
+        .size(ButtonSize::Sm)
+        .label(t!("navbar.updateAvailable").to_string())
 }
 
 impl Render for UpdateButton {
@@ -170,17 +173,11 @@ impl Render for UpdateButton {
         div()
             .debug_selector(|| "navbar-update".into())
             .relative()
-            .child(
-                Button::new("navbar-update")
-                    .variant(ButtonVariant::Default)
-                    .size(ButtonSize::Sm)
-                    .label(t!("navbar.updateAvailable").to_string())
-                    .on_click(|_, _, cx| {
-                        // Whether people act on the notice.
-                        crate::events::update_opened();
-                        links::open(Link::Releases, cx);
-                    }),
-            )
+            .child(styled("navbar-update").on_click(|_, _, cx| {
+                // Whether people act on the notice.
+                crate::events::update_opened();
+                links::open(Link::Releases, cx);
+            }))
             .with_animation("navbar-update-pulse", Animation::new(PULSE).repeat(), move |this, delta| {
                 this.opacity(pulse_opacity(delta, &ease))
             })

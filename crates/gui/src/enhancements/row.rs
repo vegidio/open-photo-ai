@@ -161,7 +161,8 @@ impl RenderOnce for RemovalRow {
                 }
             }
         });
-        let trigger = trigger_button(&key, "removal-row-trigger".into(), name.clone(), &popover, &trigger_focus, open);
+        let trigger =
+            trigger_button(&key, || "removal-row-trigger".into(), name.clone(), &popover, &trigger_focus, open);
 
         let info = div().text_xs().line_height(px(16.0)).italic().text_color(app.foreground_dim).child({
             let drawn = line.clone();
@@ -389,7 +390,7 @@ impl RenderOnce for EnhancementRow {
         });
         let trigger = trigger_button(
             &key,
-            format!("enhancement-trigger-{index}"),
+            move || format!("enhancement-trigger-{index}"),
             t!(presented.name).to_string(),
             &popover,
             &trigger_focus,
@@ -547,14 +548,14 @@ fn remove_button(
 /// press for the pointer, on the click for Enter and Space. `open` is whether the panel is open as the row is drawn.
 fn trigger_button(
     key: &str,
-    selector: String,
+    selector: impl Fn() -> String + 'static,
     name: String,
     popover: &Entity<PopoverState>,
     focus: &FocusHandle,
     open: bool,
 ) -> BaseButton {
     BaseButton::new(ElementId::Name(format!("{key}-trigger").into()))
-        .debug_selector(move || selector.clone())
+        .debug_selector(selector)
         .track_focus(focus)
         .accessibility_label(name)
         // The pointer opens and closes the panel on the press, below; Enter and Space reach it as a click.
@@ -591,6 +592,7 @@ mod tests {
     use opai::Family;
 
     use crate::app::test_frame;
+    use crate::enhancements::options::testing::{apply_mask, click, mask_of};
     use crate::enhancements::{enhancements, new_enhancement};
     use crate::images::{files, test_admit, test_record};
     use crate::settings::Settings;
@@ -1131,17 +1133,6 @@ mod tests {
 
     // ── The Object Removal row ──────────────────────────────────────────────────────────────────────────────────────
 
-    /// A mask over the 1600×1200 photograph with its top `rows` rows covered.
-    fn mask_of(rows: u32) -> opai::Mask {
-        let mut mask = opai::Mask::new(1600, 1200);
-        for y in 0..rows {
-            for x in 0..1600 {
-                mask.coverage_mut().put_pixel(x, y, image::Luma([255]));
-            }
-        }
-        mask
-    }
-
     fn removal_frame(cx: &mut TestAppContext) -> &mut VisualTestContext {
         let (_, cx) = test_frame(cx);
         test_admit(vec![test_record("/photos/a.jpg", 1600, 1200)], cx);
@@ -1187,21 +1178,14 @@ mod tests {
         test_admit(vec![test_record("/photos/a.jpg", 1600, 1200), test_record("/photos/b.jpg", 1600, 1200)], cx);
         set_current(0, cx);
         for path in ["/photos/a.jpg", "/photos/b.jpg"] {
-            cx.update(|_, cx| crate::removal::store::set(Path::new(path), mask_of(300), cx));
+            apply_mask(path, cx);
         }
-        cx.run_until_parked();
         (scripted, cx)
     }
 
     fn kept(path: &str, cx: &mut VisualTestContext) -> crate::removal::store::Kept {
         cx.update(|_, cx| crate::removal::store::get(Path::new(path), cx))
             .expect("the image carries a mask")
-    }
-
-    fn click_at(selector: &'static str, cx: &mut VisualTestContext) {
-        let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not drawn")).center();
-        cx.simulate_click(at, Modifiers::default());
-        cx.run_until_parked();
     }
 
     /// The Object Removal option at the catalogue's `index`: Dubai HD, Dubai SD, Abu Dhabi HD, Abu Dhabi SD.
@@ -1219,7 +1203,7 @@ mod tests {
         let (scripted, cx) = masked_pair(cx);
         let (runs, before) = (scripted.run_count(), kept("/photos/a.jpg", cx));
 
-        click_at("removal-row-trigger", cx);
+        click("removal-row-trigger", cx);
 
         assert!(panel(cx).is_some(), "operating the row did not open its options");
         assert!(cx.debug_bounds("model-tray").is_some() && cx.debug_bounds("mask-block").is_some());
@@ -1246,15 +1230,15 @@ mod tests {
                 cx.simulate_keystrokes("escape");
                 cx.run_until_parked();
             }),
-            ("the close control", |cx| click_at("row-options-close", cx)),
+            ("the close control", |cx| click("row-options-close", cx)),
             ("a press outside", |cx| {
                 cx.simulate_click(gpui_kit::point(gpui_kit::px(100.0), gpui_kit::px(400.0)), Modifiers::default());
                 cx.run_until_parked();
             }),
-            ("a second press on the row", |cx| click_at("removal-row-trigger", cx)),
+            ("a second press on the row", |cx| click("removal-row-trigger", cx)),
         ];
         for (how, close) in closes {
-            click_at("removal-row-trigger", cx);
+            click("removal-row-trigger", cx);
             assert!(panel(cx).is_some(), "the row did not open its options before {how}");
             close(cx);
             assert!(panel(cx).is_none(), "{how} did not close the options");
@@ -1262,7 +1246,7 @@ mod tests {
         }
 
         // Escape gave focus back to the row, so the keyboard reopens it.
-        click_at("removal-row-trigger", cx);
+        click("removal-row-trigger", cx);
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         press("enter", cx);
@@ -1276,9 +1260,9 @@ mod tests {
     #[gpui::test]
     fn edit_mask_closes_the_options_and_opens_the_dialog_on_the_mask(cx: &mut TestAppContext) {
         let (_, cx) = masked_pair(cx);
-        click_at("removal-row-trigger", cx);
+        click("removal-row-trigger", cx);
 
-        click_at("edit-mask:Edit mask", cx);
+        click("edit-mask:Edit mask", cx);
 
         assert!(panel(cx).is_none(), "Edit mask left the options open");
         let dialog = crate::app::test_removal_dialog(cx).expect("Edit mask did not open the dialog");
@@ -1291,7 +1275,7 @@ mod tests {
         let (scripted, cx) = masked_pair(cx);
         let default = cx.update(|_, cx| crate::settings::get(cx).models.get(Family::ObjectRemoval));
         let runs = scripted.run_count();
-        click_at("removal-row-trigger", cx);
+        click("removal-row-trigger", cx);
 
         let at = option(3, false, cx).expect("Abu Dhabi SD is not offered");
         // Clear of the marker, which only the first option of each model carries.
@@ -1317,7 +1301,7 @@ mod tests {
     fn choosing_the_model_already_chosen_starts_no_run(cx: &mut TestAppContext) {
         let (scripted, cx) = masked_pair(cx);
         let (runs, before) = (scripted.run_count(), kept("/photos/a.jpg", cx).removal);
-        click_at("removal-row-trigger", cx);
+        click("removal-row-trigger", cx);
 
         let at = option(0, true, cx).expect("Dubai HD is not drawn as chosen");
         cx.simulate_click(gpui_kit::point(at.right() - gpui_kit::px(8.0), at.center().y), Modifiers::default());
@@ -1330,12 +1314,12 @@ mod tests {
     #[gpui::test]
     fn edit_mask_and_apply_after_a_switch_keeps_the_switched_model(cx: &mut TestAppContext) {
         let (_, cx) = masked_pair(cx);
-        click_at("removal-row-trigger", cx);
+        click("removal-row-trigger", cx);
         let at = option(2, false, cx).expect("Abu Dhabi HD is not offered");
         cx.simulate_click(gpui_kit::point(at.right() - gpui_kit::px(8.0), at.center().y), Modifiers::default());
         cx.run_until_parked();
 
-        click_at("edit-mask:Edit mask", cx);
+        click("edit-mask:Edit mask", cx);
         let dialog = crate::app::test_removal_dialog(cx).expect("Edit mask did not open the dialog");
         // A stroke across the photograph as drawn changes the mask.
         let plate = cx.update(|_, cx| dialog.read(cx).canvas().read(cx).layout().expect("laid out").plate());
@@ -1351,7 +1335,7 @@ mod tests {
         }
         cx.simulate_mouse_up(to, gpui_kit::MouseButton::Left, Modifiers::default());
         cx.run_until_parked();
-        click_at("removal-apply:enabled", cx);
+        click("removal-apply:enabled", cx);
 
         let after = kept("/photos/a.jpg", cx);
         assert!(crate::app::test_removal_dialog(cx).is_none(), "Apply did not close the dialog");
@@ -1364,8 +1348,8 @@ mod tests {
     fn the_menus_object_removal_still_opens_the_dialog_directly(cx: &mut TestAppContext) {
         let cx = removal_frame(cx);
 
-        click_at("add-enhancement", cx);
-        click_at("add-enhancement-item-0", cx);
+        click("add-enhancement", cx);
+        click("add-enhancement-item-0", cx);
 
         assert!(crate::app::test_removal_dialog(cx).is_some(), "the menu did not open the dialog");
         assert!(panel(cx).is_none(), "the menu opened an options panel");

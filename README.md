@@ -136,6 +136,7 @@ All enhancements available here come from open-source AI models that were adapte
 ### Object Removal
 
 - **Dubai**: use to remove the people, objects and imperfections you marked. It fills each masked area from the scenery around it, continuing textures, patterns and lines across the gap, so the result looks as if nothing had been there.
+- **Abu Dhabi**: use when a large area has to be removed. It reads the whole scene around the gap before filling it, carrying structure such as edges, seams and furniture lines across it, so even a big hole is filled with something that belongs there.
 
 ### Denoise
 

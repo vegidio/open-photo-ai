@@ -161,7 +161,7 @@ fn help_block(
     heading: String,
     help: String,
     button: Button,
-    button_selector: String,
+    button_selector: impl Fn() -> String + 'static,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
@@ -179,12 +179,21 @@ fn help_block(
                 .text_color(theme.muted_foreground)
                 .child(help),
         )
-        .child(div().w_full().debug_selector(move || button_selector.clone()).child(button))
+        .child(div().w_full().debug_selector(button_selector).child(button))
         .into_any_element()
 }
 
-/// The full-width outline button the Faces and Mask blocks end in, reading `label`.
-fn block_button(id: &'static str, label: String, cx: &App) -> Button {
+/// The full-width outline button the Faces and Mask blocks end in, reading `label`. Clicked, it closes the panel and
+/// runs `open` on the image at `path`.
+fn block_button(
+    id: &'static str,
+    label: String,
+    path: &Path,
+    popover: &Entity<PopoverState>,
+    open: fn(&Path, &mut App),
+    cx: &App,
+) -> Button {
+    let (path, popover) = (path.to_path_buf(), popover.clone());
     Button::new(id)
         .variant(ButtonVariant::Secondary)
         .label(label)
@@ -194,6 +203,11 @@ fn block_button(id: &'static str, label: String, cx: &App) -> Button {
         .border_color(cx.theme().input)
         .font_weight(FontWeight::NORMAL)
         .label_size(TEXT_13)
+        // The panel goes first, so only one surface is on screen.
+        .on_click(move |_, window, cx| {
+            popup::dismiss(&popover, window, cx);
+            open(&path, cx);
+        })
 }
 
 /// Face recovery's Faces block (screen 14): the heading, the centred two-line help, and a
@@ -204,23 +218,15 @@ fn faces_block(path: &Path, popover: &Entity<PopoverState>, cx: &App) -> AnyElem
     let counts = crate::faces::faces(cx).read(cx).counts(path);
     let chosen = counts.map_or(0, |(_, chosen)| chosen);
     let enabled = counts.is_some_and(|(found, _)| found > 0);
-    let label = t!("enhancements.faceSelector.button", count = chosen).to_string();
-
-    let button = block_button("select-faces", label.clone(), cx).disabled(!enabled).on_click({
-        let (path, popover) = (path.to_path_buf(), popover.clone());
-        // The panel goes first, so only one surface is on screen.
-        move |_, window, cx| {
-            popup::dismiss(&popover, window, cx);
-            crate::faces::open(&path, cx);
-        }
-    });
+    let label = |chosen| t!("enhancements.faceSelector.button", count = chosen).to_string();
+    let button = block_button("select-faces", label(chosen), path, popover, crate::faces::open, cx).disabled(!enabled);
 
     help_block(
         "faces-block",
         t!("enhancements.faceSelector.title").to_string(),
         t!("enhancements.faceSelector.help").to_string(),
         button,
-        format!("select-faces:{}:{label}", if enabled { "enabled" } else { "disabled" }),
+        move || format!("select-faces:{}:{}", if enabled { "enabled" } else { "disabled" }, label(chosen)),
         cx,
     )
 }
@@ -229,22 +235,15 @@ fn faces_block(path: &Path, popover: &Entity<PopoverState>, cx: &App) -> AnyElem
 /// which closes the panel and opens the Object Removal dialog on the image's mask. Always available: the row it opens
 /// from exists only while the image carries a mask. It writes nothing itself.
 fn mask_block(path: &Path, popover: &Entity<PopoverState>, cx: &App) -> AnyElement {
-    let label = t!("removal.editMask").to_string();
-    let button = block_button("edit-mask", label.clone(), cx).on_click({
-        let (path, popover) = (path.to_path_buf(), popover.clone());
-        // The panel goes first, so only one surface is on screen.
-        move |_, window, cx| {
-            popup::dismiss(&popover, window, cx);
-            crate::removal::open(&path, cx);
-        }
-    });
+    let label = || t!("removal.editMask").to_string();
+    let button = block_button("edit-mask", label(), path, popover, crate::removal::open, cx);
 
     help_block(
         "mask-block",
         t!("removal.mask").to_string(),
         t!("removal.maskHelp").to_string(),
         button,
-        format!("edit-mask:{label}"),
+        move || format!("edit-mask:{}", label()),
         cx,
     )
 }

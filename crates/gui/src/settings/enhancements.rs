@@ -347,18 +347,28 @@ fn quality_at(variant: &VariantEntry, index: usize) -> Option<Quality> {
     })
 }
 
-/// The quality a row's info line names `model` at, in `locale`: its tier, as the Settings page names it ("HD", "SD"),
-/// or the precision's own spelling where no tier names it.
-pub fn quality_text_in(family: Family, model: ModelChoice, locale: &str) -> String {
-    match model_options(family)
-        .into_iter()
-        .find(|option| option.choice == model)
-        .and_then(|option| option.quality)
-    {
-        Some(Quality::Tier(key)) => t!(key, locale = locale).to_string(),
-        Some(Quality::Precision(precision)) => precision.as_str().to_string(),
-        None => model.precision.as_str().to_string(),
+impl Quality {
+    /// How it reads in `locale`: the tier's translated name ("HD", "SD") or the precision's own spelling.
+    fn text_in(self, locale: &str) -> String {
+        match self {
+            Quality::Tier(key) => t!(key, locale = locale).to_string(),
+            Quality::Precision(precision) => precision.as_str().to_string(),
+        }
     }
+}
+
+/// What a row's info line names `model` by, in `locale`, from one catalogue lookup: the model's name as the catalogue
+/// labels it ("São Paulo", not "Saopaulo"), never translated, or its codename where the catalogue no longer offers it;
+/// and its quality, its tier as the Settings page names it ("HD", "SD"), or the precision's own spelling where no tier
+/// names it.
+pub fn described_in(family: Family, model: ModelChoice, locale: &str) -> (&'static str, String) {
+    let option = model_options(family).into_iter().find(|option| option.choice == model);
+    let name = option.as_ref().map_or(model.codename, |option| option.model);
+    let quality = match option.and_then(|option| option.quality) {
+        Some(quality) => quality.text_in(locale),
+        None => model.precision.as_str().to_string(),
+    };
+    (name, quality)
 }
 
 /// One model at one precision, as the select offers it.
@@ -381,11 +391,10 @@ impl ModelOption {
 
     /// [`Self::label`] in `locale`.
     pub(crate) fn label_in(&self, locale: &str) -> String {
-        let quality = match self.quality {
-            None => return self.model.to_string(),
-            Some(Quality::Tier(key)) => t!(key, locale = locale).to_string(),
-            Some(Quality::Precision(precision)) => precision.as_str().to_string(),
+        let Some(quality) = self.quality else {
+            return self.model.to_string();
         };
+        let quality = quality.text_in(locale);
         t!("models.label", locale = locale, model = self.model, quality = quality).to_string()
     }
 }

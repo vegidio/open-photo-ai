@@ -242,7 +242,7 @@ impl Shell {
         let navbar = cx.new(Navbar::new);
         let update = crate::update::check(cx);
         let update_changed = cx.observe(&update, |_, _, cx| cx.notify());
-        let update_button = cx.new(|cx| UpdateButton::new(cx));
+        let update_button = cx.new(|_| UpdateButton);
         let open_settings =
             cx.subscribe_in(&navbar, window, |this, _, _: &OpenSettings, window, cx| this.open_settings(window, cx));
         let open_about =

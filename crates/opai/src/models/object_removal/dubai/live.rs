@@ -39,14 +39,13 @@
 //! The spike's photograph (3072x4096, one 1112-px region), FP16 on CoreML end to end through `Opai::process`: a median
 //! of **214 ms** over 5 warm runs, against the spike's 354 ms in Python.
 
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use image::{DynamicImage, GenericImageView, GrayImage, Luma};
+use image::{GenericImageView, Luma};
 
 use crate::ProcessOptions;
-use crate::image::{Mask, Picture};
-use crate::live_support::{fixture, kept_dir, live_application};
+use crate::image::Mask;
+use crate::live_support::{difference, fixture, kept_dir, live_application, photograph_and_mask, required};
 use crate::models::object_removal::ObjectRemoval;
 use crate::models::precision::FloatPrecision;
 use crate::providers::ExecutionProvider;
@@ -62,13 +61,6 @@ fn synthetic(width: u32, height: u32) -> Mask {
     mask
 }
 
-/// `name` from the environment, or a panic saying what to set.
-fn required(name: &str, what: &str) -> PathBuf {
-    std::env::var_os(name)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| panic!("set {name} to {what}; see this module's notes"))
-}
-
 /// The pixels further than `reach` from every covered pixel of `mask`, which a run must leave exactly as they were.
 fn beyond(mask: &Mask, reach: u32) -> Vec<bool> {
     let plane: Vec<u8> = mask.coverage().as_raw().iter().map(|value| u8::from(*value >= 128) * 255).collect();
@@ -78,31 +70,11 @@ fn beyond(mask: &Mask, reach: u32) -> Vec<bool> {
         .collect()
 }
 
-/// Max and mean absolute difference, in 1/255, over the pixels where `changed` holds.
-fn difference(left: &DynamicImage, right: &DynamicImage, changed: &[bool]) -> (f64, f64) {
-    let (left, right) = (left.to_rgb8(), right.to_rgb8());
-    let (mut max, mut total, mut count) = (0_u8, 0_u64, 0_u64);
-
-    for ((a, b), changed) in left.pixels().zip(right.pixels()).zip(changed) {
-        if !*changed {
-            continue;
-        }
-        for (a, b) in a.0.iter().zip(b.0) {
-            let difference = a.abs_diff(b);
-            max = max.max(difference);
-            total += u64::from(difference);
-            count += 1;
-        }
-    }
-
-    (f64::from(max), total as f64 / count.max(1) as f64)
-}
-
 #[tokio::test]
 #[ignore = "downloads the ONNX Runtime and both Dubai graphs, and reads OPAI_DUBAI_REFERENCE; run by hand"]
 async fn dubai_removes_what_the_pytorch_reference_removed_on_the_cpu_and_on_coreml() {
     let reference_dir = required("OPAI_DUBAI_REFERENCE", "the directory holding the PyTorch reference test_result.png");
-    let reference = image::open(reference_dir.join("test_result.png")).expect("the reference decodes");
+    let reference = image::open(reference_dir.join("test_result.png")).expect("the reference decodes").to_rgb8();
 
     let (_root, opai) = live_application("opai-live-dubai").await;
     let picture = crate::image::load(&fixture()).await.expect("the fixture decodes");
@@ -145,7 +117,7 @@ async fn dubai_removes_what_the_pytorch_reference_removed_on_the_cpu_and_on_core
             }
         }
 
-        let (max, mean) = difference(output, &reference, &changed);
+        let (max, mean) = difference(&produced, &reference, &changed);
         println!("  {precision:?} {provider:6}  max {max:5.1}  mean {mean:.3}  run {took:.2?}");
         assert!(mean <= bound, "{precision:?} on {provider}: mean {mean:.3}/255 against PyTorch, above {bound}");
 
@@ -157,14 +129,8 @@ async fn dubai_removes_what_the_pytorch_reference_removed_on_the_cpu_and_on_core
 #[tokio::test]
 #[ignore = "downloads the ONNX Runtime and both Dubai graphs, and reads OPAI_DUBAI_PHOTO and OPAI_DUBAI_MASK; run by hand"]
 async fn the_spikes_photograph_end_to_end_on_coreml() {
-    let photo = required("OPAI_DUBAI_PHOTO", "the photograph the spike timed");
-    let mask_path = required("OPAI_DUBAI_MASK", "its mask, white where covered");
-
+    let (picture, mask) = photograph_and_mask("OPAI_DUBAI_PHOTO", "OPAI_DUBAI_MASK").await;
     let (_root, opai) = live_application("opai-live-dubai-photo").await;
-    let picture: Picture = crate::image::load(&photo).await.expect("the photograph decodes");
-    let coverage: GrayImage = image::open(&mask_path).expect("the mask decodes").to_luma8();
-    let mut mask = Mask::new(coverage.width(), coverage.height());
-    mask.coverage_mut().as_mut().copy_from_slice(coverage.as_raw());
 
     let provider = if cfg!(target_os = "macos") { ExecutionProvider::CoreMl } else { ExecutionProvider::Cpu };
     let chain = [ObjectRemoval::dubai(FloatPrecision::Fp16, &mask)];

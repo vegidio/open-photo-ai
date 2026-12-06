@@ -47,6 +47,47 @@ pub(crate) async fn photograph() -> crate::Picture {
         .unwrap_or_else(|err| panic!("{} did not decode: {err}", path.display()))
 }
 
+/// `name` from the environment, or a panic saying what to set.
+pub(crate) fn required(name: &str, what: &str) -> PathBuf {
+    std::env::var_os(name)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("set {name} to {what}; see this module's notes"))
+}
+
+/// A photograph and its mask, white where covered, from the files the environment variables `photo` and `mask` name.
+pub(crate) async fn photograph_and_mask(photo: &str, mask: &str) -> (crate::Picture, crate::image::Mask) {
+    let photo = required(photo, "the photograph");
+    let mask_path = required(mask, "its mask, white where covered");
+
+    let picture: crate::Picture = crate::image::load(&photo).await.expect("the photograph decodes");
+    let coverage = image::open(&mask_path).expect("the mask decodes").to_luma8();
+    assert_eq!(coverage.dimensions(), picture.dimensions(), "the mask is not the photograph's size");
+
+    let mut mask = crate::image::Mask::new(coverage.width(), coverage.height());
+    mask.coverage_mut().as_mut().copy_from_slice(coverage.as_raw());
+
+    (picture, mask)
+}
+
+/// Max and mean absolute difference, in 1/255, over the pixels where `within` holds.
+pub(crate) fn difference(left: &image::RgbImage, right: &image::RgbImage, within: &[bool]) -> (f64, f64) {
+    let (mut max, mut total, mut count) = (0_u8, 0_u64, 0_u64);
+
+    for ((a, b), within) in left.pixels().zip(right.pixels()).zip(within) {
+        if !*within {
+            continue;
+        }
+        for (a, b) in a.0.iter().zip(b.0) {
+            let difference = a.abs_diff(b);
+            max = max.max(difference);
+            total += u64::from(difference);
+            count += 1;
+        }
+    }
+
+    (f64::from(max), total as f64 / count.max(1) as f64)
+}
+
 /// Installs the pinned runtime beneath a temporary directory named `name`, starts it, and returns a handle to the
 /// application alongside the root keeping that directory alive.
 ///

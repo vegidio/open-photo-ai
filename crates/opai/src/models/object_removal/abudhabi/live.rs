@@ -49,10 +49,10 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use image::{DynamicImage, GrayImage};
+use image::{DynamicImage, RgbImage};
 
 use crate::image::{Mask, Picture};
-use crate::live_support::{identical, kept_dir, live_application};
+use crate::live_support::{difference, identical, kept_dir, live_application, photograph_and_mask, required};
 use crate::models::Operation;
 use crate::models::object_removal::pipeline::growth;
 use crate::models::object_removal::tests::square;
@@ -61,26 +61,9 @@ use crate::models::precision::FloatPrecision;
 use crate::providers::ExecutionProvider;
 use crate::{Opai, ProcessOptions};
 
-/// `name` from the environment, or a panic saying what to set.
-fn required(name: &str, what: &str) -> PathBuf {
-    std::env::var_os(name)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| panic!("set {name} to {what}; see this module's notes"))
-}
-
 /// The photograph and its mask.
 async fn photograph() -> (Picture, Mask) {
-    let photo = required("OPAI_ABUDHABI_PHOTO", "the photograph the export used");
-    let mask_path = required("OPAI_ABUDHABI_MASK", "its mask, white where covered");
-
-    let picture: Picture = crate::image::load(&photo).await.expect("the photograph decodes");
-    let coverage: GrayImage = image::open(&mask_path).expect("the mask decodes").to_luma8();
-    assert_eq!(coverage.dimensions(), picture.dimensions(), "the mask is not the photograph's size");
-
-    let mut mask = Mask::new(coverage.width(), coverage.height());
-    mask.coverage_mut().as_mut().copy_from_slice(coverage.as_raw());
-
-    (picture, mask)
+    photograph_and_mask("OPAI_ABUDHABI_PHOTO", "OPAI_ABUDHABI_MASK").await
 }
 
 /// For every pixel, whether a run may change it: within twice its region's growth of a covered pixel — the growth,
@@ -106,29 +89,8 @@ fn reachable(mask: &Mask) -> Vec<bool> {
     reachable
 }
 
-/// Max and mean absolute difference, in 1/255, over the pixels where `within` holds.
-fn difference(left: &DynamicImage, right: &DynamicImage, within: &[bool]) -> (f64, f64) {
-    let (left, right) = (left.to_rgb8(), right.to_rgb8());
-    let (mut max, mut total, mut count) = (0_u8, 0_u64, 0_u64);
-
-    for ((a, b), within) in left.pixels().zip(right.pixels()).zip(within) {
-        if !*within {
-            continue;
-        }
-        for (a, b) in a.0.iter().zip(b.0) {
-            let difference = a.abs_diff(b);
-            max = max.max(difference);
-            total += u64::from(difference);
-            count += 1;
-        }
-    }
-
-    (f64::from(max), total as f64 / count.max(1) as f64)
-}
-
 /// Asserts `output` equals `input` at every pixel no run may reach.
-fn untouched_beyond(input: &DynamicImage, output: &DynamicImage, reachable: &[bool], what: &str) {
-    let (input, output) = (input.to_rgb8(), output.to_rgb8());
+fn untouched_beyond(input: &RgbImage, output: &RgbImage, reachable: &[bool], what: &str) {
     assert_eq!(input.dimensions(), output.dimensions(), "{what} changed the size");
 
     for (index, (a, b)) in input.pixels().zip(output.pixels()).enumerate() {
@@ -150,12 +112,13 @@ fn passes(operation: &Operation) -> usize {
 #[ignore = "downloads the ONNX Runtime and both Abu Dhabi graphs, and reads OPAI_ABUDHABI_*; run by hand"]
 async fn abu_dhabi_removes_what_the_pytorch_reference_removed_on_the_cpu_and_on_coreml() {
     let reference_dir = required("OPAI_ABUDHABI_REFERENCE", "the directory holding desktop_result.png");
-    let reference = image::open(reference_dir.join("desktop_result.png")).expect("the reference decodes");
+    let reference = image::open(reference_dir.join("desktop_result.png")).expect("the reference decodes").to_rgb8();
 
     let (_root, opai) = live_application("opai-live-abudhabi").await;
     let (picture, mask) = photograph().await;
     let (width, height) = picture.dimensions();
     let reachable = reachable(&mask);
+    let input = picture.pixels().to_rgb8();
 
     let mut cases = vec![
         (FloatPrecision::Fp32, ExecutionProvider::Cpu, 1.0),
@@ -186,9 +149,10 @@ async fn abu_dhabi_removes_what_the_pytorch_reference_removed_on_the_cpu_and_on_
         );
 
         let output = second.picture.pixels();
-        untouched_beyond(picture.pixels(), output, &reachable, &format!("{precision:?} on {provider}"));
+        let produced = output.to_rgb8();
+        untouched_beyond(&input, &produced, &reachable, &format!("{precision:?} on {provider}"));
 
-        let (max, mean) = difference(output, &reference, &reachable);
+        let (max, mean) = difference(&produced, &reference, &reachable);
         println!("  {precision:?} {provider:6}  max {max:5.1}  mean {mean:.3}  run {took:.2?}");
         assert!(mean <= bound, "{precision:?} on {provider}: mean {mean:.3}/255 against PyTorch, above {bound}");
 
@@ -204,13 +168,15 @@ async fn dubai_and_abu_dhabi_change_the_same_pixels() {
     let (_root, opai) = live_application("opai-live-two-models").await;
     let (picture, mask) = photograph().await;
     let reachable = reachable(&mask);
+    let input = picture.pixels().to_rgb8();
 
     let provider = if cfg!(target_os = "macos") { ExecutionProvider::CoreMl } else { ExecutionProvider::Cpu };
     let dubai = ObjectRemoval::dubai(FloatPrecision::Fp16, &mask);
     let abu_dhabi = ObjectRemoval::abu_dhabi(FloatPrecision::Fp16, &mask);
 
-    assert_eq!(passes(&dubai), passes(&abu_dhabi), "the two models were given different regions");
-    assert!(passes(&dubai) > 0);
+    let regions = passes(&dubai);
+    assert_eq!(regions, passes(&abu_dhabi), "the two models were given different regions");
+    assert!(regions > 0);
 
     let mut results = Vec::new();
     for operation in [dubai, abu_dhabi] {
@@ -219,8 +185,9 @@ async fn dubai_and_abu_dhabi_change_the_same_pixels() {
             .process(&picture, std::slice::from_ref(&operation), options)
             .await
             .expect("the removal runs");
-        untouched_beyond(picture.pixels(), enhanced.picture.pixels(), &reachable, &operation.display_name());
-        results.push(enhanced.picture.pixels().to_rgb8());
+        let produced = enhanced.picture.pixels().to_rgb8();
+        untouched_beyond(&input, &produced, &reachable, &operation.display_name());
+        results.push(produced);
     }
 
     // Beyond the margin both equal the photograph, so they equal each other; inside it the fills differ.
@@ -231,7 +198,7 @@ async fn dubai_and_abu_dhabi_change_the_same_pixels() {
     println!(
         "\nDubai and Abu Dhabi FP16 on {provider}: {} region(s) each, {differing} of {inside} reachable pixels filled \
          differently, every other pixel untouched by both",
-        passes(&ObjectRemoval::dubai(FloatPrecision::Fp16, &mask))
+        regions
     );
 }
 

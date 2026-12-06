@@ -178,12 +178,11 @@ impl Render for Navbar {
             // button in the current language; the shell lays the pulsing button over it (see `crate::update`).
             .when(outdated, |this| {
                 this.child(
-                    div().debug_selector(|| "navbar-update-slot".into()).ml_1().invisible().child(
-                        Button::new("navbar-update-placeholder")
-                            .variant(ButtonVariant::Default)
-                            .size(ButtonSize::Sm)
-                            .label(t!("navbar.updateAvailable").to_string()),
-                    ),
+                    div()
+                        .debug_selector(|| "navbar-update-slot".into())
+                        .ml_1()
+                        .invisible()
+                        .child(update::styled("navbar-update-placeholder")),
                 )
             })
     }

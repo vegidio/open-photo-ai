@@ -24,22 +24,3 @@ pub(crate) fn profile(_precision: Precision) -> Tuning {
 
 #[cfg(test)]
 mod live;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::models::object_removal::ObjectRemovalVariant;
-    use crate::models::precision::FloatPrecision;
-
-    #[test]
-    fn the_profile_keeps_coreml_off_the_neural_engine_at_both_precisions() {
-        // Measured in the export's task 1.5: FP16 on `ALL` reached 4.7/255 over the masked area against FP32, where
-        // `CPUAndGPU` is 0.63/255; FP32 runs no faster on `ALL`. Dropping this ships a visibly worse FP16 removal.
-        for precision in FloatPrecision::ALL {
-            let profile = ObjectRemovalVariant::Dubai(precision).profile();
-
-            assert_eq!(profile.coreml_compute_units, CoreMlComputeUnits::CpuAndGpu, "{precision:?}");
-            assert_eq!(profile.coreml_specialization, Tuning::default().coreml_specialization, "{precision:?}");
-        }
-    }
-}

@@ -14,7 +14,7 @@ use rust_i18n::t;
 use crate::i18n::t_plural_with_in;
 use crate::images::ImageRecord;
 use crate::settings::Settings;
-use crate::settings::enhancements::{ModelChoice, model_options, quality_text_in, resolved};
+use crate::settings::enhancements::{ModelChoice, described_in, resolved};
 
 /// The one amount a family's enhancement carries, if any: the value its control sets.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -170,10 +170,7 @@ impl Enhancement {
     /// recovery's `(found, chosen)` once its image's faces are known, which the line counts: `Athens, 1/2 Faces, HD`.
     /// The model's name as the catalogue labels it ("São Paulo", not "Saopaulo"), never translated.
     pub fn model_name(&self) -> &'static str {
-        model_options(self.family)
-            .into_iter()
-            .find(|option| option.choice == self.model)
-            .map_or(self.model.codename, |option| option.model)
+        described_in(self.family, self.model, &rust_i18n::locale()).0
     }
 
     pub fn info(&self, faces: Option<(usize, usize)>) -> String {
@@ -188,8 +185,7 @@ impl Enhancement {
     /// The faces read `2 Faces` while every face found is chosen and `1/2 Faces` otherwise, both plurals chosen by the
     /// total. Until the faces are known the line names the model alone.
     pub(crate) fn info_in(&self, locale: &str, faces: Option<(usize, usize)>) -> String {
-        let name = self.model_name();
-        let quality = quality_text_in(self.family, self.model, locale);
+        let (name, quality) = described_in(self.family, self.model, locale);
 
         let intensity = |value: f64| {
             t!("enhancements.info", locale = locale, name = name, intensity = percent(value), quality = quality)

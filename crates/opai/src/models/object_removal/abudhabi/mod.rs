@@ -36,22 +36,3 @@ pub(crate) fn profile(_precision: Precision) -> Tuning {
 
 #[cfg(test)]
 mod live;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::models::object_removal::ObjectRemovalVariant;
-    use crate::models::precision::FloatPrecision;
-
-    #[test]
-    fn the_profile_keeps_coreml_off_the_neural_engine_at_both_precisions() {
-        // Measured in the export's task 1.5: FP16 on `ALL` ran at 272 ms against 116 ms on `CPUAndGPU`, and FP32 is no
-        // faster on `ALL`. Dropping this makes every Abu Dhabi removal on a Mac more than twice as slow.
-        for precision in FloatPrecision::ALL {
-            let profile = ObjectRemovalVariant::AbuDhabi(precision).profile();
-
-            assert_eq!(profile.coreml_compute_units, CoreMlComputeUnits::CpuAndGpu, "{precision:?}");
-            assert_eq!(profile.coreml_specialization, Tuning::default().coreml_specialization, "{precision:?}");
-        }
-    }
-}

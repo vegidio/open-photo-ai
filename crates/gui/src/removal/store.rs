@@ -21,7 +21,7 @@ use rust_i18n::t;
 
 use crate::images::{Files, files};
 use crate::settings;
-use crate::settings::enhancements::{ModelChoice, model_options, quality_text_in, resolved};
+use crate::settings::enhancements::{ModelChoice, described_in, resolved};
 
 /// One image's mask, the share of the photograph it covers, and the removal it runs.
 #[derive(Debug, Clone)]
@@ -32,8 +32,6 @@ pub struct Kept {
     /// The Object Removal model and precision the image's removal runs at: Settings' default when the image first got
     /// a mask, kept across later edits as an enhancement keeps the model it was added with.
     pub model: ModelChoice,
-    /// The model's name, as the catalogue gives it, resolved once when the mask is set.
-    model_name: &'static str,
     /// The removal operation built from the mask and the model: what the run, the export and face detection run.
     pub removal: Operation,
 }
@@ -41,17 +39,9 @@ pub struct Kept {
 impl Kept {
     /// The row's line, in the window's language: the model's name, the share removed and the model's quality.
     pub fn line(&self) -> String {
-        let quality = quality_text_in(Family::ObjectRemoval, self.model, &rust_i18n::locale());
-        coverage_line(self.model_name, self.covered, &quality)
+        let (name, quality) = described_in(Family::ObjectRemoval, self.model, &rust_i18n::locale());
+        coverage_line(name, self.covered, &quality)
     }
-}
-
-/// The name the catalogue gives `model`, never translated, or its codename where the catalogue no longer offers it.
-pub fn model_name(model: ModelChoice) -> &'static str {
-    model_options(Family::ObjectRemoval)
-        .into_iter()
-        .find(|option| option.choice == model)
-        .map_or(model.codename, |option| option.model)
 }
 
 /// The removal `model` runs over `mask`, built through the catalogue's seam as an enhancement's operation is, so this
@@ -123,7 +113,7 @@ impl Masks {
         };
         let unchanged = self.masks.get(path).is_some_and(|kept| kept.removal == removal);
         let covered = covered(&removal);
-        let kept = Kept { mask: Arc::new(mask), covered, model, model_name: model_name(model), removal };
+        let kept = Kept { mask: Arc::new(mask), covered, model, removal };
         self.masks.insert(path.to_path_buf(), kept);
         !unchanged
     }
@@ -142,7 +132,6 @@ impl Masks {
             return false;
         };
         kept.model = model;
-        kept.model_name = model_name(model);
         kept.removal = removal;
         true
     }
@@ -278,6 +267,7 @@ mod tests {
 
     use super::*;
     use crate::images::{test_admit, test_record};
+    use crate::settings::enhancements::model_options;
 
     const A: &str = "/photos/a.jpg";
     const B: &str = "/photos/b.jpg";
@@ -367,7 +357,6 @@ mod tests {
         masks.set(&files, Path::new(A), rows(25), dubai(1));
 
         let kept = masks.get(Path::new(A)).unwrap();
-        assert_eq!(kept.model_name, "Dubai");
         assert_eq!(kept.line(), "Dubai, 25% removed, SD");
     }
 

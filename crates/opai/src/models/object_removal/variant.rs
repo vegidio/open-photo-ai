@@ -53,13 +53,16 @@ impl ObjectRemovalVariant {
         }
     }
 
+    /// Every model at `precision`, in [`ALL`]'s order.
+    pub(crate) const fn all(precision: FloatPrecision) -> [Self; 2] {
+        [Self::Dubai(precision), Self::AbuDhabi(precision)]
+    }
+
     /// The variant this family publishes under `codename` at `precision`, or `None` where it publishes none.
     pub fn from_codename(codename: &str, precision: Precision) -> Option<Self> {
         let precision = FloatPrecision::narrow(precision)?;
 
-        [Self::Dubai(precision), Self::AbuDhabi(precision)]
-            .into_iter()
-            .find(|variant| variant.codename() == codename)
+        Self::all(precision).into_iter().find(|variant| variant.codename() == codename)
     }
 
     /// The row backing this variant.
@@ -83,14 +86,13 @@ impl ObjectRemovalVariant {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use rust_sak::ai::CoreMlComputeUnits;
+
     use super::*;
 
     /// Every variant and precision pairing this family publishes.
     pub(crate) fn every_variant() -> Vec<ObjectRemovalVariant> {
-        FloatPrecision::ALL
-            .into_iter()
-            .flat_map(|precision| [ObjectRemovalVariant::Dubai(precision), ObjectRemovalVariant::AbuDhabi(precision)])
-            .collect()
+        FloatPrecision::ALL.into_iter().flat_map(ObjectRemovalVariant::all).collect()
     }
 
     #[test]
@@ -122,6 +124,20 @@ pub(crate) mod tests {
     fn every_published_row_is_reachable_from_its_codename() {
         for variant in every_variant() {
             assert_eq!(ObjectRemovalVariant::from_codename(variant.codename(), variant.precision()), Some(variant));
+        }
+    }
+
+    #[test]
+    fn every_profile_keeps_coreml_off_the_neural_engine() {
+        // Measured in each model's export task 1.5 (see its `profile`). Dubai: FP16 on `ALL` reached 4.7/255 over the
+        // masked area against FP32, where `CPUAndGPU` is 0.63/255 — dropping this ships a visibly worse FP16 removal.
+        // Abu Dhabi: FP16 on `ALL` ran at 272 ms against 116 ms on `CPUAndGPU` — dropping this makes every removal on
+        // a Mac more than twice as slow. FP32 runs no faster on `ALL` for either.
+        for variant in every_variant() {
+            let profile = variant.profile();
+
+            assert_eq!(profile.coreml_compute_units, CoreMlComputeUnits::CpuAndGpu, "{variant:?}");
+            assert_eq!(profile.coreml_specialization, Tuning::default().coreml_specialization, "{variant:?}");
         }
     }
 }
