@@ -194,6 +194,7 @@ enhancements:
     name: "Object Removal"
     models:
       dubai: "Use this model to remove the people, objects and blemishes you marked. It fills each masked area from the scenery around it, continuing textures, patterns and lines across the gap, so the result looks as if nothing had been there."
+      abudhabi: "Use this model when a large area has to be removed. It reads the whole scene around the gap before filling it, carrying structure such as edges, seams and furniture lines across it, so even a big hole is filled with something that belongs there."
   denoise:
     name: "Denoise"
     models:

@@ -199,6 +199,7 @@ enhancements:
     name: "Suppression d'objets"
     models:
       dubai: "Utilisez ce modèle pour supprimer les personnes, objets et imperfections que vous avez marqués. Il remplit chaque zone masquée à partir du décor environnant, en prolongeant textures, motifs et lignes à travers le vide, pour que le résultat semble n'avoir jamais rien contenu."
+      abudhabi: "Utilisez ce modèle lorsqu'une grande zone doit être supprimée. Il analyse toute la scène autour du vide avant de le combler et y prolonge les structures, comme les bords, les coutures et les lignes des meubles, pour que même un grand trou soit rempli par quelque chose qui a sa place."
   denoise:
     name: "Débruitage"
     models:

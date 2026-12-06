@@ -194,6 +194,7 @@ enhancements:
     name: "Objektborttagning"
     models:
       dubai: "Använd den här modellen för att ta bort de personer, föremål och skavanker du har markerat. Den fyller varje maskerat område utifrån omgivningen och för texturer, mönster och linjer vidare över luckan, så att resultatet ser ut som om ingenting någonsin funnits där."
+      abudhabi: "Använd den här modellen när ett stort område ska tas bort. Den läser av hela scenen runt luckan innan den fyller den och för strukturer som kanter, sömmar och möbellinjer vidare över den, så att även ett stort hål fylls med något som hör hemma där."
   denoise:
     name: "Brusreducering"
     models:

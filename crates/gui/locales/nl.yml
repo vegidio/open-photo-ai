@@ -194,6 +194,7 @@ enhancements:
     name: "Objecten verwijderen"
     models:
       dubai: "Gebruik dit model om de personen, objecten en oneffenheden die je hebt gemarkeerd te verwijderen. Het vult elk gemaskeerd gebied aan vanuit de omgeving en zet texturen, patronen en lijnen door over de opening, zodat het lijkt alsof er nooit iets heeft gestaan."
+      abudhabi: "Gebruik dit model wanneer een groot gebied moet worden verwijderd. Het bekijkt de hele scène rond de opening voordat het die vult en zet structuren zoals randen, naden en lijnen van meubels erover door, zodat zelfs een groot gat wordt gevuld met iets dat daar thuishoort."
   denoise:
     name: "Ruisonderdrukking"
     models:

@@ -622,13 +622,23 @@ mod tests {
     #[test]
     fn dubai_reports_the_mask_it_needs_and_no_range() {
         assert_eq!(variant_parameters(Family::ObjectRemoval, "dubai"), vec![("mask", ParameterKind::Mask)]);
-        assert_eq!(variants(Family::ObjectRemoval), vec![("dubai", "Dubai")]);
     }
 
     #[test]
-    fn the_catalogue_offers_fourteen_enhancement_variants_each_at_fp32_and_fp16_and_none_at_int8() {
+    fn abu_dhabi_reports_the_mask_it_needs_and_no_range() {
+        assert_eq!(variant_parameters(Family::ObjectRemoval, "abudhabi"), vec![("mask", ParameterKind::Mask)]);
+    }
+
+    #[test]
+    fn the_catalogue_lists_the_object_removal_models_in_order() {
+        assert_eq!(variants(Family::ObjectRemoval), vec![("dubai", "Dubai"), ("abudhabi", "Abu Dhabi")]);
+    }
+
+    #[test]
+    fn the_catalogue_offers_fifteen_enhancement_variants_each_at_fp32_and_fp16_and_none_at_int8() {
         // The spec's "The catalogue reports the precisions every enhancement variant admits": the variants of the
-        // enhancement families that publish one graph per float precision — thirteen before Dubai, fourteen with it.
+        // enhancement families that publish one graph per float precision — thirteen before Dubai, fifteen with it and
+        // Abu Dhabi.
         let families = [
             Family::ObjectRemoval,
             Family::Denoise,
@@ -640,7 +650,7 @@ mod tests {
         let enhancements: Vec<&VariantEntry> =
             families.into_iter().flat_map(|family| family_entry(family).variants.iter()).collect();
 
-        assert_eq!(enhancements.len(), 14);
+        assert_eq!(enhancements.len(), 15);
         for variant in enhancements {
             assert_eq!(variant.precisions, [Precision::Fp32, Precision::Fp16], "{}", variant.codename);
         }
@@ -711,8 +721,8 @@ mod tests {
                     "{codename} published a set of faces outside the family that consumes one"
                 ),
                 ParameterKind::Mask => assert_eq!(
-                    (family, codename, parameter.name),
-                    (Family::ObjectRemoval, "dubai", "mask"),
+                    (family, parameter.name),
+                    (Family::ObjectRemoval, "mask"),
                     "a mask was published by a model that removes nothing"
                 ),
                 ParameterKind::Point => assert_eq!(

@@ -203,6 +203,7 @@ enhancements:
     name: "Eliminar objetos"
     models:
       dubai: "Usa este modelo para eliminar las personas, los objetos y las imperfecciones que marcaste. Rellena cada zona enmascarada a partir del entorno, continuando texturas, patrones y líneas a través del hueco, para que el resultado parezca que allí nunca hubo nada."
+      abudhabi: "Usa este modelo cuando haya que eliminar una zona grande. Analiza toda la escena alrededor del hueco antes de rellenarlo y continúa a través de él estructuras como bordes, costuras y líneas de muebles, para que incluso un hueco grande se rellene con algo que pertenece a ese lugar."
   denoise:
     name: "Reducción de ruido"
     models:

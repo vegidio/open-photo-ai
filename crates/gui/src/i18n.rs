@@ -647,7 +647,7 @@ mod tests {
                     .map(move |variant| description_key(enhancement.family, variant.codename).unwrap())
             })
             .collect();
-        assert_eq!(descriptions.len(), 20, "the catalogue publishes {descriptions:?}");
+        assert_eq!(descriptions.len(), 21, "the catalogue publishes {descriptions:?}");
         let keys = [
             "enhancements.modelSelector",
             "enhancements.bias",

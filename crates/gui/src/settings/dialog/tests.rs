@@ -454,15 +454,21 @@ fn choosing_a_model_and_toggling_a_switch_change_only_the_draft(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn object_removal_offers_dubai_hd_and_sd_and_has_no_autopilot_switch(cx: &mut TestAppContext) {
+fn object_removal_offers_dubai_then_abu_dhabi_at_hd_and_sd_and_has_no_autopilot_switch(cx: &mut TestAppContext) {
     let (_, _, cx) = dialog(rtx(), cx);
     show(PageId::Enhancements, cx);
 
     let options = model_options(Family::ObjectRemoval);
-    assert_eq!(options.iter().map(|option| option.label_in("en")).collect::<Vec<_>>(), ["Dubai HD", "Dubai SD"]);
+    assert_eq!(
+        options.iter().map(|option| option.label_in("en")).collect::<Vec<_>>(),
+        ["Dubai HD", "Dubai SD", "Abu Dhabi HD", "Abu Dhabi SD"]
+    );
     click("settings-model-0-trigger", cx);
-    assert!(bounds("settings-model-0-item-1", cx).is_some(), "SD is not offered");
-    assert!(bounds("settings-model-0-item-2", cx).is_none(), "more than HD and SD is offered");
+    assert!(bounds("settings-model-0-item-3", cx).is_some(), "Abu Dhabi SD is not offered");
+    assert!(
+        bounds("settings-model-0-item-4", cx).is_none(),
+        "more than the two models at HD and SD is offered"
+    );
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
 
@@ -502,6 +508,22 @@ fn saving_dubai_sd_writes_its_stored_spelling(cx: &mut TestAppContext) {
     assert!(closed.get());
     let json = written(&dir).expect("Save wrote nothing");
     assert_eq!(json["models"], serde_json::json!({"object_removal": "dubai_fp16"}));
+}
+
+#[gpui::test]
+fn saving_abu_dhabi_sd_writes_its_stored_spelling(cx: &mut TestAppContext) {
+    let _serial = settings::test_ordered_writes();
+    let dir = rust_sak::fs::mk_temp_dir("gui-settings-dialog-test").unwrap();
+    let (_, closed, cx) = dialog_with(rtx(), Some(dir.path().into()), |_| {}, cx);
+    show(PageId::Enhancements, cx);
+
+    click("settings-model-0-trigger", cx);
+    click("settings-model-0-item-3", cx);
+    click("settings-save", cx);
+
+    assert!(closed.get());
+    let json = written(&dir).expect("Save wrote nothing");
+    assert_eq!(json["models"], serde_json::json!({"object_removal": "abudhabi_fp16"}));
 }
 
 /// The Export page's row for JPEG: AVIF, HEIC, JPEG, WEBP.

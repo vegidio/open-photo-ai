@@ -1127,6 +1127,24 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_mask_set_under_abu_dhabi_sd_reads_abu_dhabi_on_its_row(cx: &mut TestAppContext) {
+        // The `gui-settings` spec's "Choosing Abu Dhabi for Object Removal": the row names the model and quality the
+        // image's removal runs at, both from the catalogue.
+        let cx = removal_frame(cx);
+        let abu_dhabi_sd = crate::settings::enhancements::model_options(Family::ObjectRemoval)[3].choice;
+        cx.update(|_, cx| {
+            crate::settings::update(cx, |settings| settings.models.set(Family::ObjectRemoval, Some(abu_dhabi_sd)))
+        });
+        cx.update(|_, cx| crate::removal::store::set(Path::new("/photos/a.jpg"), mask_of(300), cx));
+        cx.run_until_parked();
+
+        assert!(
+            cx.debug_bounds("removal-info:Abu Dhabi, 25% removed, SD").is_some(),
+            "the row does not read Abu Dhabi at SD"
+        );
+    }
+
+    #[gpui::test]
     fn operating_the_row_opens_the_dialog_on_the_mask(cx: &mut TestAppContext) {
         let cx = removal_frame(cx);
         let mask = mask_of(120);

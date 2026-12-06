@@ -189,6 +189,7 @@ enhancements:
     name: "Penghapusan Objek"
     models:
       dubai: "Gunakan model ini untuk menghapus orang, objek, dan noda yang Anda tandai. Model ini mengisi setiap area yang dimasker dari pemandangan di sekitarnya, melanjutkan tekstur, pola, dan garis melintasi celah, sehingga hasilnya tampak seolah tidak pernah ada apa-apa di sana."
+      abudhabi: "Gunakan model ini saat area yang besar perlu dihapus. Model ini membaca seluruh pemandangan di sekitar celah sebelum mengisinya, lalu melanjutkan struktur seperti tepi, jahitan, dan garis perabot melintasinya, sehingga lubang yang besar pun terisi dengan sesuatu yang memang cocok berada di sana."
   denoise:
     name: "Reduksi Noise"
     models:

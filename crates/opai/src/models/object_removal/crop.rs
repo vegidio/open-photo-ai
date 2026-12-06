@@ -1,10 +1,10 @@
-//! One region's pixels on their way to Dubai's 512x512 view and back: fitting the crop to the view, growing the mask,
+//! One region's pixels on their way to the model's 512x512 view and back: fitting the crop to the view, growing the mask,
 //! reading the fill back to the crop's size, and the alpha the fill is blended through.
 
 use image::imageops::{FilterType, resize};
 use image::{ImageBuffer, Rgb};
 
-use super::{FEATHER, VIEW};
+use super::pipeline::{FEATHER, VIEW};
 
 /// A crop of the photograph in `[0, 1]`.
 pub(crate) type Plane = ImageBuffer<Rgb<f32>, Vec<f32>>;

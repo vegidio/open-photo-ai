@@ -194,6 +194,7 @@ enhancements:
     name: "Objekte entfernen"
     models:
       dubai: "Verwende dieses Modell, um markierte Personen, Objekte und Makel zu entfernen. Es füllt jeden maskierten Bereich aus der Umgebung auf und führt Texturen, Muster und Linien über die Lücke fort, sodass das Ergebnis aussieht, als wäre dort nie etwas gewesen."
+      abudhabi: "Verwende dieses Modell, wenn eine große Fläche entfernt werden soll. Es erfasst die gesamte Szene rund um die Lücke, bevor es sie füllt, und führt Strukturen wie Kanten, Nähte und Möbellinien darüber hinweg fort, sodass selbst ein großes Loch mit etwas gefüllt wird, das dorthin gehört."
   denoise:
     name: "Rauschreduzierung"
     models:

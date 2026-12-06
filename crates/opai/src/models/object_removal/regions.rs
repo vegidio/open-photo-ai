@@ -1,10 +1,10 @@
-//! Which parts of a photograph Dubai is shown: the covered pixels' 8-connected components, each given a context box
+//! Which parts of a photograph an object removal model is shown: the covered pixels' 8-connected components, each given a context box
 //! around it, merged where those boxes meet, in reading order.
 //!
 //! Two far-apart objects are two crops, each at its own scale, rather than one crop the size of the photograph that
 //! shrinks both to a few pixels of the model's view.
 
-use super::{CONTEXT, VIEW, growth};
+use super::pipeline::{CONTEXT, VIEW, growth};
 
 /// A rectangle of the photograph, `[x0, x1) x [y0, y1)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

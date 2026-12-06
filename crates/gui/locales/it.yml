@@ -199,6 +199,7 @@ enhancements:
     name: "Rimozione oggetti"
     models:
       dubai: "Usa questo modello per rimuovere le persone, gli oggetti e le imperfezioni che hai segnato. Riempie ogni area mascherata partendo dalla scena circostante, proseguendo texture, motivi e linee attraverso il vuoto, così che il risultato sembri non aver mai contenuto nulla."
+      abudhabi: "Usa questo modello quando bisogna rimuovere un'area ampia. Analizza l'intera scena intorno al vuoto prima di riempirlo e vi prosegue strutture come bordi, cuciture e linee dei mobili, così che anche un buco grande venga riempito con qualcosa che appartiene a quel posto."
   denoise:
     name: "Riduzione rumore"
     models:

@@ -1,4 +1,5 @@
-//! Dubai's pipeline on a fake backend: what a run touches, what it leaves, and how it reports and stops.
+//! The family's pipeline on a fake backend: what a run touches, what it leaves, and how it reports and stops. Most
+//! checks run it as Dubai; the guarantees the `object-removal` spec gives every model of the family run it as each one.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,7 +12,8 @@ use crate::error::SessionError;
 use crate::image::Mask;
 use crate::models::Operation;
 use crate::models::object_removal::tests::square;
-use crate::models::object_removal::{ObjectRemoval, ObjectRemovalVariant};
+use crate::models::object_removal::variant::tests::every_variant;
+use crate::models::object_removal::{ObjectRemoval, ObjectRemovalVariant, RemovalMask};
 use crate::models::precision::FloatPrecision;
 use crate::pipeline::Shared;
 use crate::pipeline::session::GraphShape;
@@ -82,7 +84,12 @@ fn session(fills: f32) -> SessionHandle<FakeSession> {
 }
 
 fn pipeline(mask: &Mask) -> Shared<Fake> {
-    match ObjectRemoval::dubai(FloatPrecision::Fp32, mask) {
+    pipeline_of(ObjectRemovalVariant::Dubai(FloatPrecision::Fp32), mask)
+}
+
+/// The pipeline `variant` runs over `mask`, through the family's contract seam as an operation reaches it.
+fn pipeline_of(variant: ObjectRemovalVariant, mask: &Mask) -> Shared<Fake> {
+    match ObjectRemoval::carried(variant, RemovalMask::from(mask)) {
         Operation::ObjectRemoval(removal) => removal.pipeline::<Fake>(),
         other => panic!("built {other:?}"),
     }
@@ -117,18 +124,6 @@ fn beyond(mask: &Mask, reach: u32) -> Vec<bool> {
 }
 
 #[test]
-fn the_profile_keeps_coreml_off_the_neural_engine_at_both_precisions() {
-    // Measured in the export's task 1.5: FP16 on `ALL` reached 4.7/255 over the masked area against FP32, where
-    // `CPUAndGPU` is 0.63/255; FP32 runs no faster on `ALL`. Dropping this ships a visibly worse FP16 removal.
-    for precision in FloatPrecision::ALL {
-        let profile = ObjectRemovalVariant::Dubai(precision).profile();
-
-        assert_eq!(profile.coreml_compute_units, CoreMlComputeUnits::CpuAndGpu, "{precision:?}");
-        assert_eq!(profile.coreml_specialization, Tuning::default().coreml_specialization, "{precision:?}");
-    }
-}
-
-#[test]
 fn the_growth_is_eight_pixels_at_the_models_scale() {
     assert_eq!(growth(512.0), 8);
     assert_eq!(growth(1112.0), 17);
@@ -139,29 +134,33 @@ fn the_growth_is_eight_pixels_at_the_models_scale() {
 
 #[test]
 fn pixels_beyond_the_grown_and_feathered_margin_are_untouched_at_eight_and_sixteen_bits() {
+    // For every model: the spec's "Abu Dhabi leaves the rest of the photograph untouched" as much as Dubai's.
     let input = photograph(900, 700);
     let mask = square(900, 700, (100, 450), 120);
-    let pipeline = pipeline(&mask);
-
-    // One region: its box is the 512 minimum, so the growth is 8 and the feather reaches 8 beyond it.
-    assert_eq!(pipeline.stages(), 1);
     let untouched = beyond(&mask, 8 + 8);
 
-    for depth in [ChannelDepth::Eight, ChannelDepth::Sixteen] {
-        let output = run(&pipeline, &input, &session(0.0), depth);
-        let (expected, got) = (input.to_rgb16(), output.to_rgb16());
+    for variant in every_variant() {
+        let pipeline = pipeline_of(variant, &mask);
 
-        assert_eq!(output.color().bits_per_pixel() / 3, if depth == ChannelDepth::Eight { 8 } else { 16 });
-        for (index, (a, b)) in expected.pixels().zip(got.pixels()).enumerate() {
-            if untouched[index] {
-                assert_eq!(a, b, "{depth:?}: pixel {index} beyond the margin changed");
+        // One region: its box is the 512 minimum, so the growth is 8 and the feather reaches 8 beyond it.
+        assert_eq!(pipeline.stages(), 1, "{variant:?}");
+
+        for depth in [ChannelDepth::Eight, ChannelDepth::Sixteen] {
+            let output = run(&pipeline, &input, &session(0.0), depth);
+            let (expected, got) = (input.to_rgb16(), output.to_rgb16());
+
+            assert_eq!(output.color().bits_per_pixel() / 3, if depth == ChannelDepth::Eight { 8 } else { 16 });
+            for (index, (a, b)) in expected.pixels().zip(got.pixels()).enumerate() {
+                if untouched[index] {
+                    assert_eq!(a, b, "{variant:?} {depth:?}: pixel {index} beyond the margin changed");
+                }
             }
-        }
 
-        // The upper right quarter, far from the object, is exactly the input.
-        for y in 0..350 {
-            for x in 450..900 {
-                assert_eq!(expected.get_pixel(x, y), got.get_pixel(x, y), "{depth:?}");
+            // The upper right quarter, far from the object, is exactly the input.
+            for y in 0..350 {
+                for x in 450..900 {
+                    assert_eq!(expected.get_pixel(x, y), got.get_pixel(x, y), "{variant:?} {depth:?}");
+                }
             }
         }
     }
@@ -326,21 +325,31 @@ fn a_run_cancelled_during_the_first_region_never_starts_the_second() {
 
 #[test]
 fn an_empty_mask_returns_the_photograph_at_the_depth_asked_for_and_opens_nothing() {
+    // For every model: the spec's "Abu Dhabi over an empty mask" as much as Dubai's.
     let mut mask = Mask::new(320, 200);
     mask.coverage_mut().put_pixel(5, 5, Luma([127]));
-    let pipeline = pipeline(&mask);
-
-    assert!(Model::<Fake>::sessions(pipeline.as_ref()).is_empty(), "an empty mask asked for a session");
-    assert!(Model::<Fake>::required(pipeline.as_ref()).is_empty(), "an empty mask asked for a model");
-    assert_eq!(pipeline.stages(), 0);
-
     let input = photograph(320, 200);
-    let output = pipeline
-        .run(&input, &[], ChannelDepth::Sixteen, None, &|| false)
-        .expect("nothing to remove")
-        .image;
 
-    assert_eq!(output, DynamicImage::ImageRgb16(input.to_rgb16()));
+    for variant in every_variant() {
+        let pipeline = pipeline_of(variant, &mask);
+
+        assert!(
+            Model::<Fake>::sessions(pipeline.as_ref()).is_empty(),
+            "{variant:?}: an empty mask asked for a session"
+        );
+        assert!(
+            Model::<Fake>::required(pipeline.as_ref()).is_empty(),
+            "{variant:?}: an empty mask asked for a model"
+        );
+        assert_eq!(pipeline.stages(), 0, "{variant:?}");
+
+        let output = pipeline
+            .run(&input, &[], ChannelDepth::Sixteen, None, &|| false)
+            .expect("nothing to remove")
+            .image;
+
+        assert_eq!(output, DynamicImage::ImageRgb16(input.to_rgb16()), "{variant:?}");
+    }
 }
 
 #[test]

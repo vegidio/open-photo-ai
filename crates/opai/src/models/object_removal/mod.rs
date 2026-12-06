@@ -1,6 +1,11 @@
-//! The object removal family: one variant, Dubai, one graph per precision, run over a mask the user made.
+//! The object removal family: two models, Dubai and Abu Dhabi, one graph per precision each, run over a mask the user
+//! made, both through one pipeline ([`pipeline`]).
 
+pub(crate) mod abudhabi;
+pub(crate) mod crop;
 pub(crate) mod dubai;
+pub(crate) mod pipeline;
+pub(crate) mod regions;
 pub(crate) mod variant;
 
 use std::sync::Arc;
@@ -29,8 +34,8 @@ pub use variant::ObjectRemovalVariant;
 ///
 /// # Which of the two to reach for
 ///
-/// This type is the one to **build**, through [`ObjectRemoval::dubai`]. [`Operation`] — which carries it as
-/// [`Operation::ObjectRemoval`] — is the one to **keep**.
+/// This type is the one to **build**, through [`ObjectRemoval::dubai`] or [`ObjectRemoval::abu_dhabi`].
+/// [`Operation`] — which carries it as [`Operation::ObjectRemoval`] — is the one to **keep**.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ObjectRemoval {
     /// The model and its precision.
@@ -47,6 +52,11 @@ impl ObjectRemoval {
     /// empty mask is a legitimate value rather than an error — a run that removes nothing.
     pub fn dubai(precision: FloatPrecision, mask: &Mask) -> Operation {
         Self::carried(ObjectRemovalVariant::Dubai(precision), RemovalMask::from(mask))
+    }
+
+    /// Abu Dhabi at `precision`, removing what `mask` covers. `mask` is read as [`ObjectRemoval::dubai`] reads it.
+    pub fn abu_dhabi(precision: FloatPrecision, mask: &Mask) -> Operation {
+        Self::carried(ObjectRemovalVariant::AbuDhabi(precision), RemovalMask::from(mask))
     }
 
     /// The operation `variant` names over `mask`, already read.
@@ -91,13 +101,10 @@ impl ObjectRemoval {
         vec![self.artifact()]
     }
 
-    /// The pipeline this operation runs — the **family's contract seam**. One contract, so one arm.
+    /// The pipeline this operation runs — the **family's contract seam**. Every model of the family shares one
+    /// contract, so this is one arm for all of them: only the graph, its profile and the name differ.
     pub(crate) fn pipeline<B: Backend>(&self) -> Shared<B> {
-        match self.variant {
-            ObjectRemovalVariant::Dubai(_) => {
-                dubai::pipeline::<B>(self.display_name(), self.artifact(), self.profile(), self.mask.clone())
-            }
-        }
+        pipeline::pipeline::<B>(self.display_name(), self.artifact(), self.profile(), self.mask.clone())
     }
 
     /// The key the run cache stores this operation's result under: `or-dubai-fp16-m<digest>-<w>x<h>`.
@@ -438,6 +445,46 @@ pub(crate) mod tests {
             assert_eq!(carried.required_artifacts(), typed.required_artifacts());
             assert_eq!(carried.cache_tag(), typed.cache_tag());
             assert_eq!(carried.profile(), typed.profile());
+        }
+    }
+
+    fn abu_dhabi(precision: FloatPrecision, mask: &Mask) -> ObjectRemoval {
+        typed(ObjectRemoval::abu_dhabi(precision, mask))
+    }
+
+    #[test]
+    fn abu_dhabi_names_its_published_artifacts_and_requires_nothing_else() {
+        let mask = square(64, 48, (4, 4), 8);
+
+        for (precision, name) in
+            [(FloatPrecision::Fp32, "or_abudhabi_fp32"), (FloatPrecision::Fp16, "or_abudhabi_fp16")]
+        {
+            let operation = abu_dhabi(precision, &mask);
+
+            assert_eq!(operation.artifact().as_str(), name);
+            assert_eq!(operation.required_artifacts(), [operation.artifact()]);
+            assert!(!operation.artifact().as_str().contains("int8"));
+        }
+    }
+
+    #[test]
+    fn abu_dhabi_reports_its_display_name() {
+        assert_eq!(abu_dhabi(FloatPrecision::Fp32, &Mask::new(4, 4)).display_name(), "Abu Dhabi (FP32)");
+        assert_eq!(abu_dhabi(FloatPrecision::Fp16, &Mask::new(4, 4)).display_name(), "Abu Dhabi (FP16)");
+    }
+
+    #[test]
+    fn two_models_over_one_mask_are_two_operations() {
+        // The spec's "Two models over one mask are two operations".
+        let mask = square(64, 48, (10, 10), 6);
+
+        for precision in FloatPrecision::ALL {
+            let (a, b) = (dubai(precision, &mask), abu_dhabi(precision, &mask));
+
+            assert_ne!(a, b);
+            assert_ne!(hash_of(&a), hash_of(&b));
+            assert_ne!(a.cache_tag(), b.cache_tag());
+            assert!(b.cache_tag().starts_with(&format!("or-abudhabi-{}-m", b.precision())), "{}", b.cache_tag());
         }
     }
 
