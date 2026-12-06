@@ -10,7 +10,7 @@
 
 use std::any::Any;
 use std::collections::HashMap;
-use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::error::InferenceError;
@@ -259,27 +259,9 @@ impl Retained {
     }
 }
 
-/// Starts the background task that drops values left unused, on the sessions' own schedule: every
-/// [`SWEEP_INTERVAL`](crate::sessions::SWEEP_INTERVAL), anything unused for [`IDLE_LIFE`](crate::sessions::IDLE_LIFE).
-///
-/// Holds a [`Weak`], so the task ends when the application it belongs to is dropped.
+/// Starts the background task that drops values left unused, on the sessions' own schedule.
 pub(crate) fn spawn_sweeper(store: &Arc<Retained>) {
-    let store = Arc::downgrade(store);
-
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(crate::sessions::SWEEP_INTERVAL);
-        ticker.tick().await;
-
-        loop {
-            ticker.tick().await;
-
-            let Some(store) = Weak::upgrade(&store) else { break };
-
-            if let Some(cutoff) = Instant::now().checked_sub(crate::sessions::IDLE_LIFE) {
-                store.sweep(cutoff);
-            }
-        }
-    });
+    crate::sessions::spawn_idle_sweeper(store, Retained::sweep);
 }
 
 #[cfg(test)]

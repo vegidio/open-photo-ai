@@ -26,7 +26,7 @@ use crate::ui::{Select, SelectItem};
 /// Object Removal is applied first, but this application presents it through the image's mask — its own row and its
 /// own dialog — rather than as an entry a user adds from the menu, so it is not in this list and Autopilot never
 /// suggests it. It still has a starting model: [`ModelChoices`] is indexed by [`Family::APPLY_ORDER`], and the
-/// Enhancements page draws its row first, from [`OBJECT_REMOVAL`], with no Autopilot switch.
+/// Enhancements page draws its row first, from [`PRESENTED`], with no Autopilot switch.
 pub const ENHANCEMENT_ORDER: [Family; FAMILIES] = {
     assert!(
         matches!(Family::APPLY_ORDER[0], Family::ObjectRemoval),
@@ -38,18 +38,20 @@ pub const ENHANCEMENT_ORDER: [Family; FAMILIES] = {
 /// How many enhancement families there are: [`ENHANCEMENT_ORDER`]'s length.
 const FAMILIES: usize = Family::APPLY_ORDER.len() - 1;
 
-/// Where `family` sits in [`ENHANCEMENT_ORDER`], or `None` for detection and Object Removal, which are not in it.
+/// Where `family` sits in [`ENHANCEMENT_ORDER`], or `None` for detection and Object Removal, which are not in it:
+/// its place in [`Family::APPLY_ORDER`], less Object Removal's at the front.
 pub fn position(family: Family) -> Option<usize> {
-    ENHANCEMENT_ORDER.iter().position(|candidate| *candidate == family)
+    family.applied_at()?.checked_sub(1)
+}
+
+/// Whether Autopilot may ever suggest `family`: the families in [`ENHANCEMENT_ORDER`], never Object Removal, whose
+/// pixels only the user can mark.
+pub fn suggestable(family: Family) -> bool {
+    position(family).is_some()
 }
 
 /// How many families have a starting model: [`Family::APPLY_ORDER`]'s length, Object Removal included.
 const CHOOSABLE: usize = Family::APPLY_ORDER.len();
-
-/// Where `family` sits in [`Family::APPLY_ORDER`], or `None` for detection, which has no starting model.
-pub fn choice_position(family: Family) -> Option<usize> {
-    Family::APPLY_ORDER.iter().position(|candidate| *candidate == family)
-}
 
 /// One model at one precision: what a family starts with when the user chose it.
 ///
@@ -86,7 +88,7 @@ impl ModelChoice {
 }
 
 /// The model each family starts with, where the user chose one: the seven enhancements and Object Removal. Indexed by
-/// [`Family::APPLY_ORDER`] position ([`choice_position`]); `None` is "never chosen", which reads as [`default_model`].
+/// [`Family::APPLY_ORDER`] position ([`Family::applied_at`]); `None` is "never chosen", which reads as [`default_model`].
 ///
 /// Stored as an object keyed by family, `{"denoise": "stockholm_fp32"}`, with only the chosen families written, and
 /// left out of the file while none is. Read by [`lenient_models`].
@@ -96,12 +98,12 @@ pub struct ModelChoices([Option<ModelChoice>; CHOOSABLE]);
 impl ModelChoices {
     /// What the user chose for `family`. `None` for a family never chosen, and for detection, which has no row.
     pub fn get(&self, family: Family) -> Option<ModelChoice> {
-        choice_position(family).and_then(|index| self.0[index])
+        family.applied_at().and_then(|index| self.0[index])
     }
 
     /// Records `choice` for `family`; `None` clears it. Detection is ignored.
     pub fn set(&mut self, family: Family, choice: Option<ModelChoice>) {
-        if let Some(index) = choice_position(family) {
+        if let Some(index) = family.applied_at() {
             self.0[index] = choice;
         }
     }
@@ -124,16 +126,11 @@ impl Serialize for ModelChoices {
     }
 }
 
-/// The enhancement family `value` names in `Family`'s spelling, or `None` for anything else, detection and Object
-/// Removal included.
-fn enhancement(value: &serde_json::Value) -> Option<Family> {
-    Family::deserialize(value).ok().filter(|family| position(*family).is_some())
-}
-
-/// The family with a starting model `value` names in `Family`'s spelling, Object Removal included, or `None` for
-/// anything else, detection included.
-fn choosable(value: &serde_json::Value) -> Option<Family> {
-    Family::deserialize(value).ok().filter(|family| choice_position(*family).is_some())
+/// The family `value` names in `Family`'s spelling where `index` places it, or `None` for anything else: [`position`]
+/// for an enhancement (not detection or Object Removal), [`Family::applied_at`] for a family with a starting model
+/// (Object Removal included, detection not).
+fn family_in(value: &serde_json::Value, index: fn(Family) -> Option<usize>) -> Option<Family> {
+    Family::deserialize(value).ok().filter(|family| index(*family).is_some())
 }
 
 /// Reads the stored model choices, keeping an entry only where its key is a family with a starting model (the seven
@@ -152,7 +149,7 @@ pub(super) fn lenient_models<'de, D: Deserializer<'de>>(deserializer: D) -> Resu
     };
 
     for (key, stored) in entries {
-        let family = choosable(&serde_json::Value::String(key.clone()));
+        let family = family_in(&serde_json::Value::String(key.clone()), Family::applied_at);
         match (family, stored.as_str().and_then(|value| ModelChoice::parse(family?, value))) {
             (Some(family), Some(choice)) => choices.set(family, Some(choice)),
             _ => tracing::warn!(%key, %stored, "unknown model choice in the GUI settings; using the default"),
@@ -236,7 +233,7 @@ pub(super) fn lenient_excluded<'de, D: Deserializer<'de>>(deserializer: D) -> Re
     };
 
     for entry in entries {
-        match enhancement(entry) {
+        match family_in(entry, position) {
             Some(family) => excluded.set(family, true),
             None => tracing::warn!(%entry, "unknown enhancement in the Autopilot exclusions; dropping it"),
         }
@@ -246,6 +243,7 @@ pub(super) fn lenient_excluded<'de, D: Deserializer<'de>>(deserializer: D) -> Re
 
 /// One enhancement as this application presents it: its icon and its name. The sidebar's add menu,
 /// the enhancement rows and the progress chip read it too.
+#[derive(Debug, Clone, Copy)]
 pub struct Enhancement {
     pub family: Family,
     /// The 16px icon, as an asset path.
@@ -256,8 +254,15 @@ pub struct Enhancement {
     pub short_name: &'static str,
 }
 
-/// The seven enhancements, in apply order. Detection is not an enhancement a user adds, so it is named nowhere here.
-pub const ENHANCEMENTS: [Enhancement; FAMILIES] = [
+/// Every family as this application presents it, in apply order: Object Removal, then the seven enhancements. Detection
+/// is not presented, so it is named nowhere here. The Enhancements page draws a row per entry.
+pub const PRESENTED: [Enhancement; CHOOSABLE] = [
+    Enhancement {
+        family: Family::ObjectRemoval,
+        icon: icon::ERASER,
+        name: "enhancements.objectRemoval.name",
+        short_name: "preview.progress.objectRemoval",
+    },
     Enhancement {
         family: Family::Denoise,
         icon: icon::WAVES,
@@ -302,22 +307,16 @@ pub const ENHANCEMENTS: [Enhancement; FAMILIES] = [
     },
 ];
 
-/// Object Removal as this application presents it: kept beside [`ENHANCEMENTS`] rather than in it, because it is not
-/// an entry a user adds from the menu (see [`ENHANCEMENT_ORDER`]). The Enhancements page, the progress chip and the
-/// model storage table read it through [`presented`].
-pub const OBJECT_REMOVAL: Enhancement = Enhancement {
-    family: Family::ObjectRemoval,
-    icon: icon::ERASER,
-    name: "enhancements.objectRemoval.name",
-    short_name: "preview.progress.objectRemoval",
-};
+/// Object Removal as this application presents it: [`PRESENTED`]'s first entry, and not in [`ENHANCEMENTS`], because it
+/// is not an entry a user adds from the menu (see [`ENHANCEMENT_ORDER`]).
+pub const OBJECT_REMOVAL: Enhancement = PRESENTED[0];
+
+/// The seven enhancements, in apply order: [`PRESENTED`] without Object Removal.
+pub const ENHANCEMENTS: [Enhancement; FAMILIES] = *PRESENTED.last_chunk().unwrap();
 
 /// The presented entry of `family`, or `None` for one with no entry (Detection).
 pub fn presented(family: Family) -> Option<&'static Enhancement> {
-    if family == Family::ObjectRemoval {
-        return Some(&OBJECT_REMOVAL);
-    }
-    let all: &'static [Enhancement] = &ENHANCEMENTS;
+    let all: &'static [Enhancement] = &PRESENTED;
     all.iter().find(|enhancement| enhancement.family == family)
 }
 
@@ -432,8 +431,8 @@ pub fn body(draft: &Settings, dialog: &WeakEntity<SettingsDialog>, cx: &App) -> 
 
     // In apply order: Object Removal first, because it runs first, then the seven. A row's index is its family's
     // place in that order.
-    let rows = std::iter::once(&OBJECT_REMOVAL)
-        .chain(ENHANCEMENTS.iter())
+    let rows = PRESENTED
+        .iter()
         .enumerate()
         .map(|(index, enhancement)| row(index, enhancement, draft, dialog, cx));
     card(std::iter::once(header).chain(rows), cx)
@@ -490,28 +489,24 @@ fn row(
             }
         });
 
-    if position(family).is_none() {
-        return columns(ROW_HEIGHT, label, select, div())
-            .debug_selector(move || format!("settings-enhancement-{index}"))
-            .into_any_element();
-    }
-
     // Named for its family: seven switches that all announce "Autopilot" could not be told apart.
-    let selector = format!("settings-autopilot-{index}");
-    let autopilot = div().debug_selector(move || selector.clone()).child(
-        switch(SharedString::from(format!("settings-autopilot-{index}")), cx)
-            .checked(!draft.autopilot_excluded.contains(family))
-            .label(t!("settings.enhancements.autopilotLabel", name = name).to_string())
-            .on_change({
-                let dialog = dialog.clone();
-                move |allowed, _, cx| {
-                    let excluded = !*allowed;
-                    edit(&dialog, cx, |draft| draft.autopilot_excluded.set(family, excluded));
-                }
-            }),
-    );
+    let autopilot = suggestable(family).then(|| {
+        let selector = format!("settings-autopilot-{index}");
+        div().debug_selector(move || selector.clone()).child(
+            switch(SharedString::from(format!("settings-autopilot-{index}")), cx)
+                .checked(!draft.autopilot_excluded.contains(family))
+                .label(t!("settings.enhancements.autopilotLabel", name = name).to_string())
+                .on_change({
+                    let dialog = dialog.clone();
+                    move |allowed, _, cx| {
+                        let excluded = !*allowed;
+                        edit(&dialog, cx, |draft| draft.autopilot_excluded.set(family, excluded));
+                    }
+                }),
+        )
+    });
 
-    columns(ROW_HEIGHT, label, select, autopilot)
+    columns(ROW_HEIGHT, label, select, autopilot.unwrap_or_else(div))
         .debug_selector(move || format!("settings-enhancement-{index}"))
         .into_any_element()
 }

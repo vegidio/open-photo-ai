@@ -995,17 +995,21 @@ fn a_failure_makes_auto_unavailable_and_brush_the_tool_but_auto_is_still_remembe
     choose_auto(&dialog, cx);
     click("removal-cancel", cx);
     let dialog = reopen(cx).expect("the dialog reopened");
-    assert_eq!(cx.update(|_, cx| dialog.read(cx).tool), Tool::Auto, "a remembered Auto did not open as Auto");
+    assert_eq!(
+        cx.update(|_, cx| dialog.read(cx).tool(cx)),
+        Tool::Auto,
+        "a remembered Auto did not open as Auto"
+    );
 
     scripted.answer_preparation(Err("the model could not be downloaded".into()));
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert_eq!(cx.update(|_, cx| dialog.read(cx).tool), Tool::Brush, "Brush did not become the tool");
+    assert_eq!(cx.update(|_, cx| dialog.read(cx).tool(cx)), Tool::Brush, "Brush did not become the tool");
     assert!(cx.debug_bounds("removal-chip:Preparing").is_none(), "the chip stayed after the failure");
     assert!(cx.debug_bounds("removal-brush").is_some(), "the brush size is not shown for Brush");
 
     click("removal-tool-1", cx);
-    assert_eq!(cx.update(|_, cx| dialog.read(cx).tool), Tool::Brush, "Auto could be chosen after it failed");
+    assert_eq!(cx.update(|_, cx| dialog.read(cx).tool(cx)), Tool::Brush, "Auto could be chosen after it failed");
 
     click("removal-cancel", cx);
     assert_eq!(

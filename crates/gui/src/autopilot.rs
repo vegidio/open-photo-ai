@@ -429,12 +429,11 @@ fn record_faces(path: PathBuf, identity: String, crop: Option<Crop>, provider: E
     let removal = crate::removal::store::removal(&path, cx);
     let key = faces::key(&identity, removal.as_ref(), crop);
     let detecting = backend::backend(cx).detect(path.clone(), identity, removal, crop, provider, cx);
-    let identity = key;
     cx.spawn(async move |cx| {
         let answer = detecting.await;
         match answer {
             // Refused by `record` where the photograph closed, was rewritten or was framed anew meanwhile.
-            Ok(found) => cx.update(|cx| faces::record(&path, &identity, found.iter().copied().collect(), cx)),
+            Ok(found) => cx.update(|cx| faces::record(&path, &key, found.iter().copied().collect(), cx)),
             Err(reason) => {
                 tracing::warn!(target: opai::logging::LOCAL_TARGET, path = %path.display(), %reason, "the faces of a face-recovery suggestion were not found");
             }

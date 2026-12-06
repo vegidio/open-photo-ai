@@ -5,6 +5,8 @@
 //! here — the filter slice 1's harness validated the published graphs against, which differs from a canvas by at most
 //! 3/255 per channel.
 
+use std::borrow::Cow;
+
 use image::DynamicImage;
 use image::imageops::FilterType;
 
@@ -22,12 +24,12 @@ const STD: [f32; 3] = [58.395, 57.12, 57.375];
 /// The size the photograph is resampled to before it is placed in the frame: its longer side at
 /// [`SAM_INPUT_SIZE`], its aspect ratio kept.
 ///
-/// `round` and the floor of one are the reference's, so a sliver of a photograph still occupies a pixel.
+/// `round` and the floor of one are the reference's — the rule every fixed-square family shares through
+/// [`imaging::present::plan`] — so a sliver of a photograph still occupies a pixel.
 pub(crate) fn resized_size(width: u32, height: u32) -> (u32, u32) {
-    let scale = f64::from(SAM_INPUT_SIZE) / f64::from(width.max(height));
-    let side = |extent: u32| ((f64::from(extent) * scale).round() as u32).clamp(1, SAM_INPUT_SIZE);
+    let plan = imaging::present::plan(width, height, SAM_INPUT_SIZE);
 
-    (side(width), side(height))
+    (plan.scaled_width, plan.scaled_height)
 }
 
 /// What the encoder is shown: the planar CHW tensor, and the size the photograph occupies at its top left.
@@ -43,7 +45,12 @@ pub(crate) struct Presented {
 /// The caller refuses a photograph with no area first; this does not.
 pub(crate) fn present(input: &DynamicImage) -> Presented {
     let (width, height) = resized_size(input.width(), input.height());
-    let resampled = image::imageops::resize(&input.to_rgb8(), width, height, FilterType::Triangle);
+    // An eight-bit RGB photograph is borrowed: `to_rgb8` over it would be a full-resolution copy made only to shrink.
+    let rgb = match input {
+        DynamicImage::ImageRgb8(buffer) => Cow::Borrowed(buffer),
+        other => Cow::Owned(other.to_rgb8()),
+    };
+    let resampled = image::imageops::resize(rgb.as_ref(), width, height, FilterType::Triangle);
 
     Presented { tensor: normalise(resampled.as_raw(), width, height), resized: (width, height) }
 }

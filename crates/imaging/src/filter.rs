@@ -113,7 +113,8 @@ fn gaussian_kernel(sigma: f32) -> Vec<f32> {
 }
 
 /// How far [`gaussian`] at `sigma` reaches from a pixel, in pixels: beyond this a non-zero value contributes nothing.
-pub fn gaussian_reach(sigma: f32) -> u32 {
+#[cfg(test)]
+fn gaussian_reach(sigma: f32) -> u32 {
     if sigma <= 0.0 { 0 } else { (gaussian_kernel(sigma).len() / 2) as u32 }
 }
 

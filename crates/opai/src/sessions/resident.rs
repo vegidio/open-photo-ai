@@ -697,15 +697,24 @@ impl<S, E> SessionCache<S, E> {
 }
 
 /// Starts the background task that releases sessions left unused.
-///
-/// Holds a [`Weak`] rather than the cache, so the task ends when the application it belongs to is dropped rather than
-/// keeping it alive for the life of the process.
 pub(super) fn spawn_sweeper<S, E>(cache: &Arc<SessionCache<S, E>>)
 where
     S: Send + 'static,
     E: Send + Sync + 'static,
 {
-    let cache = Arc::downgrade(cache);
+    spawn_idle_sweeper(cache, SessionCache::sweep);
+}
+
+/// Starts a background task that, every [`SWEEP_INTERVAL`], calls `sweep` on `target` with the instant before which
+/// anything unused is dropped: [`IDLE_LIFE`] ago.
+///
+/// Holds a [`Weak`] rather than `target`, so the task ends when the application it belongs to is dropped rather than
+/// keeping it alive for the life of the process.
+pub(crate) fn spawn_idle_sweeper<T>(target: &Arc<T>, sweep: fn(&T, Instant))
+where
+    T: Send + Sync + 'static,
+{
+    let target = Arc::downgrade(target);
 
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(SWEEP_INTERVAL);
@@ -715,15 +724,15 @@ where
         loop {
             ticker.tick().await;
 
-            let Some(cache) = Weak::upgrade(&cache) else { break };
+            let Some(target) = Weak::upgrade(&target) else { break };
 
-            // The cutoff is [`IDLE_LIFE`] and the period is [`SWEEP_INTERVAL`]: what decides whether a session has
+            // The cutoff is [`IDLE_LIFE`] and the period is [`SWEEP_INTERVAL`]: what decides whether a value has
             // gone unused is how long ago it was last used, never how long ago this task last looked.
             //
             // `checked_sub` because a monotonic clock younger than the idle life is possible — a freshly booted
             // container — and nothing can have been unused for longer than the clock has run.
             if let Some(cutoff) = Instant::now().checked_sub(IDLE_LIFE) {
-                cache.sweep(cutoff);
+                sweep(&target, cutoff);
             }
         }
     });

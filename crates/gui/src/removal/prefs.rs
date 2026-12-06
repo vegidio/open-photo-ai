@@ -4,6 +4,7 @@
 //! Remembered state rather than a setting, as the canvas's comparison is: no Settings page shows it. Each field is read
 //! leniently, so a value this build cannot use reads as that field's default and costs nothing else.
 
+use gpui_kit::Rgba;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::{Mode, Tool};
@@ -32,6 +33,12 @@ pub const OPACITY_MAX: u8 = 100;
 pub struct Colour(pub [u8; 3]);
 
 impl Colour {
+    /// The colour as GPUI's, at `alpha`.
+    pub fn rgba(self, alpha: f32) -> Rgba {
+        let [red, green, blue] = self.0;
+        Rgba { r: f32::from(red) / 255.0, g: f32::from(green) / 255.0, b: f32::from(blue) / 255.0, a: alpha }
+    }
+
     /// `#RRGGBB`, upper case: the stored spelling and the one the dialog shows.
     pub fn hex(self) -> String {
         let [red, green, blue] = self.0;
@@ -68,7 +75,7 @@ impl<'de> Deserialize<'de> for Colour {
 pub struct RemovalPrefs {
     #[serde(deserialize_with = "lenient_mode")]
     pub mode: Mode,
-    /// Kept as stored, Auto included: [`Self::opened_tool`] is what the dialog opens with.
+    /// Kept as stored, Auto included: the dialog opens with it, falling back to Brush only on an opening where Auto cannot be loaded.
     #[serde(deserialize_with = "lenient_tool")]
     pub tool: Tool,
     /// The brush's size in screen pixels, [`BRUSH_MIN`] to [`BRUSH_MAX`].
@@ -97,12 +104,6 @@ impl RemovalPrefs {
     /// Whether nothing differs from the defaults: the settings file then leaves the key out.
     pub fn is_default(&self) -> bool {
         *self == Self::default()
-    }
-
-    /// The tool the dialog opens with: the one remembered. Auto falls back to Brush only on an opening where it cannot
-    /// be loaded, and that does not change what is remembered.
-    pub fn opened_tool(self) -> Tool {
-        self.tool
     }
 }
 
@@ -215,12 +216,12 @@ mod tests {
     #[test]
     fn a_remembered_auto_opens_as_auto_and_an_unreadable_tool_as_brush() {
         let auto: Settings = serde_json::from_str(r#"{ "object_removal": { "tool": "auto" } }"#).unwrap();
-        assert_eq!(auto.object_removal.opened_tool(), Tool::Auto);
+        assert_eq!(auto.object_removal.tool, Tool::Auto);
 
         let unreadable: Settings = serde_json::from_str(r#"{ "object_removal": { "tool": "lasso" } }"#).unwrap();
-        assert_eq!(unreadable.object_removal.opened_tool(), Tool::Brush);
+        assert_eq!(unreadable.object_removal.tool, Tool::Brush);
         let brush: Settings = serde_json::from_str(r#"{ "object_removal": { "tool": 7 } }"#).unwrap();
-        assert_eq!(brush.object_removal.opened_tool(), Tool::Brush);
+        assert_eq!(brush.object_removal.tool, Tool::Brush);
     }
 
     #[test]

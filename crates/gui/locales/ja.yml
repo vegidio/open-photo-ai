@@ -310,7 +310,6 @@ models:
     hd: "HD"
     md: "SD"
 removal:
-  name: "オブジェクト除去"
   title: "オブジェクト除去"
   covers: "%{model}、%{percent}%を除去"
   coversLittle: "%{model}、1%未満を除去"

@@ -328,7 +328,6 @@ models:
     hd: "HD"
     md: "SD"
 removal:
-  name: "Rimozione oggetti"
   title: "Rimozione oggetti"
   covers: "%{model}, %{percent}% rimosso"
   coversLittle: "%{model}, < 1% rimosso"

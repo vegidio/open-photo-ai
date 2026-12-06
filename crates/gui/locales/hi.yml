@@ -319,7 +319,6 @@ models:
     hd: "HD"
     md: "SD"
 removal:
-  name: "ऑब्जेक्ट हटाना"
   title: "ऑब्जेक्ट हटाना"
   covers: "%{model}, %{percent}% हटाया गया"
   coversLittle: "%{model}, < 1% हटाया गया"

@@ -310,7 +310,6 @@ models:
     hd: "HD"
     md: "SD"
 removal:
-  name: "对象移除"
   title: "对象移除"
   covers: "%{model}，已移除 %{percent}%"
   coversLittle: "%{model}，已移除不到 1%"

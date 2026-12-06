@@ -30,7 +30,7 @@ use super::intensity::{IntensityField, Kind};
 use super::scale::ScaleField;
 use super::{Enhancement, enhancements, options, run, skipped};
 use crate::assets::icon;
-use crate::settings::enhancements::ENHANCEMENTS;
+use crate::settings::enhancements::{ENHANCEMENTS, OBJECT_REMOVAL};
 use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::tooltip::{self, Align, HoverOptions};
 use crate::ui::{Button, ButtonSize, ButtonVariant, keyboard_focused, popup};
@@ -147,15 +147,14 @@ impl RenderOnce for RemovalRow {
         let app = cx.app_theme();
         let (border, secondary, input, foreground) = (theme.border, theme.secondary, theme.input, theme.foreground);
         let line = crate::removal::store::coverage_line(self.model, self.covered);
-        let name = t!("removal.name").to_string();
+        let name = t!(OBJECT_REMOVAL.name).to_string();
 
         let remove = remove_button(&key, &remove_focus, (secondary, input, foreground), {
             let path = self.path.clone();
             move |cx| {
-                if crate::removal::store::contains(&path, cx) {
+                if crate::removal::store::remove(&path, cx) {
                     crate::events::enhancement_removed(Family::ObjectRemoval);
                 }
-                crate::removal::store::remove(&path, cx);
             }
         });
         let trigger = BaseButton::new(ElementId::Name(format!("{key}-trigger").into()))
@@ -167,62 +166,104 @@ impl RenderOnce for RemovalRow {
                 move |_, _, cx| crate::removal::open(&path, cx)
             });
 
-        div()
-            .id(ElementId::Name(key.clone()))
-            .debug_selector(|| "removal-row".into())
-            .relative()
-            .border_b_1()
-            .border_color(border)
-            .on_hover({
-                let state = state.clone();
-                move |hovered, _, cx| {
-                    state.update(cx, |state, cx| {
-                        if state.hovered != *hovered {
-                            state.hovered = *hovered;
-                            cx.notify();
-                        }
-                    })
-                }
-            })
-            .child(
-                trigger
-                    .flex()
-                    .items_center()
-                    .justify_start()
-                    .gap_3()
-                    .w_full()
-                    .min_h(ROW_MIN_HEIGHT)
-                    .py_2()
-                    .pr(px(40.0))
-                    .pl_4()
-                    .text_left()
-                    .when(hovered, |this| this.bg(secondary))
-                    .child(Icon::default().path(icon::ERASER).size(ROW_GLYPH).flex_none().text_color(foreground))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .min_w_0()
-                            .gap(px(1.0))
-                            .child(div().text_size(TEXT_13).line_height(px(19.5)).child(name))
-                            .child(
-                                div().text_xs().line_height(px(16.0)).italic().text_color(app.foreground_dim).child({
-                                    let drawn = line.clone();
-                                    div().debug_selector(move || format!("removal-info:{drawn}")).child(line)
-                                }),
-                            ),
-                    ),
-            )
-            .child(
-                div().absolute().top_0().bottom_0().right(REMOVE_RIGHT).flex().items_center().child(
+        let info = div().text_xs().line_height(px(16.0)).italic().text_color(app.foreground_dim).child({
+            let drawn = line.clone();
+            div().debug_selector(move || format!("removal-info:{drawn}")).child(line)
+        });
+        row_frame(RowFrame {
+            key: &key,
+            trigger,
+            background: hovered.then_some(secondary),
+            glyph: (OBJECT_REMOVAL.icon, foreground),
+            name,
+            info,
+            remove,
+            remove_selector: revealed.then(|| "removal-remove".to_string()),
+        })
+        .debug_selector(|| "removal-row".into())
+        .border_color(border)
+        .on_hover(hover_updater(state, |state: &mut RemovalRowState| &mut state.hovered))
+    }
+}
+
+/// What both kinds of row draw alike: the trigger with its glyph, name and info line, and the remove control at the
+/// right, revealed by the caller.
+struct RowFrame<'a> {
+    key: &'a SharedString,
+    /// The row's trigger, which the layout below is given to.
+    trigger: BaseButton,
+    background: Option<Hsla>,
+    /// The glyph's icon and colour.
+    glyph: (&'static str, Hsla),
+    name: String,
+    /// The line under the name.
+    info: Div,
+    remove: Button,
+    /// The remove slot's selector while it shows; `None` hides it.
+    remove_selector: Option<String>,
+}
+
+/// A row's frame: everything but its id's selector, its border colour, its hover handler and its extras.
+fn row_frame(frame: RowFrame<'_>) -> Stateful<Div> {
+    let RowFrame { key, trigger, background, glyph: (glyph, glyph_colour), name, info, remove, remove_selector } =
+        frame;
+    let revealed = remove_selector.is_some();
+    div()
+        .id(ElementId::Name(key.clone()))
+        .relative()
+        .border_b_1()
+        .child(
+            trigger
+                .flex()
+                .items_center()
+                .justify_start()
+                .gap_3()
+                .w_full()
+                .min_h(ROW_MIN_HEIGHT)
+                .py_2()
+                .pr(px(40.0))
+                .pl_4()
+                .text_left()
+                .when_some(background, |this, background| this.bg(background))
+                .child(Icon::default().path(glyph).size(ROW_GLYPH).flex_none().text_color(glyph_colour))
+                .child(
                     div()
-                        .id(ElementId::Name(format!("{key}-remove-slot").into()))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .when(revealed, |this| this.debug_selector(|| "removal-remove".into()))
-                        .when(!revealed, |this| this.opacity(0.0))
-                        .child(remove),
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .gap(px(1.0))
+                        .child(div().text_size(TEXT_13).line_height(px(19.5)).child(name))
+                        .child(info),
                 ),
-            )
+        )
+        // Drawn at zero opacity rather than not drawn while hidden, which keeps it in the tab order. Its selector is
+        // given only while it shows, so a test reads "drawn" as "visible". A press on it stops here, so it removes
+        // the row without also toggling the row's panel.
+        .child(
+            div().absolute().top_0().bottom_0().right(REMOVE_RIGHT).flex().items_center().child(
+                div()
+                    .id(ElementId::Name(format!("{key}-remove-slot").into()))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .when_some(remove_selector, |this, selector| this.debug_selector(move || selector.clone()))
+                    .when(!revealed, |this| this.opacity(0.0))
+                    .child(remove),
+            ),
+        )
+}
+
+/// A row's hover handler: records whether the pointer is over it in `state`'s `hovered`, redrawing on a change.
+fn hover_updater<S: 'static>(
+    state: Entity<S>,
+    hovered: fn(&mut S) -> &mut bool,
+) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+    move |now, _, cx| {
+        state.update(cx, |state, cx| {
+            let flag = hovered(state);
+            if *flag != *now {
+                *flag = *now;
+                cx.notify();
+            }
+        })
     }
 }
 
@@ -331,78 +372,36 @@ impl RenderOnce for EnhancementRow {
         });
         let trigger = trigger_button(&key, index, presented.name, &popover, &trigger_focus, open);
 
-        let row = div()
-            .id(ElementId::Name(key.clone()))
-            .debug_selector(move || format!("enhancement-row-{index}"))
-            .relative()
-            .border_b_1()
-            .border_color(border)
-            .on_hover({
-                let state = state.clone();
-                move |hovered, _, cx| {
-                    state.update(cx, |state, cx| {
-                        if state.hovered != *hovered {
-                            state.hovered = *hovered;
-                            cx.notify();
-                        }
-                    })
-                }
-            })
-            .child(
-                trigger
-                    .flex()
-                    .items_center()
-                    .justify_start()
-                    .gap_3()
-                    .w_full()
-                    .min_h(ROW_MIN_HEIGHT)
-                    .py_2()
-                    .pr(px(40.0))
-                    .pl_4()
-                    .text_left()
-                    // An open row is drawn as a hovered one (screen 11): a panel with no visible source reads as lost.
-                    .when_some(background, |this, background| this.bg(background))
-                    .child(Icon::default().path(presented.icon).size(ROW_GLYPH).flex_none().text_color(glyph_colour))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .min_w_0()
-                            .gap(px(1.0))
-                            .child(div().text_size(TEXT_13).line_height(px(19.5)).child(t!(presented.name).to_string()))
-                            .child(
-                                div()
-                                    .debug_selector(move || format!("enhancement-info-{index}"))
-                                    // 12px text, at a 16px line height rather than GPUI's default.
-                                    .text_xs()
-                                    .line_height(px(16.0))
-                                    .italic()
-                                    .text_color(info_colour)
-                                    .child({
-                                        // Its text in its selector, so a test reads what was drawn.
-                                        let drawn = line.clone();
-                                        div().debug_selector(move || format!("enhancement-info:{drawn}")).child(line)
-                                    }),
-                            ),
-                    ),
-            )
-            // Drawn at zero opacity rather than not drawn while hidden, which keeps it in the tab order. Its selector is
-            // given only while it shows, so a test reads "drawn" as "visible". A press on it stops here, so it removes
-            // the row without also toggling the row's panel.
-            .child(
-                div().absolute().top_0().bottom_0().right(REMOVE_RIGHT).flex().items_center().child(
-                    div()
-                        .id(ElementId::Name(format!("{key}-remove-slot").into()))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .when(revealed, |this| this.debug_selector(move || format!("enhancement-remove-{index}")))
-                        .when(!revealed, |this| this.opacity(0.0))
-                        .child(remove),
-                ),
-            )
-            // A skipped row's warning icon, left of the remove control while that shows, and its tooltip's overlay.
-            .when_some(warning_icon, |row, (icon, overlay)| row.child(icon).child(overlay))
-            // Measures the row, which the panel is placed from.
-            .child(popup::measure(state.clone(), |state| &mut state.bounds));
+        let info = div()
+            .debug_selector(move || format!("enhancement-info-{index}"))
+            // 12px text, at a 16px line height rather than GPUI's default.
+            .text_xs()
+            .line_height(px(16.0))
+            .italic()
+            .text_color(info_colour)
+            .child({
+                // Its text in its selector, so a test reads what was drawn.
+                let drawn = line.clone();
+                div().debug_selector(move || format!("enhancement-info:{drawn}")).child(line)
+            });
+        let row = row_frame(RowFrame {
+            key: &key,
+            trigger,
+            // An open row is drawn as a hovered one (screen 11): a panel with no visible source reads as lost.
+            background,
+            glyph: (presented.icon, glyph_colour),
+            name: t!(presented.name).to_string(),
+            info,
+            remove,
+            remove_selector: revealed.then(|| format!("enhancement-remove-{index}")),
+        })
+        .debug_selector(move || format!("enhancement-row-{index}"))
+        .border_color(border)
+        .on_hover(hover_updater(state.clone(), |state: &mut RowState| &mut state.hovered))
+        // A skipped row's warning icon, left of the remove control while that shows, and its tooltip's overlay.
+        .when_some(warning_icon, |row, (icon, overlay)| row.child(icon).child(overlay))
+        // Measures the row, which the panel is placed from.
+        .child(popup::measure(state.clone(), |state| &mut state.bounds));
 
         if !open {
             return row.into_any_element();

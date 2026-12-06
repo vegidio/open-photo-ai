@@ -319,7 +319,6 @@ models:
     hd: "HD"
     md: "SD"
 removal:
-  name: "Αφαίρεση αντικειμένων"
   title: "Αφαίρεση αντικειμένων"
   covers: "%{model}, αφαίρεση %{percent}%"
   coversLittle: "%{model}, αφαίρεση < 1%"

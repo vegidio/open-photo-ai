@@ -24,7 +24,7 @@ use crate::images::crop::Framing;
 pub const TRACE_SIDE: u32 = 1024;
 
 /// The coverage at and above which a pixel is covered: the line the mask counts at.
-pub const LEVEL: u8 = 128;
+pub const LEVEL: u8 = opai::Mask::COVERED;
 
 /// How far, in trace pixels, simplification may move the edge.
 pub const TOLERANCE: f64 = 0.5;

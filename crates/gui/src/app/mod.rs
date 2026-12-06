@@ -325,28 +325,22 @@ impl Shell {
     /// Opens the Crop/Rotate dialog over the image at `path`, on the framing recorded for it. Not over another dialog,
     /// and not for an image that is not open or whose dimensions could not be read: there is nothing to frame against.
     fn open_crop(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
-        let record = crate::images::files::files(cx).read(cx).record(path).cloned();
-        let Some(record) = record.filter(|record| record.dimensions.is_some()) else { return };
-        if self.modal(cx).is_some() {
-            return;
-        }
+        let Some(record) = self.framable(path, cx) else { return };
         let framing = crate::images::framings::get(path, cx);
         let focus = self.dialog_focus.clone();
         let dialog = cx.new(|cx| CropDialog::new(&record, framing, focus, window, cx));
         let subscriptions = [
             Self::close_on::<_, crate::crop::dialog::Closed>(&dialog, window, cx),
-            // The image closed behind the dialog, from the menu bar a dialog does not block: the dialog goes without
-            // writing, rather than staying up over a photograph that no longer exists.
-            cx.observe_in(&crate::images::files::files(cx), window, |this, files, window, cx| {
-                let closed = matches!(
-                    &this.opened,
-                    Some(Opened::Crop { dialog, .. }) if files.read(cx).record(dialog.read(cx).path()).is_none()
-                );
-                if closed {
-                    this.opened = None;
-                    this.follow_modal(window, cx);
-                }
-            }),
+            // The dialog goes without writing the framing.
+            Self::close_when_image_closes(
+                window,
+                cx,
+                |opened, cx| match opened {
+                    Opened::Crop { dialog, .. } => Some(dialog.read(cx).path().to_path_buf()),
+                    _ => None,
+                },
+                |_, _| {},
+            ),
         ];
         self.opened = Some(Opened::Crop { dialog, _held: subscriptions });
         self.follow_modal(window, cx);
@@ -356,11 +350,7 @@ impl Shell {
     /// framed. Not over another dialog, and not for an image that is not open or whose dimensions could not be read:
     /// the mask is made at the photograph's size.
     fn open_removal(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
-        let record = crate::images::files::files(cx).read(cx).record(path).cloned();
-        let Some(record) = record.filter(|record| record.dimensions.is_some()) else { return };
-        if self.modal(cx).is_some() {
-            return;
-        }
+        let Some(record) = self.framable(path, cx) else { return };
         let framing = crate::images::framings::get(path, cx);
         let dialog = cx.new(|cx| RemovalDialog::new(&record, framing, window, cx));
         let focus = dialog.read(cx).focus_handle().clone();
@@ -368,28 +358,60 @@ impl Shell {
             Self::close_on::<_, crate::removal::dialog::Closed>(&dialog, window, cx),
             // A stroke, or the photograph landing, redraws the dialog, which is drawn here.
             cx.observe(&dialog, |_, _, cx| cx.notify()),
-            // The image closed behind the dialog, from the menu bar a dialog does not block: the dialog goes without
-            // writing the mask.
-            cx.observe_in(&crate::images::files::files(cx), window, |this, files, window, cx| {
-                let closed = match &this.opened {
-                    Some(Opened::Removal { dialog, .. }) if files.read(cx).record(dialog.read(cx).path()).is_none() => {
-                        Some(dialog.clone())
-                    }
+            // The dialog goes without writing the mask, which goes with the image; the tool settings are still
+            // remembered.
+            Self::close_when_image_closes(
+                window,
+                cx,
+                |opened, cx| match opened {
+                    Opened::Removal { dialog, .. } => Some(dialog.read(cx).path().to_path_buf()),
                     _ => None,
-                };
-                if let Some(dialog) = closed {
-                    // The mask goes with the image; the tool settings are still remembered.
-                    let prefs = dialog.read(cx).current_prefs();
-                    crate::removal::dialog::remember(prefs, cx);
-                    this.opened = None;
-                    this.follow_modal(window, cx);
-                }
-            }),
+                },
+                |opened, cx| {
+                    if let Opened::Removal { dialog, .. } = opened {
+                        let prefs = dialog.read(cx).current_prefs();
+                        crate::removal::dialog::remember(prefs, cx);
+                    }
+                },
+            ),
         ];
         self.opened = Some(Opened::Removal { dialog, _held: subscriptions });
         self.follow_modal(window, cx);
         // The dialog's body holds the keys, under its own context, rather than the shell's scope around it.
         focus.focus(window, cx);
+    }
+
+    /// The record of the image at `path`, for a dialog that frames it: `None` over another dialog, or for an image that
+    /// is not open or whose dimensions could not be read.
+    fn framable(&self, path: &std::path::Path, cx: &App) -> Option<crate::images::ImageRecord> {
+        if self.modal(cx).is_some() {
+            return None;
+        }
+        let record = crate::images::files::files(cx).read(cx).record(path).cloned();
+        record.filter(|record| record.dimensions.is_some())
+    }
+
+    /// Closes the dialog `dialog_path` names the image of when that image closes behind it, from the menu bar a dialog
+    /// does not block, rather than leaving it up over a photograph that no longer exists. `before_close` runs on the
+    /// dialog first.
+    fn close_when_image_closes(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        dialog_path: fn(&Opened, &App) -> Option<std::path::PathBuf>,
+        before_close: fn(&Opened, &mut App),
+    ) -> Subscription {
+        cx.observe_in(&crate::images::files::files(cx), window, move |this, files, window, cx| {
+            let Some(path) = this.opened.as_ref().and_then(|opened| dialog_path(opened, cx)) else {
+                return;
+            };
+            if files.read(cx).record(&path).is_some() {
+                return;
+            }
+            if let Some(opened) = this.opened.take() {
+                before_close(&opened, cx);
+            }
+            this.follow_modal(window, cx);
+        })
     }
 
     /// Opens the export dialog over the photographs picked now. Not over another dialog, and not with nothing picked, for

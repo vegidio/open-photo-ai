@@ -243,6 +243,14 @@ pub(crate) fn run_named_outputs(
     // The input is still positional, because there is still exactly one of it.
     let produced = session.run(ort::inputs![tensor])?;
 
+    extract_named(&produced, outputs)
+}
+
+/// Writes each of `produced`'s tensors into the buffer in `outputs` that names it, through [`accept_named`].
+fn extract_named(
+    produced: &ort::session::SessionOutputs<'_>,
+    outputs: &mut [NamedOutput<'_>],
+) -> Result<(), ort::Error> {
     // Every named tensor extracted before anything is written, so that a graph missing the third one leaves the first
     // two untouched — the guarantee `accept_named` is written for, which a write-as-you-go loop could not give.
     let mut extracted: Vec<(&str, Option<&[f32]>)> = Vec::with_capacity(outputs.len());
@@ -405,17 +413,7 @@ pub(crate) fn run_named(
 
     let produced = session.run(fed)?;
 
-    let mut extracted: Vec<(&str, Option<&[f32]>)> = Vec::with_capacity(outputs.len());
-    for output in outputs.iter() {
-        let value = match produced.get(output.name) {
-            Some(value) => Some(value.try_extract_tensor::<f32>()?.1),
-            None => None,
-        };
-
-        extracted.push((output.name, value));
-    }
-
-    accept_named(outputs, &extracted).map_err(|error| ort::Error::new(error.to_string()))
+    extract_named(&produced, outputs)
 }
 
 // This crate's own error rather than an `ort::Error`, for the reason `GraphOutput` gives. Naming the output is the whole

@@ -143,7 +143,7 @@ impl Silhouette {
 /// Whether `value` counts as covered.
 #[cfg(test)]
 pub(crate) fn covered(value: u8) -> bool {
-    value >= postprocess::COVERED
+    Mask::is_covered(value)
 }
 
 #[cfg(test)]

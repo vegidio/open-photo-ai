@@ -70,8 +70,11 @@ use crate::images::{ImageRecord, Rendition};
 /// The ring's stroke.
 const RING: Pixels = px(1.5);
 
-/// The level at and above which a pixel of the mask is covered, and drawn.
-const COVERED: u8 = 128;
+/// The dark halo under the ring's and the outline's white stroke.
+const HALO: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.6 };
+
+/// The ring's and the outline's stroke.
+const RING_WHITE: Rgba = Rgba { r: 0.98, g: 0.98, b: 0.98, a: 1.0 };
 
 /// The outline's fill opacity, over the mask colour.
 const OUTLINE_FILL: f32 = 0.15;
@@ -270,7 +273,7 @@ impl RemovalCanvas {
         .detach();
         let tool = match auto {
             AutoState::Failed => Tool::Brush,
-            _ => prefs.opened_tool(),
+            _ => prefs.tool,
         };
         Self {
             photo,
@@ -520,13 +523,21 @@ impl RemovalCanvas {
         self.edited(region, cx);
     }
 
-    /// After a step was applied to `region`: the overlay follows and the owner hears of it.
+    /// After an undo, a redo or a clear was applied to `region`: the overlay follows and the owner hears of it.
     fn edited(&mut self, region: Option<Region>, cx: &mut Context<Self>) {
         let Some(region) = region else { return };
-        self.dirty(region);
-        self.empty = self.mask.is_empty();
-        cx.emit(MaskChanged);
+        self.mask_changed(Some(region), None, cx);
         cx.notify();
+    }
+
+    /// The mask changed, inside `region` where the overlay has not already been told: whether it is now empty is
+    /// `empty` where the change says so (a paint covers, so it is not), and otherwise counted. The owner hears of it.
+    fn mask_changed(&mut self, region: Option<Region>, empty: Option<bool>, cx: &mut Context<Self>) {
+        if let Some(region) = region {
+            self.dirty(region);
+        }
+        self.empty = empty.unwrap_or_else(|| self.mask.is_empty());
+        cx.emit(MaskChanged);
     }
 
     fn dirty(&mut self, region: Region) {
@@ -593,10 +604,9 @@ impl RemovalCanvas {
             return;
         }
         if button == MouseButton::Left && self.stroke.take().is_some() {
-            let changed = self.history.end(self.mask.coverage());
-            if changed {
-                self.empty = self.mask.is_empty();
-                cx.emit(MaskChanged);
+            if self.history.end(self.mask.coverage()) {
+                let empty = (self.mode == Mode::Paint).then_some(false);
+                self.mask_changed(None, empty, cx);
             }
             cx.notify();
         }
@@ -737,6 +747,11 @@ impl RemovalCanvas {
     fn clear_hover(&mut self) {
         self.hover.clear();
         self.rest = None;
+        self.drop_outline();
+    }
+
+    /// Takes the outline away, and any trace still running for it.
+    fn drop_outline(&mut self) {
         self.trace_epoch += 1;
         self.outline = None;
     }
@@ -805,13 +820,11 @@ impl RemovalCanvas {
             }
         }
         if self.history.end(self.mask.coverage()) {
-            self.dirty(region);
-            self.empty = self.mask.is_empty();
-            cx.emit(MaskChanged);
+            let empty = (mode == Mode::Paint).then_some(false);
+            self.mask_changed(Some(region), empty, cx);
         }
         self.hover.forget_shown();
-        self.trace_epoch += 1;
-        self.outline = None;
+        self.drop_outline();
     }
 
     // ── Overlay ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -942,7 +955,7 @@ impl<'a> Sampler<'a> {
                     && y >= 0.0
                     && (x as u32) < photo_width
                     && (y as u32) < photo_height
-                    && raw[y as usize * photo_width as usize + x as usize] >= COVERED;
+                    && opai::Mask::is_covered(raw[y as usize * photo_width as usize + x as usize]);
                 let at = (j as usize * width + i as usize) * 4;
                 out[at..at + 4].copy_from_slice(if covered { &self.covered } else { &[0; 4] });
                 x += dx.0;
@@ -1139,15 +1152,8 @@ fn paint_outline(outline: &Outline, layout: &Layout, colour: Colour, pane: Bound
         }
         builder.build().ok()
     };
-    let [red, green, blue] = colour.0;
-    let fill = Rgba {
-        r: f32::from(red) / 255.0,
-        g: f32::from(green) / 255.0,
-        b: f32::from(blue) / 255.0,
-        a: OUTLINE_FILL,
-    };
-    let halo: Hsla = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.6 }.into();
-    let white: Hsla = Rgba { r: 0.98, g: 0.98, b: 0.98, a: 1.0 }.into();
+    let fill = colour.rgba(OUTLINE_FILL);
+    let (halo, white): (Hsla, Hsla) = (HALO.into(), RING_WHITE.into());
     window.with_content_mask(Some(gpui_kit::ContentMask { bounds: pane }), |window| {
         let filled = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions { fill_rule: FillRule::NonZero }));
         if let Some(path) = build(filled) {
@@ -1169,8 +1175,7 @@ fn paint_ring(at: Point<Pixels>, diameter: f32, dashed: bool, pane: Bounds<Pixel
         let radius = px(diameter / 2.0);
         Bounds::new(point(at.x - radius, at.y - radius), size(px(diameter), px(diameter)))
     };
-    let halo: Hsla = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.6 }.into();
-    let white: Hsla = Rgba { r: 0.98, g: 0.98, b: 0.98, a: 1.0 }.into();
+    let (halo, white): (Hsla, Hsla) = (HALO.into(), RING_WHITE.into());
     let style = if dashed { BorderStyle::Dashed } else { BorderStyle::Solid };
     window.with_content_mask(Some(gpui_kit::ContentMask { bounds: pane }), |window| {
         let outer = ring(diameter + 2.0);

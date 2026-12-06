@@ -10,7 +10,7 @@
 //! (`Model::turn_rect`); a mirror reflects its centre in the unturned frame (`Model::flip`). The turn is held as
 //! quarter turns plus a fine rotation.
 
-use crate::images::crop::{Crop, MILLIDEGREES_PER_DEGREE};
+use crate::images::crop::{Crop, MILLIDEGREES_PER_DEGREE, sin_cos};
 
 /// The shortest either edge may be, in *rendition* pixels.
 const MIN_RENDITION_EDGE: f64 = 16.0;
@@ -580,17 +580,6 @@ fn resize_axis(origin: f64, length: f64, direction: i8, delta: f64, (start, end)
             (edge, far - edge)
         }
         _ => (origin, length),
-    }
-}
-
-/// `millidegrees`' sine and cosine, exact at the quarter turns, where a float's `cos 90°` is 6e-17 rather than zero.
-fn sin_cos(millidegrees: i32) -> (f64, f64) {
-    match millidegrees.rem_euclid(FULL_TURN) {
-        0 => (0.0, 1.0),
-        QUARTER => (1.0, 0.0),
-        180_000 => (0.0, -1.0),
-        270_000 => (-1.0, 0.0),
-        angle => (f64::from(angle) / MILLIDEGREES_PER_DEGREE).to_radians().sin_cos(),
     }
 }
 

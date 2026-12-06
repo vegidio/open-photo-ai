@@ -15,16 +15,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui_kit::{App, AppContext, Entity, Global, Subscription};
+use gpui_kit::{App, AppContext, Entity, EventEmitter, Global, Subscription};
 use opai::{Family, Mask, Operation, ParameterValues, Subject, VariantEntry};
 use rust_i18n::t;
 
 use crate::images::{Files, files};
 use crate::settings;
 use crate::settings::enhancements::{ModelChoice, model_options, resolved};
-
-/// The level at and above which a pixel counts as covered, as [`Mask::is_empty`] counts it.
-const COVERED: u8 = 128;
 
 /// One image's mask, the share of the photograph it covers, and the removal it runs.
 #[derive(Debug, Clone)]
@@ -35,6 +32,8 @@ pub struct Kept {
     /// The Object Removal model and precision the image's removal runs at: Settings' default when the image first got
     /// a mask, kept across later edits as an enhancement keeps the model it was added with.
     pub model: ModelChoice,
+    /// The model's name, as the catalogue gives it, resolved once when the mask is set.
+    model_name: &'static str,
     /// The removal operation built from the mask and the model: what the run, the export and face detection run.
     pub removal: Operation,
 }
@@ -42,7 +41,7 @@ pub struct Kept {
 impl Kept {
     /// The model's name, as the catalogue gives it: "Dubai".
     pub fn model_name(&self) -> &'static str {
-        model_name(self.model)
+        self.model_name
     }
 }
 
@@ -71,6 +70,13 @@ fn build(model: ModelChoice, mask: &Mask) -> Option<Operation> {
         }
     }
 }
+
+/// The mask of the image at the path was recorded, changed or discarded: emitted before observers are notified. Not
+/// emitted when a mask is forgotten because its image closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Remasked(pub PathBuf);
+
+impl EventEmitter<Remasked> for Masks {}
 
 /// The mask of every open image that has one, keyed by path.
 ///
@@ -115,8 +121,9 @@ impl Masks {
             return false;
         };
         let unchanged = self.masks.get(path).is_some_and(|kept| kept.removal == removal);
-        let covered = covered(&mask);
-        self.masks.insert(path.to_path_buf(), Kept { mask: Arc::new(mask), covered, model, removal });
+        let covered = covered(&removal);
+        let kept = Kept { mask: Arc::new(mask), covered, model, model_name: model_name(model), removal };
+        self.masks.insert(path.to_path_buf(), kept);
         !unchanged
     }
 
@@ -134,13 +141,17 @@ impl Masks {
     }
 }
 
-/// The share of `mask`'s pixels that are covered.
-pub fn covered(mask: &Mask) -> f64 {
-    let raw = mask.coverage().as_raw();
-    if raw.is_empty() {
+/// The share of the photograph `removal`'s mask covers, from the count its mask already holds.
+fn covered(removal: &Operation) -> f64 {
+    let Operation::ObjectRemoval(removal) = removal else {
+        return 0.0;
+    };
+    let mask = removal.mask();
+    let total = u64::from(mask.width()) * u64::from(mask.height());
+    if total == 0 {
         return 0.0;
     }
-    raw.iter().filter(|value| **value >= COVERED).count() as f64 / raw.len() as f64
+    mask.covered() as f64 / total as f64
 }
 
 /// The row's line for a mask covering `covered` of the photograph, removed by `model`: the model's name, then a whole
@@ -194,7 +205,7 @@ pub fn removal(path: &Path, cx: &App) -> Option<Operation> {
 }
 
 /// Records `mask` for the image at `path`, as [`Masks::set`] decides, at Settings' Object Removal default where the
-/// image had no mask, and notifies on a change.
+/// image had no mask, and on a change emits [`Remasked`] and then notifies.
 pub fn set(path: &Path, mask: Mask, cx: &mut App) {
     let Some(default) = resolved(&settings::get(cx).models, Family::ObjectRemoval) else {
         tracing::error!("the catalogue publishes no Object Removal model; no mask recorded");
@@ -203,18 +214,23 @@ pub fn set(path: &Path, mask: Mask, cx: &mut App) {
     let files = files::files(cx);
     masks(cx).update(cx, |masks, cx| {
         if masks.set(files.read(cx), path, mask, default) {
+            cx.emit(Remasked(path.to_path_buf()));
             cx.notify();
         }
     });
 }
 
-/// Discards the mask of the image at `path`, and notifies if it had one.
-pub fn remove(path: &Path, cx: &mut App) {
+/// Discards the mask of the image at `path`, and if it had one emits [`Remasked`] and notifies. Answers whether it had
+/// one.
+pub fn remove(path: &Path, cx: &mut App) -> bool {
     masks(cx).update(cx, |masks, cx| {
-        if masks.remove(path) {
+        let removed = masks.remove(path);
+        if removed {
+            cx.emit(Remasked(path.to_path_buf()));
             cx.notify();
         }
-    });
+        removed
+    })
 }
 
 #[cfg(test)]
@@ -243,15 +259,6 @@ mod tests {
             }
         }
         mask
-    }
-
-    #[test]
-    fn covered_counts_the_pixels_at_half_coverage_or_more() {
-        let mut mask = rows(25);
-        // Under the threshold, so not counted.
-        mask.coverage_mut().put_pixel(0, 50, Luma([127]));
-        assert!((covered(&mask) - 0.25).abs() < 1e-12);
-        assert_eq!(covered(&Mask::new(10, 10)), 0.0);
     }
 
     #[test]

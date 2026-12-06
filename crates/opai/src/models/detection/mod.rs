@@ -78,7 +78,7 @@ impl Detection<Faces> {
 
     /// The artifact serving this operation: New York is published as a single graph.
     pub fn artifact(self) -> ArtifactId {
-        single_artifact(Family::Detection, self.variant.codename(), self.precision())
+        self.single_graph()
     }
 }
 
@@ -99,12 +99,12 @@ impl Detection<Silhouette> {
 
     /// The image encoder's graph: what turns the photograph into the embeddings every point is decoded against.
     pub(crate) fn encoder(self) -> ArtifactId {
-        ArtifactId::suffixed(Family::Detection, self.variant.codename(), "_encoder", self.precision())
+        self.graph("_encoder")
     }
 
     /// The prompt decoder's graph: what turns one point and the embeddings into three candidate masks.
     pub(crate) fn decoder(self) -> ArtifactId {
-        ArtifactId::suffixed(Family::Detection, self.variant.codename(), "_decoder", self.precision())
+        self.graph("_decoder")
     }
 }
 
@@ -145,16 +145,20 @@ impl<O> Detection<O> {
     pub fn required_artifacts(self) -> Vec<ArtifactId> {
         // A `Vec` to match `upscale::Upscale::required_artifacts`, so that whoever downloads what an operation needs
         // asks every family the same question.
-        let codename = self.variant.codename();
-        let precision = self.precision();
-
         match self.variant {
-            DetectionVariant::NewYork(_) => vec![single_artifact(Family::Detection, codename, precision)],
-            DetectionVariant::LosAngeles(_) => vec![
-                ArtifactId::suffixed(Family::Detection, codename, "_encoder", precision),
-                ArtifactId::suffixed(Family::Detection, codename, "_decoder", precision),
-            ],
+            DetectionVariant::NewYork(_) => vec![self.single_graph()],
+            DetectionVariant::LosAngeles(_) => vec![self.graph("_encoder"), self.graph("_decoder")],
         }
+    }
+
+    /// The variant's graph when it is published as one.
+    fn single_graph(self) -> ArtifactId {
+        single_artifact(Family::Detection, self.variant.codename(), self.precision())
+    }
+
+    /// The variant's graph published under `suffix`, when it is published as several.
+    fn graph(self, suffix: &str) -> ArtifactId {
+        ArtifactId::suffixed(Family::Detection, self.variant.codename(), suffix, self.precision())
     }
 
     /// The key the run cache would store this operation's result under, and what names it in the log.

@@ -375,9 +375,7 @@ fn choosing_a_card_changes_only_the_draft(cx: &mut TestAppContext) {
 
 /// The page's rows in the order it draws them: Object Removal, then the seven.
 fn page_rows() -> Vec<&'static crate::settings::enhancements::Enhancement> {
-    std::iter::once(&crate::settings::enhancements::OBJECT_REMOVAL)
-        .chain(ENHANCEMENTS.iter())
-        .collect()
+    crate::settings::enhancements::PRESENTED.iter().collect()
 }
 
 #[gpui::test]

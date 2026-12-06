@@ -24,7 +24,7 @@ use super::{enhancements, new_enhancement};
 use crate::assets::icon;
 use crate::images::files;
 use crate::settings;
-use crate::settings::enhancements::ENHANCEMENTS;
+use crate::settings::enhancements::{ENHANCEMENTS, PRESENTED};
 use crate::theme::{RADIUS_MD, RADIUS_SM, TEXT_13};
 use crate::ui::{Button, ButtonVariant, popup};
 
@@ -53,7 +53,7 @@ const UNAVAILABLE_OPACITY: f32 = 0.5;
 const CONTEXT: &str = "AddEnhancementMenu";
 
 /// How many entries the menu offers: Object Removal, then every enhancement.
-const ITEMS: usize = ENHANCEMENTS.len() + 1;
+const ITEMS: usize = PRESENTED.len();
 
 /// The enhancement at menu entry `index`, or `None` for Object Removal's.
 fn enhancement_at(index: usize) -> Option<&'static crate::settings::enhancements::Enhancement> {
@@ -254,10 +254,7 @@ impl RenderOnce for AddEnhancement {
         let available = availability(cx);
         let theme = cx.theme();
         let item = |index: usize| {
-            let (glyph, name) = match enhancement_at(index) {
-                Some(enhancement) => (enhancement.icon, enhancement.name),
-                None => (icon::ERASER, "removal.name"),
-            };
+            let (glyph, name) = (PRESENTED[index].icon, PRESENTED[index].name);
             let live = available[index];
             div()
                 .id(("add-enhancement-item", index))

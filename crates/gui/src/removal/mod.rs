@@ -8,8 +8,8 @@
 //! - [`dialog`]: the dialog the shell draws over the frame (screen 20a).
 //! - this module: the vocabulary they share, and [`open`], how anything asks the shell to open the dialog.
 //!
-//! **What it does not do yet.** The mask changes no output: no run, export or analysis reads it, and the store is its
-//! own entity, so a change to it wakes neither the run nor Autopilot.
+//! An applied mask is an output: the run, the export and face detection read the image's removal from [`store`]. It
+//! never wakes Autopilot.
 
 pub mod auto;
 pub mod brush;

@@ -89,10 +89,9 @@ pub struct RemovalDialog {
     /// The image it masks.
     path: PathBuf,
     canvas: Entity<RemovalCanvas>,
-    /// The tool settings as they are now, written back when the dialog goes. Its tool is the one remembered.
+    /// The tool settings as they are now, written back when the dialog goes. Its tool is the one remembered; the tool
+    /// in use is the canvas's, which is Brush on an opening where automatic selection could not be prepared.
     prefs: RemovalPrefs,
-    /// The tool in use: the one remembered, but Brush on an opening where automatic selection could not be prepared.
-    tool: Tool,
     brush: Entity<SliderState>,
     brush_focus: FocusHandle,
     colour: Entity<ColorPickerState>,
@@ -128,13 +127,8 @@ impl RemovalDialog {
             cx.observe(&colour, |_, _, cx| cx.notify()),
             cx.observe(&opacity, |_, _, cx| cx.notify()),
             cx.subscribe(&canvas, |_, _, _: &MaskChanged, cx| cx.notify()),
-            // A failure makes Auto unavailable, and Brush the tool in use; what is remembered stays as it was.
-            cx.subscribe(&canvas, |this, _, event: &AutoEvent, cx| {
-                if *event == AutoEvent::Failed {
-                    this.tool = Tool::Brush;
-                }
-                cx.notify();
-            }),
+            // A failure makes Auto unavailable, and Brush the canvas's tool; what is remembered stays as it was.
+            cx.subscribe(&canvas, |_, _, _: &AutoEvent, cx| cx.notify()),
             cx.subscribe(&brush, |this, _, event: &SliderEvent, cx| {
                 if let SliderEvent::Change(value) = event {
                     this.set_brush(value.end().round() as u16, cx);
@@ -149,12 +143,10 @@ impl RemovalDialog {
                 this.opacity_event(input, event, window, cx);
             }),
         ];
-        let tool = canvas.read(cx).tool();
         Self {
             path: record.path.clone(),
             canvas,
             prefs,
-            tool,
             brush,
             brush_focus: cx.focus_handle().tab_stop(true),
             colour,
@@ -190,13 +182,16 @@ impl RemovalDialog {
 
     /// Chooses the tool. Auto is refused, and changes nothing, once automatic selection could not be prepared.
     pub fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
-        if tool == Tool::Auto && self.canvas.read(cx).auto_failed() {
-            return;
-        }
-        self.prefs.tool = tool;
-        self.tool = tool;
         self.canvas.update(cx, |canvas, cx| canvas.set_tool(tool, cx));
-        cx.notify();
+        if self.canvas.read(cx).tool() == tool {
+            self.prefs.tool = tool;
+            cx.notify();
+        }
+    }
+
+    /// The tool in use.
+    fn tool(&self, cx: &App) -> Tool {
+        self.canvas.read(cx).tool()
     }
 
     fn set_brush(&mut self, brush: u16, cx: &mut Context<Self>) {
@@ -256,12 +251,6 @@ impl RemovalDialog {
         self.canvas.update(cx, |canvas, cx| canvas.redo(cx));
     }
 
-    /// Remembers the tool settings, if one changed. Every way the dialog closes calls this: Apply, Cancel, Escape and
-    /// the close control here, and the shell when the image closes behind the dialog.
-    pub fn remember(&self, cx: &mut App) {
-        remember(self.prefs, cx);
-    }
-
     /// The tool settings as they stand, for [`remember`] when the dialog is read rather than updated.
     pub fn current_prefs(&self) -> RemovalPrefs {
         self.prefs
@@ -286,18 +275,19 @@ impl RemovalDialog {
         if !had_one && store::contains(&self.path, cx) {
             crate::events::enhancement_added(opai::Family::ObjectRemoval, crate::events::EnhancementSource::Manual);
         }
-        self.remember(cx);
+        remember(self.prefs, cx);
         cx.emit(Closed);
     }
 
     /// Escape, the close control or Cancel: the mask is left as it was.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
-        self.remember(cx);
+        remember(self.prefs, cx);
         cx.emit(Closed);
     }
 }
 
-/// Writes `prefs` to the settings, if they differ from what is stored.
+/// Writes `prefs` to the settings, if they differ from what is stored. Every way the dialog closes calls this: Apply,
+/// Cancel, Escape and the close control, and the shell when the image closes behind the dialog.
 pub fn remember(prefs: RemovalPrefs, cx: &mut App) {
     if settings::get(cx).object_removal != prefs {
         settings::update(cx, |settings| settings.object_removal = prefs);
@@ -306,8 +296,7 @@ pub fn remember(prefs: RemovalPrefs, cx: &mut App) {
 
 /// `colour` as GPUI's colour.
 fn hsla_of(colour: Colour) -> Hsla {
-    let [red, green, blue] = colour.0;
-    rgb((u32::from(red) << 16) | (u32::from(green) << 8) | u32::from(blue)).into()
+    colour.rgba(1.0).into()
 }
 
 /// GPUI's colour as an opaque [`Colour`], its alpha dropped.
@@ -423,7 +412,7 @@ impl RemovalDialog {
                 vec![Segment::new(Tool::Brush, icon::REMOVAL_BRUSH, t!("removal.brush").to_string(), None), auto],
             )
             .labelled()
-            .selected(Some(self.tool))
+            .selected(Some(self.tool(cx)))
             .on_change(move |tool, _, cx| {
                 let _ = this.update(cx, |dialog, cx| dialog.set_tool(*tool, cx));
             })
@@ -456,7 +445,7 @@ impl RemovalDialog {
             )
             .child(Slider::new(&self.brush).focus(&self.brush_focus).label(t!("removal.brushSize").to_string()));
 
-        let hint = match (self.prefs.mode, self.tool) {
+        let hint = match (self.prefs.mode, self.tool(cx)) {
             (Mode::Paint, Tool::Brush) => t!("removal.hintPaintBrush"),
             (Mode::Erase, Tool::Brush) => t!("removal.hintEraseBrush"),
             (Mode::Paint, Tool::Auto) => t!("removal.hintPaintAuto"),
@@ -566,7 +555,7 @@ impl RemovalDialog {
                             .child(heading(t!("removal.tool").to_string()))
                             .child(tool)
                             // Screen 20b: Auto has no brush.
-                            .when(self.tool == Tool::Brush, |group| group.child(brush))
+                            .when(self.tool(cx) == Tool::Brush, |group| group.child(brush))
                             .child(hint),
                     )
                     .child(divider())

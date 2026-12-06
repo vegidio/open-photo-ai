@@ -98,8 +98,8 @@ mod resident;
 pub(crate) use flight::{Install, Interest};
 #[cfg(test)]
 pub(crate) use resident::InUse;
+pub(crate) use resident::spawn_idle_sweeper;
 use resident::spawn_sweeper;
-pub(crate) use resident::{IDLE_LIFE, SWEEP_INTERVAL};
 pub(crate) use resident::{SessionCache, SessionHandle};
 use rust_sak::ai::ort;
 

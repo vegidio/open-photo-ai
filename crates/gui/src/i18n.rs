@@ -377,7 +377,6 @@ mod tests {
     #[test]
     fn the_object_removal_strings_are_in_every_locale() {
         assert_in_every_locale(&[
-            "removal.name",
             "removal.title",
             "removal.covers",
             "removal.coversLittle",
@@ -636,10 +635,10 @@ mod tests {
     #[test]
     fn the_options_strings_and_every_model_description_are_in_every_locale() {
         use crate::enhancements::model_tray::description_key;
-        use crate::settings::enhancements::{ENHANCEMENTS, OBJECT_REMOVAL};
+        use crate::settings::enhancements::PRESENTED;
 
-        let descriptions: Vec<String> = std::iter::once(&OBJECT_REMOVAL)
-            .chain(ENHANCEMENTS.iter())
+        let descriptions: Vec<String> = PRESENTED
+            .iter()
             .flat_map(|enhancement| {
                 opai::catalogue()
                     .iter()

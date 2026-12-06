@@ -317,17 +317,8 @@ impl Framing {
 /// The cosine and sine of a turn of `millidegrees`, and the extent `rust_sak::image::rotate` turns a `photo` onto: the
 /// photograph's own at no turn, its transpose at a quarter, and otherwise the bounding box rounded outward.
 fn turn_of(photo: (u32, u32), millidegrees: i32) -> (f64, f64, (u32, u32)) {
-    let quarter = 90 * MILLIDEGREES_PER_DEGREE as i32;
-    if millidegrees.rem_euclid(quarter) == 0 {
-        // Exact, as `rotate` takes `image`'s exact quarter turns: no `cos 90 = 6e-17` sliver.
-        return match millidegrees.rem_euclid(4 * quarter) / quarter {
-            0 => (1.0, 0.0, photo),
-            1 => (0.0, 1.0, (photo.1, photo.0)),
-            2 => (-1.0, 0.0, photo),
-            _ => (0.0, -1.0, (photo.1, photo.0)),
-        };
-    }
-    let (sin, cos) = (f64::from(millidegrees) / MILLIDEGREES_PER_DEGREE).to_radians().sin_cos();
+    // Exact at the quarter turns, as `rotate` takes `image`'s exact quarter turns: no `cos 90 = 6e-17` sliver.
+    let (sin, cos) = sin_cos(millidegrees);
     let (width, height) = (f64::from(photo.0), f64::from(photo.1));
     // `rotate`'s own rounding: settled to six decimals, then up.
     let outward = |value: f64| ((value * 1e6).round() / 1e6).ceil().max(0.0) as u32;
@@ -336,6 +327,18 @@ fn turn_of(photo: (u32, u32), millidegrees: i32) -> (f64, f64, (u32, u32)) {
         outward(width * sin.abs() + height * cos.abs()).max(1),
     );
     (cos, sin, turned)
+}
+
+/// `millidegrees`' sine and cosine, exact at the quarter turns, where a float's `cos 90°` is 6e-17 rather than zero.
+pub(crate) fn sin_cos(millidegrees: i32) -> (f64, f64) {
+    const QUARTER: i32 = 90_000;
+    match millidegrees.rem_euclid(4 * QUARTER) {
+        0 => (0.0, 1.0),
+        QUARTER => (1.0, 0.0),
+        180_000 => (0.0, -1.0),
+        270_000 => (-1.0, 0.0),
+        angle => (f64::from(angle) / MILLIDEGREES_PER_DEGREE).to_radians().sin_cos(),
+    }
 }
 
 /// What identifies the pixels `crop` frames out of the picture identified by `source`.

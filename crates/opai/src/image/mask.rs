@@ -4,10 +4,7 @@
 // photograph's pixels, not one model's output, and a removal model consumes it as readily as a selector produces it.
 // So the dependency points from `models` to here — `Silhouette::add_to` takes a `Mask` — and never back.
 
-use image::{DynamicImage, GrayImage, Luma};
-
-/// The level at and above which a pixel is covered: half coverage.
-const COVERED: u8 = 128;
+use image::{DynamicImage, GrayImage};
 
 /// A selection over a photograph, as 8-bit coverage with the photograph's own width, height and orientation.
 ///
@@ -23,10 +20,24 @@ pub struct Mask {
 }
 
 impl Mask {
+    /// The level at and above which a pixel is covered: half coverage.
+    pub const COVERED: u8 = 128;
+
+    /// Whether a coverage value counts as covered: at least [`COVERED`](Self::COVERED).
+    #[must_use]
+    pub const fn is_covered(value: u8) -> bool {
+        value >= Self::COVERED
+    }
+
     /// An empty mask over a `width × height` photograph.
     #[must_use]
     pub fn new(width: u32, height: u32) -> Self {
         Self { coverage: GrayImage::new(width, height) }
+    }
+
+    /// A mask holding `coverage` as it is.
+    pub(crate) fn from_coverage(coverage: GrayImage) -> Self {
+        Self { coverage }
     }
 
     /// The photograph's width, in pixels.
@@ -41,7 +52,7 @@ impl Mask {
 
     /// Whether nothing is covered: no pixel is at 128 or above.
     pub fn is_empty(&self) -> bool {
-        !self.coverage.as_raw().iter().any(|value| *value >= COVERED)
+        !self.coverage.as_raw().iter().any(|value| Self::is_covered(*value))
     }
 
     /// Uncovers every pixel.
@@ -66,9 +77,13 @@ impl Mask {
     /// [`encode`](fn@crate::image::encode) write losslessly as PNG.
     #[must_use]
     pub fn to_binary(&self) -> DynamicImage {
-        let binary = GrayImage::from_fn(self.width(), self.height(), |x, y| {
-            Luma([if self.coverage.get_pixel(x, y).0[0] >= COVERED { 255 } else { 0 }])
-        });
+        let raw = self
+            .coverage
+            .as_raw()
+            .iter()
+            .map(|value| if Self::is_covered(*value) { 255 } else { 0 })
+            .collect();
+        let binary = GrayImage::from_raw(self.width(), self.height(), raw).expect("the buffer matches the mask's size");
 
         DynamicImage::ImageLuma8(binary)
     }
@@ -77,6 +92,8 @@ impl Mask {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use image::Luma;
 
     use crate::image::{ImageFormat, encode_blocking};
 

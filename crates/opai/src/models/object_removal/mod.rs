@@ -5,6 +5,7 @@ pub(crate) mod variant;
 
 use std::sync::Arc;
 
+use image::GrayImage;
 use serde::{Deserialize, Serialize};
 
 use super::artifact::{ArtifactId, Family};
@@ -18,9 +19,6 @@ use rust_sak::ai::Tuning;
 
 pub(crate) use variant::ALL;
 pub use variant::ObjectRemovalVariant;
-
-/// A pixel is covered at this coverage or above: [`Mask`]'s own rule, which its emptiness and its export read by.
-const COVERED: u8 = 128;
 
 // The mask is supplied rather than made here, as face recovery's faces are: the user built it in a dialog from brush
 // strokes and selections, so the operation carries the result and never a detection graph.
@@ -267,10 +265,10 @@ impl RemovalMask {
 
     /// The mask as a [`Mask`]: full coverage where covered and none elsewhere.
     pub fn to_mask(&self) -> Mask {
-        let mut mask = Mask::new(self.0.width, self.0.height);
-        mask.coverage_mut().as_mut().copy_from_slice(&self.plane());
+        let coverage =
+            GrayImage::from_raw(self.0.width, self.0.height, self.plane()).expect("the runs cover the mask exactly");
 
-        mask
+        Mask::from_coverage(coverage)
     }
 }
 
@@ -281,7 +279,7 @@ impl From<&Mask> for RemovalMask {
         let mut length = 0_u64;
 
         for value in mask.coverage().as_raw() {
-            let covered = *value >= COVERED;
+            let covered = Mask::is_covered(*value);
 
             if covered == covering {
                 length += 1;

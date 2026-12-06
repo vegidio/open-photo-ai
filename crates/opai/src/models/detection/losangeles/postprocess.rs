@@ -27,10 +27,6 @@ const EDGE_SOFTNESS_PX: f64 = 1.5;
 /// `PAINT_RECT_SLACK_PX`.
 const PAINT_RECT_SLACK_PX: i64 = 2;
 
-/// The level at and above which a pixel is covered, which is what a binary export cuts at.
-#[cfg(test)]
-pub(crate) const COVERED: u8 = 128;
-
 /// The side of the low-resolution logits the decoder returns.
 pub(crate) const LOW_RES: usize = 256;
 
@@ -203,6 +199,8 @@ pub(crate) fn sharpen(coverage: &mut [u8], width: u32, rect: PixelBox, gain: f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const COVERED: u8 = crate::image::Mask::COVERED;
 
     #[test]
     fn the_best_scored_candidate_wins_and_the_first_of_equals() {

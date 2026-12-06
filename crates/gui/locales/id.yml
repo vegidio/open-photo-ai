@@ -310,7 +310,6 @@ models:
     hd: "HD"
     md: "SD"
 removal:
-  name: "Penghapusan Objek"
   title: "Penghapusan Objek"
   covers: "%{model}, %{percent}% dihapus"
   coversLittle: "%{model}, < 1% dihapus"

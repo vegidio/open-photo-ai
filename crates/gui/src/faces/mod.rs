@@ -33,7 +33,7 @@ use crate::enhancements::run;
 use crate::images::crop::Crop;
 use crate::images::framings::{self, Framings, Reframed};
 use crate::images::{Files, ImageRecord, backend, files};
-use crate::removal::store::{self as masks, Masks};
+use crate::removal::store::{self as masks, Masks, Remasked};
 
 /// The identity faces are recorded under for the file whose bytes are `identity`, with `removal` made and then framed
 /// as `crop` describes: the file's identity folded with the removal's cache tag, or the file's own where there is no
@@ -236,18 +236,12 @@ pub fn init(cx: &mut App) {
             }
         })),
         // A mask recorded, changed or discarded: the faces found before may have been removed.
-        _masks: Some(cx.observe(&masks, |faces: &mut Faces, _, cx| {
-            let files = files::files(cx);
-            let keys: Vec<(PathBuf, String)> = faces
-                .images
-                .keys()
-                .filter_map(|path| Some((path.clone(), current_key_in(files.read(cx).record(path)?, cx)?)))
-                .collect();
-            let mut changed = false;
-            for (path, identity) in keys {
-                changed |= faces.unmask(&path, &identity);
-            }
-            if changed {
+        _masks: Some(cx.subscribe(&masks, |faces: &mut Faces, _, Remasked(path), cx| {
+            let Some(identity) = files::files(cx).read(cx).record(path).and_then(|record| current_key_in(record, cx))
+            else {
+                return;
+            };
+            if faces.unmask(path, &identity) {
                 cx.notify();
             }
         })),
@@ -545,6 +539,7 @@ mod tests {
             let files = files::files(cx);
             crate::removal::store::masks(cx).update(cx, |masks, cx| {
                 if masks.set(files.read(cx), Path::new(path), mask, default) {
+                    cx.emit(crate::removal::store::Remasked(path.into()));
                     cx.notify();
                 }
             })
