@@ -16,31 +16,51 @@
 //! - The brush ring, the brush's size on screen, solid in Paint and dashed in Erase, with a dark 1px halo, around the
 //!   pointer, which is a crosshair: GPUI 0.3.14 cannot hide the pointer.
 //!
+//! - With Auto, the outline of the object under the pointer ([`outline`]): its rings, kept in the framed picture's
+//!   pixels, filled with the mask colour at 0.15 and the nonzero rule, under a 1.5px `#fafafa` stroke dashed 4/3 over
+//!   a 1px dark halo; and above it a label, Kit's styled `Tag`, saying what a click does. The pointer is a crosshair
+//!   with no ring.
+//! - While automatic selection is prepared, the chip at the bottom left ([`chip`](super::chip)).
+//!
+//! **Automatic selection.** Prepared when the canvas is made, whichever tool is chosen, on the processor a run would
+//! use, and stopped when the canvas goes. Hover and clicks act only once it is ready; [`auto`] decides which hover is
+//! asked for and the order clicks land in. A click's full-size coverage is rendered off the main thread, and the main
+//! thread combines only its bounds into the mask, as one step.
+//!
 //! **Input.** Space is held through [`RemovalCanvas::set_space`], which the dialog calls from the keys reaching its
 //! focused body: GPUI delivers a key only along the focused element's path, and the canvas is not on it. A left press
-//! paints (or erases) unless Space is held; a left press with Space held, or a middle press,
-//! pans. The wheel and the pinch zoom about the pointer, 1x to 8x, through [`views`]' geometry, on a view this canvas
-//! holds: zoom is not remembered. Strokes go into the mask through [`brush`] and are recorded by [`History`].
+//! paints (or erases) with the brush, or selects an object with Auto, unless Space is held; a left press with Space
+//! held, or a middle press, pans. The wheel and the pinch zoom about the pointer, 1x to 8x, through [`views`]'
+//! geometry, on a view this canvas holds: zoom is not remembered. Strokes go into the mask through [`brush`] and are recorded by [`History`].
 
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::component::tag::Tag;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, BorderStyle, Bounds, Context, CursorStyle, DispatchPhase, EventEmitter, HitboxBehavior, Hsla,
-    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    PinchEvent, Pixels, Point, Render, RenderImage, Rgba, ScrollDelta, ScrollEvent, Size, Styled, Task, Window, canvas,
-    div, point, px, quad, size, transparent_black,
+    App, AppContext, BorderStyle, Bounds, Context, CursorStyle, DispatchPhase, EventEmitter, FillOptions, FillRule,
+    FontWeight, HitboxBehavior, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, PathBuilder, PathStyle, PinchEvent, Pixels, Point, Render, RenderImage, Rgba,
+    ScrollDelta, ScrollEvent, Size, Styled, Task, Window, canvas, div, point, px, quad, rgb, rgba, size,
+    transparent_black,
 };
-use image::RgbaImage;
-use opai::Mask;
+use image::{GrayImage, RgbaImage};
+use opai::{CancellationToken, Mask, Silhouette};
+use rust_i18n::t;
 
+use super::auto::{Clicks, Hover, REST, on_photo, pixel_of};
+use super::chip::{Preparation, preparation_chip};
 use super::history::History;
+use super::outline::{self, Outline};
 use super::prefs::{Colour, RemovalPrefs};
 use super::{Mode, Region, Tool, brush};
 use crate::crop::cropper::CROPPER_BOUND;
+use crate::enhancements::progress::{drain, mailbox};
 use crate::images::backend::{self, Keep};
+use crate::images::backend::{SelectError, SelectPurpose, Selector};
 use crate::images::crop::{Crop, Framing};
 use crate::images::pixels::render_image;
 use crate::images::showing::fit_inside;
@@ -53,9 +73,50 @@ const RING: Pixels = px(1.5);
 /// The level at and above which a pixel of the mask is covered, and drawn.
 const COVERED: u8 = 128;
 
-/// The mask changed: a stroke ended, or an undo, a redo or a Clear changed it. Not emitted per pointer move.
+/// The outline's fill opacity, over the mask colour.
+const OUTLINE_FILL: f32 = 0.15;
+
+/// The outline's stroke, and its dash and gap.
+const OUTLINE_STROKE: Pixels = px(1.5);
+const OUTLINE_DASH: [Pixels; 2] = [px(4.0), px(3.0)];
+
+/// The hover label: 12px text, padded 3×8px, a 6px radius, a 1px border, lifted 6px above the object.
+const LABEL_TEXT: Pixels = px(12.0);
+const LABEL_PADDING: (f32, f32) = (3.0, 8.0);
+const LABEL_RADIUS: Pixels = px(6.0);
+const LABEL_LIFT: f32 = 6.0;
+
+/// The mask changed: a stroke ended, an Auto click landed, or an undo, a redo or a Clear changed it. Not emitted per
+/// pointer move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MaskChanged;
+
+/// Automatic selection became ready, or could not be prepared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoEvent {
+    Ready,
+    Failed,
+}
+
+/// Where automatic selection stands for this opening of the dialog. Hover and clicks act only in `Ready`.
+#[derive(Debug, Clone)]
+pub enum AutoState {
+    /// Being prepared, with what the chip draws.
+    Preparing(Preparation),
+    /// Ready, against this selector.
+    Ready(Selector),
+    /// It could not be prepared: Auto is unavailable until the dialog opens again. Why is in the log.
+    Failed,
+}
+
+/// A click's answer, ready to combine: the mode it was made in, the box of the photograph it covers, and its
+/// coverage over that box, rendered off the main thread.
+#[derive(Debug)]
+struct Applied {
+    mode: Mode,
+    region: Region,
+    patch: GrayImage,
+}
 
 /// A pan in progress: where the pointer was pressed, and the view it started from.
 #[derive(Debug, Clone, Copy)]
@@ -113,7 +174,6 @@ impl Layout {
     }
 
     /// The screen point the framed photograph's point `framed` is drawn at.
-    #[cfg(test)]
     pub fn to_screen(self, framed: (f64, f64)) -> Point<Pixels> {
         let plate = self.plate();
         let per = self.screen_per_photo();
@@ -162,10 +222,25 @@ pub struct RemovalCanvas {
     colour: Colour,
     /// The mask's opacity in percent.
     opacity: u8,
+    auto: AutoState,
+    /// Stops the preparation, when the canvas goes.
+    prepare_cancel: CancellationToken,
+    hover: Hover<Arc<Silhouette>>,
+    /// The waiting rest's timer: replaced, and so stopped, by every move.
+    rest: Option<Task<()>>,
+    /// The traced outline of the hover drawn, in the framed picture's pixels.
+    outline: Option<Arc<Outline>>,
+    /// Bumped whenever the hover drawn changes, so a trace that finishes for an older one is dropped.
+    trace_epoch: u64,
+    clicks: Clicks<Option<Applied>>,
     _source: Task<()>,
+    _prepare: Task<()>,
+    _drain: Option<Task<()>>,
 }
 
 impl EventEmitter<MaskChanged> for RemovalCanvas {}
+
+impl EventEmitter<AutoEvent> for RemovalCanvas {}
 
 impl RemovalCanvas {
     /// The canvas over `record`'s photograph framed by `crop`, editing a copy of `mask` (or an empty one) with `prefs`'
@@ -181,12 +256,22 @@ impl RemovalCanvas {
         let mask = mask.filter(|mask| (mask.width(), mask.height()) == photo).cloned();
         let mask = mask.unwrap_or_else(|| Mask::new(photo.0, photo.1));
         let source = Self::request(record.path.clone(), record.identity.clone(), crop, cx);
+        let prepare_cancel = CancellationToken::new();
+        let (auto, prepare, drain) = Self::prepare(record, prepare_cancel.clone(), cx);
         cx.on_release(|this: &mut Self, cx| {
+            // Every way the dialog closes drops the canvas: what it started stops here.
+            this.prepare_cancel.cancel();
+            this.hover.stop();
+            this.clicks.stop();
             if let Some(overlay) = this.overlay.take() {
                 cx.drop_image(overlay, None);
             }
         })
         .detach();
+        let tool = match auto {
+            AutoState::Failed => Tool::Brush,
+            _ => prefs.opened_tool(),
+        };
         Self {
             photo,
             framing: Framing::of(photo, crop),
@@ -205,12 +290,73 @@ impl RemovalCanvas {
             pan: None,
             space: false,
             mode: prefs.mode,
-            tool: prefs.opened_tool(),
+            tool,
             brush: f32::from(prefs.brush),
             colour: prefs.colour,
             opacity: prefs.opacity,
+            auto,
+            prepare_cancel,
+            hover: Hover::default(),
+            rest: None,
+            outline: None,
+            trace_epoch: 0,
+            clicks: Clicks::default(),
             _source: source,
+            _prepare: prepare,
+            _drain: drain,
         }
+    }
+
+    /// Starts preparing automatic selection for `record`'s whole photograph, on the processor a run would start on,
+    /// reporting to the chip. Failed at once where the photograph has no identity or setup is not ready.
+    fn prepare(
+        record: &ImageRecord,
+        cancel: CancellationToken,
+        cx: &mut Context<Self>,
+    ) -> (AutoState, Task<()>, Option<Task<()>>) {
+        let provider = crate::enhancements::run::try_run(cx).and_then(|run| run.read(cx).provider(cx));
+        let (Some(identity), Some(provider)) = (record.identity.clone(), provider) else {
+            let reason = "the photograph was not read, or the application is not ready to run models";
+            tracing::warn!(target: opai::logging::LOCAL_TARGET, reason, "automatic selection could not be prepared; Auto is unavailable");
+            return (AutoState::Failed, Task::ready(()), None);
+        };
+        let (reports, inbox) = mailbox();
+        let preparing =
+            backend::backend(cx).prepare_selection(record.path.clone(), identity, provider, reports, cancel, cx);
+        let drain = drain(inbox, cx, |this: &mut Self, report, cx| {
+            if let AutoState::Preparing(_) = this.auto {
+                this.auto = AutoState::Preparing(Preparation::of(&report));
+                cx.notify();
+            }
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let prepared = preparing.await;
+            let _ = this.update(cx, |this, cx| this.prepared(prepared, cx));
+        });
+        (AutoState::Preparing(Preparation::WAITING), task, Some(drain))
+    }
+
+    /// The preparation ended: Auto is ready, or unavailable for this opening.
+    fn prepared(&mut self, prepared: Result<Selector, String>, cx: &mut Context<Self>) {
+        self._drain = None;
+        match prepared {
+            Ok(selector) => {
+                self.auto = AutoState::Ready(selector);
+                cx.emit(AutoEvent::Ready);
+            }
+            // Stopped because the dialog is going: nobody is left to tell.
+            Err(_) if self.prepare_cancel.is_cancelled() => return,
+            Err(reason) => {
+                tracing::warn!(target: opai::logging::LOCAL_TARGET, %reason, "automatic selection could not be prepared; Auto is unavailable");
+                self.auto = AutoState::Failed;
+                self.clear_hover();
+                if self.tool == Tool::Auto {
+                    self.tool = Tool::Brush;
+                }
+                cx.emit(AutoEvent::Failed);
+            }
+        }
+        cx.notify();
     }
 
     /// Asks for the framed rendition, on the backend's background work, and lands it when it arrives.
@@ -242,9 +388,32 @@ impl RemovalCanvas {
         self.empty
     }
 
-    /// Whether a stroke is in progress.
-    pub fn is_stroking(&self) -> bool {
-        self.stroke.is_some()
+    /// Whether a stroke is in progress or an Auto click has not landed yet: undo, redo, Clear, Apply and a new stroke
+    /// wait for neither.
+    pub fn is_busy(&self) -> bool {
+        self.stroke.is_some() || self.clicks.is_pending()
+    }
+
+    /// Where automatic selection stands.
+    #[cfg(test)]
+    pub fn auto(&self) -> &AutoState {
+        &self.auto
+    }
+
+    /// Whether automatic selection could not be prepared, so Auto is unavailable.
+    pub fn auto_failed(&self) -> bool {
+        matches!(self.auto, AutoState::Failed)
+    }
+
+    /// The tool in use.
+    pub fn tool(&self) -> Tool {
+        self.tool
+    }
+
+    /// The hover outline drawn, in the framed picture's pixels.
+    #[cfg(test)]
+    pub fn outline(&self) -> Option<&Outline> {
+        self.outline.as_deref()
     }
 
     /// The layout as last measured, at the current view.
@@ -273,9 +442,17 @@ impl RemovalCanvas {
         }
     }
 
+    /// Chooses the tool. Auto is refused once automatic selection could not be prepared. Leaving Auto takes its
+    /// outline away.
     pub fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        if tool == Tool::Auto && self.auto_failed() {
+            return;
+        }
         if self.tool != tool {
             self.tool = tool;
+            if tool == Tool::Brush {
+                self.clear_hover();
+            }
             cx.notify();
         }
     }
@@ -316,20 +493,29 @@ impl RemovalCanvas {
 
     // ── Edits ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    /// Empties the mask, as one step. Nothing while it is empty or a stroke is in progress.
+    /// Empties the mask, as one step. Nothing while it is empty, or while a stroke or an Auto click is in progress.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
+        if self.is_busy() {
+            return;
+        }
         let region = self.history.clear(self.mask.coverage_mut());
         self.edited(region, cx);
     }
 
-    /// Undoes the latest step. Refused while a stroke is in progress.
+    /// Undoes the latest step. Refused while a stroke or an Auto click is in progress.
     pub fn undo(&mut self, cx: &mut Context<Self>) {
+        if self.is_busy() {
+            return;
+        }
         let region = self.history.undo(self.mask.coverage_mut());
         self.edited(region, cx);
     }
 
-    /// Redoes the latest undone step. Refused while a stroke is in progress.
+    /// Redoes the latest undone step. Refused while a stroke or an Auto click is in progress.
     pub fn redo(&mut self, cx: &mut Context<Self>) {
+        if self.is_busy() {
+            return;
+        }
         let region = self.history.redo(self.mask.coverage_mut());
         self.edited(region, cx);
     }
@@ -349,15 +535,22 @@ impl RemovalCanvas {
 
     // ── Pointer ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    /// A press of `button` at `at`: a stroke, or a pan.
+    /// A press of `button` at `at`: a stroke, an Auto click, or a pan.
     pub fn press(&mut self, button: MouseButton, at: Point<Pixels>, cx: &mut Context<Self>) {
         if self.stroke.is_some() || self.pan.is_some() {
             return;
         }
         match button {
-            MouseButton::Middle => self.pan = Some(Pan { press: at, from: self.view }),
-            MouseButton::Left if self.space => self.pan = Some(Pan { press: at, from: self.view }),
-            MouseButton::Left if self.tool == Tool::Brush => {
+            MouseButton::Middle | MouseButton::Left if button == MouseButton::Middle || self.space => {
+                self.pan = Some(Pan { press: at, from: self.view });
+                self.clear_hover();
+            }
+            MouseButton::Left if self.tool == Tool::Auto => {
+                self.click(at, cx);
+                return;
+            }
+            // A stroke waits for the Auto clicks before it, which it would otherwise be undone with.
+            MouseButton::Left if self.tool == Tool::Brush && !self.clicks.is_pending() => {
                 let Some(layout) = self.layout() else { return };
                 let point = self.framing.to_photo(layout.to_framed(at));
                 self.history.begin();
@@ -369,9 +562,13 @@ impl RemovalCanvas {
         cx.notify();
     }
 
-    /// The pointer moved to `at`: the ring follows it, and a stroke or a pan in progress goes on.
+    /// The pointer moved to `at`: the ring follows it, a stroke or a pan in progress goes on, and with Auto the rest
+    /// before the point under it is asked for starts again.
     pub fn moved(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.pointer = Some(at);
+        if self.tool == Tool::Auto && self.pan.is_none() {
+            self.hover_moved(at, cx);
+        }
         if let Some(pan) = self.pan {
             if let Some(layout) = self.layout() {
                 let delta = point(f32::from(at.x - pan.press.x), f32::from(at.y - pan.press.y));
@@ -432,6 +629,191 @@ impl RemovalCanvas {
         }
     }
 
+    // ── Auto ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// The photograph point under the screen point `at`, if `at` is over the photograph as drawn, inside the pane, and
+    /// the point lies on the photograph rather than on the framing's empty corners.
+    fn photo_point(&self, at: Point<Pixels>) -> Option<(f64, f64)> {
+        let layout = self.layout()?;
+        if !layout.pane.contains(&at) || !layout.plate().contains(&at) {
+            return None;
+        }
+        let point = self.framing.to_photo(layout.to_framed(at));
+        on_photo(point, self.photo).then_some(point)
+    }
+
+    /// The pointer moved to `at` with Auto: over the photograph, once ready, the rest starts again; anywhere else the
+    /// outline goes.
+    fn hover_moved(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if !matches!(self.auto, AutoState::Ready(_)) {
+            return;
+        }
+        let Some(point) = self.photo_point(at) else {
+            if self.outline.is_some() || self.hover.is_running() || self.hover.deadline().is_some() {
+                self.clear_hover();
+                cx.notify();
+            }
+            return;
+        };
+        let executor = cx.background_executor().clone();
+        self.hover.moved(point, executor.now());
+        self.rest = Some(cx.spawn(async move |this, cx| {
+            executor.timer(REST).await;
+            let _ = this.update(cx, |this, cx| this.rested(cx));
+        }));
+    }
+
+    /// The pointer rested: the point under it is asked for, unless it was already.
+    fn rested(&mut self, cx: &mut Context<Self>) {
+        self.rest = None;
+        if let Some(request) = self.hover.poll(cx.background_executor().now()) {
+            self.ask_hover(request, cx);
+        }
+    }
+
+    /// Runs the hover `request`, landing its answer when it arrives.
+    fn ask_hover(&mut self, request: super::auto::Request, cx: &mut Context<Self>) {
+        let AutoState::Ready(selector) = &self.auto else { return };
+        let (generation, point) = (request.generation, request.point);
+        let selecting = backend::backend(cx).select(selector, point, SelectPurpose::Hover, request.cancel, cx);
+        cx.spawn(async move |this, cx| {
+            let answer = selecting.await;
+            let _ = this.update(cx, |this, cx| this.hover_landed(generation, point, answer, cx));
+        })
+        .detach();
+    }
+
+    /// The hover of `generation` answered: drawn if it is the latest, and the pending point started.
+    fn hover_landed(
+        &mut self,
+        generation: u64,
+        point: (f64, f64),
+        answer: Result<Silhouette, SelectError>,
+        cx: &mut Context<Self>,
+    ) {
+        let answer = match answer {
+            Ok(silhouette) => Some(Arc::new(silhouette)),
+            Err(SelectError::Cancelled) => None,
+            Err(SelectError::Failed(reason)) => {
+                tracing::warn!(target: opai::logging::LOCAL_TARGET, %reason, "the object under the pointer could not be selected");
+                None
+            }
+        };
+        let (latest, next) = self.hover.landed(generation, point, answer);
+        if latest {
+            self.trace(cx);
+        }
+        if let Some(next) = next {
+            self.ask_hover(next, cx);
+        }
+    }
+
+    /// Traces the hover drawn into its outline on the background executor, or takes the outline away for none or an
+    /// empty one.
+    fn trace(&mut self, cx: &mut Context<Self>) {
+        self.trace_epoch += 1;
+        let epoch = self.trace_epoch;
+        let Some(silhouette) = self.hover.shown().filter(|silhouette| !silhouette.is_empty()).cloned() else {
+            self.outline = None;
+            cx.notify();
+            return;
+        };
+        let framing = self.framing;
+        let tracing = cx.background_spawn(async move { outline::outline(&silhouette, framing) });
+        cx.spawn(async move |this, cx| {
+            let traced = tracing.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.trace_epoch == epoch && this.tool == Tool::Auto {
+                    this.outline = Some(Arc::new(traced)).filter(|outline| !outline.is_empty());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Takes the outline away and forgets the hover: the pointer left the photograph, a pan started, the tool changed,
+    /// or automatic selection failed.
+    fn clear_hover(&mut self) {
+        self.hover.clear();
+        self.rest = None;
+        self.trace_epoch += 1;
+        self.outline = None;
+    }
+
+    /// A left press at `at` with Auto: once ready and over the photograph, a click, numbered and applied in turn. The
+    /// hover drawn for the same pixel is used rather than asked for again.
+    fn click(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let AutoState::Ready(selector) = &self.auto else { return };
+        let Some(point) = self.photo_point(at) else { return };
+        let (number, cancel) = self.clicks.start();
+        let reused = self.hover.shown_at(pixel_of(point)).cloned();
+        let selecting = match reused {
+            Some(_) => None,
+            None => Some(backend::backend(cx).select(selector, point, SelectPurpose::Click, cancel, cx)),
+        };
+        let (photo, mode) = (self.photo, self.mode);
+        cx.spawn(async move |this, cx| {
+            let answer = match (selecting, reused) {
+                (Some(selecting), _) => selecting.await.map(Arc::new),
+                (None, Some(silhouette)) => Ok(silhouette),
+                (None, None) => Err(SelectError::Cancelled),
+            };
+            let applied = match answer {
+                Ok(silhouette) if !silhouette.is_empty() => {
+                    cx.background_spawn(async move { applied(&silhouette, photo, mode) }).await
+                }
+                Ok(_) | Err(SelectError::Cancelled) => None,
+                Err(SelectError::Failed(reason)) => {
+                    tracing::warn!(target: opai::logging::LOCAL_TARGET, %reason, "the object clicked could not be selected");
+                    None
+                }
+            };
+            let _ = this.update(cx, |this, cx| this.click_answered(number, applied, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Click `number` answered: every click now in turn is combined into the mask.
+    fn click_answered(&mut self, number: u64, applied: Option<Applied>, cx: &mut Context<Self>) {
+        for applied in self.clicks.answered(number, applied).into_iter().flatten() {
+            self.combine(applied, cx);
+        }
+        cx.notify();
+    }
+
+    /// Combines one click into the mask inside its box only, as one step: `max` to paint, `saturating_sub` to erase,
+    /// which is what `Silhouette::add_to` and `subtract_from` do, since the coverage is zero outside the box. A click
+    /// that changed nothing is no step. The outline drawn sat over the mask as it was, so it goes.
+    fn combine(&mut self, Applied { mode, region, patch }: Applied, cx: &mut Context<Self>) {
+        self.history.begin();
+        self.history.touch(self.mask.coverage(), region);
+        let width = region.right - region.left;
+        let coverage = self.mask.coverage_mut();
+        let stride = coverage.width() as usize;
+        let mask: &mut [u8] = coverage.as_mut();
+        for (row, y) in (region.top..region.bottom).enumerate() {
+            let start = y as usize * stride + region.left as usize;
+            let line = &mut mask[start..start + width as usize];
+            let rendered = &patch.as_raw()[row * width as usize..(row + 1) * width as usize];
+            for (existing, &rendered) in line.iter_mut().zip(rendered) {
+                *existing = match mode {
+                    Mode::Paint => (*existing).max(rendered),
+                    Mode::Erase => existing.saturating_sub(rendered),
+                };
+            }
+        }
+        if self.history.end(self.mask.coverage()) {
+            self.dirty(region);
+            self.empty = self.mask.is_empty();
+            cx.emit(MaskChanged);
+        }
+        self.hover.forget_shown();
+        self.trace_epoch += 1;
+        self.outline = None;
+    }
+
     // ── Overlay ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// Brings the overlay up to date with the mask: the dirty box re-sampled, or all of it, and a new image made in
@@ -459,6 +841,27 @@ impl RemovalCanvas {
             cx.drop_image(old, None);
         }
     }
+}
+
+/// `silhouette` ready to combine into a `photo`-sized mask in `mode`: rendered at the photograph's size, then cut to
+/// its bounds. `None` where it covers nothing on the photograph. Off the main thread: the render is the expensive half,
+/// and it does not need the mask.
+fn applied(silhouette: &Silhouette, photo: (u32, u32), mode: Mode) -> Option<Applied> {
+    let bounds = silhouette.bounds()?;
+    let region = Region {
+        left: bounds.x.min(photo.0),
+        top: bounds.y.min(photo.1),
+        right: (bounds.x + bounds.width).min(photo.0),
+        bottom: (bounds.y + bounds.height).min(photo.1),
+    };
+    if region.area() == 0 {
+        return None;
+    }
+    let rendered = silhouette.render(photo.0, photo.1);
+    let width = region.right - region.left;
+    let height = region.bottom - region.top;
+    let patch = image::imageops::crop_imm(&rendered, region.left, region.top, width, height).to_image();
+    Some(Applied { mode, region, patch })
 }
 
 /// How the overlay's pixels sample the mask: the rendition-to-framed scale, the framing, and the colour drawn.
@@ -560,14 +963,24 @@ struct Frame {
     /// The ring: its size and whether it is dashed, while the brush is the tool and nothing is panning.
     ring: Option<(f32, bool)>,
     cursor: CursorStyle,
-    /// Whether the cursor turns into the crosshair, with the ring, over the photograph.
-    brushing: bool,
+    /// Whether the cursor turns into the crosshair over the photograph: with either tool, while nothing is panning.
+    pointing: bool,
+    /// The hover outline, and the mask colour it is filled in.
+    outline: Option<Arc<Outline>>,
+    colour: Colour,
 }
 
 impl Render for RemovalCanvas {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_overlay(cx);
-        let brushing = self.tool == Tool::Brush && self.pan.is_none() && !self.space;
+        let pointing = self.pan.is_none() && !self.space;
+        let brushing = self.tool == Tool::Brush && pointing;
+        let outline = self.outline.clone().filter(|_| self.tool == Tool::Auto && pointing);
+        let label = outline.as_ref().and_then(|outline| self.label(outline, window, cx));
+        let preparation = match self.auto {
+            AutoState::Preparing(preparation) => Some(preparation),
+            _ => None,
+        };
         let cursor = match (self.pan.is_some(), self.space) {
             (true, _) => CursorStyle::ClosedHand,
             (false, true) => CursorStyle::OpenHand,
@@ -582,7 +995,9 @@ impl Render for RemovalCanvas {
             overlay: self.overlay.clone(),
             ring: brushing.then_some((self.brush, self.mode == Mode::Erase)),
             cursor,
-            brushing,
+            pointing,
+            outline,
+            colour: self.colour,
         };
 
         div()
@@ -619,6 +1034,51 @@ impl Render for RemovalCanvas {
                 .absolute()
                 .size_full(),
             )
+            .when_some(label, |this, label| this.child(label))
+            .when_some(preparation, |this, preparation| this.child(preparation_chip(preparation)))
+    }
+}
+
+impl RemovalCanvas {
+    /// The hover label over `outline`: Kit's styled `Tag` in 20b's colours, at the top centre of the outline as drawn,
+    /// lifted by its height and 6px, and kept inside the pane. Placed against the canvas's own box, which is the pane.
+    fn label(&self, outline: &Outline, window: &Window, cx: &App) -> Option<gpui_kit::AnyElement> {
+        let layout = self.layout()?;
+        let text = match self.mode {
+            Mode::Paint => t!("removal.clickToAdd"),
+            Mode::Erase => t!("removal.clickToErase"),
+        }
+        .to_string();
+        let (left, top, right, _) = outline.bounds()?;
+        let corner = layout.to_screen((left, top));
+        let far = layout.to_screen((right, top));
+        let width =
+            crate::ui::text_width(&text, LABEL_TEXT, FontWeight::NORMAL, window, cx) + 2.0 * LABEL_PADDING.1 + 2.0;
+        let height = f32::from(LABEL_TEXT) * 1.25 + 2.0 * LABEL_PADDING.0 + 2.0;
+        let pane = layout.pane;
+        let (pane_width, pane_height) = (f32::from(pane.size.width), f32::from(pane.size.height));
+        let centre = (f32::from(corner.x) + f32::from(far.x)) / 2.0 - f32::from(pane.origin.x);
+        let x = (centre - width / 2.0).min(pane_width - width).max(0.0);
+        let y = (f32::from(corner.y) - f32::from(pane.origin.y) - height - LABEL_LIFT)
+            .min(pane_height - height)
+            .max(0.0);
+
+        let tag = Tag::custom(rgba(0x09090bd9).into(), rgb(0xfafafa).into(), rgb(0x3f3f46).into())
+            .rounded(LABEL_RADIUS)
+            .px(px(LABEL_PADDING.1))
+            .py(px(LABEL_PADDING.0))
+            .text_size(LABEL_TEXT)
+            .whitespace_nowrap()
+            .child(text.clone());
+        Some(
+            div()
+                .debug_selector(move || format!("removal-label:{text}"))
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .child(tag)
+                .into_any_element(),
+        )
     }
 }
 
@@ -637,8 +1097,12 @@ fn paint(frame: &Frame, pane: Bounds<Pixels>, hitbox: &gpui_kit::Hitbox, window:
         let _ = window.paint_image(pane, plate, Default::default(), image.clone(), 0, false);
     }
 
+    if let Some(outline) = &frame.outline {
+        paint_outline(outline, &layout, frame.colour, pane, window);
+    }
+
     let pointer = window.mouse_position();
-    let over = frame.brushing && hitbox.is_hovered(window) && plate.contains(&pointer);
+    let over = frame.pointing && hitbox.is_hovered(window) && plate.contains(&pointer);
     window.set_cursor_style(if over { CursorStyle::Crosshair } else { frame.cursor }, hitbox);
     // Over the photograph only: the dotted surface around it is not something a stroke covers.
     if let Some((diameter, dashed)) = frame.ring.filter(|_| over) {
@@ -656,6 +1120,44 @@ fn paint(frame: &Frame, pane: Bounds<Pixels>, hitbox: &gpui_kit::Hitbox, window:
     window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
         if phase == DispatchPhase::Bubble {
             let _ = entity.update(cx, |this, cx| this.release(event.button, cx));
+        }
+    });
+}
+
+/// The hover outline, its rings mapped from the framed picture to the screen and clipped to the pane: filled with the
+/// mask colour at [`OUTLINE_FILL`] by the nonzero rule, so holes, wound the other way, stay empty; then stroked 1.5px
+/// `#fafafa`, dashed, over a 1px dark halo, as the ring is.
+fn paint_outline(outline: &Outline, layout: &Layout, colour: Colour, pane: Bounds<Pixels>, window: &mut Window) {
+    let rings: Vec<Vec<Point<Pixels>>> = outline
+        .rings
+        .iter()
+        .map(|ring| ring.iter().map(|&framed| layout.to_screen(framed)).collect())
+        .collect();
+    let build = |mut builder: PathBuilder| {
+        for ring in &rings {
+            builder.add_polygon(ring, true);
+        }
+        builder.build().ok()
+    };
+    let [red, green, blue] = colour.0;
+    let fill = Rgba {
+        r: f32::from(red) / 255.0,
+        g: f32::from(green) / 255.0,
+        b: f32::from(blue) / 255.0,
+        a: OUTLINE_FILL,
+    };
+    let halo: Hsla = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.6 }.into();
+    let white: Hsla = Rgba { r: 0.98, g: 0.98, b: 0.98, a: 1.0 }.into();
+    window.with_content_mask(Some(gpui_kit::ContentMask { bounds: pane }), |window| {
+        let filled = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions { fill_rule: FillRule::NonZero }));
+        if let Some(path) = build(filled) {
+            window.paint_path(path, fill);
+        }
+        if let Some(path) = build(PathBuilder::stroke(OUTLINE_STROKE + px(2.0))) {
+            window.paint_path(path, halo);
+        }
+        if let Some(path) = build(PathBuilder::stroke(OUTLINE_STROKE).dash_array(&OUTLINE_DASH)) {
+            window.paint_path(path, white);
         }
     });
 }

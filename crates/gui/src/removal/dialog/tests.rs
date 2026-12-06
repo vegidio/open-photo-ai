@@ -11,6 +11,7 @@ use gpui_kit::{
 use opai::Mask;
 
 use super::{RemovalDialog, bindings, undo_hint};
+use crate::images::backend::scripted::Scripted;
 use crate::images::crop::Crop;
 use crate::images::crop::tests::crop;
 use crate::images::{files, framings, test_admit, test_record};
@@ -22,7 +23,16 @@ const A: &str = "/photos/a.jpg";
 
 /// The window with a 1200×800 photograph open, framed by `framing`, and the dialog up over it.
 fn open(framing: Option<Crop>, cx: &mut TestAppContext) -> (Entity<RemovalDialog>, &mut VisualTestContext) {
-    let (_, cx) = crate::app::test_frame(cx);
+    let (_, dialog, cx) = open_scripted(framing, cx);
+    (dialog, cx)
+}
+
+/// [`open`], with the scripted backend that answers its preparation and selections.
+fn open_scripted(
+    framing: Option<Crop>,
+    cx: &mut TestAppContext,
+) -> (Scripted, Entity<RemovalDialog>, &mut VisualTestContext) {
+    let (scripted, cx) = crate::app::test_frame(cx);
     // Focus and blur are reported only in an active window.
     cx.update(|window, cx| {
         window.activate_window();
@@ -33,7 +43,7 @@ fn open(framing: Option<Crop>, cx: &mut TestAppContext) -> (Entity<RemovalDialog
         cx.update(|_, cx| framings::set(Path::new(A), framing, cx));
     }
     let dialog = reopen(cx).expect("the dialog opened");
-    (dialog, cx)
+    (scripted, dialog, cx)
 }
 
 /// Asks for the dialog over A again, and answers it if it opened.
@@ -296,15 +306,6 @@ fn a_typed_opacity_of_150_becomes_100(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn auto_cannot_be_chosen(cx: &mut TestAppContext) {
-    let (dialog, cx) = open(None, cx);
-    click("removal-tool-1", cx);
-    assert_eq!(cx.update(|_, cx| dialog.read(cx).tool), Tool::Brush, "Auto was chosen");
-    let hint = cx.update(|_, cx| dialog.read(cx).current_prefs().mode);
-    assert_eq!(hint, Mode::Paint);
-}
-
-#[gpui::test]
 fn the_tool_settings_are_remembered_by_any_route(cx: &mut TestAppContext) {
     let (dialog, cx) = open(None, cx);
     assert_eq!(cx.update(|_, cx| dialog.read(cx).current_prefs()), RemovalPrefs::default());
@@ -548,4 +549,490 @@ fn the_hints_name_the_undo_keys_and_the_space_pan(cx: &mut TestAppContext) {
         cx.update(|_, _| rust_i18n::t!("removal.zoomHint").contains("Hold Space and drag")),
         "the zoom hint does not mention the Space pan"
     );
+}
+
+// ── Slice 4: automatic selection ────────────────────────────────────────────────────────────────────────────────────
+
+use std::time::Duration;
+
+use image::GrayImage;
+use opai::{Family, Silhouette, Stage};
+
+use crate::enhancements::progress::FRAME;
+use crate::enhancements::progress::tests::{installing, report};
+use crate::images::backend::SelectPurpose;
+use crate::removal::auto::REST;
+use crate::removal::canvas::AutoState;
+use crate::removal::outline::{test_coverage, test_silhouette};
+
+/// A silhouette over the 1200×800 photograph: a disc of `radius` photograph pixels about `centre`, on a 120×80 grid.
+fn disc(centre: (f64, f64), radius: f64) -> Silhouette {
+    let low = test_coverage(120, 80, |x, y| (x * 10.0 - centre.0).hypot(y * 10.0 - centre.1) <= radius);
+    test_silhouette((1200, 800), &low)
+}
+
+fn empty_silhouette() -> Silhouette {
+    test_silhouette((1200, 800), &GrayImage::new(120, 80))
+}
+
+/// Chooses Auto, as a click on its segment does.
+fn choose_auto(dialog: &Entity<RemovalDialog>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| dialog.update(cx, |dialog, cx| dialog.set_tool(Tool::Auto, cx)));
+    cx.run_until_parked();
+}
+
+/// Answers the preparation: automatic selection is ready.
+fn ready(scripted: &Scripted, cx: &mut VisualTestContext) {
+    scripted.answer_preparation(Ok(()));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.run_until_parked();
+}
+
+/// The pointer moved to `at` and rested there.
+fn rest_at(at: Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.executor().advance_clock(REST);
+    cx.run_until_parked();
+}
+
+/// A left click at `at`, with no rest before it.
+fn press_at(at: Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// The photograph point under the screen point `at`.
+fn photo_under(dialog: &Entity<RemovalDialog>, at: Point<Pixels>, cx: &mut VisualTestContext) -> (f64, f64) {
+    let canvas = canvas(dialog, cx);
+    cx.update(|_, cx| {
+        let canvas = canvas.read(cx);
+        canvas.framing().to_photo(canvas.layout().unwrap().to_framed(at))
+    })
+}
+
+fn outlined(dialog: &Entity<RemovalDialog>, cx: &mut VisualTestContext) -> bool {
+    let canvas = canvas(dialog, cx);
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        canvas.read(cx).outline().is_some()
+    })
+}
+
+/// The screen point drawing the photograph point `photo`.
+fn screen_of(dialog: &Entity<RemovalDialog>, photo: (f64, f64), cx: &mut VisualTestContext) -> Point<Pixels> {
+    let canvas = canvas(dialog, cx);
+    cx.update(|_, cx| {
+        let canvas = canvas.read(cx);
+        canvas.layout().unwrap().to_screen(canvas.framing().to_framed(photo))
+    })
+}
+
+fn with_silhouette(base: &Mask, silhouette: &Silhouette, mode: Mode) -> Mask {
+    let mut mask = base.clone();
+    match mode {
+        Mode::Paint => silhouette.add_to(&mut mask),
+        Mode::Erase => silhouette.subtract_from(&mut mask),
+    }
+    mask
+}
+
+// 2.2: hover
+
+#[gpui::test]
+fn a_rest_over_the_plate_asks_for_one_hover_at_the_photograph_point(cx: &mut TestAppContext) {
+    let (scripted, dialog, cx) = open_scripted(Some(crop(150, 100, 1000, 700, 30_000, true, false)), cx);
+    choose_auto(&dialog, cx);
+    ready(&scripted, cx);
+    let at = plate(&dialog, cx).center() + point(px(37.0), px(-21.0));
+
+    // A sweep: only the point it rests on is asked for.
+    for step in 0..10 {
+        cx.simulate_mouse_move(at - point(px(10.0 * (10 - step) as f32), px(0.0)), None, Modifiers::default());
+        cx.executor().advance_clock(Duration::from_millis(10));
+    }
+    rest_at(at, cx);
+
+    assert_eq!(scripted.selection_count(), 1, "the sweep asked for more than its resting point");
+    let expected = photo_under(&dialog, at, cx);
+    scripted.selection(0, |asked| {
+        assert_eq!(asked.purpose, SelectPurpose::Hover);
+        assert!(
+            (asked.point.0 - expected.0).abs() < 1e-3 && (asked.point.1 - expected.1).abs() < 1e-3,
+            "asked for {:?}, not the photograph point {expected:?} under the pointer",
+            asked.point
+        );
+    });
+    assert_eq!(mask(&dialog, cx), Mask::new(1200, 800), "hovering changed the mask");
+}
+
+#[gpui::test]
+fn nothing_is_asked_or_clicked_before_auto_is_ready(cx: &mut TestAppContext) {
+    let (scripted, dialog, cx) = open_scripted(None, cx);
+    choose_auto(&dialog, cx);
+    let centre = plate(&dialog, cx).center();
+    rest_at(centre, cx);
+    press_at(centre, cx);
+
+    assert_eq!(scripted.selection_count(), 0, "a selection was asked for before Auto was ready");
+    assert_eq!(mask(&dialog, cx), Mask::new(1200, 800));
+    let canvas = canvas(&dialog, cx);
+    let preparing = cx.update(|_, cx| matches!(canvas.read(cx).auto(), AutoState::Preparing(_)));
+    assert!(preparing);
+}
+
+#[gpui::test]
+fn a_stroke_painted_while_it_prepares_is_added_to_the_mask(cx: &mut TestAppContext) {
+    let (_scripted, dialog, cx) = open_scripted(None, cx);
+    let canvas = canvas(&dialog, cx);
+    let preparing = cx.update(|_, cx| matches!(canvas.read(cx).auto(), AutoState::Preparing(_)));
+    assert!(preparing, "the preparation was not still running");
+
+    stroke(&dialog, 0.0, cx);
+
+    assert_ne!(mask(&dialog, cx), Mask::new(1200, 800), "the stroke painted while preparing was not added");
+    assert!(cx.debug_bounds("removal-chip:Preparing").is_some(), "painting took the chip away");
+}
+
+#[gpui::test]
+fn the_outline_is_drawn_and_goes_when_the_pointer_leaves(cx: &mut TestAppContext) {
+    let (scripted, dialog, cx) = open_scripted(None, cx);
+    choose_auto(&dialog, cx);
+    ready(&scripted, cx);
+    let centre = plate(&dialog, cx).center();
+    rest_at(centre, cx);
+    scripted.answer_selection(0, Ok(disc((600.0, 400.0), 150.0)));
+    cx.run_until_parked();
+    assert!(outlined(&dialog, cx), "the object under the pointer was not outlined");
+    assert!(cx.debug_bounds("removal-label:Click to add").is_some(), "the label is not drawn");
+
+    // Onto the column, off the photograph.
+    let column = cx.debug_bounds("removal-column").expect("the column is drawn").center();
+    cx.simulate_mouse_move(column, None, Modifiers::default());
+    cx.run_until_parked();
+    assert!(!outlined(&dialog, cx), "the outline stayed after the pointer left the photograph");
+    assert!(cx.debug_bounds("removal-label:Click to add").is_none());
+}
+
+#[gpui::test]
+fn a_superseded_answer_is_not_drawn(cx: &mut TestAppContext) {
+    let (scripted, dialog, cx) = open_scripted(None, cx);
+    choose_auto(&dialog, cx);
+    ready(&scripted, cx);
+    let centre = plate(&dialog, cx).center();
+    rest_at(centre, cx);
+    rest_at(centre + point(px(80.0), px(40.0)), cx);
+
+    assert_eq!(scripted.selection_count(), 1, "a second hover ran beside the first");
+    assert!(
+        scripted.selection(0, |asked| asked.cancel.is_cancelled()),
+        "the superseded hover was not cancelled"
+    );
+    scripted.answer_selection(0, Ok(disc((600.0, 400.0), 150.0)));
+    cx.run_until_parked();
+    assert!(!outlined(&dialog, cx), "the answer for a point the pointer left was drawn");
+
+    assert_eq!(scripted.selection_count(), 2, "the pending point did not start when the first ended");
+    scripted.answer_selection(1, Ok(disc((700.0, 450.0), 100.0)));
+    cx.run_until_parked();
+    assert!(outlined(&dialog, cx), "the latest answer was not drawn");
+}
+
+// 2.3: clicks
+
+#[gpui::test]
+fn paint_adds_the_silhouette_and_erase_takes_it_out(cx: &mut TestAppContext) {
+    let (scripted, dialog, cx) = open_scripted(Some(crop(150, 100, 1000, 700, 30_000, true, false)), cx);
+    choose_auto(&dialog, cx);
+    ready(&scripted, cx);
+    let object = disc((600.0, 400.0), 150.0);
+    let at = screen_of(&dialog, (600.0, 400.0), cx);
+
+    press_at(at, cx);
+    assert_eq!(scripted.selection(0, |asked| asked.purpose), SelectPurpose::Click);
+    scripted.answer_selection(0, Ok(object.clone()));
+    cx.run_until_parked();
+    let painted = mask(&dialog, cx);
+    assert_eq!(painted, with_silhouette(&Mask::new(1200, 800), &object, Mode::Paint), "Paint is not add_to");
+    assert!(!painted.is_empty());
+
+    click("removal-mode-1", cx);
+    let smaller = disc((600.0, 400.0), 80.0);
+    press_at(at, cx);
+    scripted.answer_selection(1, Ok(smaller.clone()));
+    cx.run_until_parked();
+    assert_eq!(
+        mask(&dialog, cx),
+        with_silhouette(&painted, &smaller, Mode::Erase),
+        "Erase is not subtract_from"
+    );
+}
+
+#[gpui::test]
+fn one_undo_takes_a_click_away_and_leaves_an_earlier_stroke(cx: &mut TestAppContext) {
+    let (scripted, dialog, cx) = open_scripted(None, cx);
+    stroke(&dialog, 200.0, cx);
+    let stroked = mask(&dialog, cx);
+    choose_auto(&dialog, cx);
+    ready(&scripted, cx);
+    press_at(screen_of(&dialog, (600.0, 300.0), cx), cx);
+    scripted.answer_selection(0, Ok(disc((600.0, 300.0), 120.0)));
+    cx.run_until_parked();
+    assert_ne!(mask(&dialog, cx), stroked, "the click changed nothing");
+
+    let (undo, _) = keys();
+    cx.simulate_keystrokes(undo);
+    cx.run_until_parked();
+    assert_eq!(mask(&dialog, cx), stroked, "one undo did not take exactly the click away");
+}
+
+#[gpui::test]
+fn a_click_answered_empty_records_no_step(cx: &mut TestAppContext) {
+    let (scripted, dialog, cx) = open_scripted(None, cx);
+    stroke(&dialog, 0.0, cx);
+    choose_auto(&dialog, cx);
+    ready(&scripted, cx);
+    press_at(plate(&dialog, cx).center(), cx);
+    scripted.answer_selection(0, Ok(empty_silhouette()));
+    cx.run_until_parked();
+
+    let (undo, _) = keys();
+    cx.simulate_keystrokes(undo);
+    cx.run_until_parked();
+    assert!(mask(&dialog, cx).is_empty(), "the step undone was not the stroke before the empty click");
+}
+
+#[gpui::test]
+fn a_click_with_space_held_pans_and_selects_nothing(cx: &mut TestAppContext) {
+    let (scripted, dialog, cx) = open_scripted(None, cx);
+    choose_auto(&dialog, cx);
+    ready(&scripted, cx);
+    let canvas = canvas(&dialog, cx);
+    cx.update(|window, cx| canvas.update(cx, |canvas, cx| canvas.zoom_by(1.0, window.viewport_size().center(), cx)));
+    let centre = plate(&dialog, cx).center();
+    space(true, cx);
+    drag(centre, centre + point(px(60.0), px(0.0)), MouseButton::Left, cx);
+    space(false, cx);
+
+    assert_eq!(scripted.selection_count(), 0, "a click with Space held selected");
+    assert_eq!(mask(&dialog, cx), Mask::new(1200, 800));
+}
+
+#[gpui::test]
+fn two_clicks_answered_out_of_order_apply_in_order(cx: &mut TestAppContext) {
+    let (scripted, dialog, cx) = open_scripted(None, cx);
+    choose_auto(&dialog, cx);
+    ready(&scripted, cx);
+    let object = disc((600.0, 400.0), 150.0);
+    let at = screen_of(&dialog, (600.0, 400.0), cx);
+    // Paint the object, then erase it again.
+    press_at(at, cx);
+    click("removal-mode-1", cx);
+    press_at(at, cx);
+    assert_eq!(scripted.selection_count(), 2);
+
+    // Undo waits for the clicks.
+    let (undo, _) = keys();
+    scripted.answer_selection(1, Ok(object.clone()));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(undo);
+    cx.run_until_parked();
+    assert!(mask(&dialog, cx).is_empty(), "the erase landed before the paint it followed");
+
+    scripted.answer_selection(0, Ok(object.clone()));
+    cx.run_until_parked();
+    let expected = with_silhouette(&with_silhouette(&Mask::new(1200, 800), &object, Mode::Paint), &object, Mode::Erase);
+    assert_eq!(mask(&dialog, cx), expected, "the clicks did not land in the order they were made");
+}
+
+/// The cost of a click on a 24 MP photograph (6000×4000): the full-size render and the cut to its bounds, off the
+/// main thread, then the combine within the bounds with its history capture, on it. Run with
+/// `cargo test --release -p gui click_speed -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn click_speed() {
+    use std::time::Instant;
+
+    use crate::removal::history::History;
+
+    let photo = (6000u32, 4000u32);
+    // A person-sized object: a third of the frame across.
+    let low = test_coverage(256, 171, |x, y| (x - 128.0).hypot((y - 85.0) * 1.2) <= 45.0);
+    let silhouette = test_silhouette(photo, &low);
+    let mut mask = Mask::new(photo.0, photo.1);
+    let mut history = History::default();
+    let mut renders = Vec::new();
+    let mut combines = Vec::new();
+    for _ in 0..5 {
+        let started = Instant::now();
+        let bounds = silhouette.bounds().unwrap();
+        let rendered = silhouette.render(photo.0, photo.1);
+        let patch = image::imageops::crop_imm(&rendered, bounds.x, bounds.y, bounds.width, bounds.height).to_image();
+        renders.push(started.elapsed());
+
+        let started = Instant::now();
+        let region = crate::removal::Region {
+            left: bounds.x,
+            top: bounds.y,
+            right: bounds.x + bounds.width,
+            bottom: bounds.y + bounds.height,
+        };
+        history.begin();
+        history.touch(mask.coverage(), region);
+        for (row, y) in (region.top..region.bottom).enumerate() {
+            for (column, x) in (region.left..region.right).enumerate() {
+                let value = patch.get_pixel(column as u32, row as u32).0[0];
+                let existing = mask.coverage_mut().get_pixel_mut(x, y);
+                existing.0[0] = existing.0[0].max(value);
+            }
+        }
+        history.end(mask.coverage());
+        combines.push(started.elapsed());
+    }
+    let outline = crate::removal::outline::outline(&silhouette, crate::images::crop::Framing::of(photo, None));
+    println!(
+        "render + cut {:?}, combine {:?} (each of 5); outline vertices {}",
+        renders,
+        combines,
+        outline.vertices()
+    );
+}
+
+// 3.1: preparation
+
+#[gpui::test]
+fn the_chip_reads_downloading_then_preparing_and_goes_once_ready(cx: &mut TestAppContext) {
+    let (scripted, _dialog, cx) = open_scripted(None, cx);
+    assert_eq!(scripted.preparation_count(), 1, "opening the dialog did not prepare automatic selection");
+    scripted.last_preparation(|asked| assert_eq!(asked.path, Path::new(A)));
+    assert!(cx.debug_bounds("removal-chip:Preparing").is_some(), "no chip while nothing was reported");
+
+    scripted.last_preparation(|asked| asked.report(&report(Family::Detection, installing(0.4), 0.05)));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let chip = cx.debug_bounds("removal-chip:Downloading 40%").expect("the install's percentage is not shown");
+    let pane = cx.debug_bounds("removal-pane").expect("the pane is drawn");
+    assert_eq!(chip.size, crate::ui::CHIP_SIZE, "the chip is not the preview's size");
+    assert_eq!(chip.origin.x - pane.origin.x, px(16.0), "the chip is not 16px from the pane's left");
+    assert_eq!(pane.bottom() - chip.bottom(), px(16.0), "the chip is not 16px from the pane's bottom");
+
+    cx.executor().advance_clock(FRAME);
+    scripted.last_preparation(|asked| asked.report(&report(Family::Detection, Stage::Running, 0.6)));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        cx.debug_bounds("removal-chip:Preparing").is_some(),
+        "opening the sessions does not read Preparing"
+    );
+
+    ready(&scripted, cx);
+    assert!(cx.debug_bounds("removal-chip:Preparing").is_none(), "the chip stayed once ready");
+}
+
+#[gpui::test]
+fn closing_the_dialog_stops_the_preparation(cx: &mut TestAppContext) {
+    let (scripted, dialog, cx) = open_scripted(None, cx);
+    // The shell holds the dialog, and nothing else should once it closes.
+    drop(dialog);
+    assert!(!scripted.last_preparation(|asked| asked.cancel.is_cancelled()));
+    click("removal-cancel", cx);
+    assert!(!up(cx));
+    assert!(
+        scripted.last_preparation(|asked| asked.cancel.is_cancelled()),
+        "closing did not stop the preparation"
+    );
+}
+
+#[gpui::test]
+fn a_failure_makes_auto_unavailable_and_brush_the_tool_but_auto_is_still_remembered(cx: &mut TestAppContext) {
+    let (scripted, dialog, cx) = open_scripted(None, cx);
+    choose_auto(&dialog, cx);
+    click("removal-cancel", cx);
+    let dialog = reopen(cx).expect("the dialog reopened");
+    assert_eq!(cx.update(|_, cx| dialog.read(cx).tool), Tool::Auto, "a remembered Auto did not open as Auto");
+
+    scripted.answer_preparation(Err("the model could not be downloaded".into()));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(cx.update(|_, cx| dialog.read(cx).tool), Tool::Brush, "Brush did not become the tool");
+    assert!(cx.debug_bounds("removal-chip:Preparing").is_none(), "the chip stayed after the failure");
+    assert!(cx.debug_bounds("removal-brush").is_some(), "the brush size is not shown for Brush");
+
+    click("removal-tool-1", cx);
+    assert_eq!(cx.update(|_, cx| dialog.read(cx).tool), Tool::Brush, "Auto could be chosen after it failed");
+
+    click("removal-cancel", cx);
+    assert_eq!(
+        cx.update(|_, cx| crate::settings::get(cx).object_removal.tool),
+        Tool::Auto,
+        "Auto was forgotten"
+    );
+    assert_eq!(scripted.preparation_count(), 2);
+    let _ = reopen(cx).expect("the dialog reopened");
+    assert_eq!(scripted.preparation_count(), 3, "the next opening did not try again");
+}
+
+// 3.2: the Auto tool in the dialog
+
+#[gpui::test]
+fn choosing_auto_hides_the_brush_size_and_changes_the_hint(cx: &mut TestAppContext) {
+    let (_scripted, _dialog, cx) = open_scripted(None, cx);
+    assert!(cx.debug_bounds("removal-brush").is_some());
+    let brush_hint = format!("removal-hint:{}", rust_i18n::t!("removal.hintPaintBrush"));
+    assert!(cx.debug_bounds(Box::leak(brush_hint.into_boxed_str())).is_some());
+
+    click("removal-tool-1", cx);
+    assert!(cx.debug_bounds("removal-brush").is_none(), "the brush size is shown with Auto");
+    let auto_hint = format!("removal-hint:{}", rust_i18n::t!("removal.hintPaintAuto"));
+    assert!(cx.debug_bounds(Box::leak(auto_hint.into_boxed_str())).is_some(), "the hint is not Auto's");
+    click("removal-mode-1", cx);
+    let erase_hint = format!("removal-hint:{}", rust_i18n::t!("removal.hintEraseAuto"));
+    assert!(
+        cx.debug_bounds(Box::leak(erase_hint.into_boxed_str())).is_some(),
+        "the hint is not Auto's for Erase"
+    );
+}
+
+#[gpui::test]
+fn the_label_follows_the_mode_and_stays_inside_the_pane_at_the_top_edge(cx: &mut TestAppContext) {
+    let (scripted, dialog, cx) = open_scripted(None, cx);
+    choose_auto(&dialog, cx);
+    ready(&scripted, cx);
+    // An object against the photograph's top edge.
+    let at = screen_of(&dialog, (600.0, 20.0), cx);
+    rest_at(at, cx);
+    scripted.answer_selection(0, Ok(disc((600.0, 0.0), 120.0)));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let pane = cx.debug_bounds("removal-pane").expect("the pane is drawn");
+    let label = cx.debug_bounds("removal-label:Click to add").expect("the label is not drawn");
+    assert!(
+        label.top() >= pane.top() && label.bottom() <= pane.bottom(),
+        "the label {label:?} is outside the pane {pane:?}"
+    );
+    assert!(label.left() >= pane.left() && label.right() <= pane.right());
+    assert!((label.center().x - at.x).abs() < px(2.0), "the label is not centred over the object");
+
+    click("removal-mode-1", cx);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("removal-label:Click to erase").is_some(), "the label does not follow the mode");
+}
+
+#[gpui::test]
+fn a_click_on_the_hovered_pixel_reuses_the_hover(cx: &mut TestAppContext) {
+    let (scripted, dialog, cx) = open_scripted(None, cx);
+    choose_auto(&dialog, cx);
+    ready(&scripted, cx);
+    let at = plate(&dialog, cx).center();
+    rest_at(at, cx);
+    let object = disc((600.0, 400.0), 150.0);
+    scripted.answer_selection(0, Ok(object.clone()));
+    cx.run_until_parked();
+    press_at(at, cx);
+
+    assert_eq!(scripted.selection_count(), 1, "the click asked again for the pixel the hover answered");
+    assert_eq!(mask(&dialog, cx), with_silhouette(&Mask::new(1200, 800), &object, Mode::Paint));
+    assert!(!outlined(&dialog, cx), "the outline stayed over the mask that changed under it");
 }

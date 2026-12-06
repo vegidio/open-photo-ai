@@ -858,3 +858,104 @@ fn the_picker_offers_camera_raw() {
             .any(|extension| extension == "dng")
     );
 }
+
+#[gpui_kit::test]
+fn the_scripted_backend_answers_a_preparation_with_reports_and_then_a_selection(cx: &mut gpui_kit::TestAppContext) {
+    use opai::{CancellationToken, ExecutionProvider, Family, Stage};
+
+    use super::{SelectError, SelectPurpose};
+    use crate::enhancements::progress::mailbox;
+    use crate::enhancements::progress::tests::report;
+    use crate::removal::outline::{test_coverage, test_silhouette};
+
+    let scripted = cx.update(super::scripted::Scripted::install);
+    let (reports, inbox) = mailbox();
+    let preparing = cx.update(|cx| {
+        super::backend(cx).prepare_selection(
+            "/photos/a.jpg".into(),
+            "abc".into(),
+            ExecutionProvider::Cpu,
+            reports,
+            CancellationToken::new(),
+            cx,
+        )
+    });
+    assert_eq!(scripted.preparation_count(), 1);
+    scripted.last_preparation(|asked| {
+        assert_eq!((asked.identity.as_str(), asked.provider), ("abc", ExecutionProvider::Cpu));
+        asked.report(&report(Family::Detection, Stage::Running, 0.5));
+    });
+    assert!(inbox.try_wait(), "the report did not reach the mailbox");
+    assert_eq!(inbox.take().map(|report| report.chain_fraction), Some(0.5));
+    scripted.answer_preparation(Ok(()));
+    let selector = cx.foreground_executor().block_test(preparing).expect("prepared");
+
+    let selecting = cx.update(|cx| {
+        super::backend(cx).select(&selector, (12.5, 7.0), SelectPurpose::Click, CancellationToken::new(), cx)
+    });
+    scripted.selection(0, |asked| assert_eq!((asked.point, asked.purpose), ((12.5, 7.0), SelectPurpose::Click)));
+    let disc = test_silhouette((40, 30), &test_coverage(40, 30, |x, y| (x - 20.0).hypot(y - 15.0) < 8.0));
+    scripted.answer_selection(0, Ok(disc.clone()));
+    assert_eq!(cx.foreground_executor().block_test(selecting), Ok(disc));
+
+    // A selection dropped unanswered is a cancellation.
+    let dropped = cx.update(|cx| {
+        super::backend(cx).select(&selector, (1.0, 1.0), SelectPurpose::Hover, CancellationToken::new(), cx)
+    });
+    scripted.state().selections.borrow_mut().clear();
+    assert_eq!(cx.foreground_executor().block_test(dropped), Err(SelectError::Cancelled));
+}
+
+/// Automatic selection over `fixtures/test.dat` on `provider`, through the native backend's path: prepared, then the
+/// object under the photograph's centre selected.
+fn select_on_the_fixture(provider: opai::ExecutionProvider) -> opai::Silhouette {
+    use opai::CancellationToken;
+
+    let (path, identity) = fixture();
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let opai = opai::Opai::initialize(opai::APP_NAME, None).await.expect("opai initializes");
+        let (reports, _inbox) = crate::enhancements::progress::mailbox();
+        let selector = super::prepare_selector(
+            opai.clone(),
+            Arc::default(),
+            path,
+            identity,
+            provider,
+            reports,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("automatic selection was prepared");
+        let (width, height) = selector.picture.dimensions();
+        let centre = (f64::from(width) / 2.0, f64::from(height) / 2.0);
+        super::select_object(opai, selector, centre, CancellationToken::new())
+            .await
+            .expect("the object was selected")
+    })
+}
+
+/// Ignored for the reason the detection above gives: it needs the installed runtime and Los Angeles on disk
+/// (downloaded on first run). Run with `cargo test -p gui -- --ignored select`.
+#[test]
+#[ignore = "runs a real model: needs the installed runtime and Los Angeles (downloaded on first run)"]
+fn a_selection_at_the_fixtures_centre_finds_an_object_on_the_cpu() {
+    let silhouette = select_on_the_fixture(opai::ExecutionProvider::Cpu);
+    assert!(!silhouette.is_empty(), "nothing was selected at the fixture's centre");
+    let framing = crate::images::crop::Framing::of((silhouette.width(), silhouette.height()), None);
+    let outline = crate::removal::outline::outline(&silhouette, framing);
+    println!(
+        "the fixture's centre object, bounds {:?}, outlines in {} rings and {} vertices",
+        silhouette.bounds(),
+        outline.rings.len(),
+        outline.vertices()
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "runs a real model: needs the installed runtime and Los Angeles (downloaded on first run)"]
+fn a_selection_at_the_fixtures_centre_finds_an_object_on_coreml() {
+    let silhouette = select_on_the_fixture(opai::ExecutionProvider::CoreMl);
+    assert!(!silhouette.is_empty(), "nothing was selected at the fixture's centre");
+}

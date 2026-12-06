@@ -10,11 +10,13 @@ use gpui_kit::{App, RenderImage, SharedString, Task};
 use image::{DynamicImage, Rgb, RgbImage, RgbaImage};
 use std::cell::Cell;
 
-use opai::{CancellationToken, ExecutionProvider, Faces, InferenceProgress, Picture, Suggestion, Suggestions};
+use opai::{
+    CancellationToken, ExecutionProvider, Faces, InferenceProgress, Picture, Silhouette, Suggestion, Suggestions,
+};
 
 use super::{
-    Backend, ExportOutcome, ExportProgress, ExportRequest, Keep, Rendition, RunOutcome, RunRequest, SuggestError,
-    SuggestRequest,
+    Backend, ExportOutcome, ExportProgress, ExportRequest, Keep, Rendition, RunOutcome, RunRequest, SelectError,
+    SelectPurpose, Selector, SuggestError, SuggestRequest,
 };
 use crate::enhancements::progress::Mailbox;
 use crate::images::ImageRecord;
@@ -100,6 +102,49 @@ impl AskedSuggest {
     }
 }
 
+/// One preparation of automatic selection asked for: what was asked, where its reports go, its token, and where its
+/// answer goes.
+pub struct AskedPreparation {
+    pub path: PathBuf,
+    pub identity: String,
+    pub provider: ExecutionProvider,
+    pub reports: Mailbox,
+    pub cancel: CancellationToken,
+    answer: async_channel::Sender<Result<Selector, String>>,
+}
+
+impl AskedPreparation {
+    /// Answers this preparation: ready, with a selector over a small in-memory picture, or failed for the reason
+    /// given. Nothing happens if its task was already dropped.
+    pub fn answer(&self, answer: Result<(), String>) {
+        let selector = answer.map(|()| {
+            let pixels = DynamicImage::ImageRgb8(RgbImage::from_pixel(4, 4, Rgb([90, 90, 90])));
+            Selector { picture: Picture::new("/scripted", pixels, &self.identity), provider: self.provider }
+        });
+        let _ = self.answer.try_send(selector);
+    }
+
+    /// Reports `report` from this preparation.
+    pub fn report(&self, report: &InferenceProgress) {
+        self.reports.post(report);
+    }
+}
+
+/// One selection asked for: the point, why, its token, and where its answer goes.
+pub struct AskedSelection {
+    pub point: (f64, f64),
+    pub purpose: SelectPurpose,
+    pub cancel: CancellationToken,
+    answer: async_channel::Sender<Result<Silhouette, SelectError>>,
+}
+
+impl AskedSelection {
+    /// Answers this selection with `answer`. Nothing happens if its task was already dropped.
+    pub fn answer(&self, answer: Result<Silhouette, SelectError>) {
+        let _ = self.answer.try_send(answer);
+    }
+}
+
 /// A complete answer suggesting `suggested`.
 pub fn suggests(suggested: impl IntoIterator<Item = Suggestion>) -> Result<Suggestions, SuggestError> {
     Ok(Suggestions { suggested: suggested.into_iter().collect(), incomplete: None })
@@ -149,6 +194,10 @@ pub struct State {
     pub suggestions: RefCell<Vec<AskedSuggest>>,
     /// Every export asked for, in order, answered or not.
     pub exports: RefCell<Vec<AskedExport>>,
+    /// Every preparation of automatic selection asked for, in order, answered or not.
+    pub preparations: RefCell<Vec<AskedPreparation>>,
+    /// Every selection asked for, in order, answered or not.
+    pub selections: RefCell<Vec<AskedSelection>>,
     /// Whether analyses wait for the test to answer them. Until [`Scripted::hold_suggestions`], each is answered at
     /// once with nothing suggested, so a test about something else sees a photograph that needs nothing.
     pub holding: Cell<bool>,
@@ -271,6 +320,36 @@ impl Scripted {
     pub fn report_last(&self, report: &InferenceProgress) {
         self.last_run(|run| run.reports.post(report));
     }
+
+    /// How many preparations of automatic selection were asked for.
+    pub fn preparation_count(&self) -> usize {
+        self.0.preparations.borrow().len()
+    }
+
+    /// Runs `inspect` on the preparation asked for last. Panics if none was.
+    pub fn last_preparation<T>(&self, inspect: impl FnOnce(&AskedPreparation) -> T) -> T {
+        inspect(self.0.preparations.borrow().last().expect("a preparation was asked for"))
+    }
+
+    /// Answers the preparation asked for last with `answer`.
+    pub fn answer_preparation(&self, answer: Result<(), String>) {
+        self.last_preparation(|asked| asked.answer(answer));
+    }
+
+    /// How many selections were asked for.
+    pub fn selection_count(&self) -> usize {
+        self.0.selections.borrow().len()
+    }
+
+    /// Runs `inspect` on the selection asked for at `index`. Panics if none was.
+    pub fn selection<T>(&self, index: usize, inspect: impl FnOnce(&AskedSelection) -> T) -> T {
+        inspect(self.0.selections.borrow().get(index).expect("that selection was asked for"))
+    }
+
+    /// Answers the selection asked for at `index` with `answer`.
+    pub fn answer_selection(&self, index: usize, answer: Result<Silhouette, SelectError>) {
+        self.selection(index, |asked| asked.answer(answer));
+    }
 }
 
 impl Backend for Scripted {
@@ -376,5 +455,39 @@ impl Backend for Scripted {
 
     fn forget(&self, identity: &str, _: &mut App) {
         self.0.forgotten.borrow_mut().push(identity.to_string());
+    }
+
+    fn prepare_selection(
+        &self,
+        path: PathBuf,
+        identity: String,
+        provider: ExecutionProvider,
+        reports: Mailbox,
+        cancel: CancellationToken,
+        cx: &mut App,
+    ) -> Task<Result<Selector, String>> {
+        let (answer, answered) = async_channel::bounded(1);
+        self.0
+            .preparations
+            .borrow_mut()
+            .push(AskedPreparation { path, identity, provider, reports, cancel, answer });
+        // Dropped unanswered, it is a failure, as a runtime going down is.
+        cx.foreground_executor()
+            .spawn(async move { answered.recv().await.unwrap_or_else(|_| Err("the preparation was dropped".into())) })
+    }
+
+    fn select(
+        &self,
+        _: &Selector,
+        point: (f64, f64),
+        purpose: SelectPurpose,
+        cancel: CancellationToken,
+        cx: &mut App,
+    ) -> Task<Result<Silhouette, SelectError>> {
+        let (answer, answered) = async_channel::bounded(1);
+        self.0.selections.borrow_mut().push(AskedSelection { point, purpose, cancel, answer });
+        // Dropped unanswered, it is a cancellation, as a runtime going down is.
+        cx.foreground_executor()
+            .spawn(async move { answered.recv().await.unwrap_or(Err(SelectError::Cancelled)) })
     }
 }

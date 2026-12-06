@@ -68,7 +68,7 @@ impl<'de> Deserialize<'de> for Colour {
 pub struct RemovalPrefs {
     #[serde(deserialize_with = "lenient_mode")]
     pub mode: Mode,
-    /// Kept as stored, Auto included; [`Self::opened_tool`] is what the dialog opens with.
+    /// Kept as stored, Auto included: [`Self::opened_tool`] is what the dialog opens with.
     #[serde(deserialize_with = "lenient_tool")]
     pub tool: Tool,
     /// The brush's size in screen pixels, [`BRUSH_MIN`] to [`BRUSH_MAX`].
@@ -99,9 +99,10 @@ impl RemovalPrefs {
         *self == Self::default()
     }
 
-    /// The tool the dialog opens with: Brush, whatever is remembered, until automatic selection is delivered.
+    /// The tool the dialog opens with: the one remembered. Auto falls back to Brush only on an opening where it cannot
+    /// be loaded, and that does not change what is remembered.
     pub fn opened_tool(self) -> Tool {
-        Tool::Brush
+        self.tool
     }
 }
 
@@ -209,7 +210,17 @@ mod tests {
         assert!(json.contains(r##""colour":"#22C55E""##), "{json}");
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back.object_removal, prefs);
-        assert_eq!(prefs.opened_tool(), Tool::Brush, "Auto opened before it is delivered");
+    }
+
+    #[test]
+    fn a_remembered_auto_opens_as_auto_and_an_unreadable_tool_as_brush() {
+        let auto: Settings = serde_json::from_str(r#"{ "object_removal": { "tool": "auto" } }"#).unwrap();
+        assert_eq!(auto.object_removal.opened_tool(), Tool::Auto);
+
+        let unreadable: Settings = serde_json::from_str(r#"{ "object_removal": { "tool": "lasso" } }"#).unwrap();
+        assert_eq!(unreadable.object_removal.opened_tool(), Tool::Brush);
+        let brush: Settings = serde_json::from_str(r#"{ "object_removal": { "tool": 7 } }"#).unwrap();
+        assert_eq!(brush.object_removal.opened_tool(), Tool::Brush);
     }
 
     #[test]

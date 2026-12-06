@@ -11,10 +11,13 @@
 //! **What it does not do yet.** The mask changes no output: no run, export or analysis reads it, and the store is its
 //! own entity, so a change to it wakes neither the run nor Autopilot.
 
+pub mod auto;
 pub mod brush;
 pub mod canvas;
+pub mod chip;
 pub mod dialog;
 pub mod history;
+pub mod outline;
 pub mod prefs;
 pub mod store;
 

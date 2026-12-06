@@ -37,12 +37,16 @@ pub enum Command {
     Export,
     RevealExport,
     RevealImage,
+    /// Automatic selection made ready when the Object Removal dialog opens.
+    PrepareSelection,
+    /// A click of the Auto tool, selecting an object.
+    SelectObject,
 }
 
 impl Command {
     /// Every action, for the test that pins their names.
     #[cfg(test)]
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::OpenImages,
         Self::DescribeImages,
         Self::Enhance,
@@ -51,6 +55,8 @@ impl Command {
         Self::Export,
         Self::RevealExport,
         Self::RevealImage,
+        Self::PrepareSelection,
+        Self::SelectObject,
     ];
 
     /// Opens the action's span: named after it, at `info`, under [`TARGET`], with `outcome` and `error` left for
@@ -77,6 +83,8 @@ impl Command {
             Self::Export => span!("export"),
             Self::RevealExport => span!("reveal_export"),
             Self::RevealImage => span!("reveal_image"),
+            Self::PrepareSelection => span!("prepare_selection"),
+            Self::SelectObject => span!("select_object"),
         }
     }
 }
@@ -240,7 +248,9 @@ mod tests {
                 "detect_faces",
                 "export",
                 "reveal_export",
-                "reveal_image"
+                "reveal_image",
+                "prepare_selection",
+                "select_object"
             ]
         );
         for span in &seen.spans {

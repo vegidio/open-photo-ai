@@ -180,26 +180,11 @@ pub fn picture_fit(viewport: Size<Pixels>, (width, height): (f32, f32)) -> Size<
     size(px(picture_height * width / height), px(picture_height))
 }
 
-/// The width of `text` at `font_size` and `weight` in the theme's typeface, as it would be laid out on one line.
-fn text_width(text: &str, font_size: Pixels, weight: FontWeight, window: &Window, cx: &App) -> f32 {
-    let mut font = font(cx.theme().font_family.clone());
-    font.weight = weight;
-    let run = TextRun {
-        len: text.len(),
-        font,
-        color: black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    f32::from(window.text_system().shape_line(text.to_string().into(), font_size, &[run], None).width)
-}
-
 /// The narrowest the card may be: its footer's own width, the hint and the Apply button side by side, rounded up,
 /// measured in the language being spoken.
 fn footer_floor(hint: &str, apply: &str, window: &Window, cx: &App) -> Pixels {
-    let hint = text_width(hint, HINT_SIZE, FontWeight::NORMAL, window, cx);
-    let apply = text_width(apply, TEXT_13, FontWeight::SEMIBOLD, window, cx) + 2.0 * APPLY_PADDING;
+    let hint = crate::ui::text_width(hint, HINT_SIZE, FontWeight::NORMAL, window, cx);
+    let apply = crate::ui::text_width(apply, TEXT_13, FontWeight::SEMIBOLD, window, cx) + 2.0 * APPLY_PADDING;
     px((2.0 + 2.0 * FOOTER_PADDING + hint + FOOTER_GAP + apply).ceil())
 }
 

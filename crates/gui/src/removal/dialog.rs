@@ -17,9 +17,10 @@
 //!
 //! **Which GPUI-Kit layer.** The surface is [`ui::modal`](crate::ui::modal). Mode and Tool are
 //! [`ui::SegmentedControl`](crate::ui::SegmentedControl) (Kit's base `ToggleGroup`), labelled, with Auto disabled on its
-//! own. The brush is [`ui::Slider`] (Kit's base slider). The colour is Kit's styled `ColorPicker`, its swatch sized to
-//! the design's 34px through `Sizable` with the five 20-series colours featured; the opacity Kit's styled `Input` with
-//! a `%` suffix. The buttons are [`ui::Button`] (Kit's styled button). The canvas is raw GPUI; [`super::canvas`] says why.
+//! own once automatic selection could not be prepared. The brush is [`ui::Slider`] (Kit's base slider). The colour is
+//! Kit's styled `ColorPicker`, its swatch sized to the design's 34px through `Sizable` with the five 20-series colours
+//! featured; the opacity Kit's styled `Input` with a `%` suffix. The buttons are [`ui::Button`] (Kit's styled button).
+//! The canvas is raw GPUI; [`super::canvas`] says why.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -28,10 +29,11 @@ use gpui_kit::base::slider::{SliderEvent, SliderState};
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::input::{Input as KitInput, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, Size as KitSize};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rust_i18n::t;
 
-use super::canvas::{MaskChanged, RemovalCanvas};
+use super::canvas::{AutoEvent, MaskChanged, RemovalCanvas};
 use super::prefs::{BRUSH_MAX, BRUSH_MIN, Colour, RemovalPrefs, parse_opacity};
 use super::{Mode, Tool, store};
 use crate::assets::icon;
@@ -89,7 +91,7 @@ pub struct RemovalDialog {
     canvas: Entity<RemovalCanvas>,
     /// The tool settings as they are now, written back when the dialog goes. Its tool is the one remembered.
     prefs: RemovalPrefs,
-    /// The tool in use: Brush until automatic selection is delivered, whatever is remembered.
+    /// The tool in use: the one remembered, but Brush on an opening where automatic selection could not be prepared.
     tool: Tool,
     brush: Entity<SliderState>,
     brush_focus: FocusHandle,
@@ -126,6 +128,13 @@ impl RemovalDialog {
             cx.observe(&colour, |_, _, cx| cx.notify()),
             cx.observe(&opacity, |_, _, cx| cx.notify()),
             cx.subscribe(&canvas, |_, _, _: &MaskChanged, cx| cx.notify()),
+            // A failure makes Auto unavailable, and Brush the tool in use; what is remembered stays as it was.
+            cx.subscribe(&canvas, |this, _, event: &AutoEvent, cx| {
+                if *event == AutoEvent::Failed {
+                    this.tool = Tool::Brush;
+                }
+                cx.notify();
+            }),
             cx.subscribe(&brush, |this, _, event: &SliderEvent, cx| {
                 if let SliderEvent::Change(value) = event {
                     this.set_brush(value.end().round() as u16, cx);
@@ -140,11 +149,12 @@ impl RemovalDialog {
                 this.opacity_event(input, event, window, cx);
             }),
         ];
+        let tool = canvas.read(cx).tool();
         Self {
             path: record.path.clone(),
             canvas,
             prefs,
-            tool: prefs.opened_tool(),
+            tool,
             brush,
             brush_focus: cx.focus_handle().tab_stop(true),
             colour,
@@ -178,9 +188,9 @@ impl RemovalDialog {
         cx.notify();
     }
 
-    /// Chooses the tool: Brush. Auto is unavailable until automatic selection is delivered, and changes nothing.
+    /// Chooses the tool. Auto is refused, and changes nothing, once automatic selection could not be prepared.
     pub fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
-        if tool != Tool::Brush {
+        if tool == Tool::Auto && self.canvas.read(cx).auto_failed() {
             return;
         }
         self.prefs.tool = tool;
@@ -266,7 +276,7 @@ impl RemovalDialog {
             self.set_opacity(opacity, window, cx);
         }
         let canvas = self.canvas.read(cx);
-        if canvas.is_empty() || canvas.is_stroking() {
+        if canvas.is_empty() || canvas.is_busy() {
             return;
         }
         let mask = canvas.mask().clone();
@@ -399,13 +409,10 @@ impl RemovalDialog {
         };
         let tool = {
             let this = this.clone();
-            let mut auto = Segment::new(
-                Tool::Auto,
-                icon::REMOVAL_AUTO,
-                t!("removal.auto").to_string(),
-                Some(t!("removal.autoSoon").to_string().into()),
-            );
-            auto.disabled = true;
+            let failed = self.canvas.read(cx).auto_failed();
+            let tooltip = failed.then(|| t!("removal.autoFailed").to_string().into());
+            let mut auto = Segment::new(Tool::Auto, icon::REMOVAL_AUTO, t!("removal.auto").to_string(), tooltip);
+            auto.disabled = failed;
             SegmentedControl::new(
                 "removal-tool",
                 vec![Segment::new(Tool::Brush, icon::REMOVAL_BRUSH, t!("removal.brush").to_string(), None), auto],
@@ -450,13 +457,17 @@ impl RemovalDialog {
             (Mode::Paint, Tool::Auto) => t!("removal.hintPaintAuto"),
             (Mode::Erase, Tool::Auto) => t!("removal.hintEraseAuto"),
         };
+        let hint = hint.to_string();
         let hint = div()
-            .debug_selector(|| "removal-hint".into())
+            .debug_selector({
+                let hint = hint.clone();
+                move || format!("removal-hint:{hint}")
+            })
             .mt(px(2.0))
             .text_size(px(12.0))
             .line_height(px(12.0 * 1.55))
             .text_color(muted)
-            .child(hint.to_string());
+            .child(hint);
 
         let mask = group().child(heading(t!("removal.mask").to_string())).child(
             div()
@@ -545,7 +556,14 @@ impl RemovalDialog {
                     .gap(px(18.0))
                     .overflow_y_scroll()
                     .child(group().child(heading(t!("removal.mode").to_string())).child(mode))
-                    .child(group().child(heading(t!("removal.tool").to_string())).child(tool).child(brush).child(hint))
+                    .child(
+                        group()
+                            .child(heading(t!("removal.tool").to_string()))
+                            .child(tool)
+                            // Screen 20b: Auto has no brush.
+                            .when(self.tool == Tool::Brush, |group| group.child(brush))
+                            .child(hint),
+                    )
                     .child(divider())
                     .child(mask)
                     .child(divider())

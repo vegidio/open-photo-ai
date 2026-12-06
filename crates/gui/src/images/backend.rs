@@ -11,9 +11,11 @@ use std::sync::{Arc, Condvar, Mutex, Weak};
 use gpui_kit::{App, Global, RenderImage, SharedString, Task};
 use opai::export::{ExportFormat, WriteError, WriteOptions, Written};
 use opai::{
-    CancellationToken, ChainFaces, Detection, ExecuteOptions, ExecutionProvider, FaceSelection, Faces, Family,
-    InferenceError, InferenceProgress, Operation, OutputDepth, Picture, ProcessOptions, Suggestions, TileCount,
+    CancellationToken, ChainFaces, Detection, DetectionVariant, ExecuteOptions, ExecutionProvider, FaceSelection,
+    Faces, Family, InferenceError, InferenceProgress, Operation, OutputDepth, Picture, ProcessOptions, Silhouette,
+    Suggestions, TileCount,
 };
+use tracing::instrument::WithSubscriber;
 
 use super::ImageRecord;
 use super::crop::{Crop, cropped};
@@ -25,6 +27,7 @@ use crate::command::{self, Command, Ended, Outcome};
 use crate::enhancements::progress::Mailbox;
 use crate::export::batch::Failure;
 use crate::faces::FaceChoice;
+use crate::removal::auto::PRECISION;
 use crate::runtime;
 use crate::setup::Ready;
 
@@ -98,6 +101,86 @@ pub trait Backend: 'static {
     /// Lets go of every rendition of the photograph `identity` names, and of their sprites in GPUI's atlas: what
     /// releasing an enhanced result does once nothing draws it.
     fn forget(&self, identity: &str, cx: &mut App);
+
+    /// Gets automatic selection ready for the file at `path`, whose bytes are `identity`: the whole, unframed
+    /// photograph is read through the shared decoded cache, and `opai` installs Los Angeles, opens its sessions on
+    /// `provider` and encodes the photograph, reporting into `reports`, until it is ready or `cancel` stops it. The
+    /// error is its reason, for the log; a stop is one too, and nobody is left to read it.
+    fn prepare_selection(
+        &self,
+        path: PathBuf,
+        identity: String,
+        provider: ExecutionProvider,
+        reports: Mailbox,
+        cancel: CancellationToken,
+        cx: &mut App,
+    ) -> Task<Result<Selector, String>>;
+
+    /// The object under `point`, in the unframed photograph's pixels, selected against what [`Self::prepare_selection`]
+    /// made ready, until it answers or `cancel` stops it. A click opens a span of its own; a hover, asked for at pointer
+    /// rate, does not.
+    fn select(
+        &self,
+        selector: &Selector,
+        point: (f64, f64),
+        purpose: SelectPurpose,
+        cancel: CancellationToken,
+        cx: &mut App,
+    ) -> Task<Result<Silhouette, SelectError>>;
+}
+
+/// What automatic selection runs against once prepared, for one opening of the Object Removal dialog: the unframed
+/// photograph, holding the same pixels the decoded cache holds so an eviction there costs no decode on the next hover,
+/// and the processor it was prepared on. Opaque to the canvas.
+#[derive(Clone)]
+pub struct Selector {
+    picture: Picture,
+    provider: ExecutionProvider,
+}
+
+impl std::fmt::Debug for Selector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Selector").field("provider", &self.provider).finish_non_exhaustive()
+    }
+}
+
+/// Why a selection is asked for: a hover's outline, or a click that changes the mask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectPurpose {
+    Hover,
+    Click,
+}
+
+/// Why a selection has no silhouette.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectError {
+    /// It was cancelled, or the runtime went down under it. Nothing to say.
+    Cancelled,
+    /// It failed, for the reason given, for the log.
+    Failed(String),
+}
+
+impl Outcome for Result<Silhouette, SelectError> {
+    fn ended(&self) -> Ended {
+        match self {
+            Ok(_) => Ended::Finished,
+            Err(SelectError::Cancelled) => Ended::Stopped,
+            Err(SelectError::Failed(_)) => Ended::Failed("the object could not be selected"),
+        }
+    }
+}
+
+/// A preparation's answer, and whether it was stopped, for its span.
+struct Prepared(Result<Selector, String>, bool);
+
+impl Outcome for Prepared {
+    fn ended(&self) -> Ended {
+        match &self.0 {
+            Ok(_) => Ended::Finished,
+            Err(_) if self.1 => Ended::Stopped,
+            Err(_) => Ended::Failed("automatic selection could not be prepared"),
+        }
+    }
 }
 
 /// One run of an image's enhancements, as the window asks for it. Built from the current record in
@@ -493,6 +576,94 @@ impl Backend for Native {
 
     fn forget(&self, identity: &str, cx: &mut App) {
         drop_from_atlas(self.pipeline.renditions.forget(identity), cx);
+    }
+
+    fn prepare_selection(
+        &self,
+        path: PathBuf,
+        identity: String,
+        provider: ExecutionProvider,
+        reports: Mailbox,
+        cancel: CancellationToken,
+        cx: &mut App,
+    ) -> Task<Result<Selector, String>> {
+        let (opai, handle) = match opai_and_runtime(cx) {
+            Ok(ready) => ready,
+            Err(reason) => return Task::ready(Err(reason)),
+        };
+        let pipeline = self.pipeline.clone();
+        let preparing = command::spawn(Command::PrepareSelection, &handle, async move {
+            let prepared = prepare_selector(opai, pipeline, path, identity, provider, reports, cancel.clone()).await;
+            Prepared(prepared, cancel.is_cancelled())
+        });
+
+        cx.foreground_executor()
+            .spawn(async move { preparing.await.map_or_else(|error| Err(error.to_string()), |prepared| prepared.0) })
+    }
+
+    fn select(
+        &self,
+        selector: &Selector,
+        point: (f64, f64),
+        purpose: SelectPurpose,
+        cancel: CancellationToken,
+        cx: &mut App,
+    ) -> Task<Result<Silhouette, SelectError>> {
+        let (opai, handle) = match opai_and_runtime(cx) {
+            Ok(ready) => ready,
+            Err(reason) => return Task::ready(Err(SelectError::Failed(reason))),
+        };
+        let selecting = select_object(opai, selector.clone(), point, cancel);
+        let selecting = match purpose {
+            SelectPurpose::Click => command::spawn(Command::SelectObject, &handle, selecting),
+            // At pointer rate: no span of its own, only `opai`'s unit span.
+            SelectPurpose::Hover => handle.spawn(selecting.with_current_subscriber()),
+        };
+
+        cx.foreground_executor().spawn(async move {
+            selecting.await.unwrap_or_else(|error| match error.is_cancelled() {
+                true => Err(SelectError::Cancelled),
+                false => Err(SelectError::Failed(error.to_string())),
+            })
+        })
+    }
+}
+
+/// A preparation, on the tokio runtime: the whole, unframed photograph read through the shared decoded cache, then
+/// `opai`'s preparation of Los Angeles at [`PRECISION`] on `provider`.
+async fn prepare_selector(
+    opai: opai::Opai,
+    pipeline: Arc<Pipeline>,
+    path: PathBuf,
+    identity: String,
+    provider: ExecutionProvider,
+    reports: Mailbox,
+    cancel: CancellationToken,
+) -> Result<Selector, String> {
+    // A selection in other pixels than the window was told about would mask the wrong photograph.
+    let picture = load_framed(pipeline, path, identity, None).await?;
+    let options = ExecuteOptions { provider, on_progress: Some(reports.callback()), cancel, ..Default::default() };
+    let report = opai
+        .prepare(&picture, DetectionVariant::LosAngeles(PRECISION), Some(options))
+        .await
+        .map_err(|error| error.to_string())?;
+    tracing::debug!(providers = ?report, "automatic selection was prepared on these providers");
+    Ok(Selector { picture, provider })
+}
+
+/// One selection, on the tokio runtime: Los Angeles at [`PRECISION`] under `point`, against the selector's photograph.
+async fn select_object(
+    opai: opai::Opai,
+    selector: Selector,
+    point: (f64, f64),
+    cancel: CancellationToken,
+) -> Result<Silhouette, SelectError> {
+    let operation = Detection::losangeles(PRECISION, opai::Point::new(point.0 as f32, point.1 as f32));
+    let options = ExecuteOptions { provider: selector.provider, cancel, ..Default::default() };
+    match opai.execute(&selector.picture, &operation, Some(options)).await {
+        Ok(executed) => Ok(executed.value),
+        Err(InferenceError::Cancelled | InferenceError::Shutdown) => Err(SelectError::Cancelled),
+        Err(error) => Err(SelectError::Failed(error.to_string())),
     }
 }
 

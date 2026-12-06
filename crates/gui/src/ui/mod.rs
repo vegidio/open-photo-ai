@@ -54,6 +54,82 @@ use gpui_kit::{
     Window, div, px,
 };
 
+/// The raised chips' shadows, the preview's progress chip and Object Removal's: a hairline contact shadow and two
+/// wider, softer casts, so a chip reads as raised over any photograph.
+pub fn chip_shadow() -> Vec<BoxShadow> {
+    vec![
+        BoxShadow::new(px(0.0), px(1.0), gpui_kit::black().opacity(0.35)).blur_radius(px(2.0)),
+        BoxShadow::new(px(0.0), px(4.0), gpui_kit::black().opacity(0.45))
+            .blur_radius(px(10.0))
+            .spread_radius(px(-2.0)),
+        BoxShadow::new(px(0.0), px(12.0), gpui_kit::black().opacity(0.5))
+            .blur_radius(px(28.0))
+            .spread_radius(px(-8.0)),
+    ]
+}
+
+/// A progress chip's box: 148×32px with an 8px radius.
+pub const CHIP_SIZE: gpui_kit::Size<Pixels> = gpui_kit::size(px(148.0), px(32.0));
+const CHIP_RADIUS: Pixels = px(8.0);
+
+/// A progress chip, unplaced: the caller positions it. The preview's chip while an enhancement runs and Object
+/// Removal's while automatic selection is prepared are this one chip, so they look alike.
+///
+/// - [`CHIP_SIZE`], raised by [`chip_shadow`].
+/// - The track is the app's [`Progress`] (Kit's base primitive, which makes it a progress indicator to a screen reader)
+///   filling the box at `fraction`. Kit's styled bar has a fixed height, so it cannot be 32px. Its track and fill are
+///   `<id>-bar` and `<id>-bar-indicator` to a test.
+/// - The bevel is drawn over the track and its fill: a 1px light top edge, a 1px dark bottom edge and an 8% white
+///   hairline. GPUI has no inset shadow, so each is a bordered overlay.
+/// - The label, `<id>-label` to a test, centred, 13px medium white, on one line.
+pub fn progress_chip(id: &'static str, fraction: f64, text: String) -> gpui_kit::Div {
+    let overlay = || div().absolute().top_0().left_0().size_full().rounded(CHIP_RADIUS);
+
+    div()
+        .w(CHIP_SIZE.width)
+        .h(CHIP_SIZE.height)
+        .rounded(CHIP_RADIUS)
+        .overflow_hidden()
+        .shadow(chip_shadow())
+        .child(
+            Progress::new(format!("{id}-bar"), fraction)
+                .height(CHIP_SIZE.height)
+                .radius(CHIP_RADIUS)
+                .debug_selector(move || format!("{id}-bar")),
+        )
+        .child(overlay().border_t_1().border_color(gpui_kit::white().opacity(0.3)))
+        .child(overlay().border_b_1().border_color(gpui_kit::black().opacity(0.35)))
+        .child(overlay().border_1().border_color(gpui_kit::white().opacity(0.08)))
+        .child(
+            overlay()
+                .debug_selector(move || format!("{id}-label"))
+                .flex()
+                .items_center()
+                .justify_center()
+                .px_1()
+                .text_size(px(13.0))
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(gpui_kit::white())
+                .whitespace_nowrap()
+                .child(text),
+        )
+}
+
+/// The width of `text` at `font_size` and `weight` in the theme's typeface, as it would be laid out on one line.
+pub fn text_width(text: &str, font_size: Pixels, weight: gpui_kit::FontWeight, window: &Window, cx: &App) -> f32 {
+    let mut font = gpui_kit::font(cx.theme().font_family.clone());
+    font.weight = weight;
+    let run = gpui_kit::TextRun {
+        len: text.len(),
+        font,
+        color: gpui_kit::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    f32::from(window.text_system().shape_line(text.to_string().into(), font_size, &[run], None).width)
+}
+
 /// A vertical separator: a 1px `border` rule of the given height.
 pub fn vertical_separator(height: Pixels, cx: &App) -> Separator {
     Separator::vertical().color(cx.theme().border).h(height)
