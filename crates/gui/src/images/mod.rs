@@ -62,6 +62,7 @@ pub fn test_admit(records: Vec<ImageRecord>, cx: &mut gpui_kit::VisualTestContex
 fn init_state(cx: &mut gpui_kit::App) {
     files::init(cx);
     framings::init(cx);
+    crate::removal::init(cx);
     views::init(cx);
     crate::enhancements::init(cx);
     crate::faces::init(cx);

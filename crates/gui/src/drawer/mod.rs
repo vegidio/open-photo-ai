@@ -339,7 +339,7 @@ impl DrawerHeader {
         // The tooltip is the item's own name, which is also its accessible name.
         let segment = |value, icon, key: &str| {
             let label: SharedString = t!(key).to_string().into();
-            Segment { value, icon, label: label.clone(), tooltip: Some(label) }
+            Segment::new(value, icon, label.clone(), Some(label))
         };
         SegmentedControl::new(
             "drawer-preview-mode",

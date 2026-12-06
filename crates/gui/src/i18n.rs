@@ -372,6 +372,39 @@ mod tests {
         ]);
     }
 
+    /// The Object Removal strings (`gui-object-removal`) are in every language, the coverage line with its percentage.
+    /// The zoom hint, Cancel and Apply are the Crop/Rotate dialog's and the common ones, reused.
+    #[test]
+    fn the_object_removal_strings_are_in_every_locale() {
+        assert_in_every_locale(&[
+            "removal.name",
+            "removal.title",
+            "removal.covers",
+            "removal.coversLittle",
+            "removal.mode",
+            "removal.paint",
+            "removal.erase",
+            "removal.tool",
+            "removal.brush",
+            "removal.auto",
+            "removal.autoSoon",
+            "removal.brushSize",
+            "removal.hintPaintBrush",
+            "removal.hintEraseBrush",
+            "removal.hintPaintAuto",
+            "removal.hintEraseAuto",
+            "removal.mask",
+            "removal.colour",
+            "removal.opacity",
+            "removal.clear",
+            "removal.undoHint",
+            "removal.ctrlKey",
+            "removal.zoomHint",
+            "common.cancel",
+            "common.apply",
+        ]);
+    }
+
     /// The export results' strings (`gui-export-3`) are in every language, and the write failure names its file and
     /// folder in `en`, `de` and `ja`.
     #[test]

@@ -25,6 +25,8 @@ use crate::faces::OpenPicker;
 use crate::faces::dialog::SelectFaces;
 use crate::navbar::{self, Navbar, OpenAbout, OpenSettings};
 use crate::preview::{CanvasBackground, Preview};
+use crate::removal::OpenRemoval;
+use crate::removal::dialog::RemovalDialog;
 use crate::settings;
 use crate::settings::dialog::{Closed, SettingsDialog};
 use crate::setup::state::Status;
@@ -49,6 +51,8 @@ enum Modal {
     Faces,
     /// Screen 19: the Crop/Rotate dialog, while the user has it open.
     Crop,
+    /// Screen 20a: the Object Removal dialog, while the user has it open.
+    Removal,
     /// Screens 17a and 17b: the export dialog, while the user has it open.
     Export,
     /// Screen 20: the About dialog, while the user has it open.
@@ -90,6 +94,8 @@ enum Opened {
     Faces { dialog: Entity<SelectFaces>, _held: [Subscription; 2] },
     /// Crop/Rotate, which holds its cropper.
     Crop { dialog: Entity<CropDialog>, _held: [Subscription; 2] },
+    /// Object Removal, which holds its canvas and its copy of the mask.
+    Removal { dialog: Entity<RemovalDialog>, _held: [Subscription; 3] },
     /// Export, which holds its queue and its quality draft.
     Export { dialog: Entity<ExportDialog>, _held: [Subscription; 2] },
     /// About, which holds no state of its own.
@@ -103,6 +109,7 @@ impl Opened {
             Self::Settings { .. } => Modal::Settings,
             Self::Faces { .. } => Modal::Faces,
             Self::Crop { .. } => Modal::Crop,
+            Self::Removal { .. } => Modal::Removal,
             Self::Export { .. } => Modal::Export,
             Self::About => Modal::About,
         }
@@ -155,6 +162,8 @@ pub struct Shell {
     _open_faces: Subscription,
     /// The miniature's Crop/Rotate button.
     _open_crop: Subscription,
+    /// The add menu's Object Removal entry and the Object Removal row.
+    _open_removal: Subscription,
     /// The sidebar's Export button.
     _open_export: Subscription,
     /// Passes the shell's notifications on to [`Self::modal_layer`].
@@ -217,6 +226,11 @@ impl Shell {
             this.open_crop(&event.0, window, cx);
         });
 
+        let open_removal =
+            cx.subscribe_in(&crate::removal::requests(cx), window, |this, _, event: &OpenRemoval, window, cx| {
+                this.open_removal(&event.0, window, cx);
+            });
+
         let shell = cx.weak_entity();
         let modal_layer = cx.new(|_| ModalLayer {
             shell,
@@ -261,6 +275,7 @@ impl Shell {
             _autopilot: autopilot_events,
             _open_faces: open_faces,
             _open_crop: open_crop,
+            _open_removal: open_removal,
             _open_export: open_export,
             _modal_layer: follow_layer,
             _placement: crate::placement::track(window, cx),
@@ -335,6 +350,46 @@ impl Shell {
         ];
         self.opened = Some(Opened::Crop { dialog, _held: subscriptions });
         self.follow_modal(window, cx);
+    }
+
+    /// Opens the Object Removal dialog over the image at `path`, on the image's mask where it has one and as it is
+    /// framed. Not over another dialog, and not for an image that is not open or whose dimensions could not be read:
+    /// the mask is made at the photograph's size.
+    fn open_removal(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
+        let record = crate::images::files::files(cx).read(cx).record(path).cloned();
+        let Some(record) = record.filter(|record| record.dimensions.is_some()) else { return };
+        if self.modal(cx).is_some() {
+            return;
+        }
+        let framing = crate::images::framings::get(path, cx);
+        let dialog = cx.new(|cx| RemovalDialog::new(&record, framing, window, cx));
+        let focus = dialog.read(cx).focus_handle().clone();
+        let subscriptions = [
+            Self::close_on::<_, crate::removal::dialog::Closed>(&dialog, window, cx),
+            // A stroke, or the photograph landing, redraws the dialog, which is drawn here.
+            cx.observe(&dialog, |_, _, cx| cx.notify()),
+            // The image closed behind the dialog, from the menu bar a dialog does not block: the dialog goes without
+            // writing the mask.
+            cx.observe_in(&crate::images::files::files(cx), window, |this, files, window, cx| {
+                let closed = match &this.opened {
+                    Some(Opened::Removal { dialog, .. }) if files.read(cx).record(dialog.read(cx).path()).is_none() => {
+                        Some(dialog.clone())
+                    }
+                    _ => None,
+                };
+                if let Some(dialog) = closed {
+                    // The mask goes with the image; the tool settings are still remembered.
+                    let prefs = dialog.read(cx).current_prefs();
+                    crate::removal::dialog::remember(prefs, cx);
+                    this.opened = None;
+                    this.follow_modal(window, cx);
+                }
+            }),
+        ];
+        self.opened = Some(Opened::Removal { dialog, _held: subscriptions });
+        self.follow_modal(window, cx);
+        // The dialog's body holds the keys, under its own context, rather than the shell's scope around it.
+        focus.focus(window, cx);
     }
 
     /// Opens the export dialog over the photographs picked now. Not over another dialog, and not with nothing picked, for
@@ -490,26 +545,31 @@ impl Shell {
             }
             Modal::TensorRt => tensorrt::overlay(&self.dialog_focus, cx),
             // The rest are the dialog the user opened, which is what `modal` derived them from.
-            Modal::Settings | Modal::Faces | Modal::Crop | Modal::Export | Modal::About => match &self.opened {
-                Some(Opened::Settings { dialog, .. }) => settings::dialog::overlay(dialog, &self.dialog_focus, cx),
-                Some(Opened::Faces { dialog, .. }) => {
-                    crate::faces::dialog::overlay(dialog, &self.dialog_focus, window, cx)
+            Modal::Settings | Modal::Faces | Modal::Crop | Modal::Removal | Modal::Export | Modal::About => {
+                match &self.opened {
+                    Some(Opened::Settings { dialog, .. }) => settings::dialog::overlay(dialog, &self.dialog_focus, cx),
+                    Some(Opened::Faces { dialog, .. }) => {
+                        crate::faces::dialog::overlay(dialog, &self.dialog_focus, window, cx)
+                    }
+                    Some(Opened::Crop { dialog, .. }) => {
+                        crate::crop::dialog::overlay(dialog, &self.dialog_focus, window, cx)
+                    }
+                    Some(Opened::Export { dialog, .. }) => {
+                        crate::export::dialog::overlay(dialog, &self.dialog_focus, window, cx)
+                    }
+                    Some(Opened::Removal { dialog, .. }) => {
+                        crate::removal::dialog::overlay(dialog, &self.dialog_focus, window, cx)
+                    }
+                    Some(Opened::About) => {
+                        let shell = cx.entity().downgrade();
+                        let close: crate::ui::modal::OnDismiss = Rc::new(move |window, cx| {
+                            let _ = shell.update(cx, |shell, cx| shell.close_about(window, cx));
+                        });
+                        crate::about::overlay(&self.dialog_focus, close, cx)
+                    }
+                    None => div().into_any_element(),
                 }
-                Some(Opened::Crop { dialog, .. }) => {
-                    crate::crop::dialog::overlay(dialog, &self.dialog_focus, window, cx)
-                }
-                Some(Opened::Export { dialog, .. }) => {
-                    crate::export::dialog::overlay(dialog, &self.dialog_focus, window, cx)
-                }
-                Some(Opened::About) => {
-                    let shell = cx.entity().downgrade();
-                    let close: crate::ui::modal::OnDismiss = Rc::new(move |window, cx| {
-                        let _ = shell.update(cx, |shell, cx| shell.close_about(window, cx));
-                    });
-                    crate::about::overlay(&self.dialog_focus, close, cx)
-                }
-                None => div().into_any_element(),
-            },
+            }
         })
     }
 }
@@ -653,6 +713,19 @@ pub(crate) fn test_crop_dialog(cx: &mut VisualTestContext) -> Option<Entity<Crop
         let shell = shell.downcast::<Shell>().unwrap_or_else(|_| panic!("the root draws the shell"));
         match &shell.read(cx).opened {
             Some(Opened::Crop { dialog, .. }) => Some(dialog.clone()),
+            _ => None,
+        }
+    })
+}
+
+/// The Object Removal dialog open in the window [`test_frame`] opened, if any.
+#[cfg(test)]
+pub(crate) fn test_removal_dialog(cx: &mut VisualTestContext) -> Option<Entity<RemovalDialog>> {
+    cx.update(|window, cx| {
+        let shell = gpui_kit::base::Root::read(window, cx).view().clone();
+        let shell = shell.downcast::<Shell>().unwrap_or_else(|_| panic!("the root draws the shell"));
+        match &shell.read(cx).opened {
+            Some(Opened::Removal { dialog, .. }) => Some(dialog.clone()),
             _ => None,
         }
     })

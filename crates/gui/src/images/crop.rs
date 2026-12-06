@@ -221,6 +221,123 @@ fn inside(pixels: &DynamicImage, crop: Crop) -> (u32, u32, u32, u32) {
     )
 }
 
+/// Where a point of a photograph lands once it is framed, and back: the transform [`frame`] applies to pixels, as a
+/// map of points.
+///
+/// Points are continuous, in pixels, with pixel `(i, j)` covering `[i, i + 1) × [j, j + 1)`, so its centre is
+/// `(i + 0.5, j + 0.5)`. The map is affine with no scale, because framing never resamples: mirror, then the signed turn
+/// about the photograph's centre onto the extent `rust_sak::image::rotate` expands to, then the rectangle's origin
+/// taken off, clamped as [`frame`] clamps it.
+// Named here, next to `frame`, rather than inside the Crop dialog's model: the Object Removal dialog paints through it,
+// and its clicks will map through it too. `frame` is not rewritten in its terms; a test checks the two agree.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Framing {
+    /// The photograph's size.
+    photo: (f64, f64),
+    flip_horizontal: bool,
+    flip_vertical: bool,
+    /// The turn's cosine and sine, exact at the quarter turns.
+    cos: f64,
+    sin: f64,
+    /// The centre of the turned extent.
+    turned_centre: (f64, f64),
+    /// The rectangle's origin in the turned extent, as `frame` clamps it.
+    origin: (f64, f64),
+    /// The framed picture's size, in pixels.
+    size: (u32, u32),
+}
+
+impl Framing {
+    /// The map of a `photo`-sized photograph framed as `crop` describes, or the identity for none.
+    pub fn of(photo: (u32, u32), crop: Option<Crop>) -> Self {
+        let (width, height) = (f64::from(photo.0), f64::from(photo.1));
+        let identity = Self {
+            photo: (width, height),
+            flip_horizontal: false,
+            flip_vertical: false,
+            cos: 1.0,
+            sin: 0.0,
+            turned_centre: (width / 2.0, height / 2.0),
+            origin: (0.0, 0.0),
+            size: photo,
+        };
+        let Some(crop) = crop.filter(|crop| !crop.changes_nothing(photo)) else { return identity };
+
+        let (cos, sin, turned) = turn_of(photo, crop.millidegrees);
+        // `inside`, over the turned extent: the last pixel that exists is where an origin past the edge lands.
+        let left = crop.left.min(turned.0.saturating_sub(1));
+        let top = crop.top.min(turned.1.saturating_sub(1));
+        let size = (
+            crop.width.min(turned.0.saturating_sub(left)).max(1),
+            crop.height.min(turned.1.saturating_sub(top)).max(1),
+        );
+        Self {
+            flip_horizontal: crop.flip_horizontal,
+            flip_vertical: crop.flip_vertical,
+            cos,
+            sin,
+            turned_centre: (f64::from(turned.0) / 2.0, f64::from(turned.1) / 2.0),
+            origin: (f64::from(left), f64::from(top)),
+            size,
+            ..identity
+        }
+    }
+
+    /// The framed picture's size, in pixels: what [`frame`] answers for a photograph of the size this map was made for.
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    /// The point of the framed picture that the photograph's point `(x, y)` lands on.
+    pub fn to_framed(self, (x, y): (f64, f64)) -> (f64, f64) {
+        let x = if self.flip_horizontal { self.photo.0 - x } else { x };
+        let y = if self.flip_vertical { self.photo.1 - y } else { y };
+        let (dx, dy) = (x - self.photo.0 / 2.0, y - self.photo.1 / 2.0);
+        // Clockwise in a y-down picture: `(x cos - y sin, x sin + y cos)`, as `rotate` turns.
+        (
+            dx * self.cos - dy * self.sin + self.turned_centre.0 - self.origin.0,
+            dx * self.sin + dy * self.cos + self.turned_centre.1 - self.origin.1,
+        )
+    }
+
+    /// The point of the photograph that lands on the framed picture's point `(x, y)`: [`to_framed`](Self::to_framed)'s
+    /// inverse.
+    pub fn to_photo(self, (x, y): (f64, f64)) -> (f64, f64) {
+        let (dx, dy) = (x + self.origin.0 - self.turned_centre.0, y + self.origin.1 - self.turned_centre.1);
+        // The turn's inverse is its transpose.
+        let x = dx * self.cos + dy * self.sin + self.photo.0 / 2.0;
+        let y = -dx * self.sin + dy * self.cos + self.photo.1 / 2.0;
+        (
+            if self.flip_horizontal { self.photo.0 - x } else { x },
+            if self.flip_vertical { self.photo.1 - y } else { y },
+        )
+    }
+}
+
+/// The cosine and sine of a turn of `millidegrees`, and the extent `rust_sak::image::rotate` turns a `photo` onto: the
+/// photograph's own at no turn, its transpose at a quarter, and otherwise the bounding box rounded outward.
+fn turn_of(photo: (u32, u32), millidegrees: i32) -> (f64, f64, (u32, u32)) {
+    let quarter = 90 * MILLIDEGREES_PER_DEGREE as i32;
+    if millidegrees.rem_euclid(quarter) == 0 {
+        // Exact, as `rotate` takes `image`'s exact quarter turns: no `cos 90 = 6e-17` sliver.
+        return match millidegrees.rem_euclid(4 * quarter) / quarter {
+            0 => (1.0, 0.0, photo),
+            1 => (0.0, 1.0, (photo.1, photo.0)),
+            2 => (-1.0, 0.0, photo),
+            _ => (0.0, -1.0, (photo.1, photo.0)),
+        };
+    }
+    let (sin, cos) = (f64::from(millidegrees) / MILLIDEGREES_PER_DEGREE).to_radians().sin_cos();
+    let (width, height) = (f64::from(photo.0), f64::from(photo.1));
+    // `rotate`'s own rounding: settled to six decimals, then up.
+    let outward = |value: f64| ((value * 1e6).round() / 1e6).ceil().max(0.0) as u32;
+    let turned = (
+        outward(width * cos.abs() + height * sin.abs()).max(1),
+        outward(width * sin.abs() + height * cos.abs()).max(1),
+    );
+    (cos, sin, turned)
+}
+
 /// What identifies the pixels `crop` frames out of the picture identified by `source`.
 ///
 /// Every field of the crop is folded in, so two framings of one photograph are two identities and the same framing
@@ -458,6 +575,88 @@ pub(crate) mod tests {
 
         let once = crop(10, 10, 20, 20, -1_500, true, false);
         assert_eq!(cropped(&source, once).identity(), cropped(&source, once).identity(), "one framing, two names");
+    }
+
+    // ── Framing ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// The framings the point map is checked at: 0, 90, 30 and -45 degrees, each with every mirror, over a rectangle
+    /// that cuts into the turned extent.
+    fn framings_checked() -> Vec<Crop> {
+        let mut framings = Vec::new();
+        for millidegrees in [0, 90_000, 30_000, -45_000] {
+            for (fh, fv) in [(false, false), (true, false), (false, true), (true, true)] {
+                framings.push(crop(30, 30, 60, 40, millidegrees, fh, fv));
+            }
+        }
+        framings
+    }
+
+    #[test]
+    fn no_framing_maps_every_point_to_itself() {
+        for framing in
+            [Framing::of((120, 80), None), Framing::of((120, 80), Some(crop(0, 0, 120, 80, 0, false, false)))]
+        {
+            assert_eq!(framing.size(), (120, 80));
+            for point in [(0.0, 0.0), (37.25, 11.5), (120.0, 80.0)] {
+                assert_eq!(framing.to_framed(point), point);
+                assert_eq!(framing.to_photo(point), point);
+            }
+        }
+    }
+
+    #[test]
+    fn the_map_round_trips() {
+        for framed in framings_checked() {
+            let framing = Framing::of((120, 80), Some(framed));
+            for point in [(0.0, 0.0), (37.25, 11.5), (119.9, 79.1), (-4.0, 300.0)] {
+                let (x, y) = framing.to_photo(framing.to_framed(point));
+                assert!((x - point.0).abs() < 1e-9 && (y - point.1).abs() < 1e-9, "{framed:?} moved {point:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_framed_size_is_what_frame_answers() {
+        let photo = picture_of(120, 80);
+        for framed in framings_checked().into_iter().chain([crop(100, 70, 500, 500, 30_000, true, false)]) {
+            let pixels = frame(photo.pixels(), framed);
+            assert_eq!(Framing::of((120, 80), Some(framed)).size(), (pixels.width(), pixels.height()), "{framed:?}");
+        }
+    }
+
+    /// The cross-check against `frame` itself. The photograph is a ramp, so whatever `frame` samples at a framed pixel
+    /// is the photograph's own coordinate there: bilinear sampling of a linear picture is exact. Every opaque framed
+    /// pixel must read the point `to_photo` sends its centre to.
+    #[test]
+    fn the_map_agrees_with_frame() {
+        const STEP: f64 = 256.0;
+        let ramp = ImageBuffer::from_fn(120, 80, |x, y| Rgb([(x as u16) * STEP as u16, (y as u16) * STEP as u16, 0]));
+        let ramp = DynamicImage::ImageRgb16(ramp);
+
+        for framed in framings_checked() {
+            let framing = Framing::of((120, 80), Some(framed));
+            let pixels = frame(&ramp, framed).to_rgba16();
+            let mut checked = 0;
+            for (i, j, pixel) in pixels.enumerate_pixels() {
+                if pixel.0[3] != u16::MAX {
+                    continue;
+                }
+                let (x, y) = framing.to_photo((f64::from(i) + 0.5, f64::from(j) + 0.5));
+                // Only where all four neighbours exist: at the photograph's edge `rotate` clamps rather than ramps.
+                if !(0.5..=119.5).contains(&x) || !(0.5..=79.5).contains(&y) {
+                    continue;
+                }
+                let (read_x, read_y) = (f64::from(pixel.0[0]) / STEP, f64::from(pixel.0[1]) / STEP);
+                assert!(
+                    (read_x - (x - 0.5)).abs() < 0.02 && (read_y - (y - 0.5)).abs() < 0.02,
+                    "{framed:?}: framed ({i}, {j}) holds the photograph at ({read_x}, {read_y}), the map says ({}, {})",
+                    x - 0.5,
+                    y - 0.5
+                );
+                checked += 1;
+            }
+            assert!(checked > 1_000, "{framed:?}: only {checked} pixels were checked");
+        }
     }
 
     #[test]

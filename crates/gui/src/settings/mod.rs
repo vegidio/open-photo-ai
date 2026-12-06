@@ -36,6 +36,7 @@ use crate::export::choices::ExportChoices;
 use crate::i18n::Language;
 use crate::placement::WindowPlacement;
 use crate::preview::PreviewMode;
+use crate::removal::prefs::RemovalPrefs;
 
 pub mod dialog;
 pub mod enhancements;
@@ -122,6 +123,14 @@ pub struct Settings {
     /// [`storage::lenient_auto_delete_days`].
     #[serde(deserialize_with = "storage::lenient_auto_delete_days")]
     pub auto_delete_days: u16,
+    /// What the Object Removal dialog remembers: its mode, tool, brush size, colour and opacity. Remembered state, as
+    /// [`Self::preview_mode`] is, written when the dialog closes and shown on no Settings page. Read leniently, field by
+    /// field: see [`crate::removal::prefs`].
+    #[serde(
+        deserialize_with = "crate::removal::prefs::lenient_prefs",
+        skip_serializing_if = "RemovalPrefs::is_default"
+    )]
+    pub object_removal: RemovalPrefs,
 }
 
 impl Default for Settings {
@@ -139,6 +148,7 @@ impl Default for Settings {
             quality: ExportQualities::default(),
             auto_delete: storage::AUTO_DELETE,
             auto_delete_days: storage::AUTO_DELETE_DAYS,
+            object_removal: RemovalPrefs::default(),
         }
     }
 }

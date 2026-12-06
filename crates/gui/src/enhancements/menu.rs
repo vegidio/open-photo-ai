@@ -1,8 +1,10 @@
 //! The sidebar's Add enhancement button and the menu it opens (screen 10).
 //!
-//! The menu offers the seven enhancements in [`ENHANCEMENTS`] order. One the current image already carries stays in the
-//! menu, drawn unavailable, so the menu does not change shape under the pointer as a list is built up. Choosing an
-//! entry closes the menu, then adds the enhancement to the current image's list. It does not open its options.
+//! The menu offers Object Removal first (screen 10a), since removal runs before the rest of the pipeline, then the seven
+//! enhancements in [`ENHANCEMENTS`] order. One the current image already carries stays in the menu, drawn unavailable,
+//! so the menu does not change shape under the pointer as a list is built up; Object Removal is unavailable in the same
+//! way while the image carries a mask. Choosing an enhancement closes the menu, then adds it to the current image's
+//! list without opening its options. Choosing Object Removal closes the menu and opens its dialog: it adds nothing.
 //!
 //! **Which GPUI-Kit layer, and why.** As `file_menu.rs` records: Kit's styled `PopupMenu` draws its items at its own
 //! 14px text and paddings, which this menu's 44px rows with 20px glyphs and 13px names do not use, and Kit's
@@ -50,8 +52,13 @@ const UNAVAILABLE_OPACITY: f32 = 0.5;
 /// The menu's key context, where the bindings [`init`] installs apply.
 const CONTEXT: &str = "AddEnhancementMenu";
 
-/// How many entries the menu offers.
-const ITEMS: usize = ENHANCEMENTS.len();
+/// How many entries the menu offers: Object Removal, then every enhancement.
+const ITEMS: usize = ENHANCEMENTS.len() + 1;
+
+/// The enhancement at menu entry `index`, or `None` for Object Removal's.
+fn enhancement_at(index: usize) -> Option<&'static crate::settings::enhancements::Enhancement> {
+    index.checked_sub(1).and_then(|index| ENHANCEMENTS.get(index))
+}
 
 /// How far the menu sits from the button. The design puts it a gap clear of the
 /// *sidebar*, and the button is inset by the sidebar's padding, so the distance from the button is the sum.
@@ -78,14 +85,18 @@ fn step(available: &[bool; ITEMS], from: Option<usize>, down: bool) -> Option<us
     next.copied().or(from.filter(|&index| available[index]))
 }
 
-/// Which entries the current image can still be given: those it does not carry yet. None with no image open.
+/// Which entries the current image can still be given: those it does not carry yet, and Object Removal while it
+/// carries no mask. None with no image open.
 fn availability(cx: &App) -> [bool; ITEMS] {
     let Some(path) = files::files(cx).read(cx).current().map(|record| record.path.clone()) else {
         return [false; ITEMS];
     };
     let list = enhancements(cx);
     let list = list.read(cx);
-    ENHANCEMENTS.map(|enhancement| !list.contains(&path, enhancement.family))
+    std::array::from_fn(|index| match enhancement_at(index) {
+        Some(enhancement) => !list.contains(&path, enhancement.family),
+        None => !crate::removal::store::contains(&path, cx),
+    })
 }
 
 /// What the button keeps between frames.
@@ -121,18 +132,24 @@ fn toggle(state: &Entity<MenuState>, was_open: bool, window: &mut Window, cx: &m
     popover.update(cx, |popover, cx| popover.show(window, cx));
 }
 
-/// Closes the menu, then adds entry `index` to the current image's list. Closed first, so the list's redraw never
-/// happens under an open popover. An entry the image already carries adds nothing.
+/// Closes the menu, then adds entry `index` to the current image's list, or for Object Removal opens its dialog. Closed
+/// first, so the list's redraw never happens under an open popover. An entry the image already carries adds nothing.
 fn choose(state: &Entity<MenuState>, index: usize, window: &mut Window, cx: &mut App) {
     popup::dismiss(&state.read(cx).popover.clone(), window, cx);
-    add(index, cx);
+    match enhancement_at(index) {
+        Some(enhancement) => add(enhancement.family, cx),
+        None => {
+            if let Some(path) = files::files(cx).read(cx).current().map(|record| record.path.clone()) {
+                crate::removal::open(&path, cx);
+            }
+        }
+    }
 }
 
-/// Adds entry `index` to the current image's list, with the model and amount it starts at. A refusal to build it, such
-/// as a stale Settings choice of a model the catalogue no longer publishes, is logged and adds nothing.
-fn add(index: usize, cx: &mut App) {
+/// Adds `family` to the current image's list, with the model and amount it starts at. A refusal to build it, such as a
+/// stale Settings choice of a model the catalogue no longer publishes, is logged and adds nothing.
+fn add(family: opai::Family, cx: &mut App) {
     let Some(record) = files::files(cx).read(cx).current().cloned() else { return };
-    let family = ENHANCEMENTS[index].family;
     let Some(enhancement) = new_enhancement(family, &record, &settings::get(cx)) else {
         tracing::warn!(?family, "the catalogue publishes no model to add");
         return;
@@ -237,7 +254,10 @@ impl RenderOnce for AddEnhancement {
         let available = availability(cx);
         let theme = cx.theme();
         let item = |index: usize| {
-            let enhancement = &ENHANCEMENTS[index];
+            let (glyph, name) = match enhancement_at(index) {
+                Some(enhancement) => (enhancement.icon, enhancement.name),
+                None => (icon::ERASER, "removal.name"),
+            };
             let live = available[index];
             div()
                 .id(("add-enhancement-item", index))
@@ -260,14 +280,8 @@ impl RenderOnce for AddEnhancement {
                     })
                 })
                 // The glyphs are drawn in the muted foreground, not the foreground.
-                .child(
-                    Icon::default()
-                        .path(enhancement.icon)
-                        .size(ITEM_GLYPH)
-                        .flex_none()
-                        .text_color(theme.muted_foreground),
-                )
-                .child(t!(enhancement.name).to_string())
+                .child(Icon::default().path(glyph).size(ITEM_GLYPH).flex_none().text_color(theme.muted_foreground))
+                .child(t!(name).to_string())
         };
 
         // A press anywhere else dismisses it, the button's included: the button then sees the menu has already closed and
@@ -314,7 +328,7 @@ mod tests {
     use gpui_kit::{AppContext, Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, px};
     use opai::Family;
 
-    use super::{ITEMS, MENU_ALIGN, MENU_WIDTH, menu_offset, step};
+    use super::{ITEMS, MENU_ALIGN, MENU_WIDTH, enhancement_at, menu_offset, step};
     use crate::app::test_frame;
     use crate::enhancements::{enhancements, new_enhancement};
     use crate::images::{files, test_admit, test_record};
@@ -325,14 +339,14 @@ mod tests {
     fn the_arrows_skip_unavailable_entries_and_stop_at_the_ends() {
         let mut available = [true; ITEMS];
         // Face recovery and upscale already added.
-        available[1] = false;
-        available[6] = false;
+        available[2] = false;
+        available[7] = false;
 
         assert_eq!(step(&available, None, true), Some(0));
-        assert_eq!(step(&available, None, false), Some(5));
-        assert_eq!(step(&available, Some(0), true), Some(2), "down did not skip face recovery");
-        assert_eq!(step(&available, Some(2), false), Some(0), "up did not skip face recovery");
-        assert_eq!(step(&available, Some(5), true), Some(5), "down went past the last available entry");
+        assert_eq!(step(&available, None, false), Some(6));
+        assert_eq!(step(&available, Some(1), true), Some(3), "down did not skip face recovery");
+        assert_eq!(step(&available, Some(3), false), Some(1), "up did not skip face recovery");
+        assert_eq!(step(&available, Some(6), true), Some(6), "down went past the last available entry");
         assert_eq!(step(&available, Some(0), false), Some(0));
         assert_eq!(step(&[false; ITEMS], None, true), None);
     }
@@ -384,7 +398,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_menu_offers_the_seven_entries_in_order_to_the_left_of_the_button(cx: &mut TestAppContext) {
+    fn the_menu_offers_the_eight_entries_in_order_to_the_left_of_the_button(cx: &mut TestAppContext) {
         let cx = shell(cx);
         let trigger = bounds("add-enhancement", cx);
         click_on("add-enhancement", cx);
@@ -402,6 +416,52 @@ mod tests {
         );
         assert!((menu.top() - (trigger.top() + MENU_ALIGN)).abs() <= px(0.5), "{menu:?} beside {trigger:?}");
         assert_eq!(ENHANCEMENTS.len(), 7);
+        assert_eq!(ITEMS, 8);
+    }
+
+    #[test]
+    fn object_removal_comes_first_then_the_enhancements_in_pipeline_order() {
+        let order: Vec<Option<Family>> =
+            (0..ITEMS).map(|index| enhancement_at(index).map(|entry| entry.family)).collect();
+        assert_eq!(
+            order,
+            [
+                None,
+                Some(Family::Denoise),
+                Some(Family::FaceRecovery),
+                Some(Family::Colorization),
+                Some(Family::LightAdjustment),
+                Some(Family::ColorBalance),
+                Some(Family::Sharpen),
+                Some(Family::Upscale),
+            ]
+        );
+    }
+
+    #[gpui::test]
+    fn choosing_object_removal_opens_its_dialog_and_adds_nothing(cx: &mut TestAppContext) {
+        let cx = shell(cx);
+        click_on("add-enhancement", cx);
+        click_on(item(0), cx);
+
+        assert!(menu(cx).is_none(), "choosing left the menu open");
+        assert!(crate::app::test_removal_dialog(cx).is_some(), "the Object Removal dialog did not open");
+        assert_eq!(list(cx), [], "choosing Object Removal added an entry");
+    }
+
+    #[gpui::test]
+    fn object_removal_is_unavailable_while_the_image_carries_a_mask(cx: &mut TestAppContext) {
+        let cx = shell(cx);
+        let mut mask = opai::Mask::new(1600, 1200);
+        mask.coverage_mut().put_pixel(10, 10, image::Luma([255]));
+        cx.update(|_, cx| crate::removal::store::set(Path::new("/photos/a.jpg"), mask, cx));
+        cx.run_until_parked();
+        click_on("add-enhancement", cx);
+
+        click_on(item(0), cx);
+
+        assert!(menu(cx).is_some(), "an unavailable Object Removal responded");
+        assert!(crate::app::test_removal_dialog(cx).is_none());
     }
 
     #[gpui::test]
@@ -409,7 +469,7 @@ mod tests {
         let cx = shell(cx);
         click_on("add-enhancement", cx);
 
-        click_on(item(6), cx);
+        click_on(item(7), cx);
 
         assert!(menu(cx).is_none(), "choosing left the menu open");
         assert_eq!(list(cx), [Family::Upscale]);
@@ -424,9 +484,9 @@ mod tests {
         let cx = shell(cx);
         let recording = crate::test_log::Recording::start();
         click_on("add-enhancement", cx);
-        click_on(item(6), cx);
+        click_on(item(7), cx);
         click_on("add-enhancement", cx);
-        click_on(item(6), cx);
+        click_on(item(7), cx);
 
         let sent = recording.recorded().sent("enhancement_added");
         let [added] = sent.as_slice() else { panic!("{sent:#?}") };
@@ -439,7 +499,7 @@ mod tests {
         add(Family::Upscale, cx);
         click_on("add-enhancement", cx);
 
-        click_on(item(6), cx);
+        click_on(item(7), cx);
 
         assert!(menu(cx).is_some(), "an unavailable entry responded");
         assert_eq!(list(cx), [Family::Upscale]);
@@ -458,7 +518,7 @@ mod tests {
         });
         cx.run_until_parked();
         test_admit(vec![test_record("/photos/a.jpg", 1600, 1200)], cx);
-        // Denoise already added: the first Down lands on Face Recovery.
+        // Denoise already added: the first Down lands on Object Removal, the second on Face Recovery.
         add(Family::Denoise, cx);
         // Tab order reaches the button: Enter opens, Escape closes and returns, Enter reopens.
         let mut focused_button = false;
@@ -481,7 +541,7 @@ mod tests {
         cx.run_until_parked();
         assert!(menu(cx).is_some(), "Escape did not return focus to the button");
 
-        cx.simulate_keystrokes("down enter");
+        cx.simulate_keystrokes("down down enter");
         cx.run_until_parked();
 
         assert!(menu(cx).is_none());

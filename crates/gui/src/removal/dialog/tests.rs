@@ -1,0 +1,551 @@
+//! The Object Removal dialog's GPUI tests: the canvas's strokes, zoom and pan (2.1), the dialog's controls and what
+//! Apply and Cancel write (2.2), undo and redo (2.3), and the shell's wiring (2.4).
+
+use std::path::Path;
+
+use gpui_kit as gpui;
+use gpui_kit::{
+    Bounds, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels, Point, ScrollDelta,
+    ScrollEvent, TestAppContext, VisualTestContext, point, px,
+};
+use opai::Mask;
+
+use super::{RemovalDialog, bindings, undo_hint};
+use crate::images::crop::Crop;
+use crate::images::crop::tests::crop;
+use crate::images::{files, framings, test_admit, test_record};
+use crate::removal::canvas::RemovalCanvas;
+use crate::removal::prefs::{Colour, RemovalPrefs};
+use crate::removal::{Mode, Tool, store};
+
+const A: &str = "/photos/a.jpg";
+
+/// The window with a 1200×800 photograph open, framed by `framing`, and the dialog up over it.
+fn open(framing: Option<Crop>, cx: &mut TestAppContext) -> (Entity<RemovalDialog>, &mut VisualTestContext) {
+    let (_, cx) = crate::app::test_frame(cx);
+    // Focus and blur are reported only in an active window.
+    cx.update(|window, cx| {
+        window.activate_window();
+        super::init(cx);
+    });
+    test_admit(vec![test_record(A, 1200, 800)], cx);
+    if framing.is_some() {
+        cx.update(|_, cx| framings::set(Path::new(A), framing, cx));
+    }
+    let dialog = reopen(cx).expect("the dialog opened");
+    (dialog, cx)
+}
+
+/// Asks for the dialog over A again, and answers it if it opened.
+fn reopen(cx: &mut VisualTestContext) -> Option<Entity<RemovalDialog>> {
+    cx.update(|_, cx| crate::removal::open(Path::new(A), cx));
+    cx.run_until_parked();
+    // A frame, so the canvas has measured its pane.
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.run_until_parked();
+    crate::app::test_removal_dialog(cx)
+}
+
+fn canvas(dialog: &Entity<RemovalDialog>, cx: &mut VisualTestContext) -> Entity<RemovalCanvas> {
+    cx.update(|_, cx| dialog.read(cx).canvas().clone())
+}
+
+fn mask(dialog: &Entity<RemovalDialog>, cx: &mut VisualTestContext) -> Mask {
+    let canvas = canvas(dialog, cx);
+    cx.update(|_, cx| canvas.read(cx).mask().clone())
+}
+
+fn plate(dialog: &Entity<RemovalDialog>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+    let canvas = canvas(dialog, cx);
+    cx.update(|_, cx| canvas.read(cx).layout().expect("the canvas was laid out").plate())
+}
+
+/// A left-button drag from `from` to `to`, in steps of 10px.
+fn drag(from: Point<Pixels>, to: Point<Pixels>, button: MouseButton, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_move(from, None, Modifiers::default());
+    cx.simulate_mouse_down(from, button, Modifiers::default());
+    let steps = (f32::from((to.x - from.x).abs().max((to.y - from.y).abs())) / 10.0).ceil().max(1.0) as usize;
+    for step in 1..=steps {
+        let t = step as f32 / steps as f32;
+        let at = point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+        cx.simulate_mouse_move(at, Some(button), Modifiers::default());
+    }
+    cx.simulate_mouse_up(to, button, Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// A horizontal stroke across the middle of the photograph as drawn, `offset` pixels below its centre.
+fn stroke(dialog: &Entity<RemovalDialog>, offset: f32, cx: &mut VisualTestContext) {
+    let plate = plate(dialog, cx);
+    let centre = plate.center();
+    let y = centre.y + px(offset);
+    drag(point(centre.x - px(120.0), y), point(centre.x + px(120.0), y), MouseButton::Left, cx);
+}
+
+/// Presses Space, or lets it go, as the keyboard sends it.
+fn space(down: bool, cx: &mut VisualTestContext) {
+    let keystroke = Keystroke::parse("space").expect("space is a keystroke");
+    if down {
+        cx.simulate_event(KeyDownEvent { keystroke, is_held: false, prefer_character_input: false });
+    } else {
+        cx.simulate_event(KeyUpEvent { keystroke });
+    }
+    cx.run_until_parked();
+}
+
+fn click(selector: &'static str, cx: &mut VisualTestContext) {
+    let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not drawn")).center();
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+}
+
+fn up(cx: &mut VisualTestContext) -> bool {
+    crate::app::test_removal_dialog(cx).is_some()
+}
+
+fn stored(cx: &mut VisualTestContext) -> Option<Mask> {
+    cx.update(|_, cx| store::get(Path::new(A), cx).map(|kept| (*kept.mask).clone()))
+}
+
+fn covered_at(mask: &Mask, (x, y): (f64, f64)) -> bool {
+    let (x, y) = (x.floor(), y.floor());
+    x >= 0.0
+        && y >= 0.0
+        && (x as u32) < mask.width()
+        && (y as u32) < mask.height()
+        && mask.coverage().get_pixel(x as u32, y as u32).0[0] >= 128
+}
+
+// ── 2.1: the canvas ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+#[gpui::test]
+fn a_stroke_covers_the_photograph_pixels_under_it_on_a_turned_and_mirrored_framing(cx: &mut TestAppContext) {
+    let framed = crop(150, 100, 1000, 700, 30_000, true, false);
+    let (dialog, cx) = open(Some(framed), cx);
+    let canvas = canvas(&dialog, cx);
+    let (layout, framing) = cx.update(|_, cx| {
+        let canvas = canvas.read(cx);
+        (canvas.layout().unwrap(), canvas.framing())
+    });
+
+    stroke(&dialog, 0.0, cx);
+
+    let mask = mask(&dialog, cx);
+    assert_eq!((mask.width(), mask.height()), (1200, 800), "the mask is not in the photograph's own pixels");
+    let centre = layout.plate().center();
+    for dx in [-100.0, -50.0, 0.0, 50.0, 100.0] {
+        let on = point(centre.x + px(dx), centre.y);
+        let photo = framing.to_photo(layout.to_framed(on));
+        assert!(covered_at(&mask, photo), "the photograph under the stroke at {dx} is not covered ({photo:?})");
+        // 40px brush: 60px off the line is well clear of it.
+        let off = point(centre.x + px(dx), centre.y + px(60.0));
+        let photo = framing.to_photo(layout.to_framed(off));
+        assert!(!covered_at(&mask, photo), "the photograph 60px off the stroke is covered ({photo:?})");
+    }
+}
+
+#[gpui::test]
+fn zooming_and_panning_leave_the_mask_unchanged(cx: &mut TestAppContext) {
+    let (dialog, cx) = open(None, cx);
+    stroke(&dialog, 0.0, cx);
+    let before = mask(&dialog, cx);
+    let canvas = canvas(&dialog, cx);
+    let centre = plate(&dialog, cx).center();
+
+    for _ in 0..10 {
+        cx.simulate_event(ScrollEvent {
+            position: centre,
+            delta: ScrollDelta::Pixels(point(px(0.0), px(3.0))),
+            ..Default::default()
+        });
+    }
+    cx.run_until_parked();
+    let zoomed = cx.update(|_, cx| canvas.read(cx).view());
+    assert!(zoomed.scale > 1.4, "the wheel did not zoom: {zoomed:?}");
+
+    // The Space key itself, as the keyboard sends it, with the dialog's body holding the focus it takes on opening.
+    space(true, cx);
+    drag(centre, point(centre.x + px(80.0), centre.y + px(40.0)), MouseButton::Left, cx);
+    space(false, cx);
+    let panned = cx.update(|_, cx| canvas.read(cx).view());
+    assert_ne!(panned.centre, zoomed.centre, "a drag with Space held did not pan");
+
+    assert_eq!(mask(&dialog, cx), before, "zooming or panning changed the mask");
+}
+
+#[gpui::test]
+fn a_middle_drag_pans_and_paints_nothing(cx: &mut TestAppContext) {
+    let (dialog, cx) = open(None, cx);
+    let canvas = canvas(&dialog, cx);
+    let centre = plate(&dialog, cx).center();
+    cx.update(|_, cx| {
+        canvas.update(cx, |canvas, cx| {
+            for _ in 0..10 {
+                canvas.zoom_by(1.0, centre, cx);
+            }
+        })
+    });
+    let before = cx.update(|_, cx| canvas.read(cx).view());
+
+    drag(centre, point(centre.x + px(100.0), centre.y), MouseButton::Middle, cx);
+
+    assert!(mask(&dialog, cx).is_empty(), "a middle drag painted");
+    assert_ne!(cx.update(|_, cx| canvas.read(cx).view()).centre, before.centre, "a middle drag did not pan");
+}
+
+#[gpui::test]
+fn the_brush_is_the_same_size_on_screen_when_zoomed(cx: &mut TestAppContext) {
+    let (dialog, cx) = open(None, cx);
+    let canvas = canvas(&dialog, cx);
+    let fitted = cx.update(|_, cx| canvas.read(cx).layout().unwrap().screen_per_photo());
+    let centre = plate(&dialog, cx).center();
+    cx.update(|_, cx| {
+        canvas.update(cx, |canvas, cx| {
+            for _ in 0..20 {
+                canvas.zoom_by(1.0, centre, cx);
+            }
+        })
+    });
+    let zoomed = cx.update(|_, cx| canvas.read(cx).layout().unwrap().screen_per_photo());
+    assert!((zoomed / fitted - 2.0).abs() < 1e-3, "twenty steps did not double the magnification");
+
+    stroke(&dialog, 0.0, cx);
+
+    // The stroke's width across, in photograph pixels: 40 screen pixels at twice the fitted magnification.
+    let mask = mask(&dialog, cx);
+    let column = mask.width() / 2;
+    let across = (0..mask.height()).filter(|y| mask.coverage().get_pixel(column, *y).0[0] >= 128).count() as f64;
+    let expected = 40.0 / zoomed;
+    assert!((across - expected).abs() <= 1.5, "{across} photograph pixels across, expected {expected}");
+}
+
+// ── 2.2: the dialog ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+#[gpui::test]
+fn apply_records_the_mask(cx: &mut TestAppContext) {
+    let (dialog, cx) = open(None, cx);
+    stroke(&dialog, 0.0, cx);
+    let painted = mask(&dialog, cx);
+
+    click("removal-apply:enabled", cx);
+
+    assert!(!up(cx), "Apply did not close the dialog");
+    assert_eq!(stored(cx), Some(painted), "Apply did not record the painted mask");
+    assert!(cx.update(|_, cx| crate::enhancements::enhancements(cx).read(cx).get(Path::new(A)).is_empty()));
+}
+
+#[gpui::test]
+fn cancel_after_clear_and_paint_leaves_the_stored_mask_as_it_was(cx: &mut TestAppContext) {
+    let (dialog, cx) = open(None, cx);
+    stroke(&dialog, 0.0, cx);
+    click("removal-apply:enabled", cx);
+    let recorded = stored(cx).expect("a mask was applied");
+
+    let dialog = reopen(cx).expect("the dialog reopened");
+    assert_eq!(mask(&dialog, cx), recorded, "the dialog did not open on the image's mask");
+    click("removal-clear:enabled", cx);
+    assert!(mask(&dialog, cx).is_empty());
+    stroke(&dialog, 100.0, cx);
+    click("removal-cancel", cx);
+
+    assert!(!up(cx));
+    assert_eq!(stored(cx).as_ref(), Some(&recorded), "Cancel changed the stored mask");
+
+    // Escape too.
+    let dialog = reopen(cx).expect("the dialog reopened");
+    click("removal-clear:enabled", cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!up(cx), "Escape did not close the dialog");
+    drop(dialog);
+    assert_eq!(stored(cx), Some(recorded), "Escape changed the stored mask");
+}
+
+#[gpui::test]
+fn an_empty_mask_makes_apply_and_clear_unavailable(cx: &mut TestAppContext) {
+    let (dialog, cx) = open(None, cx);
+    assert!(cx.debug_bounds("removal-apply:disabled").is_some());
+    assert!(cx.debug_bounds("removal-clear:disabled").is_some());
+    click("removal-apply:disabled", cx);
+    assert!(up(cx), "Apply on an empty mask closed the dialog");
+    assert_eq!(stored(cx), None);
+
+    stroke(&dialog, 0.0, cx);
+    assert!(cx.debug_bounds("removal-apply:enabled").is_some(), "a painted mask left Apply unavailable");
+    assert!(cx.debug_bounds("removal-clear:enabled").is_some());
+}
+
+#[gpui::test]
+fn a_typed_opacity_of_150_becomes_100(cx: &mut TestAppContext) {
+    let (dialog, cx) = open(None, cx);
+    let input = cx.update(|_, cx| dialog.read(cx).opacity.clone());
+    cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    cx.simulate_input("150");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+
+    assert_eq!(cx.update(|_, cx| dialog.read(cx).current_prefs().opacity), 100);
+    assert_eq!(cx.update(|_, cx| input.read(cx).value().to_string()), "100");
+}
+
+#[gpui::test]
+fn auto_cannot_be_chosen(cx: &mut TestAppContext) {
+    let (dialog, cx) = open(None, cx);
+    click("removal-tool-1", cx);
+    assert_eq!(cx.update(|_, cx| dialog.read(cx).tool), Tool::Brush, "Auto was chosen");
+    let hint = cx.update(|_, cx| dialog.read(cx).current_prefs().mode);
+    assert_eq!(hint, Mode::Paint);
+}
+
+#[gpui::test]
+fn the_tool_settings_are_remembered_by_any_route(cx: &mut TestAppContext) {
+    let (dialog, cx) = open(None, cx);
+    assert_eq!(cx.update(|_, cx| dialog.read(cx).current_prefs()), RemovalPrefs::default());
+    click("removal-mode-1", cx);
+    let green = Colour([0x22, 0xC5, 0x5E]);
+    cx.update(|window, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_brush(90, cx);
+            dialog.set_colour(green, cx);
+            dialog.set_opacity(70, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    click("removal-cancel", cx);
+
+    let expected = RemovalPrefs { mode: Mode::Erase, brush: 90, colour: green, opacity: 70, ..RemovalPrefs::default() };
+    assert_eq!(
+        cx.update(|_, cx| crate::settings::get(cx).object_removal),
+        expected,
+        "Cancel forgot the settings"
+    );
+
+    let dialog = reopen(cx).expect("the dialog reopened");
+    assert_eq!(cx.update(|_, cx| dialog.read(cx).current_prefs()), expected);
+    assert!(cx.debug_bounds("removal-brush-size:90 px").is_some(), "the brush size shown is not 90 px");
+    assert!(cx.debug_bounds("removal-hex:#22C55E").is_some(), "the hex shown is not the green");
+}
+
+// ── 2.3: keys ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn undo_and_redo_are_bound_as_each_platform_spells_them() {
+    assert_eq!(bindings("macos"), [("cmd-z", false), ("cmd-shift-z", true)]);
+    for os in ["windows", "linux"] {
+        assert_eq!(bindings(os), [("ctrl-z", false), ("ctrl-y", true), ("ctrl-shift-z", true)], "{os}");
+    }
+}
+
+/// The platform's undo and redo keystrokes.
+fn keys() -> (&'static str, &'static str) {
+    if cfg!(target_os = "macos") { ("cmd-z", "cmd-shift-z") } else { ("ctrl-z", "ctrl-y") }
+}
+
+#[gpui::test]
+fn undo_and_redo_step_through_two_strokes_and_a_clear(cx: &mut TestAppContext) {
+    let (dialog, cx) = open(None, cx);
+    let (undo, redo) = keys();
+    stroke(&dialog, -100.0, cx);
+    let one = mask(&dialog, cx);
+    stroke(&dialog, 100.0, cx);
+    let two = mask(&dialog, cx);
+    click("removal-clear:enabled", cx);
+    assert!(mask(&dialog, cx).is_empty());
+
+    cx.simulate_keystrokes(undo);
+    cx.run_until_parked();
+    assert_eq!(mask(&dialog, cx), two, "undo did not bring back what Clear took");
+    cx.simulate_keystrokes(undo);
+    cx.run_until_parked();
+    assert_eq!(mask(&dialog, cx), one, "undo did not take the second stroke away");
+    cx.simulate_keystrokes(redo);
+    cx.run_until_parked();
+    assert_eq!(mask(&dialog, cx), two, "redo did not bring the second stroke back");
+
+    // A new stroke after an undo: the undone step can no longer be redone.
+    cx.simulate_keystrokes(undo);
+    cx.run_until_parked();
+    stroke(&dialog, 200.0, cx);
+    let three = mask(&dialog, cx);
+    cx.simulate_keystrokes(redo);
+    cx.run_until_parked();
+    assert_eq!(mask(&dialog, cx), three, "a step undone before a new stroke was redone");
+}
+
+#[gpui::test]
+fn undo_waits_for_the_stroke_to_end(cx: &mut TestAppContext) {
+    let (dialog, cx) = open(None, cx);
+    let (undo, _) = keys();
+    stroke(&dialog, -100.0, cx);
+    let one = mask(&dialog, cx);
+    let centre = plate(&dialog, cx).center();
+
+    cx.simulate_mouse_move(centre, None, Modifiers::default());
+    cx.simulate_mouse_down(centre, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(point(centre.x + px(60.0), centre.y), Some(MouseButton::Left), Modifiers::default());
+    let mid = mask(&dialog, cx);
+    cx.simulate_keystrokes(undo);
+    cx.run_until_parked();
+    assert_eq!(mask(&dialog, cx), mid, "undo ran in the middle of a stroke");
+
+    cx.simulate_mouse_up(point(centre.x + px(60.0), centre.y), MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_keystrokes(undo);
+    cx.run_until_parked();
+    assert_eq!(mask(&dialog, cx), one, "the stroke was not undone after its release");
+}
+
+// ── The image's mask, across openings and framings ──────────────────────────────────────────────────────────────────
+
+/// A 1200×800 mask with the photograph's left `columns` columns covered.
+fn left_columns(columns: u32) -> Mask {
+    let mut mask = Mask::new(1200, 800);
+    for y in 0..800 {
+        for x in 0..columns {
+            mask.coverage_mut().put_pixel(x, y, image::Luma([255]));
+        }
+    }
+    mask
+}
+
+#[gpui::test]
+fn another_image_opens_on_an_empty_mask_and_the_first_keeps_its_own(cx: &mut TestAppContext) {
+    const B: &str = "/photos/b.jpg";
+    let (_, cx) = crate::app::test_frame(cx);
+    cx.update(|window, cx| {
+        window.activate_window();
+        super::init(cx);
+    });
+    test_admit(vec![test_record(A, 1200, 800), test_record(B, 1200, 800)], cx);
+    let kept = left_columns(100);
+    cx.update(|_, cx| store::set(Path::new(A), kept.clone(), cx));
+
+    cx.update(|_, cx| crate::removal::open(Path::new(B), cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.run_until_parked();
+    let dialog = crate::app::test_removal_dialog(cx).expect("the dialog opened over B");
+
+    assert_eq!(cx.update(|_, cx| dialog.read(cx).path().to_path_buf()), Path::new(B));
+    assert!(mask(&dialog, cx).is_empty(), "B's dialog did not open on an empty mask");
+    stroke(&dialog, 0.0, cx);
+    click("removal-apply:enabled", cx);
+
+    assert_eq!(stored(cx), Some(kept), "applying B's mask changed A's");
+    assert!(cx.update(|_, cx| store::contains(Path::new(B), cx)), "B's mask was not recorded");
+}
+
+#[gpui::test]
+fn a_mask_hidden_by_the_crop_is_kept_and_comes_back_when_the_crop_widens(cx: &mut TestAppContext) {
+    let (dialog, cx) = open(None, cx);
+    click("removal-cancel", cx);
+    drop(dialog);
+    let kept = left_columns(100);
+    cx.update(|_, cx| store::set(Path::new(A), kept.clone(), cx));
+
+    // Cropped so that the masked columns fall outside the rectangle.
+    cx.update(|_, cx| framings::set(Path::new(A), Some(crop(300, 0, 900, 800, 0, false, false)), cx));
+    let dialog = reopen(cx).expect("the dialog reopened");
+    assert_eq!(mask(&dialog, cx), kept, "the part outside the rectangle was not kept");
+    click("removal-cancel", cx);
+
+    // Widened again: the whole photograph, and the same mask.
+    cx.update(|_, cx| framings::set(Path::new(A), None, cx));
+    let dialog = reopen(cx).expect("the dialog reopened");
+    assert_eq!(mask(&dialog, cx), kept, "widening the crop changed the mask");
+    assert_eq!(stored(cx), Some(kept));
+}
+
+// ── 2.4: the shell ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+#[gpui::test]
+fn closing_the_image_closes_the_dialog_with_nothing_recorded(cx: &mut TestAppContext) {
+    let (dialog, cx) = open(None, cx);
+    stroke(&dialog, 0.0, cx);
+
+    cx.update(|_, cx| {
+        files::files(cx).update(cx, |files, cx| {
+            files.close(Path::new(A));
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+
+    assert!(!up(cx), "the dialog stayed up over a closed image");
+    assert_eq!(stored(cx), None, "a mask was recorded for the closed image");
+}
+
+#[gpui::test]
+fn the_dialog_opens_only_over_an_open_image_and_over_no_other_dialog(cx: &mut TestAppContext) {
+    let (_, cx) = open(None, cx);
+    // Already up: a second request opens nothing new.
+    let first = crate::app::test_removal_dialog(cx);
+    cx.update(|_, cx| crate::removal::open(Path::new(A), cx));
+    cx.run_until_parked();
+    assert_eq!(crate::app::test_removal_dialog(cx).map(|d| d.entity_id()), first.map(|d| d.entity_id()));
+
+    click("removal-cancel", cx);
+    cx.update(|_, cx| crate::removal::open(Path::new("/photos/not-open.jpg"), cx));
+    cx.run_until_parked();
+    assert!(!up(cx));
+}
+
+#[gpui::test]
+fn the_pane_is_dotted_and_the_column_is_on_the_right(cx: &mut TestAppContext) {
+    let (_, cx) = open(None, cx);
+    let card = cx.debug_bounds("removal-card").expect("the card is drawn");
+    assert_eq!(card.origin, point(super::INSET, super::INSET));
+    let column = cx.debug_bounds("removal-column").expect("the column is drawn");
+    assert_eq!(column.size.width, super::COLUMN);
+    let dotted = cx.debug_bounds("removal-dotted").expect("the dotted surface is not drawn");
+    let pane = cx.debug_bounds("removal-pane").expect("the pane is drawn");
+    assert!(dotted.contains(&pane.origin), "the pane is not on the dotted surface");
+}
+
+#[gpui::test]
+fn space_typed_into_the_opacity_field_does_not_pan(cx: &mut TestAppContext) {
+    let (dialog, cx) = open(None, cx);
+    let canvas = canvas(&dialog, cx);
+    let input = cx.update(|_, cx| dialog.read(cx).opacity.clone());
+    cx.update(|window, cx| {
+        input.update(cx, |input, cx| input.focus(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    cx.run_until_parked();
+
+    space(true, cx);
+    let centre = plate(&dialog, cx).center();
+    drag(centre, point(centre.x + px(80.0), centre.y), MouseButton::Left, cx);
+    space(false, cx);
+
+    assert!(
+        !mask(&dialog, cx).is_empty(),
+        "with the field focused, Space was taken for panning and the drag did not paint"
+    );
+    let _ = canvas;
+}
+
+#[test]
+fn the_undo_hint_names_this_platforms_modifier() {
+    assert_eq!(undo_hint(true), "Use Cmd+Z to undo and Shift+Cmd+Z to redo.");
+    assert_eq!(undo_hint(false), "Use Ctrl+Z to undo and Shift+Ctrl+Z to redo.");
+}
+
+#[gpui::test]
+fn the_hints_name_the_undo_keys_and_the_space_pan(cx: &mut TestAppContext) {
+    let (_, cx) = open(None, cx);
+    let hints = cx.debug_bounds("removal-hints").expect("the hints are drawn");
+    let zoom = cx.debug_bounds("removal-zoom-hint").expect("the zoom hint is drawn");
+    assert!(zoom.top() > hints.top(), "the zoom hint is not under the undo hint");
+    assert!(
+        cx.update(|_, _| rust_i18n::t!("removal.zoomHint").contains("Hold Space and drag")),
+        "the zoom hint does not mention the Space pan"
+    );
+}

@@ -179,6 +179,10 @@ mod tests {
             quality,
             auto_delete: false,
             auto_delete_days: 90,
+            object_removal: crate::removal::prefs::RemovalPrefs {
+                brush: 90,
+                ..crate::removal::prefs::RemovalPrefs::default()
+            },
         }
     }
 

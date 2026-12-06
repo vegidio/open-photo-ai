@@ -75,10 +75,13 @@ pub(crate) const WARNING_TOOLTIP: HoverOptions = HoverOptions {
     ..HoverOptions::DEFAULT
 };
 
-/// The list of the image at `path`, or nothing while it has none.
+/// The list of the image at `path`, or nothing while it has none: its Object Removal row first, where it carries a
+/// mask, then its enhancements.
 pub fn list(path: &Path, cx: &App) -> Option<Div> {
     let entries = enhancements(cx).read(cx).get(path).to_vec();
-    if entries.is_empty() {
+    let removal =
+        crate::removal::store::get(path, cx).map(|kept| RemovalRow { path: path.to_path_buf(), covered: kept.covered });
+    if entries.is_empty() && removal.is_none() {
         return None;
     }
     // Which rows the held result marks skipped, at the framing the image is drawn at now.
@@ -88,13 +91,127 @@ pub fn list(path: &Path, cx: &App) -> Option<Div> {
     let marks: Vec<bool> = (0..entries.len())
         .map(|index| held.is_some_and(|held| skipped::marked(held, path, crop, &entries, index)))
         .collect();
-    Some(div().debug_selector(|| "enhancement-list".into()).flex().flex_col().py_2().children(
-        entries.into_iter().zip(marks).map(|(enhancement, skipped)| EnhancementRow {
-            path: path.to_path_buf(),
-            enhancement,
-            skipped,
-        }),
-    ))
+    Some(
+        div()
+            .debug_selector(|| "enhancement-list".into())
+            .flex()
+            .flex_col()
+            .py_2()
+            .children(removal)
+            .children(entries.into_iter().zip(marks).map(|(enhancement, skipped)| EnhancementRow {
+                path: path.to_path_buf(),
+                enhancement,
+                skipped,
+            })),
+    )
+}
+
+/// The Object Removal row of an image that carries a mask: the eraser, the name and the share of the photograph the
+/// mask covers. It runs nothing yet. Operating it opens the Object Removal dialog on the mask, and its ✕ discards the
+/// mask. Drawn with the hover, focus and ✕ reveal of every other row.
+#[derive(IntoElement)]
+struct RemovalRow {
+    path: PathBuf,
+    /// The share of the photograph the mask covers.
+    covered: f64,
+}
+
+/// What the Object Removal row keeps between frames.
+struct RemovalRowState {
+    hovered: bool,
+    trigger: FocusHandle,
+    remove: FocusHandle,
+}
+
+impl RenderOnce for RemovalRow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = SharedString::from(format!("removal-row-{}", self.path.display()));
+        let state = window.use_keyed_state(ElementId::Name(key.clone()), cx, |_, cx| RemovalRowState {
+            hovered: false,
+            trigger: cx.focus_handle(),
+            remove: cx.focus_handle(),
+        });
+        let (hovered, trigger_focus, remove_focus) = {
+            let state = state.read(cx);
+            (state.hovered, state.trigger.clone(), state.remove.clone())
+        };
+        let revealed = hovered || keyboard_focused(&remove_focus, window) || keyboard_focused(&trigger_focus, window);
+        let theme = cx.theme();
+        let app = cx.app_theme();
+        let (border, secondary, input, foreground) = (theme.border, theme.secondary, theme.input, theme.foreground);
+        let line = crate::removal::store::coverage_line(self.covered);
+        let name = t!("removal.name").to_string();
+
+        let remove = remove_button(&key, &remove_focus, (secondary, input, foreground), {
+            let path = self.path.clone();
+            move |cx| crate::removal::store::remove(&path, cx)
+        });
+        let trigger = BaseButton::new(ElementId::Name(format!("{key}-trigger").into()))
+            .debug_selector(|| "removal-row-trigger".into())
+            .track_focus(&trigger_focus)
+            .accessibility_label(name.clone())
+            .on_click({
+                let path = self.path.clone();
+                move |_, _, cx| crate::removal::open(&path, cx)
+            });
+
+        div()
+            .id(ElementId::Name(key.clone()))
+            .debug_selector(|| "removal-row".into())
+            .relative()
+            .border_b_1()
+            .border_color(border)
+            .on_hover({
+                let state = state.clone();
+                move |hovered, _, cx| {
+                    state.update(cx, |state, cx| {
+                        if state.hovered != *hovered {
+                            state.hovered = *hovered;
+                            cx.notify();
+                        }
+                    })
+                }
+            })
+            .child(
+                trigger
+                    .flex()
+                    .items_center()
+                    .justify_start()
+                    .gap_3()
+                    .w_full()
+                    .min_h(ROW_MIN_HEIGHT)
+                    .py_2()
+                    .pr(px(40.0))
+                    .pl_4()
+                    .text_left()
+                    .when(hovered, |this| this.bg(secondary))
+                    .child(Icon::default().path(icon::ERASER).size(ROW_GLYPH).flex_none().text_color(foreground))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .gap(px(1.0))
+                            .child(div().text_size(TEXT_13).line_height(px(19.5)).child(name))
+                            .child(
+                                div().text_xs().line_height(px(16.0)).italic().text_color(app.foreground_dim).child({
+                                    let drawn = line.clone();
+                                    div().debug_selector(move || format!("removal-info:{drawn}")).child(line)
+                                }),
+                            ),
+                    ),
+            )
+            .child(
+                div().absolute().top_0().bottom_0().right(REMOVE_RIGHT).flex().items_center().child(
+                    div()
+                        .id(ElementId::Name(format!("{key}-remove-slot").into()))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .when(revealed, |this| this.debug_selector(|| "removal-remove".into()))
+                        .when(!revealed, |this| this.opacity(0.0))
+                        .child(remove),
+                ),
+            )
+    }
 }
 
 /// What one row keeps between frames.
@@ -188,7 +305,18 @@ impl RenderOnce for EnhancementRow {
             (warning_icon(&key, index, message, &overlay, warning, revealed), overlay)
         });
 
-        let remove = remove_button(&key, &remove_focus, &self.path, family, (secondary, input, foreground));
+        let remove = remove_button(&key, &remove_focus, (secondary, input, foreground), {
+            let path = self.path.clone();
+            move |cx| {
+                super::update(cx, |list| {
+                    let removed = list.remove(&path, family);
+                    if removed {
+                        crate::events::enhancement_removed(family);
+                    }
+                    removed
+                })
+            }
+        });
         let trigger = trigger_button(&key, index, presented.name, &popover, &trigger_focus, open);
 
         let row = div()
@@ -351,16 +479,15 @@ fn warning_icon(
         .into_any_element()
 }
 
-/// The row's remove control, in the `(rest, hover, foreground)` colours given: takes the `family` enhancement off the image at
-/// `path`. It rests in the row's own hovered colour, so on a hovered row only its glyph shows, and takes the lighter
-/// `hover` only while the pointer is on it: revealing the control is not inviting a press (`gui-enhance`). The colours are this button's own
+/// The row's remove control, in the `(rest, hover, foreground)` colours given, which calls `remove`. It rests in the
+/// row's own hovered colour, so on a hovered row only its glyph shows, and takes the lighter `hover` only while the
+/// pointer is on it: revealing the control is not inviting a press (`gui-enhance`). The colours are this button's own
 /// refinements, so no other secondary button changes.
 fn remove_button(
     key: &str,
     focus: &FocusHandle,
-    path: &Path,
-    family: Family,
     (rest, hover, fg): (Hsla, Hsla, Hsla),
+    remove: impl Fn(&mut App) + 'static,
 ) -> Button {
     Button::new(ElementId::Name(format!("{key}-remove").into()))
         .variant(ButtonVariant::Secondary)
@@ -373,18 +500,7 @@ fn remove_button(
         .icon(Icon::default().path(icon::X).size(REMOVE_GLYPH).text_color(fg))
         .accessibility_label(t!("enhancements.remove").to_string())
         .track_focus(focus)
-        .on_click({
-            let path = path.to_path_buf();
-            move |_, _, cx| {
-                super::update(cx, |list| {
-                    let removed = list.remove(&path, family);
-                    if removed {
-                        crate::events::enhancement_removed(family);
-                    }
-                    removed
-                })
-            }
-        })
+        .on_click(move |_, _, cx| remove(cx))
 }
 
 /// The row itself as a button named `name`'s catalogue entry, which opens and closes its panel: on the press for the pointer, on the click for Enter
@@ -971,5 +1087,87 @@ mod tests {
         let cx = shell(cx);
         add("/photos/a.jpg", Family::Colorization, cx);
         assert!(cx.debug_bounds(selector("info", Family::Colorization)).is_some());
+    }
+
+    // ── The Object Removal row ──────────────────────────────────────────────────────────────────────────────────────
+
+    /// A mask over the 1600×1200 photograph with its top `rows` rows covered.
+    fn mask_of(rows: u32) -> opai::Mask {
+        let mut mask = opai::Mask::new(1600, 1200);
+        for y in 0..rows {
+            for x in 0..1600 {
+                mask.coverage_mut().put_pixel(x, y, image::Luma([255]));
+            }
+        }
+        mask
+    }
+
+    fn removal_frame(cx: &mut TestAppContext) -> &mut VisualTestContext {
+        let (_, cx) = test_frame(cx);
+        test_admit(vec![test_record("/photos/a.jpg", 1600, 1200)], cx);
+        cx
+    }
+
+    #[gpui::test]
+    fn after_apply_the_object_removal_row_is_first_and_reads_the_coverage(cx: &mut TestAppContext) {
+        let cx = removal_frame(cx);
+        add("/photos/a.jpg", Family::Denoise, cx);
+        cx.update(|_, cx| crate::removal::store::set(Path::new("/photos/a.jpg"), mask_of(300), cx));
+        cx.run_until_parked();
+
+        let removal = cx.debug_bounds("removal-row").expect("the Object Removal row is not drawn");
+        let denoise = row(Family::Denoise, cx).expect("the denoise row is drawn");
+        assert!(removal.bottom() <= denoise.top(), "the Object Removal row is not first");
+        assert!(cx.debug_bounds("removal-info:Dubai, 25% removed").is_some(), "the coverage line is not 25%");
+    }
+
+    #[gpui::test]
+    fn operating_the_row_opens_the_dialog_on_the_mask(cx: &mut TestAppContext) {
+        let cx = removal_frame(cx);
+        let mask = mask_of(120);
+        cx.update(|_, cx| crate::removal::store::set(Path::new("/photos/a.jpg"), mask.clone(), cx));
+        cx.run_until_parked();
+
+        let at = cx.debug_bounds("removal-row-trigger").expect("the row is drawn").center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+
+        let dialog = crate::app::test_removal_dialog(cx).expect("operating the row did not open the dialog");
+        let opened = cx.update(|_, cx| dialog.read(cx).canvas().read(cx).mask().clone());
+        assert_eq!(opened, mask, "the dialog did not open on the image's mask");
+    }
+
+    #[gpui::test]
+    fn the_rows_remove_control_discards_the_mask_and_starts_no_run(cx: &mut TestAppContext) {
+        let cx = removal_frame(cx);
+        add("/photos/a.jpg", Family::Upscale, cx);
+        let woken = std::rc::Rc::new(std::cell::Cell::new(0));
+        let _run = cx.update(|_, cx| {
+            let woken = woken.clone();
+            cx.observe(&crate::enhancements::run::run(cx), move |_, _| woken.set(woken.get() + 1))
+        });
+        cx.update(|_, cx| crate::removal::store::set(Path::new("/photos/a.jpg"), mask_of(5), cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("removal-info:Dubai, < 1% removed").is_some());
+
+        let at = cx.debug_bounds("removal-row").expect("the row is drawn").center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.run_until_parked();
+        let remove = cx.debug_bounds("removal-remove").expect("hovering did not reveal the remove control").center();
+        cx.simulate_click(remove, Modifiers::default());
+        cx.run_until_parked();
+
+        assert!(cx.debug_bounds("removal-row").is_none(), "the row is still drawn");
+        assert!(!cx.update(|_, cx| crate::removal::store::contains(Path::new("/photos/a.jpg"), cx)));
+        assert_eq!(woken.get(), 0, "applying or discarding a mask woke the run");
+
+        // The menu offers Object Removal again.
+        let trigger = cx.debug_bounds("add-enhancement").unwrap().center();
+        cx.simulate_click(trigger, Modifiers::default());
+        cx.run_until_parked();
+        let entry = cx.debug_bounds("add-enhancement-item-0").unwrap().center();
+        cx.simulate_click(entry, Modifiers::default());
+        cx.run_until_parked();
+        assert!(crate::app::test_removal_dialog(cx).is_some(), "Object Removal was not available again");
     }
 }

@@ -64,6 +64,8 @@ pub struct Sidebar {
     _enhancements: Subscription,
     /// Faces found or chosen change a face recovery's info line and its panel's button.
     _faces: Subscription,
+    /// The Object Removal row follows the image's mask.
+    _masks: Subscription,
     /// An analysis starting or ending swaps the analysing row and the list.
     _autopilot: Subscription,
     /// A result landing or let go changes which rows are marked skipped.
@@ -82,6 +84,8 @@ impl Sidebar {
         // Every list edit redraws the rows; only this view draws them.
         let enhancements_changed = cx.observe(&enhancements::enhancements(cx), |_, _, cx| cx.notify());
         let faces_changed = cx.observe(&crate::faces::faces(cx), |_, _, cx| cx.notify());
+        // A mask applied or discarded adds or takes away the Object Removal row.
+        let masks_changed = cx.observe(&crate::removal::store::masks(cx), |_, _, cx| cx.notify());
         let autopilot_changed = cx.observe(&autopilot::autopilot(cx), |_, _, cx| cx.notify());
         let run_changed = enhancements::run::try_run(cx).map(|run| {
             cx.observe(&run, |this: &mut Self, run, cx| {
@@ -101,6 +105,7 @@ impl Sidebar {
             _files: subscription,
             _enhancements: enhancements_changed,
             _faces: faces_changed,
+            _masks: masks_changed,
             _autopilot: autopilot_changed,
             _run: run_changed,
             held_seen: None,

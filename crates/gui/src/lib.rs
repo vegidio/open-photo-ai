@@ -24,6 +24,7 @@ mod links;
 mod navbar;
 mod placement;
 mod preview;
+mod removal;
 mod reveal;
 mod runtime;
 mod settings;
@@ -95,6 +96,7 @@ pub fn run(prepared: Result<(), opai::InitError>) {
         file_menu::init(cx);
         enhancements::menu::init(cx);
         enhancements::options::init(cx);
+        removal::dialog::init(cx);
         // The settings first: the language they hold, if the user chose one, is the one the interface starts in.
         settings::init(cx);
         // Right after the settings that hold the choice, and before setup, so the initialization's records are sent.

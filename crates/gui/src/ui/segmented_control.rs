@@ -9,6 +9,11 @@
 //!
 //! An item can carry a tooltip, shown above it on hover while the control is enabled. The control keeps the one overlay
 //! its items' tooltips share.
+//!
+//! **Labelled** ([`SegmentedControl::labelled`]) is the Object Removal dialog's Mode and Tool (screen 20a): the items
+//! share the control's whole width, each 32px tall with its 15px icon and its name in 13px text, on a `background` tray
+//! padded 4px and rounded 8px. An item can be disabled on its own ([`Segment::disabled`]): it fades to 50%, takes no
+//! press, and keeps its tooltip, which says why.
 
 use std::rc::Rc;
 
@@ -18,7 +23,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::{DISABLED_OPACITY, focus_ring, item_focus_handles, keyboard_focused, tooltip};
-use crate::theme::{RADIUS_LG, RADIUS_MD};
+use crate::theme::{RADIUS_LG, RADIUS_MD, TEXT_13};
 
 /// The tray's padding, and the spacing between items.
 const INSET: Pixels = px(2.0);
@@ -28,6 +33,12 @@ const ITEM_WIDTH: Pixels = px(44.0);
 const ITEM_HEIGHT: Pixels = px(28.0);
 /// An icon's side.
 const ICON: Pixels = px(18.0);
+/// A labelled control's tray padding and spacing between items.
+const LABELLED_INSET: Pixels = px(4.0);
+/// A labelled item's height.
+const LABELLED_HEIGHT: Pixels = px(32.0);
+/// A labelled item's icon.
+const LABELLED_ICON: Pixels = px(15.0);
 
 /// One choice: its value, its icon's asset path, its announced name, and the tooltip shown over it, if any.
 pub struct Segment<T> {
@@ -35,6 +46,15 @@ pub struct Segment<T> {
     pub icon: &'static str,
     pub label: SharedString,
     pub tooltip: Option<SharedString>,
+    /// Unavailable on its own, while the rest of the control is not.
+    pub disabled: bool,
+}
+
+impl<T> Segment<T> {
+    /// An available item.
+    pub fn new(value: T, icon: &'static str, label: impl Into<SharedString>, tooltip: Option<SharedString>) -> Self {
+        Self { value, icon, label: label.into(), tooltip, disabled: false }
+    }
 }
 
 type OnChange<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
@@ -45,12 +65,13 @@ pub struct SegmentedControl<T: Copy + PartialEq + 'static> {
     segments: Vec<Segment<T>>,
     selected: Option<T>,
     disabled: bool,
+    labelled: bool,
     on_change: Option<OnChange<T>>,
 }
 
 impl<T: Copy + PartialEq + 'static> SegmentedControl<T> {
     pub fn new(id: impl Into<ElementId>, segments: Vec<Segment<T>>) -> Self {
-        Self { id: id.into(), segments, selected: None, disabled: false, on_change: None }
+        Self { id: id.into(), segments, selected: None, disabled: false, labelled: false, on_change: None }
     }
 
     /// The chosen value. `None` chooses nothing, which is what the drawer shows while disabled.
@@ -61,6 +82,12 @@ impl<T: Copy + PartialEq + 'static> SegmentedControl<T> {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Draws each item with its name beside its icon, the items sharing the control's width.
+    pub fn labelled(mut self) -> Self {
+        self.labelled = true;
         self
     }
 
@@ -75,36 +102,35 @@ impl<T: Copy + PartialEq + 'static> SegmentedControl<T> {
 impl<T: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let disabled = self.disabled;
+        let labelled = self.labelled;
         // Each item's focus handle, kept under the control's id and the item's index.
         let focus = item_focus_handles(&self.id, self.segments.len(), window, cx);
         // The bubble the items' tooltips share, kept under the control's id.
         let overlay = tooltip::overlay(ElementId::NamedChild(self.id.clone().into(), "tooltip".into()), window, cx);
         let theme = cx.theme();
 
-        let group = ToggleGroup::new(self.id)
+        let group = ToggleGroup::new(self.id.clone())
             .flex()
-            .flex_none()
             .items_center()
-            .gap(INSET)
-            .h_8()
-            .p(INSET)
-            .rounded(RADIUS_LG)
-            .bg(theme.secondary)
+            .map(|group| match labelled {
+                true => group.w_full().gap(LABELLED_INSET).p(LABELLED_INSET).rounded(px(8.0)).bg(theme.background),
+                false => group.flex_none().gap(INSET).h_8().p(INSET).rounded(RADIUS_LG).bg(theme.secondary),
+            })
             .children(self.segments.into_iter().zip(focus).enumerate().map(|(index, (segment, focus))| {
                 let chosen = self.selected == Some(segment.value);
                 let ring = keyboard_focused(&focus, window);
                 let value = segment.value;
+                let item_disabled = disabled || segment.disabled;
+                let id = self.id.clone();
 
                 let item = Toggle::new(index)
                     .pressed(chosen)
-                    .disabled(disabled)
+                    .disabled(item_disabled)
                     .track_focus(&focus)
-                    .accessibility_label(segment.label)
-                    .when_some(self.on_change.clone(), |this, handler| {
+                    .accessibility_label(segment.label.clone())
+                    .when_some(self.on_change.clone().filter(|_| !item_disabled), |this, handler| {
                         this.on_change(move |_, _, window, cx| handler(&value, window, cx))
                     })
-                    .w(ITEM_WIDTH)
-                    .h(ITEM_HEIGHT)
                     .rounded(RADIUS_MD)
                     .text_color(theme.muted_foreground)
                     .styles(|styles| {
@@ -112,13 +138,31 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
                             .pressed(|style| style.bg(theme.input).text_color(theme.foreground))
                             .disabled(|style| style.opacity(DISABLED_OPACITY))
                     })
-                    .when(!disabled, |this| this.hover(|style| style.text_color(theme.foreground)))
-                    .child(Icon::default().path(segment.icon).size(ICON))
+                    .when(!item_disabled, |this| this.hover(|style| style.text_color(theme.foreground)))
+                    .map(|item| match labelled {
+                        true => item
+                            .debug_selector(move || format!("{id}-{index}"))
+                            .flex()
+                            .flex_1()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(6.0))
+                            .h(LABELLED_HEIGHT)
+                            .text_size(TEXT_13)
+                            .child(Icon::default().path(segment.icon).size(LABELLED_ICON))
+                            .child(segment.label.clone()),
+                        false => item.w(ITEM_WIDTH).h(ITEM_HEIGHT).child(Icon::default().path(segment.icon).size(ICON)),
+                    })
+                    // A disabled item keeps its tooltip, which says why it is unavailable; a disabled control does not.
                     .when_some(segment.tooltip.filter(|_| !disabled), |this, text| {
                         tooltip::hover(this, text, &overlay)
                     });
 
-                focus_ring(item, ring, theme.transparent, window, cx)
+                let item = focus_ring(item, ring, theme.transparent, window, cx);
+                match labelled {
+                    true => div().flex_1().min_w_0().child(item).into_any_element(),
+                    false => item.into_any_element(),
+                }
             }));
 
         // A disabled item takes no hover, so a bubble still up when the control was disabled under the pointer goes.
@@ -126,7 +170,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
             overlay.update(cx, |overlay, cx| overlay.hide(cx));
         }
 
-        div().flex_none().child(group).child(overlay)
+        div().when(labelled, |this| this.w_full()).flex_none().child(group).child(overlay)
     }
 }
 
@@ -141,7 +185,7 @@ mod tests {
 
     fn harness(disabled: bool, cx: &mut TestAppContext) -> (Reported<u8>, &mut VisualTestContext) {
         crate::ui::test_harness(cx, move |reported: Reported<u8>| {
-            let segment = |value, icon| Segment { value, icon, label: "segment".into(), tooltip: None };
+            let segment = |value, icon| Segment::new(value, icon, "segment", None);
             SegmentedControl::new(
                 "modes",
                 vec![segment(1, icon::PREVIEW_FULL), segment(2, icon::PREVIEW_SIDE), segment(3, icon::PREVIEW_SPLIT)],

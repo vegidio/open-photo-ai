@@ -157,6 +157,19 @@ icons! {
     FLIP_VERTICAL = "square-centerline-dashed-vertical.svg";
     /// Lucide's `arrow-left-right`, at stroke 1.5: the dialog's swap between the width and the height.
     ARROW_LEFT_RIGHT = "arrow-left-right.svg";
+    /// Lucide's `eraser` as the design draws it (screen 10a), at stroke 1.5: Object Removal's, in the add menu and its
+    /// row.
+    ERASER = "eraser.svg";
+    /// The same eraser at stroke 1.6: the Object Removal dialog's Erase mode (screen 20a).
+    REMOVAL_ERASE = "removal-erase.svg";
+    /// Lucide's `paintbrush` as screen 20a draws it, at stroke 1.6: the dialog's Paint mode.
+    REMOVAL_PAINT = "removal-paint.svg";
+    /// Two concentric circles, at stroke 1.6: the dialog's Brush tool (screen 20a).
+    REMOVAL_BRUSH = "removal-brush.svg";
+    /// A pointer with a tail, at stroke 1.6: the dialog's Auto tool (screen 20a).
+    REMOVAL_AUTO = "removal-auto.svg";
+    /// A trash can as screen 20a draws it, at stroke 1.6: the dialog's Clear mask.
+    REMOVAL_CLEAR = "removal-clear.svg";
 }
 
 /// The application's own files, each prefix with what it serves.
