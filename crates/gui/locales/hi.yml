@@ -87,7 +87,7 @@ settings:
   storage:
     cache:
       title: "छवि कैश"
-      description: "खोली गई छवियों के प्रीव्यू और बीच के परिणाम। मॉडल प्रभावित नहीं होते।"
+      description: "खोली गई छवियों के प्रीव्यू और बीच के परिणाम, हर 24 घंटे में साफ़ होते हैं। मॉडल बने रहते हैं।"
       free: "कैश खाली करें"
       empty: "कैश खाली है"
     models:
@@ -320,8 +320,8 @@ models:
     md: "SD"
 removal:
   title: "ऑब्जेक्ट हटाना"
-  covers: "%{model}, %{percent}% हटाया गया"
-  coversLittle: "%{model}, < 1% हटाया गया"
+  covers: "%{model}, %{percent}% हटाया गया, %{quality}"
+  coversLittle: "%{model}, < 1% हटाया गया, %{quality}"
   mode: "मोड"
   paint: "पेंट"
   erase: "मिटाएँ"

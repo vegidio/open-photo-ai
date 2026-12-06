@@ -87,7 +87,7 @@ settings:
   storage:
     cache:
       title: "Afbeeldingscache"
-      description: "Voorbeelden en tussenresultaten van geopende afbeeldingen. Modellen worden niet beïnvloed."
+      description: "Voorbeelden en tussenresultaten van geopende afbeeldingen, elke 24 uur gewist. Modellen blijven behouden."
       free: "Cache legen"
       empty: "Cache is leeg"
     models:
@@ -320,8 +320,8 @@ models:
     md: "SD"
 removal:
   title: "Objecten verwijderen"
-  covers: "%{model}, %{percent}% verwijderd"
-  coversLittle: "%{model}, < 1% verwijderd"
+  covers: "%{model}, %{percent}% verwijderd, %{quality}"
+  coversLittle: "%{model}, < 1% verwijderd, %{quality}"
   mode: "Modus"
   paint: "Schilderen"
   erase: "Gummen"

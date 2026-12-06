@@ -87,7 +87,7 @@ settings:
   storage:
     cache:
       title: "Κρυφή μνήμη εικόνων"
-      description: "Προεπισκοπήσεις και ενδιάμεσα αποτελέσματα των ανοιχτών εικόνων. Τα μοντέλα δεν επηρεάζονται."
+      description: "Προεπισκοπήσεις και ενδιάμεσα αποτελέσματα εικόνων, διαγράφονται ανά 24 ώρες. Τα μοντέλα μένουν."
       free: "Εκκαθάριση"
       empty: "Είναι κενή"
     models:
@@ -320,8 +320,8 @@ models:
     md: "SD"
 removal:
   title: "Αφαίρεση αντικειμένων"
-  covers: "%{model}, αφαίρεση %{percent}%"
-  coversLittle: "%{model}, αφαίρεση < 1%"
+  covers: "%{model}, αφαίρεση %{percent}%, %{quality}"
+  coversLittle: "%{model}, αφαίρεση < 1%, %{quality}"
   mode: "Λειτουργία"
   paint: "Βαφή"
   erase: "Σβήσιμο"

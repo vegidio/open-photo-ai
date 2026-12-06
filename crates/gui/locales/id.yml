@@ -87,7 +87,7 @@ settings:
   storage:
     cache:
       title: "Cache gambar"
-      description: "Pratinjau dan hasil antara dari gambar yang dibuka. Model tidak terpengaruh."
+      description: "Pratinjau dan hasil antara gambar yang dibuka, dihapus setiap 24 jam. Model tetap disimpan."
       free: "Kosongkan cache"
       empty: "Cache kosong"
     models:
@@ -311,8 +311,8 @@ models:
     md: "SD"
 removal:
   title: "Penghapusan Objek"
-  covers: "%{model}, %{percent}% dihapus"
-  coversLittle: "%{model}, < 1% dihapus"
+  covers: "%{model}, %{percent}% dihapus, %{quality}"
+  coversLittle: "%{model}, < 1% dihapus, %{quality}"
   mode: "Mode"
   paint: "Lukis"
   erase: "Hapus"

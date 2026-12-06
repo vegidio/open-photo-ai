@@ -347,6 +347,20 @@ fn quality_at(variant: &VariantEntry, index: usize) -> Option<Quality> {
     })
 }
 
+/// The quality a row's info line names `model` at, in `locale`: its tier, as the Settings page names it ("HD", "SD"),
+/// or the precision's own spelling where no tier names it.
+pub fn quality_text_in(family: Family, model: ModelChoice, locale: &str) -> String {
+    match model_options(family)
+        .into_iter()
+        .find(|option| option.choice == model)
+        .and_then(|option| option.quality)
+    {
+        Some(Quality::Tier(key)) => t!(key, locale = locale).to_string(),
+        Some(Quality::Precision(precision)) => precision.as_str().to_string(),
+        None => model.precision.as_str().to_string(),
+    }
+}
+
 /// One model at one precision, as the select offers it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelOption {

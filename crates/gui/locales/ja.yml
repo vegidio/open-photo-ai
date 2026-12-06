@@ -87,7 +87,7 @@ settings:
   storage:
     cache:
       title: "画像キャッシュ"
-      description: "開いた画像のプレビューと中間結果です。モデルには影響しません。"
+      description: "開いた画像のプレビューと中間結果。24時間ごとに削除されます。モデルは残ります。"
       free: "キャッシュを解放"
       empty: "キャッシュは空です"
     models:
@@ -311,8 +311,8 @@ models:
     md: "SD"
 removal:
   title: "オブジェクト除去"
-  covers: "%{model}、%{percent}%を除去"
-  coversLittle: "%{model}、1%未満を除去"
+  covers: "%{model}、%{percent}%を除去、%{quality}"
+  coversLittle: "%{model}、1%未満を除去、%{quality}"
   mode: "モード"
   paint: "塗る"
   erase: "消す"

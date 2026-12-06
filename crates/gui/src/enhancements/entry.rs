@@ -14,7 +14,7 @@ use rust_i18n::t;
 use crate::i18n::t_plural_with_in;
 use crate::images::ImageRecord;
 use crate::settings::Settings;
-use crate::settings::enhancements::{ModelChoice, Quality, model_options, resolved};
+use crate::settings::enhancements::{ModelChoice, model_options, quality_text_in, resolved};
 
 /// The one amount a family's enhancement carries, if any: the value its control sets.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -188,13 +188,8 @@ impl Enhancement {
     /// The faces read `2 Faces` while every face found is chosen and `1/2 Faces` otherwise, both plurals chosen by the
     /// total. Until the faces are known the line names the model alone.
     pub(crate) fn info_in(&self, locale: &str, faces: Option<(usize, usize)>) -> String {
-        let option = model_options(self.family).into_iter().find(|option| option.choice == self.model);
-        let name = option.as_ref().map_or(self.model.codename, |option| option.model);
-        let quality = match option.and_then(|option| option.quality) {
-            Some(Quality::Tier(key)) => t!(key, locale = locale).to_string(),
-            Some(Quality::Precision(precision)) => precision.as_str().to_string(),
-            None => self.model.precision.as_str().to_string(),
-        };
+        let name = self.model_name();
+        let quality = quality_text_in(self.family, self.model, locale);
 
         let intensity = |value: f64| {
             t!("enhancements.info", locale = locale, name = name, intensity = percent(value), quality = quality)

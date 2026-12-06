@@ -87,7 +87,7 @@ settings:
   storage:
     cache:
       title: "Bildcache"
-      description: "Vorschauen und Zwischenergebnisse geöffneter Bilder. Modelle sind nicht betroffen."
+      description: "Vorschauen und Zwischenergebnisse geöffneter Bilder, alle 24 Stunden geleert. Modelle bleiben erhalten."
       free: "Cache leeren"
       empty: "Cache ist leer"
     models:
@@ -320,8 +320,8 @@ models:
     md: "SD"
 removal:
   title: "Objekte entfernen"
-  covers: "%{model}, %{percent}% entfernt"
-  coversLittle: "%{model}, < 1% entfernt"
+  covers: "%{model}, %{percent}% entfernt, %{quality}"
+  coversLittle: "%{model}, < 1% entfernt, %{quality}"
   mode: "Modus"
   paint: "Malen"
   erase: "Radieren"

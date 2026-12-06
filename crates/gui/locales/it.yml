@@ -87,7 +87,7 @@ settings:
   storage:
     cache:
       title: "Cache delle immagini"
-      description: "Anteprime e risultati intermedi delle immagini aperte. I modelli non vengono toccati."
+      description: "Anteprime e risultati intermedi delle immagini aperte, svuotati ogni 24 ore. I modelli restano."
       free: "Svuota cache"
       empty: "Cache vuota"
     models:
@@ -329,8 +329,8 @@ models:
     md: "SD"
 removal:
   title: "Rimozione oggetti"
-  covers: "%{model}, %{percent}% rimosso"
-  coversLittle: "%{model}, < 1% rimosso"
+  covers: "%{model}, %{percent}% rimosso, %{quality}"
+  coversLittle: "%{model}, < 1% rimosso, %{quality}"
   mode: "Modalità"
   paint: "Dipingi"
   erase: "Cancella"

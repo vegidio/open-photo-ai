@@ -21,7 +21,7 @@ use rust_i18n::t;
 
 use crate::images::{Files, files};
 use crate::settings;
-use crate::settings::enhancements::{ModelChoice, model_options, resolved};
+use crate::settings::enhancements::{ModelChoice, model_options, quality_text_in, resolved};
 
 /// One image's mask, the share of the photograph it covers, and the removal it runs.
 #[derive(Debug, Clone)]
@@ -39,9 +39,10 @@ pub struct Kept {
 }
 
 impl Kept {
-    /// The model's name, as the catalogue gives it: "Dubai".
-    pub fn model_name(&self) -> &'static str {
-        self.model_name
+    /// The row's line, in the window's language: the model's name, the share removed and the model's quality.
+    pub fn line(&self) -> String {
+        let quality = quality_text_in(Family::ObjectRemoval, self.model, &rust_i18n::locale());
+        coverage_line(self.model_name, self.covered, &quality)
     }
 }
 
@@ -154,12 +155,12 @@ fn covered(removal: &Operation) -> f64 {
     mask.covered() as f64 / total as f64
 }
 
-/// The row's line for a mask covering `covered` of the photograph, removed by `model`: the model's name, then a whole
-/// percentage, or "< 1%" where that rounds to nothing.
-pub fn coverage_line(model: &str, covered: f64) -> String {
+/// The row's line for a mask covering `covered` of the photograph, removed by `model` at `quality`: the model's name,
+/// then a whole percentage, or "< 1%" where that rounds to nothing, then the quality, as every other row ends its line.
+pub fn coverage_line(model: &str, covered: f64, quality: &str) -> String {
     match (covered * 100.0).round() as u32 {
-        0 => t!("removal.coversLittle", model = model).to_string(),
-        percent => t!("removal.covers", model = model, percent = percent).to_string(),
+        0 => t!("removal.coversLittle", model = model, quality = quality).to_string(),
+        percent => t!("removal.covers", model = model, percent = percent, quality = quality).to_string(),
     }
 }
 
@@ -263,10 +264,10 @@ mod tests {
 
     #[test]
     fn the_line_is_a_whole_percentage_or_less_than_one() {
-        assert_eq!(coverage_line("Dubai", 0.25), "Dubai, 25% removed");
-        assert_eq!(coverage_line("Dubai", 0.996), "Dubai, 100% removed");
-        assert_eq!(coverage_line("Dubai", 0.0149), "Dubai, 1% removed");
-        assert_eq!(coverage_line("Dubai", 0.0049), "Dubai, < 1% removed");
+        assert_eq!(coverage_line("Dubai", 0.25, "HD"), "Dubai, 25% removed, HD");
+        assert_eq!(coverage_line("Dubai", 0.996, "HD"), "Dubai, 100% removed, HD");
+        assert_eq!(coverage_line("Dubai", 0.0149, "SD"), "Dubai, 1% removed, SD");
+        assert_eq!(coverage_line("Dubai", 0.0049, "SD"), "Dubai, < 1% removed, SD");
     }
 
     /// Dubai at the catalogue's `index`th option: 0 is HD (FP32), 1 is SD (FP16).
@@ -335,8 +336,8 @@ mod tests {
         masks.set(&files, Path::new(A), rows(25), dubai(1));
 
         let kept = masks.get(Path::new(A)).unwrap();
-        assert_eq!(kept.model_name(), "Dubai");
-        assert_eq!(coverage_line(kept.model_name(), kept.covered), "Dubai, 25% removed");
+        assert_eq!(kept.model_name, "Dubai");
+        assert_eq!(kept.line(), "Dubai, 25% removed, SD");
     }
 
     /// Times [`Masks::set`] on a 6000×4000 mask with three objects, the design's 16 ms budget for doing it on the UI

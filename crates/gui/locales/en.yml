@@ -87,7 +87,7 @@ settings:
   storage:
     cache:
       title: "Image cache"
-      description: "Previews and intermediate results of opened images. Models are not affected."
+      description: "Previews and intermediate results of opened images, cleared every 24 hours. Models are kept."
       free: "Free cache"
       empty: "Cache is empty"
     models:
@@ -320,8 +320,8 @@ models:
     md: "SD"
 removal:
   title: "Object Removal"
-  covers: "%{model}, %{percent}% removed"
-  coversLittle: "%{model}, < 1% removed"
+  covers: "%{model}, %{percent}% removed, %{quality}"
+  coversLittle: "%{model}, < 1% removed, %{quality}"
   mode: "Mode"
   paint: "Paint"
   erase: "Erase"

@@ -91,7 +91,7 @@ settings:
   storage:
     cache:
       title: "Caché de imágenes"
-      description: "Vistas previas y resultados intermedios de las imágenes abiertas. Los modelos no se ven afectados."
+      description: "Vistas previas y resultados intermedios de las imágenes abiertas; se borran cada 24 horas. Los modelos se conservan."
       free: "Liberar caché"
       empty: "Caché vacía"
     models:
@@ -333,8 +333,8 @@ models:
     md: "SD"
 removal:
   title: "Eliminar objetos"
-  covers: "%{model}, %{percent}% eliminado"
-  coversLittle: "%{model}, < 1% eliminado"
+  covers: "%{model}, %{percent}% eliminado, %{quality}"
+  coversLittle: "%{model}, < 1% eliminado, %{quality}"
   mode: "Modo"
   paint: "Pintar"
   erase: "Borrar"

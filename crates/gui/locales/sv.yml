@@ -87,7 +87,7 @@ settings:
   storage:
     cache:
       title: "Bildcache"
-      description: "Förhandsvisningar och mellanresultat för öppnade bilder. Modellerna påverkas inte."
+      description: "Förhandsvisningar och mellanresultat för öppnade bilder, rensas var 24:e timme. Modellerna behålls."
       free: "Töm cache"
       empty: "Cachen är tom"
     models:
@@ -320,8 +320,8 @@ models:
     md: "SD"
 removal:
   title: "Objektborttagning"
-  covers: "%{model}, %{percent} % borttaget"
-  coversLittle: "%{model}, < 1 % borttaget"
+  covers: "%{model}, %{percent} % borttaget, %{quality}"
+  coversLittle: "%{model}, < 1 % borttaget, %{quality}"
   mode: "Läge"
   paint: "Måla"
   erase: "Radera"

@@ -87,7 +87,7 @@ settings:
   storage:
     cache:
       title: "Кэш изображений"
-      description: "Превью и промежуточные результаты открытых изображений. Модели не затрагиваются."
+      description: "Превью и промежуточные результаты изображений, очищаются раз в 24 часа. Модели остаются."
       free: "Очистить кэш"
       empty: "Кэш пуст"
     models:
@@ -338,8 +338,8 @@ models:
     md: "SD"
 removal:
   title: "Удаление объектов"
-  covers: "%{model}, удалено %{percent}%"
-  coversLittle: "%{model}, удалено < 1%"
+  covers: "%{model}, удалено %{percent}%, %{quality}"
+  coversLittle: "%{model}, удалено < 1%, %{quality}"
   mode: "Режим"
   paint: "Рисовать"
   erase: "Стирать"

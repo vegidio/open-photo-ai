@@ -80,11 +80,7 @@ pub(crate) const WARNING_TOOLTIP: HoverOptions = HoverOptions {
 pub fn list(path: &Path, cx: &App) -> Option<Div> {
     let entries = enhancements(cx).read(cx).get(path).to_vec();
     let kept = crate::removal::store::get(path, cx);
-    let removal = kept.as_ref().map(|kept| RemovalRow {
-        path: path.to_path_buf(),
-        model: kept.model_name(),
-        covered: kept.covered,
-    });
+    let removal = kept.as_ref().map(|kept| RemovalRow { path: path.to_path_buf(), line: kept.line() });
     let operation = kept.as_ref().map(|kept| &kept.removal);
     if entries.is_empty() && removal.is_none() {
         return None;
@@ -117,10 +113,8 @@ pub fn list(path: &Path, cx: &App) -> Option<Div> {
 #[derive(IntoElement)]
 struct RemovalRow {
     path: PathBuf,
-    /// The catalogue's name of the model the removal runs at.
-    model: &'static str,
-    /// The share of the photograph the mask covers.
-    covered: f64,
+    /// The line under the name: the model, the share of the photograph the mask covers, and the model's quality.
+    line: String,
 }
 
 /// What the Object Removal row keeps between frames.
@@ -146,7 +140,7 @@ impl RenderOnce for RemovalRow {
         let theme = cx.theme();
         let app = cx.app_theme();
         let (border, secondary, input, foreground) = (theme.border, theme.secondary, theme.input, theme.foreground);
-        let line = crate::removal::store::coverage_line(self.model, self.covered);
+        let line = self.line;
         let name = t!(OBJECT_REMOVAL.name).to_string();
 
         let remove = remove_button(&key, &remove_focus, (secondary, input, foreground), {
@@ -1129,7 +1123,7 @@ mod tests {
         let removal = cx.debug_bounds("removal-row").expect("the Object Removal row is not drawn");
         let denoise = row(Family::Denoise, cx).expect("the denoise row is drawn");
         assert!(removal.bottom() <= denoise.top(), "the Object Removal row is not first");
-        assert!(cx.debug_bounds("removal-info:Dubai, 25% removed").is_some(), "the coverage line is not 25%");
+        assert!(cx.debug_bounds("removal-info:Dubai, 25% removed, HD").is_some(), "the coverage line is not 25%");
     }
 
     #[gpui::test]
@@ -1159,7 +1153,7 @@ mod tests {
         });
         cx.update(|_, cx| crate::removal::store::set(Path::new("/photos/a.jpg"), mask_of(5), cx));
         cx.run_until_parked();
-        assert!(cx.debug_bounds("removal-info:Dubai, < 1% removed").is_some());
+        assert!(cx.debug_bounds("removal-info:Dubai, < 1% removed, HD").is_some());
 
         let at = cx.debug_bounds("removal-row").expect("the row is drawn").center();
         cx.simulate_mouse_move(at, None, Modifiers::default());
