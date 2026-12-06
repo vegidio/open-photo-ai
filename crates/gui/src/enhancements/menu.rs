@@ -4,7 +4,9 @@
 //! enhancements in [`ENHANCEMENTS`] order. One the current image already carries stays in the menu, drawn unavailable,
 //! so the menu does not change shape under the pointer as a list is built up; Object Removal is unavailable in the same
 //! way while the image carries a mask. Choosing an enhancement closes the menu, then adds it to the current image's
-//! list without opening its options. Choosing Object Removal closes the menu and opens its dialog: it adds nothing.
+//! list without opening its options. Choosing Object Removal closes the menu and opens its dialog (screen
+//! 20b) directly, as the first mask is made there: it adds nothing. Once the image has a mask, its Object Removal row
+//! opens the row's options (screen 20a), whose Edit mask is the way back to the dialog.
 //!
 //! **Which GPUI-Kit layer, and why.** As `file_menu.rs` records: Kit's styled `PopupMenu` draws its items at its own
 //! 14px text and paddings, which this menu's 44px rows with 20px glyphs and 13px names do not use, and Kit's
@@ -473,7 +475,7 @@ mod tests {
         // One row drawn, and it is the upscale's: the rows are selected by their family's menu index.
         assert!(cx.debug_bounds("enhancement-row-6").is_some(), "the upscale's row is not drawn");
         assert!((0..6).all(|index| cx.debug_bounds(item_row(index)).is_none()), "another row is drawn");
-        assert!(cx.debug_bounds("enhancement-options").is_none(), "choosing opened the options");
+        assert!(cx.debug_bounds("row-options").is_none(), "choosing opened the options");
     }
 
     #[gpui::test]

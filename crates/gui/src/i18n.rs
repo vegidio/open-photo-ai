@@ -402,9 +402,20 @@ mod tests {
             "removal.undoHint",
             "removal.ctrlKey",
             "removal.zoomHint",
+            "removal.maskHelp",
+            "removal.editMask",
             "common.cancel",
             "common.apply",
         ]);
+    }
+
+    /// The Mask block's help (screen 20a) keeps the design's line break in every language, as the Faces help does.
+    #[test]
+    fn the_mask_help_is_two_lines_in_every_locale() {
+        for language in LANGUAGES {
+            let help = catalogue(language).get("removal.maskHelp").cloned().unwrap_or_default();
+            assert_eq!(help.matches('\n').count(), 1, "{language}: removal.maskHelp is {help:?}");
+        }
     }
 
     /// The export results' strings (`gui-export-3`) are in every language, and the write failure names its file and

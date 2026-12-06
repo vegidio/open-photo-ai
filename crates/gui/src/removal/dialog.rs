@@ -1,4 +1,4 @@
-//! The Object Removal dialog (screen 20a): the canvas, and a column of the mode, the tool and the brush, the mask's
+//! The Object Removal dialog (screen 20b): the canvas, and a column of the mode, the tool and the brush, the mask's
 //! colour and opacity, Clear mask, the zoom hint, and Cancel and Apply.
 //!
 //! **Layout.** The card stands 32px in from every edge of the window, a title bar with its close control over a row:
@@ -59,7 +59,7 @@ const OPACITY_WIDTH: Pixels = px(76.0);
 /// The dialog's key context, where Undo and Redo are bound.
 pub const CONTEXT: &str = "ObjectRemoval";
 
-/// The five colours the picker features, screen 20a's: red, magenta, blue, green and yellow.
+/// The five colours the picker features, screen 20b's: red, magenta, blue, green and yellow.
 const FEATURED: [u32; 5] = [0xef4444, 0xd946ef, 0x3b82f6, 0x22c55e, 0xfacc15];
 
 actions!(object_removal, [Undo, Redo]);
@@ -538,7 +538,7 @@ impl RemovalDialog {
             .border_color(border)
             .bg(card)
             .p_4()
-            // The controls scroll, as 20a's column does, and Cancel and Apply stay pinned under them: at the window's
+            // The controls scroll, as 20b's column does, and Cancel and Apply stay pinned under them: at the window's
             // smallest height the controls are taller than the card.
             .child(
                 div()
@@ -581,7 +581,7 @@ impl RemovalDialog {
                                     }),
                             ),
                     )
-                    // Screen 20a: the undo keys, then the zoom and the Space pan, 8px apart.
+                    // Screen 20b: the undo keys, then the zoom and the Space pan, 8px apart.
                     .child(
                         div()
                             .debug_selector(|| "removal-hints".into())

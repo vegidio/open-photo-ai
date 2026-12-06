@@ -339,6 +339,8 @@ removal:
   hintPaintAuto: "Klicken Sie auf ein Objekt, um es zur Maske hinzuzufügen. Seine Kanten werden automatisch erkannt."
   hintEraseAuto: "Klicken Sie auf ein maskiertes Objekt, um es aus der Maske zu nehmen. Seine Kanten werden automatisch erkannt."
   mask: "Maske"
+  maskHelp: "Sie können Silhouetten erstellen,\ndie zu entfernende Objekte markieren."
+  editMask: "Maske bearbeiten"
   colour: "Maskenfarbe"
   opacity: "Maskendeckkraft"
   clear: "Maske löschen"

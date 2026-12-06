@@ -1,8 +1,9 @@
-//! The frame an enhancement's options open in (screens 11 and 13), and the choice of controls by family.
+//! The frame a row's options open in (screens 11, 13 and 20a), and the choice of controls by family.
 //!
 //! A titled panel anchored to its row: 296px wide, opening to the left of the sidebar with a 16px gap, its top edge
-//! level with the row's vertical centre, kept inside the window. A 40px header holds the enhancement's name and a close
-//! control, and the body below it holds the family's controls. Escape, the close control, or a press outside closes
+//! level with the row's vertical centre, kept inside the window. A 40px header holds the row's name and a close
+//! control, and the body below it holds the family's controls. An enhancement's row and an image's Object Removal row
+//! open the same panel, each with its [`Subject`]. Escape, the close control, or a press outside closes
 //! it, and focus returns to the row.
 //!
 //! **Which GPUI-Kit layer, and why.** As `menu.rs` records for the add menu: Kit's styled popover places itself only by
@@ -24,8 +25,8 @@ use gpui_kit::*;
 use opai::Family;
 use rust_i18n::t;
 
-use super::Enhancement;
 use super::intensity::{IntensityControl, IntensityField};
+pub use super::model_tray::Subject;
 use super::model_tray::{self, ModelTray};
 use super::scale::{self, ScaleControl, ScaleField};
 use crate::settings::enhancements::presented;
@@ -70,41 +71,44 @@ pub(super) struct Fields<'a> {
     pub intensity: Option<&'a Entity<IntensityField>>,
 }
 
-/// The open panel of `enhancement` on the image at `path`, beside the row laid out at `row`, its controls editing
-/// through the row's `fields`.
+/// The open panel of `subject` on the image at `path`, beside the row laid out at `row`, its controls editing through
+/// the row's `fields`.
 pub(super) fn panel(
     path: &Path,
-    enhancement: Enhancement,
+    subject: Subject,
     popover: &Entity<PopoverState>,
     row: Bounds<Pixels>,
     fields: Fields<'_>,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
-    let Some(presented) = presented(enhancement.family) else {
+    let Some(presented) = presented(subject.family()) else {
         return div().into_any_element();
     };
     let title = t!(presented.name).to_string();
 
     // The family's controls: the only place this crate chooses options by family.
-    let tray = ModelTray::new("enhancement-options-tray", path, enhancement).into_any_element();
+    let tray = ModelTray::new("row-options-tray", path, subject).into_any_element();
     // 1px tall: Kit draws the line absolutely inside a box with no height of its own.
     let separator = || Separator::horizontal().color(cx.theme().border).w_full().h(px(1.0)).into_any_element();
-    let body: Vec<AnyElement> = match (enhancement.family, fields.scale, fields.intensity) {
-        (Family::Upscale, Some(scale), _) => {
-            vec![tray, separator(), ScaleControl::new(scale, enhancement).into_any_element()]
-        }
-        // The amount, Bias or Strength: the row makes an intensity field only for an entry whose amount has a kind.
-        (_, _, Some(intensity)) => {
-            vec![tray, separator(), IntensityControl::new(intensity, enhancement).into_any_element()]
-        }
-        (Family::FaceRecovery, _, _) => vec![tray, separator(), faces_block(path, popover, cx)],
-        _ => vec![tray],
+    let body: Vec<AnyElement> = match subject {
+        Subject::Removal(_) => vec![tray, separator(), mask_block(path, popover, cx)],
+        Subject::Enhancement(enhancement) => match (enhancement.family, fields.scale, fields.intensity) {
+            (Family::Upscale, Some(scale), _) => {
+                vec![tray, separator(), ScaleControl::new(scale, enhancement).into_any_element()]
+            }
+            // The amount, Bias or Strength: the row makes an intensity field only for an entry whose amount has a kind.
+            (_, _, Some(intensity)) => {
+                vec![tray, separator(), IntensityControl::new(intensity, enhancement).into_any_element()]
+            }
+            (Family::FaceRecovery, _, _) => vec![tray, separator(), faces_block(path, popover, cx)],
+            _ => vec![tray],
+        },
     };
 
-    let close_focus = focus_handle(&ElementId::Name("enhancement-options-close".into()), window, cx);
+    let close_focus = focus_handle(&ElementId::Name("row-options-close".into()), window, cx);
     let close = modal::close_button(
-        "enhancement-options-close",
+        "row-options-close",
         {
             let popover = popover.clone();
             move |window, cx| popup::dismiss(&popover, window, cx)
@@ -137,8 +141,8 @@ pub(super) fn panel(
 
     // A press anywhere else closes it, the row's included: the row then sees the panel has already closed and leaves it
     // closed. Its top edge sits at the row's centre.
-    let surface = popup::surface("enhancement-options", popover, CONTEXT, PANEL_RADIUS, cx)
-        .debug_selector(|| "enhancement-options".into())
+    let surface = popup::surface("row-options", popover, CONTEXT, PANEL_RADIUS, cx)
+        .debug_selector(|| "row-options".into())
         .w(PANEL_WIDTH)
         .overflow_hidden()
         .child(header)
@@ -147,8 +151,50 @@ pub(super) fn panel(
     popup::beside_left(row, PANEL_ALIGN, PANEL_GAP, surface).into_any_element()
 }
 
-/// The line height of the Faces block's 13px text: 1.5.
-const FACES_LINE: Pixels = px(19.5);
+/// The line height of the Faces and Mask blocks' 13px text: 1.5.
+const BLOCK_LINE: Pixels = px(19.5);
+
+/// A block under the tray (screens 14 and 20a): the 13px `heading`, the centred two-line `help` in the muted colour,
+/// and `button` at full width, its wrapper carrying `button_selector` so a test reads what is drawn.
+fn help_block(
+    selector: &'static str,
+    heading: String,
+    help: String,
+    button: Button,
+    button_selector: String,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .debug_selector(move || selector.into())
+        .flex()
+        .flex_col()
+        .gap_2p5()
+        .child(div().text_size(TEXT_13).line_height(BLOCK_LINE).child(heading))
+        .child(
+            div()
+                .text_center()
+                .text_size(TEXT_13)
+                .line_height(BLOCK_LINE)
+                .text_color(theme.muted_foreground)
+                .child(help),
+        )
+        .child(div().w_full().debug_selector(move || button_selector.clone()).child(button))
+        .into_any_element()
+}
+
+/// The full-width outline button the Faces and Mask blocks end in, reading `label`.
+fn block_button(id: &'static str, label: String, cx: &App) -> Button {
+    Button::new(id)
+        .variant(ButtonVariant::Secondary)
+        .label(label)
+        .w_full()
+        .h_9()
+        .border_1()
+        .border_color(cx.theme().input)
+        .font_weight(FontWeight::NORMAL)
+        .label_size(TEXT_13)
+}
 
 /// Face recovery's Faces block (screen 14): the heading, the centred two-line help, and a
 /// full-width button carrying how many faces the run restores, which closes the panel and opens the Select faces
@@ -159,56 +205,48 @@ fn faces_block(path: &Path, popover: &Entity<PopoverState>, cx: &App) -> AnyElem
     let chosen = counts.map_or(0, |(_, chosen)| chosen);
     let enabled = counts.is_some_and(|(found, _)| found > 0);
     let label = t!("enhancements.faceSelector.button", count = chosen).to_string();
-    let theme = cx.theme();
 
-    let button = Button::new("select-faces")
-        .variant(ButtonVariant::Secondary)
-        .label(label.clone())
-        .disabled(!enabled)
-        .w_full()
-        .h_9()
-        .border_1()
-        .border_color(theme.input)
-        .font_weight(FontWeight::NORMAL)
-        .label_size(TEXT_13)
-        .on_click({
-            let (path, popover) = (path.to_path_buf(), popover.clone());
-            // The panel goes first, so only one surface is on screen.
-            move |_, window, cx| {
-                popup::dismiss(&popover, window, cx);
-                crate::faces::open(&path, cx);
-            }
-        });
+    let button = block_button("select-faces", label.clone(), cx).disabled(!enabled).on_click({
+        let (path, popover) = (path.to_path_buf(), popover.clone());
+        // The panel goes first, so only one surface is on screen.
+        move |_, window, cx| {
+            popup::dismiss(&popover, window, cx);
+            crate::faces::open(&path, cx);
+        }
+    });
 
-    div()
-        .debug_selector(|| "faces-block".into())
-        .flex()
-        .flex_col()
-        .gap_2p5()
-        .child(
-            div()
-                .text_size(TEXT_13)
-                .line_height(FACES_LINE)
-                .child(t!("enhancements.faceSelector.title").to_string()),
-        )
-        .child(
-            div()
-                .text_center()
-                .text_size(TEXT_13)
-                .line_height(FACES_LINE)
-                .text_color(theme.muted_foreground)
-                .child(t!("enhancements.faceSelector.help").to_string()),
-        )
-        // Its state and label in its selector, so a test reads what is drawn.
-        .child(
-            div()
-                .w_full()
-                .debug_selector(move || {
-                    format!("select-faces:{}:{label}", if enabled { "enabled" } else { "disabled" })
-                })
-                .child(button),
-        )
-        .into_any_element()
+    help_block(
+        "faces-block",
+        t!("enhancements.faceSelector.title").to_string(),
+        t!("enhancements.faceSelector.help").to_string(),
+        button,
+        format!("select-faces:{}:{label}", if enabled { "enabled" } else { "disabled" }),
+        cx,
+    )
+}
+
+/// Object Removal's Mask block (screen 20a): the heading, the centred two-line help, and a full-width Edit mask button,
+/// which closes the panel and opens the Object Removal dialog on the image's mask. Always available: the row it opens
+/// from exists only while the image carries a mask. It writes nothing itself.
+fn mask_block(path: &Path, popover: &Entity<PopoverState>, cx: &App) -> AnyElement {
+    let label = t!("removal.editMask").to_string();
+    let button = block_button("edit-mask", label.clone(), cx).on_click({
+        let (path, popover) = (path.to_path_buf(), popover.clone());
+        // The panel goes first, so only one surface is on screen.
+        move |_, window, cx| {
+            popup::dismiss(&popover, window, cx);
+            crate::removal::open(&path, cx);
+        }
+    });
+
+    help_block(
+        "mask-block",
+        t!("removal.mask").to_string(),
+        t!("removal.maskHelp").to_string(),
+        button,
+        format!("edit-mask:{label}"),
+        cx,
+    )
 }
 
 /// What the tests of the panel and its controls share: a shell with one image open, and the way to open a row's panel.
@@ -269,7 +307,7 @@ pub(crate) mod testing {
     }
 
     pub fn panel(cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
-        cx.debug_bounds("enhancement-options")
+        cx.debug_bounds("row-options")
     }
 
     pub fn click(selector: &str, cx: &mut VisualTestContext) {
@@ -284,6 +322,29 @@ pub(crate) mod testing {
         cx.simulate_click(at, Modifiers::default());
         cx.run_until_parked();
         panel(cx).unwrap_or_else(|| panic!("a click did not open {family:?}'s options"))
+    }
+
+    /// A mask over the 1600×1200 photograph with its top `rows` rows covered: 300 is a quarter.
+    pub fn mask_of(rows: u32) -> opai::Mask {
+        let mut mask = opai::Mask::new(1600, 1200);
+        for y in 0..rows {
+            for x in 0..1600 {
+                mask.coverage_mut().put_pixel(x, y, image::Luma([255]));
+            }
+        }
+        mask
+    }
+
+    /// Records a mask covering a quarter of the image at `path`, as the dialog's Apply does.
+    pub fn apply_mask(path: &str, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| crate::removal::store::set(Path::new(path), mask_of(300), cx));
+        cx.run_until_parked();
+    }
+
+    /// Opens the Object Removal row's panel with a click on the row.
+    pub fn open_removal(cx: &mut VisualTestContext) -> Bounds<Pixels> {
+        click("removal-row-trigger", cx);
+        panel(cx).expect("a click did not open the Object Removal row's options")
     }
 }
 
@@ -313,7 +374,7 @@ mod tests {
         assert_eq!(panel.size.width, PANEL_WIDTH);
         assert!((panel.right() - (upscale.left() - PANEL_GAP)).abs() <= px(0.5), "{panel:?} beside {upscale:?}");
         assert!((panel.top() - (upscale.top() + PANEL_ALIGN)).abs() <= px(0.5), "{panel:?} beside {upscale:?}");
-        let close = bounds("enhancement-options-close", cx);
+        let close = bounds("row-options-close", cx);
         assert_eq!(close.size.width, px(28.0));
         // The header is 40px, the close control centred in it, 6px in from the panel's right edge (1px border).
         assert!(
@@ -343,7 +404,7 @@ mod tests {
         add(Family::Denoise, cx);
 
         open(Family::Denoise, cx);
-        click("enhancement-options-close", cx);
+        click("row-options-close", cx);
         assert!(panel(cx).is_none(), "the close control did not close the panel");
 
         open(Family::Denoise, cx);
@@ -367,7 +428,7 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         open(Family::Upscale, cx);
-        click("enhancement-options-close", cx);
+        click("row-options-close", cx);
 
         assert_eq!(written.get(), 0, "opening or closing the panel wrote the list");
         assert_eq!(scripted.run_count(), 1, "opening or closing the panel started a run");
@@ -453,10 +514,37 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         open(Family::Denoise, cx);
-        click("enhancement-options-close", cx);
+        click("row-options-close", cx);
 
         assert_eq!(written.get(), 0, "opening or closing the panel wrote the list");
         assert_eq!(scripted.run_count(), runs, "opening or closing the panel started a run");
+    }
+
+    // ── Object Removal ──────────────────────────────────────────────────────────────────────────────────────────────
+
+    #[gpui::test]
+    fn the_mask_block_sits_under_a_separator_below_the_tray(cx: &mut TestAppContext) {
+        use super::testing::{A, apply_mask, open_removal};
+
+        let (_, cx) = shell(cx);
+        cx.simulate_resize(gpui_kit::size(px(1280.0), px(1200.0)));
+        apply_mask(A, cx);
+        let panel = open_removal(cx);
+
+        assert_eq!(panel.size.width, PANEL_WIDTH);
+        let removal = bounds("removal-row", cx);
+        assert!((panel.right() - (removal.left() - PANEL_GAP)).abs() <= px(0.5), "{panel:?} beside {removal:?}");
+        assert!((panel.top() - (removal.top() + PANEL_ALIGN)).abs() <= px(0.5), "{panel:?} beside {removal:?}");
+        // The body's 16px gap either side of the 1px separator, as the Faces block sits.
+        let (tray, block) = (bounds("model-tray", cx), bounds("mask-block", cx));
+        let between = block.top() - tray.bottom();
+        assert!((between - px(33.0)).abs() <= px(0.5), "the tray and the Mask block are {between:?} apart");
+        // Edit mask spans the block, 36px tall, and is always available.
+        let button = bounds("edit-mask:Edit mask", cx);
+        assert_eq!(button.size.width, block.size.width, "Edit mask is not full width");
+        assert!((button.size.height - px(36.0)).abs() <= px(0.5), "Edit mask is {button:?}");
+        assert!(cx.debug_bounds("scale-control").is_none() && cx.debug_bounds("intensity-control").is_none());
+        assert!(cx.debug_bounds("faces-block").is_none(), "the removal's panel shows the Faces block");
     }
 
     // ── Face recovery ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -539,7 +627,7 @@ mod tests {
         open(Family::FaceRecovery, cx);
         close_panel(cx);
         open(Family::FaceRecovery, cx);
-        click("enhancement-options-close", cx);
+        click("row-options-close", cx);
 
         assert_eq!(written.get(), 0, "opening or closing the panel wrote the list or the faces");
         assert_eq!(scripted.run_count(), runs, "opening or closing the panel started a run");

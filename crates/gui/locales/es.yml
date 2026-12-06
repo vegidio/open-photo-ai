@@ -352,6 +352,8 @@ removal:
   hintPaintAuto: "Haz clic en un objeto para añadirlo a la máscara. Sus bordes se detectan automáticamente."
   hintEraseAuto: "Haz clic en un objeto enmascarado para quitarlo de la máscara. Sus bordes se detectan automáticamente."
   mask: "Máscara"
+  maskHelp: "Puedes crear siluetas que indiquen\nlos objetos que quieres eliminar."
+  editMask: "Editar máscara"
   colour: "Color de la máscara"
   opacity: "Opacidad de la máscara"
   clear: "Borrar máscara"

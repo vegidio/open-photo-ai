@@ -10,7 +10,7 @@
 //! An item can carry a tooltip, shown above it on hover while the control is enabled. The control keeps the one overlay
 //! its items' tooltips share.
 //!
-//! **Labelled** ([`SegmentedControl::labelled`]) is the Object Removal dialog's Mode and Tool (screen 20a): the items
+//! **Labelled** ([`SegmentedControl::labelled`]) is the Object Removal dialog's Mode and Tool (screen 20b): the items
 //! share the control's whole width, each 32px tall with its 15px icon and its name in 13px text, on a `background` tray
 //! padded 4px and rounded 8px. An item can be disabled on its own ([`Segment::disabled`]): it fades to 50%, takes no
 //! press, and keeps its tooltip, which says why.

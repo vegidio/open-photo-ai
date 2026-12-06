@@ -128,6 +128,25 @@ impl Masks {
         !unchanged
     }
 
+    /// Switches the removal of the image at `path` to `model`, rebuilt over the mask it keeps: the mask and the share it
+    /// covers stay. Answers whether anything changed: `model` already kept, a path with no mask, or a model the
+    /// catalogue refuses is no change.
+    pub fn set_model(&mut self, path: &Path, model: ModelChoice) -> bool {
+        let Some(kept) = self.masks.get_mut(path) else {
+            return false;
+        };
+        if kept.model == model {
+            return false;
+        }
+        let Some(removal) = build(model, &kept.mask) else {
+            return false;
+        };
+        kept.model = model;
+        kept.model_name = model_name(model);
+        kept.removal = removal;
+        true
+    }
+
     /// Discards the mask of the image at `path`. Answers whether it had one.
     pub fn remove(&mut self, path: &Path) -> bool {
         self.masks.remove(path).is_some()
@@ -215,6 +234,18 @@ pub fn set(path: &Path, mask: Mask, cx: &mut App) {
     let files = files::files(cx);
     masks(cx).update(cx, |masks, cx| {
         if masks.set(files.read(cx), path, mask, default) {
+            cx.emit(Remasked(path.to_path_buf()));
+            cx.notify();
+        }
+    });
+}
+
+/// Switches the removal of the image at `path` to `model`, as [`Masks::set_model`] decides, and on a change emits
+/// [`Remasked`] and then notifies, so the run re-runs the image and face detection looks at the new removed pixels.
+/// Settings' default is neither read nor written.
+pub fn set_model(path: &Path, model: ModelChoice, cx: &mut App) {
+    masks(cx).update(cx, |masks, cx| {
+        if masks.set_model(path, model) {
             cx.emit(Remasked(path.to_path_buf()));
             cx.notify();
         }
@@ -340,6 +371,55 @@ mod tests {
         assert_eq!(kept.line(), "Dubai, 25% removed, SD");
     }
 
+    #[test]
+    fn switching_the_model_rebuilds_the_removal_and_keeps_the_mask() {
+        let files = open_files();
+        let mut masks = Masks::default();
+        masks.set(&files, Path::new(A), rows(25), dubai(0));
+        masks.set(&files, Path::new(B), rows(40), dubai(0));
+        let before = masks.get(Path::new(A)).unwrap().clone();
+        let abu_dhabi_sd = model_options(Family::ObjectRemoval)[3].choice;
+        assert_eq!(abu_dhabi_sd.codename, "abudhabi", "the catalogue's fourth option moved");
+
+        assert!(masks.set_model(Path::new(A), abu_dhabi_sd));
+
+        let after = masks.get(Path::new(A)).unwrap();
+        assert_eq!(after.model, abu_dhabi_sd);
+        assert_ne!(after.removal, before.removal, "the removal was not rebuilt");
+        assert_eq!(after.removal.precision(), abu_dhabi_sd.precision);
+        assert_eq!(after.covered, before.covered, "the switch changed the coverage");
+        assert!(Arc::ptr_eq(&after.mask, &before.mask), "the switch replaced the mask");
+        assert_eq!(after.line(), "Abu Dhabi, 25% removed, SD");
+        assert_eq!(masks.get(Path::new(B)).unwrap().model, dubai(0), "another image's removal switched");
+    }
+
+    #[test]
+    fn switching_to_the_kept_model_or_on_a_path_with_no_mask_is_no_change() {
+        let files = open_files();
+        let mut masks = Masks::default();
+        masks.set(&files, Path::new(A), rows(25), dubai(0));
+        let before = masks.removal(Path::new(A)).cloned();
+
+        assert!(!masks.set_model(Path::new(A), dubai(0)), "the kept model was a change");
+        assert_eq!(masks.removal(Path::new(A)).cloned(), before);
+        assert!(!masks.set_model(Path::new(B), dubai(1)), "a path with no mask was a change");
+        assert!(!masks.contains(Path::new(B)), "switching made a mask");
+    }
+
+    #[test]
+    fn a_mask_set_after_a_switch_keeps_the_switched_model() {
+        let files = open_files();
+        let mut masks = Masks::default();
+        masks.set(&files, Path::new(A), rows(25), dubai(0));
+        masks.set_model(Path::new(A), dubai(1));
+
+        // The default passed is Dubai HD; the image's switched model wins.
+        assert!(masks.set(&files, Path::new(A), rows(40), dubai(0)));
+        let kept = masks.get(Path::new(A)).unwrap();
+        assert_eq!(kept.model, dubai(1));
+        assert_eq!(kept.removal.precision(), dubai(1).precision);
+    }
+
     /// Times [`Masks::set`] on a 6000×4000 mask with three objects, the design's 16 ms budget for doing it on the UI
     /// thread. Release only: `cargo test --release -p gui -- --ignored masks_set_timing --nocapture`.
     #[test]
@@ -424,5 +504,30 @@ mod tests {
 
         assert!(run_woken.get() > 0, "a mask change did not wake the run");
         assert_eq!(autopilot_woken.get(), 0, "a mask change woke Autopilot");
+    }
+
+    #[gpui::test]
+    fn a_switch_emits_remasked_once_and_leaves_settings_alone(cx: &mut TestAppContext) {
+        let cx = admitted(cx);
+        cx.update(|_, cx| set(Path::new(A), rows(30), cx));
+        cx.run_until_parked();
+        let settings_before = cx.update(|_, cx| settings::get(cx).models.get(Family::ObjectRemoval));
+        let remasked = Rc::new(Cell::new(0));
+        let _held = cx.update(|_, cx| {
+            let remasked = remasked.clone();
+            cx.subscribe(&masks(cx), move |_, event: &Remasked, _| {
+                assert_eq!(event.0, Path::new(A));
+                remasked.set(remasked.get() + 1);
+            })
+        });
+
+        cx.update(|_, cx| set_model(Path::new(A), dubai(1), cx));
+        cx.update(|_, cx| set_model(Path::new(A), dubai(1), cx));
+        cx.run_until_parked();
+
+        assert_eq!(remasked.get(), 1, "a switch and a repeat did not emit exactly once");
+        assert_eq!(cx.update(|_, cx| get(Path::new(A), cx)).unwrap().model, dubai(1));
+        let settings_after = cx.update(|_, cx| settings::get(cx).models.get(Family::ObjectRemoval));
+        assert_eq!(settings_after, settings_before, "a switch wrote Settings' default");
     }
 }

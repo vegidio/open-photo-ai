@@ -330,6 +330,8 @@ removal:
   hintPaintAuto: "Klik sebuah objek untuk menambahkannya ke masker. Tepinya dideteksi secara otomatis."
   hintEraseAuto: "Klik objek bermasker untuk mengeluarkannya dari masker. Tepinya dideteksi secara otomatis."
   mask: "Masker"
+  maskHelp: "Anda dapat membuat siluet\nyang menandai objek untuk dihapus."
+  editMask: "Edit masker"
   colour: "Warna masker"
   opacity: "Opasitas masker"
   clear: "Kosongkan masker"

@@ -5,7 +5,8 @@
 //! - [`store`]: the [`Masks`](store::Masks) entity, one mask per open image, beside the framings.
 //! - [`prefs`]: the remembered mode, tool, brush size, colour and opacity.
 //! - [`canvas`]: the raw-GPUI element the photograph, the mask and the brush ring are drawn and painted in.
-//! - [`dialog`]: the dialog the shell draws over the frame (screen 20a).
+//! - [`dialog`]: the dialog the shell draws over the frame (screen 20b). It is opened from the add-enhancement
+//!   menu and from the Edit mask control of the Object Removal row's options (screen 20a).
 //! - this module: the vocabulary they share, and [`open`], how anything asks the shell to open the dialog.
 //!
 //! An applied mask is an output: the run, the export and face detection read the image's removal from [`store`]. It

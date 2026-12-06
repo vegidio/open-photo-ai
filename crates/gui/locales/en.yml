@@ -339,6 +339,8 @@ removal:
   hintPaintAuto: "Click an object to add it to the mask. Its edges are found automatically."
   hintEraseAuto: "Click a masked object to take it out of the mask. Its edges are found automatically."
   mask: "Mask"
+  maskHelp: "You can create silhouettes\nindicating objects to be removed."
+  editMask: "Edit mask"
   colour: "Mask colour"
   opacity: "Mask opacity"
   clear: "Clear mask"

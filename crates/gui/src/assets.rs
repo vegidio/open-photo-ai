@@ -160,15 +160,15 @@ icons! {
     /// Lucide's `eraser` as the design draws it (screen 10a), at stroke 1.5: Object Removal's, in the add menu and its
     /// row.
     ERASER = "eraser.svg";
-    /// The same eraser at stroke 1.6: the Object Removal dialog's Erase mode (screen 20a).
+    /// The same eraser at stroke 1.6: the Object Removal dialog's Erase mode (screen 20b).
     REMOVAL_ERASE = "removal-erase.svg";
-    /// Lucide's `paintbrush` as screen 20a draws it, at stroke 1.6: the dialog's Paint mode.
+    /// Lucide's `paintbrush` as screen 20b draws it, at stroke 1.6: the dialog's Paint mode.
     REMOVAL_PAINT = "removal-paint.svg";
-    /// Two concentric circles, at stroke 1.6: the dialog's Brush tool (screen 20a).
+    /// Two concentric circles, at stroke 1.6: the dialog's Brush tool (screen 20b).
     REMOVAL_BRUSH = "removal-brush.svg";
-    /// A pointer with a tail, at stroke 1.6: the dialog's Auto tool (screen 20a).
+    /// A pointer with a tail, at stroke 1.6: the dialog's Auto tool (screen 20b).
     REMOVAL_AUTO = "removal-auto.svg";
-    /// A trash can as screen 20a draws it, at stroke 1.6: the dialog's Clear mask.
+    /// A trash can as screen 20b draws it, at stroke 1.6: the dialog's Clear mask.
     REMOVAL_CLEAR = "removal-clear.svg";
 }
 

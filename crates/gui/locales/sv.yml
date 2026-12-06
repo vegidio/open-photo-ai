@@ -339,6 +339,8 @@ removal:
   hintPaintAuto: "Klicka på ett objekt för att lägga till det i masken. Dess kanter hittas automatiskt."
   hintEraseAuto: "Klicka på ett maskerat objekt för att ta bort det ur masken. Dess kanter hittas automatiskt."
   mask: "Mask"
+  maskHelp: "Du kan skapa silhuetter som\nmarkerar objekt som ska tas bort."
+  editMask: "Redigera masken"
   colour: "Maskfärg"
   opacity: "Maskens opacitet"
   clear: "Rensa masken"

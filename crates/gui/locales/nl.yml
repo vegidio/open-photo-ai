@@ -339,6 +339,8 @@ removal:
   hintPaintAuto: "Klik op een object om het aan het masker toe te voegen. De randen worden automatisch gevonden."
   hintEraseAuto: "Klik op een gemaskeerd object om het uit het masker te halen. De randen worden automatisch gevonden."
   mask: "Masker"
+  maskHelp: "Je kunt silhouetten maken die\nte verwijderen objecten aangeven."
+  editMask: "Masker bewerken"
   colour: "Maskerkleur"
   opacity: "Maskerdekking"
   clear: "Masker wissen"

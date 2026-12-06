@@ -13,9 +13,13 @@
 //! edge whose hover tooltip explains the skip. With the pointer on the row the icon moves left of the remove control,
 //! which keeps its own place and behaviour, so both stay reachable.
 //!
+//! **The Object Removal row** of an image that carries a mask is drawn first, and is the trigger for the same panel
+//! (screen 20a), which edits the image's removal rather than a list entry: its model, and through Edit mask the mask.
+//!
 //! The row is Kit's base `Button`, which owns its focus, its role and Enter/Space activation. The panel's open state is
-//! a Kit base `PopoverState` the row keeps under its key, with the upscale's Scale field or the amount field of a bias
-//! or a strength beside it, so both survive the re-render an edit causes and leave with the row.
+//! a Kit base `PopoverState` the row keeps under its key ([`RowCore`], which both kinds of row share), with the
+//! upscale's Scale field or the amount field of a bias or a strength beside it, so both survive the re-render an edit
+//! causes and leave with the row.
 
 use std::path::{Path, PathBuf};
 
@@ -27,9 +31,11 @@ use opai::Family;
 use rust_i18n::t;
 
 use super::intensity::{IntensityField, Kind};
+use super::options::Subject;
 use super::scale::ScaleField;
 use super::{Enhancement, enhancements, options, run, skipped};
 use crate::assets::icon;
+use crate::settings::enhancements::ModelChoice;
 use crate::settings::enhancements::{ENHANCEMENTS, OBJECT_REMOVAL};
 use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::tooltip::{self, Align, HoverOptions};
@@ -80,7 +86,9 @@ pub(crate) const WARNING_TOOLTIP: HoverOptions = HoverOptions {
 pub fn list(path: &Path, cx: &App) -> Option<Div> {
     let entries = enhancements(cx).read(cx).get(path).to_vec();
     let kept = crate::removal::store::get(path, cx);
-    let removal = kept.as_ref().map(|kept| RemovalRow { path: path.to_path_buf(), line: kept.line() });
+    let removal =
+        kept.as_ref()
+            .map(|kept| RemovalRow { path: path.to_path_buf(), line: kept.line(), model: kept.model });
     let operation = kept.as_ref().map(|kept| &kept.removal);
     if entries.is_empty() && removal.is_none() {
         return None;
@@ -108,34 +116,36 @@ pub fn list(path: &Path, cx: &App) -> Option<Div> {
 }
 
 /// The Object Removal row of an image that carries a mask: the eraser, the name, the model that removes what is masked
-/// and the share of the photograph the mask covers. Operating it opens the Object Removal dialog on the mask, and its ✕
-/// discards the mask. Drawn with the hover, focus and ✕ reveal of every other row.
+/// and the share of the photograph the mask covers. Operating it opens its options (screen 20a): the model tray, and
+/// the Mask block whose Edit mask opens the Object Removal dialog on the mask. Its ✕ discards the mask. Drawn with the
+/// hover, focus, ✕ reveal and panel of every other row.
 #[derive(IntoElement)]
 struct RemovalRow {
     path: PathBuf,
     /// The line under the name: the model, the share of the photograph the mask covers, and the model's quality.
     line: String,
+    /// The model the image's removal runs, which its options show as chosen.
+    model: ModelChoice,
 }
 
-/// What the Object Removal row keeps between frames.
+/// What the Object Removal row keeps between frames: only what every row keeps.
 struct RemovalRowState {
-    hovered: bool,
-    trigger: FocusHandle,
-    remove: FocusHandle,
+    core: RowCore,
+    _popover: Subscription,
 }
 
 impl RenderOnce for RemovalRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = SharedString::from(format!("removal-row-{}", self.path.display()));
-        let state = window.use_keyed_state(ElementId::Name(key.clone()), cx, |_, cx| RemovalRowState {
-            hovered: false,
-            trigger: cx.focus_handle(),
-            remove: cx.focus_handle(),
+        let state = window.use_keyed_state(ElementId::Name(key.clone()), cx, |_, cx| {
+            let core = RowCore::new(cx);
+            // The panel opening or closing redraws the view the row is in, which the keyed state notifies.
+            let subscription = cx.observe(&core.popover, |_, _, cx| cx.notify());
+            RemovalRowState { core, _popover: subscription }
         });
-        let (hovered, trigger_focus, remove_focus) = {
-            let state = state.read(cx);
-            (state.hovered, state.trigger.clone(), state.remove.clone())
-        };
+        let RowCore { hovered, trigger: trigger_focus, remove: remove_focus, popover, bounds } =
+            state.read(cx).core.clone();
+        let open = popover.read(cx).is_open();
         let revealed = hovered || keyboard_focused(&remove_focus, window) || keyboard_focused(&trigger_focus, window);
         let theme = cx.theme();
         let app = cx.app_theme();
@@ -151,23 +161,17 @@ impl RenderOnce for RemovalRow {
                 }
             }
         });
-        let trigger = BaseButton::new(ElementId::Name(format!("{key}-trigger").into()))
-            .debug_selector(|| "removal-row-trigger".into())
-            .track_focus(&trigger_focus)
-            .accessibility_label(name.clone())
-            .on_click({
-                let path = self.path.clone();
-                move |_, _, cx| crate::removal::open(&path, cx)
-            });
+        let trigger = trigger_button(&key, "removal-row-trigger".into(), name.clone(), &popover, &trigger_focus, open);
 
         let info = div().text_xs().line_height(px(16.0)).italic().text_color(app.foreground_dim).child({
             let drawn = line.clone();
             div().debug_selector(move || format!("removal-info:{drawn}")).child(line)
         });
-        row_frame(RowFrame {
+        let row = row_frame(RowFrame {
             key: &key,
             trigger,
-            background: hovered.then_some(secondary),
+            // An open row is drawn as a hovered one, as every other row is.
+            background: (hovered || open).then_some(secondary),
             glyph: (OBJECT_REMOVAL.icon, foreground),
             name,
             info,
@@ -176,7 +180,15 @@ impl RenderOnce for RemovalRow {
         })
         .debug_selector(|| "removal-row".into())
         .border_color(border)
-        .on_hover(hover_updater(state, |state: &mut RemovalRowState| &mut state.hovered))
+        .on_hover(hover_updater(state.clone(), |state: &mut RemovalRowState| &mut state.core.hovered))
+        // Measures the row, which the panel is placed from.
+        .child(popup::measure(state, |state| &mut state.core.bounds));
+
+        if !open {
+            return row;
+        }
+        let fields = options::Fields { scale: None, intensity: None };
+        row.child(options::panel(&self.path, Subject::Removal(self.model), &popover, bounds, fields, window, cx))
     }
 }
 
@@ -261,8 +273,9 @@ fn hover_updater<S: 'static>(
     }
 }
 
-/// What one row keeps between frames.
-struct RowState {
+/// What every row, of either kind, keeps between frames.
+#[derive(Clone)]
+struct RowCore {
     hovered: bool,
     /// The row's own focus: the options trigger's.
     trigger: FocusHandle,
@@ -272,6 +285,24 @@ struct RowState {
     popover: Entity<PopoverState>,
     /// Where the row was last laid out, which the panel is placed from.
     bounds: Bounds<Pixels>,
+}
+
+impl RowCore {
+    /// A row's core, made the first time it is drawn, its panel closed. The caller observes [`Self::popover`].
+    fn new<S: 'static>(cx: &mut Context<S>) -> Self {
+        Self {
+            hovered: false,
+            trigger: cx.focus_handle(),
+            remove: cx.focus_handle(),
+            popover: cx.new(|cx| PopoverState::new(false, cx)),
+            bounds: Bounds::default(),
+        }
+    }
+}
+
+/// What one enhancement's row keeps between frames.
+struct RowState {
+    core: RowCore,
     /// The Scale field's text, for an upscale's row.
     scale: Option<Entity<ScaleField>>,
     /// The amount field's text and slider, for a row whose entry carries a bias or a strength.
@@ -314,17 +345,9 @@ impl RenderOnce for EnhancementRow {
         let state = window.use_keyed_state(ElementId::Name(key.clone()), cx, |window, cx| {
             RowState::new(&self.path, self.enhancement, window, cx)
         });
-        let (hovered, trigger_focus, remove_focus, popover, bounds, scale, intensity) = {
+        let (RowCore { hovered, trigger: trigger_focus, remove: remove_focus, popover, bounds }, scale, intensity) = {
             let state = state.read(cx);
-            (
-                state.hovered,
-                state.trigger.clone(),
-                state.remove.clone(),
-                state.popover.clone(),
-                state.bounds,
-                state.scale.clone(),
-                state.intensity.clone(),
-            )
+            (state.core.clone(), state.scale.clone(), state.intensity.clone())
         };
         let open = popover.read(cx).is_open();
         // A face recovery counts its image's faces once they are known.
@@ -364,7 +387,14 @@ impl RenderOnce for EnhancementRow {
                 })
             }
         });
-        let trigger = trigger_button(&key, index, presented.name, &popover, &trigger_focus, open);
+        let trigger = trigger_button(
+            &key,
+            format!("enhancement-trigger-{index}"),
+            t!(presented.name).to_string(),
+            &popover,
+            &trigger_focus,
+            open,
+        );
 
         let info = div()
             .debug_selector(move || format!("enhancement-info-{index}"))
@@ -391,18 +421,26 @@ impl RenderOnce for EnhancementRow {
         })
         .debug_selector(move || format!("enhancement-row-{index}"))
         .border_color(border)
-        .on_hover(hover_updater(state.clone(), |state: &mut RowState| &mut state.hovered))
+        .on_hover(hover_updater(state.clone(), |state: &mut RowState| &mut state.core.hovered))
         // A skipped row's warning icon, left of the remove control while that shows, and its tooltip's overlay.
         .when_some(warning_icon, |row, (icon, overlay)| row.child(icon).child(overlay))
         // Measures the row, which the panel is placed from.
-        .child(popup::measure(state.clone(), |state| &mut state.bounds));
+        .child(popup::measure(state.clone(), |state| &mut state.core.bounds));
 
         if !open {
             return row.into_any_element();
         }
         let fields = options::Fields { scale: scale.as_ref(), intensity: intensity.as_ref() };
-        row.child(options::panel(&self.path, self.enhancement, &popover, bounds, fields, window, cx))
-            .into_any_element()
+        row.child(options::panel(
+            &self.path,
+            Subject::Enhancement(self.enhancement),
+            &popover,
+            bounds,
+            fields,
+            window,
+            cx,
+        ))
+        .into_any_element()
     }
 }
 
@@ -411,7 +449,8 @@ impl RowState {
     /// edits, which outlive the panel so a typed value survives it closing.
     fn new(path: &Path, enhancement: Enhancement, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let family = enhancement.family;
-        let popover = cx.new(|cx| PopoverState::new(false, cx));
+        let core = RowCore::new(cx);
+        let popover = core.popover.clone();
         // The panel opening or closing redraws the view the row is in, which the keyed state notifies. A face
         // recovery's panel opening over an image whose faces are not known asks for them, so its Select faces button
         // does not wait for the chain.
@@ -439,11 +478,7 @@ impl RowState {
         // A drag shown in the field, or a slider rebuilt for a new range, redraws the view as the popover does.
         let intensity_subscription = intensity.as_ref().map(|field| cx.observe(field, |_, _, cx| cx.notify()));
         Self {
-            hovered: false,
-            trigger: cx.focus_handle(),
-            remove: cx.focus_handle(),
-            popover,
-            bounds: Bounds::default(),
+            core,
             scale: (family == Family::Upscale).then(|| cx.new(|cx| ScaleField::new(path.to_path_buf(), window, cx))),
             intensity,
             _popover: subscription,
@@ -508,20 +543,20 @@ fn remove_button(
         .on_click(move |_, _, cx| remove(cx))
 }
 
-/// The row itself as a button named `name`'s catalogue entry, which opens and closes its panel: on the press for the pointer, on the click for Enter
-/// and Space. `open` is whether the panel is open as the row is drawn.
+/// The row itself as a button named `name`, drawn with the debug `selector`, which opens and closes its panel: on the
+/// press for the pointer, on the click for Enter and Space. `open` is whether the panel is open as the row is drawn.
 fn trigger_button(
     key: &str,
-    index: usize,
-    name: &'static str,
+    selector: String,
+    name: String,
     popover: &Entity<PopoverState>,
     focus: &FocusHandle,
     open: bool,
 ) -> BaseButton {
     BaseButton::new(ElementId::Name(format!("{key}-trigger").into()))
-        .debug_selector(move || format!("enhancement-trigger-{index}"))
+        .debug_selector(move || selector.clone())
         .track_focus(focus)
-        .accessibility_label(t!(name).to_string())
+        .accessibility_label(name)
         // The pointer opens and closes the panel on the press, below; Enter and Space reach it as a click.
         .on_click({
             let popover = popover.clone();
@@ -654,7 +689,7 @@ mod tests {
         cx.run_until_parked();
 
         assert_eq!(families("/photos/a.jpg", cx), [Family::Denoise, Family::Upscale]);
-        assert!(cx.debug_bounds("enhancement-options").is_none(), "the press on the control opened the options");
+        assert!(cx.debug_bounds("row-options").is_none(), "the press on the control opened the options");
     }
 
     #[gpui::test]
@@ -733,7 +768,7 @@ mod tests {
     }
 
     fn panel(cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
-        cx.debug_bounds("enhancement-options")
+        cx.debug_bounds("row-options")
     }
 
     /// Tabs until `family`'s row is revealed, which is focus reaching the row: the row is the first of its two stops.
@@ -1069,7 +1104,7 @@ mod tests {
         cx.simulate_click(remove.center(), Modifiers::default());
         cx.run_until_parked();
         assert_eq!(families("/photos/a.jpg", cx), [Family::Upscale], "the control did not remove its row");
-        assert!(cx.debug_bounds("enhancement-options").is_none(), "the press on the control opened the options");
+        assert!(cx.debug_bounds("row-options").is_none(), "the press on the control opened the options");
     }
 
     #[gpui::test]
@@ -1084,7 +1119,7 @@ mod tests {
         cx.simulate_click(icon.center(), Modifiers::default());
         cx.run_until_parked();
 
-        assert!(cx.debug_bounds("enhancement-options").is_none(), "the icon opened the options");
+        assert!(cx.debug_bounds("row-options").is_none(), "the icon opened the options");
     }
 
     #[gpui::test]
@@ -1144,20 +1179,196 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn operating_the_row_opens_the_dialog_on_the_mask(cx: &mut TestAppContext) {
-        let cx = removal_frame(cx);
-        let mask = mask_of(120);
-        cx.update(|_, cx| crate::removal::store::set(Path::new("/photos/a.jpg"), mask.clone(), cx));
+    /// A shell with two images open, `/photos/a.jpg` current, each carrying a mask over a quarter of it on Dubai HD.
+    fn masked_pair(cx: &mut TestAppContext) -> (crate::images::backend::scripted::Scripted, &mut VisualTestContext) {
+        let (scripted, cx) = test_frame(cx);
+        // Tall enough that the panel is not held inside the window's bottom edge.
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1280.0), gpui_kit::px(1200.0)));
+        test_admit(vec![test_record("/photos/a.jpg", 1600, 1200), test_record("/photos/b.jpg", 1600, 1200)], cx);
+        set_current(0, cx);
+        for path in ["/photos/a.jpg", "/photos/b.jpg"] {
+            cx.update(|_, cx| crate::removal::store::set(Path::new(path), mask_of(300), cx));
+        }
         cx.run_until_parked();
+        (scripted, cx)
+    }
 
-        let at = cx.debug_bounds("removal-row-trigger").expect("the row is drawn").center();
+    fn kept(path: &str, cx: &mut VisualTestContext) -> crate::removal::store::Kept {
+        cx.update(|_, cx| crate::removal::store::get(Path::new(path), cx))
+            .expect("the image carries a mask")
+    }
+
+    fn click_at(selector: &'static str, cx: &mut VisualTestContext) {
+        let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not drawn")).center();
         cx.simulate_click(at, Modifiers::default());
         cx.run_until_parked();
+    }
 
-        let dialog = crate::app::test_removal_dialog(cx).expect("operating the row did not open the dialog");
+    /// The Object Removal option at the catalogue's `index`: Dubai HD, Dubai SD, Abu Dhabi HD, Abu Dhabi SD.
+    fn removal_model(index: usize) -> crate::settings::enhancements::ModelChoice {
+        crate::settings::enhancements::model_options(Family::ObjectRemoval)[index].choice
+    }
+
+    fn option(index: usize, chosen: bool, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+        let suffix = if chosen { "-chosen" } else { "" };
+        cx.debug_bounds(Box::leak(format!("model-option-{index}{suffix}").into_boxed_str()))
+    }
+
+    #[gpui::test]
+    fn operating_the_removal_row_opens_its_options_and_no_dialog(cx: &mut TestAppContext) {
+        let (scripted, cx) = masked_pair(cx);
+        let (runs, before) = (scripted.run_count(), kept("/photos/a.jpg", cx));
+
+        click_at("removal-row-trigger", cx);
+
+        assert!(panel(cx).is_some(), "operating the row did not open its options");
+        assert!(cx.debug_bounds("model-tray").is_some() && cx.debug_bounds("mask-block").is_some());
+        assert!(crate::app::test_removal_dialog(cx).is_none(), "operating the row opened the dialog");
+        assert_eq!(scripted.run_count(), runs, "opening the options started a run");
+        assert_eq!(kept("/photos/a.jpg", cx).removal, before.removal, "opening the options changed the removal");
+    }
+
+    /// A way of closing an open panel.
+    type Close = fn(&mut VisualTestContext);
+
+    #[gpui::test]
+    fn escape_the_close_control_a_press_outside_and_the_row_close_the_removals_options(cx: &mut TestAppContext) {
+        let (scripted, cx) = masked_pair(cx);
+        let (runs, before) = (scripted.run_count(), kept("/photos/a.jpg", cx).removal);
+        let remasked = std::rc::Rc::new(std::cell::Cell::new(0));
+        let _held = cx.update(|_, cx| {
+            let remasked = remasked.clone();
+            cx.observe(&crate::removal::store::masks(cx), move |_, _| remasked.set(remasked.get() + 1))
+        });
+
+        let closes: [(&str, Close); 4] = [
+            ("Escape", |cx| {
+                cx.simulate_keystrokes("escape");
+                cx.run_until_parked();
+            }),
+            ("the close control", |cx| click_at("row-options-close", cx)),
+            ("a press outside", |cx| {
+                cx.simulate_click(gpui_kit::point(gpui_kit::px(100.0), gpui_kit::px(400.0)), Modifiers::default());
+                cx.run_until_parked();
+            }),
+            ("a second press on the row", |cx| click_at("removal-row-trigger", cx)),
+        ];
+        for (how, close) in closes {
+            click_at("removal-row-trigger", cx);
+            assert!(panel(cx).is_some(), "the row did not open its options before {how}");
+            close(cx);
+            assert!(panel(cx).is_none(), "{how} did not close the options");
+            assert!(crate::app::test_removal_dialog(cx).is_none(), "{how} opened the dialog");
+        }
+
+        // Escape gave focus back to the row, so the keyboard reopens it.
+        click_at("removal-row-trigger", cx);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        press("enter", cx);
+        assert!(panel(cx).is_some(), "Escape did not return focus to the Object Removal row");
+
+        assert_eq!(scripted.run_count(), runs, "opening or closing the options started a run");
+        assert_eq!(remasked.get(), 0, "opening or closing the options wrote the mask store");
+        assert_eq!(kept("/photos/a.jpg", cx).removal, before);
+    }
+
+    #[gpui::test]
+    fn edit_mask_closes_the_options_and_opens_the_dialog_on_the_mask(cx: &mut TestAppContext) {
+        let (_, cx) = masked_pair(cx);
+        click_at("removal-row-trigger", cx);
+
+        click_at("edit-mask:Edit mask", cx);
+
+        assert!(panel(cx).is_none(), "Edit mask left the options open");
+        let dialog = crate::app::test_removal_dialog(cx).expect("Edit mask did not open the dialog");
         let opened = cx.update(|_, cx| dialog.read(cx).canvas().read(cx).mask().clone());
-        assert_eq!(opened, mask, "the dialog did not open on the image's mask");
+        assert_eq!(opened, mask_of(300), "the dialog did not open on the image's mask");
+    }
+
+    #[gpui::test]
+    fn choosing_abu_dhabi_sd_switches_only_this_images_removal_and_keeps_the_options_open(cx: &mut TestAppContext) {
+        let (scripted, cx) = masked_pair(cx);
+        let default = cx.update(|_, cx| crate::settings::get(cx).models.get(Family::ObjectRemoval));
+        let runs = scripted.run_count();
+        click_at("removal-row-trigger", cx);
+
+        let at = option(3, false, cx).expect("Abu Dhabi SD is not offered");
+        // Clear of the marker, which only the first option of each model carries.
+        cx.simulate_click(at.center(), Modifiers::default());
+        cx.run_until_parked();
+
+        let first = kept("/photos/a.jpg", cx);
+        assert_eq!(first.model, removal_model(3));
+        assert_eq!(first.removal.precision(), opai::Precision::Fp16, "the removal does not run at FP16");
+        assert!(
+            cx.debug_bounds("removal-info:Abu Dhabi, 25% removed, SD").is_some(),
+            "the row's line did not follow"
+        );
+        assert_eq!(scripted.run_count(), runs + 1, "the switch did not start exactly one run");
+        assert!(panel(cx).is_some(), "the switch closed the options");
+        assert!(option(3, true, cx).is_some(), "Abu Dhabi SD is not drawn as chosen");
+        assert_eq!(kept("/photos/b.jpg", cx).model, removal_model(0), "the second image's removal switched");
+        let after = cx.update(|_, cx| crate::settings::get(cx).models.get(Family::ObjectRemoval));
+        assert_eq!(after, default, "the switch changed Settings' default");
+    }
+
+    #[gpui::test]
+    fn choosing_the_model_already_chosen_starts_no_run(cx: &mut TestAppContext) {
+        let (scripted, cx) = masked_pair(cx);
+        let (runs, before) = (scripted.run_count(), kept("/photos/a.jpg", cx).removal);
+        click_at("removal-row-trigger", cx);
+
+        let at = option(0, true, cx).expect("Dubai HD is not drawn as chosen");
+        cx.simulate_click(gpui_kit::point(at.right() - gpui_kit::px(8.0), at.center().y), Modifiers::default());
+        cx.run_until_parked();
+
+        assert_eq!(scripted.run_count(), runs, "pressing the chosen option started a run");
+        assert_eq!(kept("/photos/a.jpg", cx).removal, before);
+    }
+
+    #[gpui::test]
+    fn edit_mask_and_apply_after_a_switch_keeps_the_switched_model(cx: &mut TestAppContext) {
+        let (_, cx) = masked_pair(cx);
+        click_at("removal-row-trigger", cx);
+        let at = option(2, false, cx).expect("Abu Dhabi HD is not offered");
+        cx.simulate_click(gpui_kit::point(at.right() - gpui_kit::px(8.0), at.center().y), Modifiers::default());
+        cx.run_until_parked();
+
+        click_at("edit-mask:Edit mask", cx);
+        let dialog = crate::app::test_removal_dialog(cx).expect("Edit mask did not open the dialog");
+        // A stroke across the photograph as drawn changes the mask.
+        let plate = cx.update(|_, cx| dialog.read(cx).canvas().read(cx).layout().expect("laid out").plate());
+        let (from, to) = (
+            gpui_kit::point(plate.center().x - gpui_kit::px(120.0), plate.center().y),
+            gpui_kit::point(plate.center().x + gpui_kit::px(120.0), plate.center().y),
+        );
+        cx.simulate_mouse_move(from, None, Modifiers::default());
+        cx.simulate_mouse_down(from, gpui_kit::MouseButton::Left, Modifiers::default());
+        for step in 1..=24 {
+            let x = from.x + (to.x - from.x) * (step as f32 / 24.0);
+            cx.simulate_mouse_move(gpui_kit::point(x, from.y), Some(gpui_kit::MouseButton::Left), Modifiers::default());
+        }
+        cx.simulate_mouse_up(to, gpui_kit::MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        click_at("removal-apply:enabled", cx);
+
+        let after = kept("/photos/a.jpg", cx);
+        assert!(crate::app::test_removal_dialog(cx).is_none(), "Apply did not close the dialog");
+        assert_ne!(*after.mask, mask_of(300), "the stroke did not change the mask");
+        assert_eq!(after.model, removal_model(2), "Apply did not keep the switched model");
+        assert_eq!(after.removal.precision(), opai::Precision::Fp32);
+    }
+
+    #[gpui::test]
+    fn the_menus_object_removal_still_opens_the_dialog_directly(cx: &mut TestAppContext) {
+        let cx = removal_frame(cx);
+
+        click_at("add-enhancement", cx);
+        click_at("add-enhancement-item-0", cx);
+
+        assert!(crate::app::test_removal_dialog(cx).is_some(), "the menu did not open the dialog");
+        assert!(panel(cx).is_none(), "the menu opened an options panel");
     }
 
     #[gpui::test]

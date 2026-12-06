@@ -330,6 +330,8 @@ removal:
   hintPaintAuto: "点击一个对象将其加入蒙版，边缘会自动识别。"
   hintEraseAuto: "点击已加入蒙版的对象将其移出蒙版，边缘会自动识别。"
   mask: "蒙版"
+  maskHelp: "你可以绘制轮廓，\n标出要移除的对象。"
+  editMask: "编辑蒙版"
   colour: "蒙版颜色"
   opacity: "蒙版不透明度"
   clear: "清除蒙版"

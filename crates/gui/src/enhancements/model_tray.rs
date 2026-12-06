@@ -1,9 +1,10 @@
-//! The model tray of an enhancement's options (screens 11 and 13).
+//! The model tray of a row's options (screens 11, 13 and 20a).
 //!
 //! Every model the family publishes, at every precision it is published at, in catalogue order, as a two-column grid:
 //! a model published at two precisions contributes two consecutive options, so each model's HD and SD share a row. The
-//! model in use is drawn as chosen. Choosing another option switches the enhancement to it and keeps its amount;
-//! choosing the option already chosen writes nothing: an option cannot be deselected.
+//! model in use is drawn as chosen. Choosing another option switches the row's [`Subject`] to it: an enhancement keeps
+//! its amount, and an image's removal keeps its mask. Choosing the option already chosen writes nothing: an option
+//! cannot be deselected.
 //!
 //! The first option of each model carries a yellow ⓘ marker, and hovering the marker (not the whole option) shows the
 //! model's description in a tooltip to its left, at most 288px wide. A model the catalogues have no sentence for gets
@@ -29,7 +30,7 @@ use rust_i18n::t;
 
 use super::Enhancement;
 use crate::assets::icon;
-use crate::settings::enhancements::{model_options, presented};
+use crate::settings::enhancements::{ModelChoice, model_options, presented};
 use crate::theme::{RADIUS_LG, RADIUS_MD, TEXT_13};
 use crate::ui::roving::rover;
 use crate::ui::tooltip::{self, HoverOptions};
@@ -72,25 +73,61 @@ fn description(family: Family, codename: &str) -> Option<String> {
     (!text.is_empty() && !text.ends_with(key.as_str())).then_some(text)
 }
 
-/// The tray of `enhancement`, on the image at `path`.
+/// What a row's options edit: an entry of the image's enhancement list, or the image's removal, which the mask store
+/// keeps apart from the list. It gives the family, the model chosen, and where a choice is written.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Subject {
+    /// The image's list entry.
+    Enhancement(Enhancement),
+    /// The image's removal, at the model it runs.
+    Removal(ModelChoice),
+}
+
+impl Subject {
+    pub fn family(self) -> Family {
+        match self {
+            Self::Enhancement(enhancement) => enhancement.family,
+            Self::Removal(_) => Family::ObjectRemoval,
+        }
+    }
+
+    /// The model and precision it runs.
+    pub fn model(self) -> ModelChoice {
+        match self {
+            Self::Enhancement(enhancement) => enhancement.model,
+            Self::Removal(model) => model,
+        }
+    }
+
+    /// Switches it, on the image at `path`, to `model`: an enhancement through the list, keeping its amount; a removal
+    /// through the mask store, keeping its mask.
+    fn choose(self, path: &Path, model: ModelChoice, cx: &mut App) {
+        match self {
+            Self::Enhancement(enhancement) => super::replace(path, enhancement.with_model(model), cx),
+            Self::Removal(_) => crate::removal::store::set_model(path, model, cx),
+        }
+    }
+}
+
+/// The tray of `subject`, on the image at `path`.
 #[derive(IntoElement)]
 pub struct ModelTray {
     id: ElementId,
     path: PathBuf,
-    enhancement: Enhancement,
+    subject: Subject,
 }
 
 impl ModelTray {
-    pub fn new(id: impl Into<ElementId>, path: &Path, enhancement: Enhancement) -> Self {
-        Self { id: id.into(), path: path.to_path_buf(), enhancement }
+    pub fn new(id: impl Into<ElementId>, path: &Path, subject: Subject) -> Self {
+        Self { id: id.into(), path: path.to_path_buf(), subject }
     }
 }
 
 impl RenderOnce for ModelTray {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let family = self.enhancement.family;
+        let family = self.subject.family();
         let options = model_options(family);
-        let chosen = options.iter().position(|option| option.choice == self.enhancement.model);
+        let chosen = options.iter().position(|option| option.choice == self.subject.model());
         // The option a Tab lands on: the chosen one, or the first while none is (a model the catalogue no longer
         // publishes).
         let entry = chosen.unwrap_or(0);
@@ -119,11 +156,11 @@ impl RenderOnce for ModelTray {
                 .tab_stop(index == entry)
                 .accessibility_label(label.clone())
                 .on_change({
-                    let (path, enhancement, choice) = (self.path.clone(), self.enhancement, option.choice);
+                    let (path, subject, choice) = (self.path.clone(), self.subject, option.choice);
                     move |_, _, _, cx| {
-                        // The option already chosen is pressed again: an enhancement always runs some model.
+                        // The option already chosen is pressed again: a row always runs some model.
                         if !is_chosen {
-                            super::replace(&path, enhancement.with_model(choice), cx);
+                            subject.choose(&path, choice, cx);
                         }
                     }
                 })
@@ -300,7 +337,7 @@ mod tests {
         cx.simulate_click(bounds[kyoto_sd].center(), Modifiers::default());
         cx.run_until_parked();
         assert_eq!(entry(Family::Upscale, cx).model, choice("kyoto", Precision::Fp16));
-        assert!(cx.debug_bounds("enhancement-options").is_some(), "the second switch closed the panel");
+        assert!(cx.debug_bounds("row-options").is_some(), "the second switch closed the panel");
     }
 
     #[gpui::test]
@@ -326,7 +363,7 @@ mod tests {
         crate::ui::test_press("space", cx);
         cx.run_until_parked();
         assert_eq!(entry(Family::Upscale, cx).model, choice("kyoto", Precision::Fp32), "Space moved off the chosen");
-        assert!(cx.debug_bounds("enhancement-options").is_some(), "Tab did not reach the tray");
+        assert!(cx.debug_bounds("row-options").is_some(), "Tab did not reach the tray");
 
         cx.simulate_keystrokes("right");
         cx.run_until_parked();
@@ -385,6 +422,34 @@ mod tests {
         let tooltip = cx.debug_bounds("tooltip").expect("hovering the marker showed nothing");
         assert!(cx.debug_bounds(selector).is_some(), "the tooltip is not Kyoto's description");
         assert!((tooltip.right() - (marker.left() - px(16.0))).abs() <= px(0.5), "{tooltip:?} beside {marker:?}");
+    }
+
+    #[gpui::test]
+    fn a_removals_tray_offers_both_models_at_both_qualities_with_the_kept_one_chosen(cx: &mut TestAppContext) {
+        use crate::enhancements::options::testing::{apply_mask, open_removal};
+
+        let (_, cx) = shell(cx);
+        cx.simulate_resize(gpui_kit::size(px(1280.0), px(1200.0)));
+        apply_mask(A, cx);
+        open_removal(cx);
+
+        let offered: Vec<_> = model_options(Family::ObjectRemoval)
+            .into_iter()
+            .map(|option| (option.choice.codename, option.choice.precision, option.label()))
+            .collect();
+        assert_eq!(
+            offered,
+            [
+                ("dubai", Precision::Fp32, "Dubai HD".to_string()),
+                ("dubai", Precision::Fp16, "Dubai SD".to_string()),
+                ("abudhabi", Precision::Fp32, "Abu Dhabi HD".to_string()),
+                ("abudhabi", Precision::Fp16, "Abu Dhabi SD".to_string()),
+            ]
+        );
+        let (bounds, chosen) = drawn(4, cx);
+        assert_eq!(chosen, [0], "Dubai HD, the image's model, is not the one chosen");
+        assert_eq!(bounds[1].top(), bounds[0].top(), "Dubai's HD and SD do not share a row");
+        assert!(cx.debug_bounds("model-option-4").is_none(), "the tray offers a fifth option");
     }
 
     #[test]

@@ -348,6 +348,8 @@ removal:
   hintPaintAuto: "Cliquez sur un objet pour l'ajouter au masque. Ses contours sont détectés automatiquement."
   hintEraseAuto: "Cliquez sur un objet masqué pour le retirer du masque. Ses contours sont détectés automatiquement."
   mask: "Masque"
+  maskHelp: "Vous pouvez créer des silhouettes\nindiquant les objets à supprimer."
+  editMask: "Modifier le masque"
   colour: "Couleur du masque"
   opacity: "Opacité du masque"
   clear: "Effacer le masque"

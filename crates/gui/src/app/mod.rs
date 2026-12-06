@@ -51,7 +51,7 @@ enum Modal {
     Faces,
     /// Screen 19: the Crop/Rotate dialog, while the user has it open.
     Crop,
-    /// Screen 20a: the Object Removal dialog, while the user has it open.
+    /// Screen 20b: the Object Removal dialog, while the user has it open.
     Removal,
     /// Screens 17a and 17b: the export dialog, while the user has it open.
     Export,
