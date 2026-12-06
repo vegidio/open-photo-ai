@@ -387,7 +387,10 @@ fn the_enhancements_page_has_seven_rows_in_apply_order(cx: &mut TestAppContext) 
         "the rows are not stacked in order"
     );
     assert!(rows.iter().all(|row| row.size.height == px(50.0)), "a row is not 50px high");
-    assert_eq!(ENHANCEMENTS.map(|enhancement| enhancement.family), Family::APPLY_ORDER);
+    assert_eq!(
+        ENHANCEMENTS.map(|enhancement| enhancement.family),
+        crate::settings::enhancements::ENHANCEMENT_ORDER
+    );
 }
 
 #[gpui::test]

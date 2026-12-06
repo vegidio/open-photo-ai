@@ -20,8 +20,28 @@ use crate::assets::icon;
 use crate::theme::ActiveAppTheme;
 use crate::ui::{Select, SelectItem};
 
-/// How many enhancement families there are: [`Family::APPLY_ORDER`]'s length.
-const FAMILIES: usize = Family::APPLY_ORDER.len();
+/// The enhancement families a user adds to an image's list, in apply order: [`Family::APPLY_ORDER`] without Object
+/// Removal.
+///
+/// Object Removal is applied first, but this application presents it through the image's mask — its own row and its
+/// own dialog — rather than as an entry with a starting model and an Autopilot switch, so it has no row on the
+/// Enhancements page and Autopilot never suggests it. Whether Settings offers a Dubai precision is decided with the
+/// change that makes the row remove anything.
+pub const ENHANCEMENT_ORDER: [Family; FAMILIES] = {
+    assert!(
+        matches!(Family::APPLY_ORDER[0], Family::ObjectRemoval),
+        "the apply order must begin with Object Removal, which the enhancement list leaves out"
+    );
+    *Family::APPLY_ORDER.last_chunk().unwrap()
+};
+
+/// How many enhancement families there are: [`ENHANCEMENT_ORDER`]'s length.
+const FAMILIES: usize = Family::APPLY_ORDER.len() - 1;
+
+/// Where `family` sits in [`ENHANCEMENT_ORDER`], or `None` for detection and Object Removal, which are not in it.
+pub fn position(family: Family) -> Option<usize> {
+    ENHANCEMENT_ORDER.iter().position(|candidate| *candidate == family)
+}
 
 /// One model at one precision: what a family starts with when the user chose it.
 ///
@@ -68,12 +88,12 @@ pub struct ModelChoices([Option<ModelChoice>; FAMILIES]);
 impl ModelChoices {
     /// What the user chose for `family`. `None` for a family never chosen, and for detection, which has no row.
     pub fn get(&self, family: Family) -> Option<ModelChoice> {
-        family.applied_at().and_then(|index| self.0[index])
+        position(family).and_then(|index| self.0[index])
     }
 
     /// Records `choice` for `family`; `None` clears it. Detection is ignored.
     pub fn set(&mut self, family: Family, choice: Option<ModelChoice>) {
-        if let Some(index) = family.applied_at() {
+        if let Some(index) = position(family) {
             self.0[index] = choice;
         }
     }
@@ -87,7 +107,7 @@ impl ModelChoices {
 impl Serialize for ModelChoices {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let chosen: Vec<_> =
-            Family::APPLY_ORDER.into_iter().filter_map(|family| Some((family, self.get(family)?))).collect();
+            ENHANCEMENT_ORDER.into_iter().filter_map(|family| Some((family, self.get(family)?))).collect();
         let mut map = serializer.serialize_map(Some(chosen.len()))?;
         for (family, choice) in chosen {
             map.serialize_entry(&family, &choice.spelling())?;
@@ -98,7 +118,7 @@ impl Serialize for ModelChoices {
 
 /// The enhancement family `value` names in `Family`'s spelling, or `None` for anything else, detection included.
 fn enhancement(value: &serde_json::Value) -> Option<Family> {
-    Family::deserialize(value).ok().filter(|family| family.applied_at().is_some())
+    Family::deserialize(value).ok().filter(|family| position(*family).is_some())
 }
 
 /// Reads the stored model choices, keeping an entry only where its key is an enhancement family and its value a model
@@ -153,12 +173,12 @@ const _: () = assert!(FAMILIES <= u8::BITS as usize, "the exclusions are a u8 ov
 impl AutopilotExcluded {
     /// Whether Autopilot may not suggest `family`. Never true for detection, which is not an enhancement.
     pub fn contains(&self, family: Family) -> bool {
-        family.applied_at().is_some_and(|index| self.0 & (1 << index) != 0)
+        position(family).is_some_and(|index| self.0 & (1 << index) != 0)
     }
 
     /// Switches Autopilot off for `family` (`excluded`) or back on. Detection is ignored.
     pub fn set(&mut self, family: Family, excluded: bool) {
-        if let Some(index) = family.applied_at() {
+        if let Some(index) = position(family) {
             if excluded {
                 self.0 |= 1 << index;
             } else {
@@ -169,7 +189,7 @@ impl AutopilotExcluded {
 
     /// The families excluded, in apply order.
     pub fn iter(&self) -> impl Iterator<Item = Family> + '_ {
-        Family::APPLY_ORDER.into_iter().filter(|family| self.contains(*family))
+        ENHANCEMENT_ORDER.into_iter().filter(|family| self.contains(*family))
     }
 
     /// Whether every family is allowed: the file then leaves the field out.
@@ -463,8 +483,8 @@ mod tests {
     use opai::{Family, Precision, VariantEntry, catalogue};
 
     use super::{
-        AutopilotExcluded, ENHANCEMENTS, ModelChoice, ModelChoices, ModelOption, Quality, default_model,
-        lenient_excluded, lenient_models, model_options, quality_at, resolved,
+        AutopilotExcluded, ENHANCEMENT_ORDER, ENHANCEMENTS, ModelChoice, ModelChoices, ModelOption, Quality,
+        default_model, lenient_excluded, lenient_models, model_options, quality_at, resolved,
     };
 
     /// Reads `json` as the field's lenient reader would.
@@ -522,7 +542,7 @@ mod tests {
 
     #[test]
     fn every_catalogue_codename_and_precision_parses_back() {
-        for family in Family::APPLY_ORDER {
+        for family in ENHANCEMENT_ORDER {
             for option in model_options(family) {
                 assert_eq!(ModelChoice::parse(family, &option.choice.spelling()), Some(option.choice));
             }
@@ -531,7 +551,7 @@ mod tests {
 
     #[test]
     fn every_enhancement_defaults_to_its_first_catalogue_variant_at_its_first_precision() {
-        for family in Family::APPLY_ORDER {
+        for family in ENHANCEMENT_ORDER {
             let entry = catalogue().iter().find(|entry| entry.family == family).unwrap();
             let first = &entry.variants[0];
 
@@ -553,7 +573,7 @@ mod tests {
     #[test]
     fn the_exclusions_are_written_in_apply_order_whatever_order_they_were_set_in() {
         let mut set = AutopilotExcluded::default();
-        for family in Family::APPLY_ORDER.into_iter().rev().step_by(2) {
+        for family in ENHANCEMENT_ORDER.into_iter().rev().step_by(2) {
             set.set(family, true);
         }
         let json = serde_json::to_value(set).unwrap();
@@ -578,7 +598,7 @@ mod tests {
 
     #[test]
     fn a_variant_at_two_precisions_reads_hd_then_sd_and_one_at_one_precision_reads_no_tier() {
-        for family in Family::APPLY_ORDER {
+        for family in ENHANCEMENT_ORDER {
             let entry = catalogue().iter().find(|entry| entry.family == family).unwrap();
             let options = model_options(family);
             assert_eq!(options.len(), entry.variants.iter().map(|variant| variant.precisions.len()).sum::<usize>());
@@ -643,6 +663,6 @@ mod tests {
 
     #[test]
     fn the_enhancements_cover_the_apply_order_exactly() {
-        assert_eq!(ENHANCEMENTS.map(|enhancement| enhancement.family), Family::APPLY_ORDER);
+        assert_eq!(ENHANCEMENTS.map(|enhancement| enhancement.family), ENHANCEMENT_ORDER);
     }
 }

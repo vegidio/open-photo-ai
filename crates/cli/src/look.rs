@@ -280,6 +280,7 @@ pub fn whole_percent(fraction: f64) -> u8 {
 pub(crate) const fn family_label(family: Family) -> &'static str {
     match family {
         Family::Detection | Family::FaceRecovery => "Face Recovery",
+        Family::ObjectRemoval => "Object Removal",
         Family::Denoise => "Denoise",
         Family::Colorization => "Colorize",
         Family::LightAdjustment => "Light Adjust",
@@ -393,7 +394,9 @@ mod tests {
             RowState::Failed,
             RowState::Stopped,
         ];
-        for family in Family::ALL {
+        // Object removal aside: no command of this binary builds one, so its label never reaches a row, and widening
+        // every row's column for it would change what this binary prints for nothing.
+        for family in Family::ALL.into_iter().filter(|family| *family != Family::ObjectRemoval) {
             states.push(RowState::Working(Activity::Downloading(family)));
             states.push(RowState::Working(Activity::Applying(family)));
         }
@@ -697,6 +700,7 @@ mod tests {
             labels,
             [
                 "Face Recovery",
+                "Object Removal",
                 "Denoise",
                 "Face Recovery",
                 "Colorize",

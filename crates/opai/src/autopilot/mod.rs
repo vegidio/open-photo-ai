@@ -1380,8 +1380,11 @@ mod tests {
             Family::Upscale,
         ];
 
+        // Object removal is this project's own family, which the reference does not have; it is applied ahead of the
+        // reference's seven and never suggested.
+        assert_eq!(Family::APPLY_ORDER[0], Family::ObjectRemoval);
         assert_eq!(
-            Family::APPLY_ORDER,
+            Family::APPLY_ORDER[1..],
             REFERENCE,
             "the order suggestions come back in disagrees with the reference's"
         );
@@ -1743,6 +1746,39 @@ mod tests {
         }
     }
 
+    /// The `autopilot` spec's **"An unnarrowed analysis"** for object removal: nothing reads whether a photograph has
+    /// something the user wants removed, so however much else is suggested, object removal never is.
+    #[tokio::test]
+    async fn an_unnarrowed_analysis_never_suggests_object_removal() {
+        let backend = Fake::finding_a_face();
+        let concluded = suggest::<Fake>(&backend, None, &picture_of(everything_wrong(512, 384)), None, None)
+            .await
+            .expect("an unnarrowed analysis");
+
+        assert!(!concluded.suggested.is_empty(), "the photograph called for nothing, so this proves nothing");
+        assert!(
+            concluded.suggested.iter().all(|suggestion| suggestion.family() != Family::ObjectRemoval),
+            "{:?}",
+            concluded.suggested
+        );
+    }
+
+    /// The `autopilot` spec's **"A set naming only object removal"**: no suggestions, complete, and not a failure,
+    /// with nothing read and no model reached (`NoBackend` panics if it is).
+    #[tokio::test]
+    async fn a_set_naming_only_object_removal_suggests_nothing_and_is_complete() {
+        let source = picture_of(everything_wrong(512, 384));
+        let (log, outcome) = logging::records_of("debug", || {
+            suggest::<NoBackend>(&NoBackend, None, &source, Some(&[Family::ObjectRemoval]), None)
+        })
+        .await;
+        let concluded = outcome.expect("asking for object removal alone is not a failure");
+
+        assert!(concluded.suggested.is_empty(), "{:?}", concluded.suggested);
+        assert!(concluded.incomplete.is_none());
+        assert!(records(&log, "the pixel signals measured").is_empty(), "the pixels were read:\n{log}");
+    }
+
     /// The spec's **"A narrowed analysis is cancelled"**: cancelled while the face signal runs, it returns nothing.
     #[tokio::test]
     async fn a_narrowed_analysis_cancelled_during_the_face_signal_returns_nothing() {
@@ -1774,7 +1810,10 @@ mod tests {
     /// analysis can suggest is still suggested when it is the only one asked for, on a photograph that calls for it.
     #[tokio::test]
     async fn every_suggestible_family_is_suggested_when_it_is_asked_for_alone() {
-        for family in Family::ALL.into_iter().filter(|family| *family != Family::Detection) {
+        for family in Family::ALL
+            .into_iter()
+            .filter(|family| !matches!(family, Family::Detection | Family::ObjectRemoval))
+        {
             let source = match family {
                 Family::Colorization => black_and_white(512, 384),
                 _ => picture_of(everything_wrong(512, 384)),

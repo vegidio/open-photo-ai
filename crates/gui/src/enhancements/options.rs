@@ -326,7 +326,7 @@ mod tests {
     #[gpui::test]
     fn the_panel_of_the_last_of_seven_rows_stays_inside_the_window(cx: &mut TestAppContext) {
         let (_, cx) = shell(cx);
-        for family in Family::APPLY_ORDER {
+        for family in crate::settings::enhancements::ENHANCEMENT_ORDER {
             add(family, cx);
         }
 
@@ -376,10 +376,10 @@ mod tests {
     #[gpui::test]
     fn every_family_opens_the_same_panel_and_only_the_upscale_has_a_scale(cx: &mut TestAppContext) {
         let (_, cx) = shell(cx);
-        for family in Family::APPLY_ORDER {
+        for family in crate::settings::enhancements::ENHANCEMENT_ORDER {
             add(family, cx);
         }
-        for family in Family::APPLY_ORDER {
+        for family in crate::settings::enhancements::ENHANCEMENT_ORDER {
             open(family, cx);
             assert!(cx.debug_bounds("model-tray").is_some(), "{family:?}'s panel has no model tray");
             if family == Family::Upscale {

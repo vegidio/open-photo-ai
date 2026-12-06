@@ -5,11 +5,11 @@
 //! later takes as a parameter — so they describe *what* to run and own no native resource, which is what lets one
 //! outlive and stay independent of any session built from it.
 //!
-//! All eight families are named here: [`Upscale`], [`Denoise`], [`Sharpen`], [`LightAdjustment`], [`ColorBalance`],
-//! [`Colorization`], [`Detection`] and [`FaceRecovery`]. Each is its own type, so no codename can be paired with the
-//! family it does not belong to.
+//! All nine families are named here: [`ObjectRemoval`], [`Upscale`], [`Denoise`], [`Sharpen`], [`LightAdjustment`],
+//! [`ColorBalance`], [`Colorization`], [`Detection`] and [`FaceRecovery`]. Each is its own type, so no codename can be
+//! paired with the family it does not belong to.
 //!
-//! [`Operation`] is where that match lives. It carries an operation of any of the seven image families, one arm per
+//! [`Operation`] is where that match lives. It carries an operation of any of the eight image families, one arm per
 //! family holding that family's own type, and forwards the five questions they all answer; a detection run is
 //! carried by [`Analysis`] instead.
 //!
@@ -117,6 +117,7 @@ pub(crate) mod face_recovery;
 pub(crate) mod fidelity;
 pub(crate) mod filter;
 pub(crate) mod light_adjustment;
+pub(crate) mod object_removal;
 pub(crate) mod operation;
 pub(crate) mod precision;
 mod quantized;
@@ -141,6 +142,7 @@ pub use face::{Confidence, DetectionOutput, Face, Faces, Point, Rect};
 pub use face_recovery::{FaceRecovery, FaceRecoveryParams, FaceRecoveryVariant};
 pub use fidelity::Fidelity;
 pub use light_adjustment::{LightAdjustment, LightAdjustmentParams, LightAdjustmentVariant};
+pub use object_removal::{ObjectRemoval, ObjectRemovalVariant, RemovalMask};
 pub use operation::{Analysis, DataOperation, Operation};
 pub use precision::{FloatPrecision, Precision};
 pub use scale::{RangeError, Scale};

@@ -11,7 +11,7 @@
 use super::{
     Analysis, Bias, ColorBalance, Colorization, Denoise, Detection, FaceRecovery, Faces, Fidelity, LightAdjustment,
     Operation, ParameterValues, Scale, Sharpen, Strength, Upscale, catalogue, color_balance, colorization, denoise,
-    detection, face, light_adjustment, sharpen, upscale,
+    detection, face, light_adjustment, object_removal, sharpen, upscale,
 };
 
 /// The values a front end would hand back for the controls one published row told it to draw.
@@ -32,6 +32,7 @@ pub(crate) fn published_values(variant: &catalogue::VariantEntry) -> ParameterVa
         values = match parameter.kind {
             ParameterKind::Faces => values.with_faces(Faces::new([face::tests::face_at(12.34, 56.78, 90.12, 34.56)])),
             ParameterKind::Point => values.with_point(face::Point::new(12.34, 56.78)),
+            ParameterKind::Mask => values.with_mask(&object_removal::tests::square(64, 48, (10, 12), 8)),
             ParameterKind::Range { min, max, .. } => {
                 let midpoint = f64::midpoint(min, max);
 
@@ -119,6 +120,21 @@ pub(crate) fn every_operation() -> Vec<Operation> {
 
     for variant in colorization::variant::tests::every_variant() {
         operations.push(Operation::Colorization(Colorization::new(variant)));
+    }
+
+    // An empty mask, two that differ by one pixel, and the same square on a photograph of another size.
+    let square = object_removal::tests::square(64, 48, (10, 12), 8);
+    let mut wider = square.clone();
+    wider.coverage_mut().put_pixel(30, 30, image::Luma([255]));
+    for mask in [
+        crate::image::Mask::new(64, 48),
+        square,
+        wider,
+        object_removal::tests::square(48, 64, (10, 12), 8),
+    ] {
+        for variant in object_removal::variant::tests::every_variant() {
+            operations.push(object_removal::ObjectRemoval::carried(variant, object_removal::RemovalMask::from(&mask)));
+        }
     }
 
     // Built through the two constructors rather than through the family's own `new`, which is what a caller has:

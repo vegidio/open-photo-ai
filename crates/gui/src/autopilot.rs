@@ -228,7 +228,7 @@ impl Autopilot {
         let generation = self.generation;
         // Every family less the ones switched off. None left still asks: it answers nothing, which is what the user
         // asked for, and the photograph then has a list.
-        let families: Vec<Family> = Family::APPLY_ORDER
+        let families: Vec<Family> = crate::settings::enhancements::ENHANCEMENT_ORDER
             .into_iter()
             .filter(|family| !settings.autopilot_excluded.contains(*family))
             .collect();
@@ -822,8 +822,10 @@ mod tests {
         open(&[A], cx);
 
         let asked = scripted.last_suggest(|asked| asked.request.families.clone());
-        let expected: Vec<Family> =
-            Family::APPLY_ORDER.into_iter().filter(|family| *family != Family::Colorization).collect();
+        let expected: Vec<Family> = crate::settings::enhancements::ENHANCEMENT_ORDER
+            .into_iter()
+            .filter(|family| *family != Family::Colorization)
+            .collect();
         assert_eq!(asked, expected);
     }
 
@@ -831,7 +833,7 @@ mod tests {
     fn excluding_everything_asks_about_nothing_and_leaves_an_empty_list(cx: &mut TestAppContext) {
         let (scripted, _setup) = window(true, cx);
         set(cx, |settings| {
-            for family in Family::APPLY_ORDER {
+            for family in crate::settings::enhancements::ENHANCEMENT_ORDER {
                 settings.autopilot_excluded.set(family, true);
             }
         });

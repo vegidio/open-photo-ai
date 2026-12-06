@@ -335,3 +335,37 @@ async fn a_cancelled_step_is_not_retried() {
     assert!(matches!(outcome, Err(InferenceError::Cancelled)), "{outcome:?}");
     assert_eq!(backend.log().acquired.len(), 1, "a cancelled step was run again");
 }
+
+#[tokio::test]
+async fn an_object_removal_whose_mask_is_not_the_photographs_size_is_refused_before_its_model_is_acquired() {
+    // The `object-removal` spec's "Mismatched size": refused before anything is loaded, naming both sizes, with no
+    // image. The chain asks the step before it acquires anything, so the fake records no acquisition.
+    let backend = Fake::new();
+    let mask = crate::models::object_removal::tests::square(200, 300, (10, 10), 20);
+    let chain = [crate::models::ObjectRemoval::dubai(crate::models::FloatPrecision::Fp16, &mask)];
+
+    let outcome = run_with(&backend, source(300, 200), &chain).await;
+
+    assert!(
+        matches!(outcome, Err(InferenceError::MaskSize { mask: (200, 300), image: (300, 200) })),
+        "{outcome:?}"
+    );
+    assert!(backend.log().acquired.is_empty(), "the model was acquired for a run that could not proceed");
+}
+
+#[tokio::test]
+async fn an_object_removal_over_an_empty_mask_returns_the_photograph_and_acquires_nothing() {
+    let backend = Fake::new();
+    let chain = [crate::models::ObjectRemoval::dubai(
+        crate::models::FloatPrecision::Fp32,
+        &crate::image::Mask::new(300, 200),
+    )];
+    let input = source(300, 200);
+
+    let result = run_with(&backend, Arc::clone(&input), &chain)
+        .await
+        .expect("nothing to remove is not a failure");
+
+    assert_eq!(result.to_rgb8(), input.to_rgb8());
+    assert!(backend.log().acquired.is_empty(), "an empty mask installed or opened a model");
+}

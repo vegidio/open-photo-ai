@@ -287,7 +287,7 @@ mod tests {
 
     #[test]
     fn every_familys_default_entry_builds_into_an_operation() {
-        for family in Family::APPLY_ORDER {
+        for family in crate::settings::enhancements::ENHANCEMENT_ORDER {
             let operation = added(family).operation().unwrap_or_else(|error| panic!("{family:?}: {error}"));
             assert_eq!(operation.family(), family);
         }
@@ -334,7 +334,7 @@ mod tests {
         assert_eq!(chosen.model, mumbai);
 
         // Every other family falls back to the catalogue's first model too.
-        for family in Family::APPLY_ORDER {
+        for family in crate::settings::enhancements::ENHANCEMENT_ORDER {
             assert_eq!(Some(added(family).model), default_model(family));
         }
     }
@@ -511,8 +511,10 @@ mod tests {
 
     #[test]
     fn the_default_entries_read_as_the_model_and_hd() {
-        let lines: Vec<String> =
-            Family::APPLY_ORDER.into_iter().map(|family| added(family).info_in("en", None)).collect();
+        let lines: Vec<String> = crate::settings::enhancements::ENHANCEMENT_ORDER
+            .into_iter()
+            .map(|family| added(family).info_in("en", None))
+            .collect();
         assert!(lines.iter().all(|line| line.ends_with(", HD")), "{lines:?}");
         assert_eq!(added(Family::Colorization).info_in("en", None), "Delhi, HD");
     }

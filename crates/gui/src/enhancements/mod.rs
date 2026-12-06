@@ -454,7 +454,10 @@ mod tests {
         ordered.sort_unstable_by_key(|(order, _)| *order);
         let apply: Vec<Family> = ordered.into_iter().map(|(_, family)| family).collect();
 
-        assert_eq!(ENHANCEMENTS.map(|enhancement| enhancement.family).to_vec(), apply);
+        // Object removal is first in the catalogue's order and is offered by the menu through its own entry, ahead of
+        // every enhancement, rather than as one of them.
+        assert_eq!(apply[0], Family::ObjectRemoval);
+        assert_eq!(ENHANCEMENTS.map(|enhancement| enhancement.family).to_vec(), apply[1..]);
         assert!(!apply.contains(&Family::Detection), "detection has a place in the apply order");
     }
 

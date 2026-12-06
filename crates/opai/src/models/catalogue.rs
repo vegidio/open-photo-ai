@@ -14,7 +14,9 @@ use super::scale::Scale;
 use super::simple::SimpleVariant;
 use super::strength::Strength;
 use super::upscale;
-use super::{color_balance, colorization, denoise, detection, face_recovery, light_adjustment, sharpen};
+use super::{
+    color_balance, colorization, denoise, detection, face_recovery, light_adjustment, object_removal, sharpen,
+};
 
 /// One model a user can choose, and what building it takes.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,6 +84,9 @@ pub enum ParameterKind {
     /// so a variant requiring one cannot be built without it: see
     /// [`BuildError::MissingParameter`](super::build::BuildError::MissingParameter).
     Point,
+    /// The mask an object removal takes: which of the photograph's pixels to remove, made by the user's selection over
+    /// it. Not a control, and with no neutral value, so a variant requiring one cannot be built without it.
+    Mask,
 }
 
 /// One parameter a variant takes, and what kind of value it is.
@@ -173,6 +178,13 @@ pub(crate) const POINT_PARAMETER: [ParameterEntry; 1] =
 /// How the point an object selection takes is named.
 pub(crate) const POINT_PARAMETER_NAME: &str = "point";
 
+/// What Dubai takes: the mask of what it is to remove.
+pub(crate) const MASK_PARAMETER: [ParameterEntry; 1] =
+    [ParameterEntry { name: MASK_PARAMETER_NAME, kind: ParameterKind::Mask }];
+
+/// How the mask an object removal takes is named.
+pub(crate) const MASK_PARAMETER_NAME: &str = "mask";
+
 /// How the set of faces a face-recovery run takes is named.
 ///
 /// Spelled here rather than on a bounded type, because unlike every other parameter there is no bounded type to
@@ -185,6 +197,7 @@ const FACES_PARAMETER_NAME: &str = "faces";
 /// hand and nothing rebuilt per caller — a front end reads this on every redraw.
 static CATALOGUE: LazyLock<Vec<FamilyEntry>> = LazyLock::new(|| {
     vec![
+        simple_family(Family::ObjectRemoval, &object_removal::ALL),
         simple_family(Family::Denoise, &denoise::ALL),
         simple_family(Family::Sharpen, &sharpen::ALL),
         simple_family(Family::LightAdjustment, &light_adjustment::ALL),
@@ -323,7 +336,9 @@ mod tests {
             .iter()
             .map(|entry| match entry.kind {
                 ParameterKind::Range { min, max, .. } => (entry.name, min, max),
-                ParameterKind::Faces | ParameterKind::Point => panic!("{} is not a range", entry.name),
+                ParameterKind::Faces | ParameterKind::Point | ParameterKind::Mask => {
+                    panic!("{} is not a range", entry.name)
+                }
             })
             .collect()
     }
@@ -473,10 +488,15 @@ mod tests {
                 // A point is supplied wherever one is published, because a row requiring one has no neutral value to
                 // fall back to and is refused without it. It is the one parameter this traversal does not move: a
                 // selection is never compared with another here, only built.
-                let neutral = match variant.parameters.iter().any(|parameter| parameter.kind == ParameterKind::Point) {
-                    true => ParameterValues::new().with_point(crate::models::Point::new(1.0, 2.0)),
-                    false => ParameterValues::new(),
-                };
+                let mut neutral =
+                    match variant.parameters.iter().any(|parameter| parameter.kind == ParameterKind::Point) {
+                        true => ParameterValues::new().with_point(crate::models::Point::new(1.0, 2.0)),
+                        false => ParameterValues::new(),
+                    };
+                // A mask likewise, for the same reason: a row requiring one has no neutral mask to fall back to.
+                if variant.parameters.iter().any(|parameter| parameter.kind == ParameterKind::Mask) {
+                    neutral = neutral.with_mask(&crate::models::object_removal::tests::square(16, 12, (2, 3), 4));
+                }
                 let baseline = variant
                     .build(precision, &neutral)
                     .unwrap_or_else(|error| panic!("{} at {precision}: {error}", variant.codename));
@@ -528,15 +548,15 @@ mod tests {
 
     #[test]
     fn the_catalogue_lists_every_family_the_library_offers() {
-        // All eight, with the six published before detection and face recovery in the order they were already
-        // published in. That order is pinned by this test and by nothing else — it is not a presentation order, and
-        // the reference's own frontend order differs from it — so the two new entries are appended rather than
-        // inserted in `Family` declaration order, which would churn a list for no gain.
+        // All nine, in the order the spec's scenario lists them: object removal first, then the six published before
+        // detection and face recovery in the order they were already published in. That order is pinned by this test
+        // and by nothing else — it is not a presentation order.
         let listed: Vec<Family> = catalogue().iter().map(|entry| entry.family).collect();
 
         assert_eq!(
             listed,
             vec![
+                Family::ObjectRemoval,
                 Family::Denoise,
                 Family::Sharpen,
                 Family::LightAdjustment,
@@ -597,6 +617,33 @@ mod tests {
     fn the_catalogue_reports_that_detection_takes_no_parameter() {
         // Because a New York run is its variant and precision alone.
         assert!(parameters(Family::Detection).is_empty(), "New York published a parameter it does not take");
+    }
+
+    #[test]
+    fn dubai_reports_the_mask_it_needs_and_no_range() {
+        assert_eq!(variant_parameters(Family::ObjectRemoval, "dubai"), vec![("mask", ParameterKind::Mask)]);
+        assert_eq!(variants(Family::ObjectRemoval), vec![("dubai", "Dubai")]);
+    }
+
+    #[test]
+    fn the_catalogue_offers_fourteen_enhancement_variants_each_at_fp32_and_fp16_and_none_at_int8() {
+        // The spec's "The catalogue reports the precisions every enhancement variant admits": the variants of the
+        // enhancement families that publish one graph per float precision — thirteen before Dubai, fourteen with it.
+        let families = [
+            Family::ObjectRemoval,
+            Family::Denoise,
+            Family::Sharpen,
+            Family::LightAdjustment,
+            Family::ColorBalance,
+            Family::Colorization,
+        ];
+        let enhancements: Vec<&VariantEntry> =
+            families.into_iter().flat_map(|family| family_entry(family).variants.iter()).collect();
+
+        assert_eq!(enhancements.len(), 14);
+        for variant in enhancements {
+            assert_eq!(variant.precisions, [Precision::Fp32, Precision::Fp16], "{}", variant.codename);
+        }
     }
 
     #[test]
@@ -663,6 +710,11 @@ mod tests {
                     (Family::FaceRecovery, "faces"),
                     "{codename} published a set of faces outside the family that consumes one"
                 ),
+                ParameterKind::Mask => assert_eq!(
+                    (family, codename, parameter.name),
+                    (Family::ObjectRemoval, "dubai", "mask"),
+                    "a mask was published by a model that removes nothing"
+                ),
                 ParameterKind::Point => assert_eq!(
                     (family, codename, parameter.name),
                     (Family::Detection, "losangeles", "point"),
@@ -691,7 +743,7 @@ mod tests {
             .flat_map(|family| family_entry(family).variants[0].parameters.iter())
             .filter_map(|parameter| match parameter.kind {
                 ParameterKind::Range { default, .. } => Some((parameter.name, default)),
-                ParameterKind::Faces | ParameterKind::Point => None,
+                ParameterKind::Faces | ParameterKind::Point | ParameterKind::Mask => None,
             })
             .collect();
 

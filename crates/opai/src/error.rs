@@ -484,6 +484,16 @@ pub enum InferenceError {
         height: u32,
     },
 
+    /// An object removal's mask is not the size of the photograph it was asked to run over, so it cannot say which of
+    /// that photograph's pixels to remove. Refused before the model is loaded.
+    #[error("the {}x{} mask does not match the {}x{} image", mask.0, mask.1, image.0, image.1)]
+    MaskSize {
+        /// The mask's width and height.
+        mask: (u32, u32),
+        /// The image's width and height.
+        image: (u32, u32),
+    },
+
     // Raised rather than rendered. The fit's ridge makes its system positive-definite, so after partial pivoting a
     // pivot should never be zero — and *should* is not a guarantee in `f64`. Dividing by one fills every weight with
     // NaN, and evaluating those over a photograph produces a destroyed picture with nothing anywhere to say why; a
@@ -565,6 +575,7 @@ impl InferenceError {
             Self::Open { .. } => "session_build",
             Self::Run { .. } => "run",
             Self::Untileable { .. } => "untileable",
+            Self::MaskSize { .. } => "mask_size",
             Self::ColourMapping { .. } => "colour_mapping",
             Self::NoPasses { .. } => "no_passes",
             Self::Cancelled => "cancelled",
@@ -974,6 +985,7 @@ mod tests {
             (InferenceError::from(build_failure()), "session_build"),
             (InferenceError::run("Kyoto", 3)(std::io::Error::other("the model failed")), "run"),
             (InferenceError::Untileable { width: 0, height: 480 }, "untileable"),
+            (InferenceError::MaskSize { mask: (4096, 3072), image: (3072, 4096) }, "mask_size"),
             (InferenceError::ColourMapping { operation: "Rio".to_string(), column: 2 }, "colour_mapping"),
             (InferenceError::NoPasses { operation: "Kyoto".to_string(), scale: 3.0 }, "no_passes"),
             (InferenceError::Cancelled, "cancelled"),
@@ -998,6 +1010,7 @@ mod tests {
             InferenceError::from(build_failure()),
             InferenceError::run("Kyoto", 3)(std::io::Error::other("the model failed")),
             InferenceError::Untileable { width: 0, height: 480 },
+            InferenceError::MaskSize { mask: (4096, 3072), image: (3072, 4096) },
             InferenceError::ColourMapping { operation: "Rio".to_string(), column: 2 },
             InferenceError::NoPasses { operation: "Kyoto".to_string(), scale: 3.0 },
         ];

@@ -450,15 +450,16 @@ fn the_two_face_families_are_reachable_from_the_crate_root() {
     );
 }
 
-/// The catalogue as a front end offering all eight families reads it: every chooser and every control configured
+/// The catalogue as a front end offering all nine families reads it: every chooser and every control configured
 /// from this alone.
 #[test]
-fn the_catalogue_publishes_all_eight_families_to_the_crate_root() {
+fn the_catalogue_publishes_all_nine_families_to_the_crate_root() {
     let families: &'static [FamilyEntry] = catalogue();
 
     assert_eq!(
         families.iter().map(|entry| entry.family).collect::<Vec<_>>(),
         vec![
+            Family::ObjectRemoval,
             Family::Denoise,
             Family::Sharpen,
             Family::LightAdjustment,
@@ -501,7 +502,7 @@ fn the_catalogue_publishes_all_eight_families_to_the_crate_root() {
 
         match parameter.kind {
             ParameterKind::Range { min, max, .. } => (min, max),
-            ParameterKind::Faces | ParameterKind::Point => panic!("{name} is not a range"),
+            ParameterKind::Faces | ParameterKind::Point | ParameterKind::Mask => panic!("{name} is not a range"),
         }
     };
 
@@ -656,6 +657,11 @@ fn a_published_catalogue_row_can_be_turned_back_into_an_operation_from_the_crate
             values = match parameter.kind {
                 ParameterKind::Faces => values.with_faces(Faces::new([face_at(12.34, 56.78, 90.12, 34.56)])),
                 ParameterKind::Point => values.with_point(Point::new(12.34, 56.78)),
+                ParameterKind::Mask => {
+                    let mut mask = opai::Mask::new(64, 48);
+                    mask.coverage_mut().put_pixel(10, 12, image::Luma([255]));
+                    values.with_mask(&mask)
+                }
                 ParameterKind::Range { min, max, .. } => {
                     let midpoint = f64::midpoint(min, max);
 

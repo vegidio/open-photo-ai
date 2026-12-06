@@ -402,7 +402,8 @@ mod tests {
         let plan = plan("opai photo.jpg --up --sh --cb --la --cl --fr --dn -o out.png", 1000, 800);
         let families: Vec<_> = plan.operations.iter().map(Operation::family).collect();
 
-        assert_eq!(families, Family::APPLY_ORDER);
+        // Every family the CLI can apply: object removal, first in the library's order, has no flag here.
+        assert_eq!(families, Family::APPLY_ORDER[1..]);
     }
 
     /// The chain autopilot plans for `suggested` with `models` at `quality` over a `width` x `height` photograph.
@@ -509,7 +510,8 @@ mod tests {
         let plan = plan("opai photo.jpg --up --sh --cb --la --cl --fr --dn -o out.png", 1000, 800);
         let families: Vec<_> = plan.applied.iter().map(|applied| applied.family).collect();
 
-        assert_eq!(families, Family::APPLY_ORDER);
+        // Every family the CLI can apply: object removal, first in the library's order, has no flag here.
+        assert_eq!(families, Family::APPLY_ORDER[1..]);
         assert_eq!(
             describe(&plan.applied),
             "Denoise Stockholm strength 100, Face Recovery Athens, Colorize Delhi, Light Adjust Paris bias 50, \

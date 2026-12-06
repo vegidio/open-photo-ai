@@ -80,6 +80,15 @@ pub enum SelectionError {
         /// The codename, as the catalogue spells it.
         codename: &'static str,
     },
+
+    // A removal runs over a mask a user drew on one photograph, and no command line can hold one. Dropped from an
+    // unnamed sweep and reported when named, on the terms detection is.
+    /// A codename the catalogue publishes for object removal, which needs a mask this harness cannot supply.
+    #[error("{codename} removes what a mask covers, and this harness has no mask to give it")]
+    NeedsMask {
+        /// The codename, as the catalogue spells it.
+        codename: &'static str,
+    },
 }
 
 /// The models `options` selects.
@@ -125,7 +134,7 @@ fn every_published(options: &Options) -> Result<Vec<Selected>, SelectionError> {
         // Dropped for the same reason and on the same terms as an unpublished precision below: this harness measures
         // the enhancement chain, a caller who named nothing did not ask for a detection run, and naming one explicitly
         // reports `SelectionError::NotAnEnhancement`.
-        if entry.family == Family::Detection {
+        if matches!(entry.family, Family::Detection | Family::ObjectRemoval) {
             continue;
         }
 
@@ -167,6 +176,10 @@ fn select(entry: &FamilyEntry, variant: &VariantEntry, options: &Options) -> Res
 
     if entry.family == Family::Detection {
         return Err(SelectionError::NotAnEnhancement { codename: variant.codename });
+    }
+
+    if entry.family == Family::ObjectRemoval {
+        return Err(SelectionError::NeedsMask { codename: variant.codename });
     }
 
     let operation = build(variant, precision, options)?
@@ -302,6 +315,7 @@ pub fn listing() -> String {
                     ParameterKind::Range { min, max, .. } => format!("--{} {min}..{max}", parameter.name),
                     ParameterKind::Faces => format!("{} (from a detection run)", parameter.name),
                     ParameterKind::Point => format!("{} (from a click on the photograph)", parameter.name),
+                    ParameterKind::Mask => format!("{} (from a selection over the photograph)", parameter.name),
                 })
                 .collect();
             let note = if parameters.is_empty() { "no parameter".to_string() } else { parameters.join(", ") };
@@ -495,7 +509,7 @@ mod tests {
     fn published_at(precision: Precision) -> Vec<&'static str> {
         catalogue()
             .iter()
-            .filter(|entry| entry.family != Family::Detection)
+            .filter(|entry| !matches!(entry.family, Family::Detection | Family::ObjectRemoval))
             .flat_map(|entry| &entry.variants)
             .filter(|variant| variant.precisions.contains(&precision))
             .map(|variant| variant.codename)
@@ -523,6 +537,14 @@ mod tests {
 
         assert_eq!(error, SelectionError::NotAnEnhancement { codename: "newyork" });
         assert!(error.to_string().contains("produces no image"), "{error}");
+    }
+
+    #[test]
+    fn object_removal_is_dropped_from_a_sweep_and_reported_when_it_is_named() {
+        assert!(!selection(&[]).iter().any(|selected| selected.family == Family::ObjectRemoval));
+
+        let error = resolve(&options(&["dubai"])).expect_err("no mask can be given");
+        assert_eq!(error, SelectionError::NeedsMask { codename: "dubai" });
     }
 
     #[test]

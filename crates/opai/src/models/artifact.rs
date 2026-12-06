@@ -16,6 +16,8 @@ use super::precision::Precision;
 pub enum Family {
     /// Face detection, which the families that work on faces depend on to find them.
     Detection,
+    /// Removing what a mask covers.
+    ObjectRemoval,
     /// Noise removal.
     Denoise,
     /// Face recovery.
@@ -37,6 +39,7 @@ impl Family {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Detection => "detection",
+            Self::ObjectRemoval => "object_removal",
             Self::Denoise => "denoise",
             Self::FaceRecovery => "face_recovery",
             Self::Colorization => "colorization",
@@ -52,8 +55,9 @@ impl Family {
     /// The one list, so a family added later is covered by everything that iterates families rather than by whichever
     /// of them its author remembered to extend. Not the order the catalogue publishes — that one is a presentation
     /// decision and is pinned where it is made.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Detection,
+        Self::ObjectRemoval,
         Self::Denoise,
         Self::FaceRecovery,
         Self::Colorization,
@@ -63,7 +67,7 @@ impl Family {
         Self::Upscale,
     ];
 
-    /// The seven families whose result is an image, in the order a chain applies them.
+    /// The eight families whose result is an image, in the order a chain applies them: object removal first.
     ///
     /// **The one order of a chain**, which [`Opai::process`](crate::Opai::process) puts every chain into before it
     /// runs and the catalogue publishes, so a front end draws a stack in the order it will actually run rather than
@@ -83,7 +87,7 @@ impl Family {
     ///
     /// The same order the application has always presented its enhancements in; it is [`Family::ALL`] without
     /// detection, and derived from it so the two cannot drift apart.
-    pub const APPLY_ORDER: [Self; 7] = {
+    pub const APPLY_ORDER: [Self; 8] = {
         assert!(
             matches!(Self::ALL[0], Self::Detection),
             "`ALL` must begin with the family that is never applied"
@@ -111,6 +115,7 @@ impl Family {
     pub const fn prefix(self) -> &'static str {
         match self {
             Self::Detection => "dt",
+            Self::ObjectRemoval => "or",
             Self::Denoise => "dn",
             Self::FaceRecovery => "fr",
             Self::LightAdjustment => "la",
@@ -132,6 +137,7 @@ impl Family {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Detection => "Detection",
+            Self::ObjectRemoval => "Object Removal",
             Self::Denoise => "Denoise",
             Self::FaceRecovery => "Face Recovery",
             Self::LightAdjustment => "Light Adjustment",
@@ -210,6 +216,7 @@ mod tests {
     fn each_family_renders_its_documented_prefix() {
         // Transcribed from the names already published; a change to any of these renames every artifact of a family.
         assert_eq!(Family::Detection.prefix(), "dt");
+        assert_eq!(Family::ObjectRemoval.prefix(), "or");
         assert_eq!(Family::Denoise.prefix(), "dn");
         assert_eq!(Family::FaceRecovery.prefix(), "fr");
         assert_eq!(Family::LightAdjustment.prefix(), "la");
@@ -217,6 +224,16 @@ mod tests {
         assert_eq!(Family::Colorization.prefix(), "cl");
         assert_eq!(Family::Sharpen.prefix(), "sh");
         assert_eq!(Family::Upscale.prefix(), "up");
+    }
+
+    #[test]
+    fn object_removal_is_applied_first_ahead_of_denoise() {
+        // Its mask is in the coordinates of the photograph as the user saw it, so it runs before anything that cleans,
+        // moves or resizes those pixels; and before denoise, so the fill is denoised with its surroundings.
+        assert_eq!(Family::APPLY_ORDER[0], Family::ObjectRemoval);
+        assert!(Family::ObjectRemoval.applied_at() < Family::Denoise.applied_at());
+        assert_eq!(Family::ObjectRemoval.as_str(), "object_removal");
+        assert_eq!(Family::ObjectRemoval.label(), "Object Removal");
     }
 
     #[test]

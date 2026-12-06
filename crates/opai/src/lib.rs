@@ -264,9 +264,9 @@ pub use models::{
     ColorizationVariant, Confidence, DataOperation, Denoise, DenoiseParams, DenoiseVariant, Detection, DetectionOutput,
     DetectionVariant, Face, FaceRecovery, FaceRecoveryParams, FaceRecoveryVariant, Faces, Family, FamilyEntry,
     Fidelity, FloatPrecision, GraphRole, GraphSet, LightAdjustment, LightAdjustmentParams, LightAdjustmentVariant,
-    Operation, OsakaPrecision, ParameterEntry, ParameterKind, ParameterValues, Pass, Point, Precision, RangeError,
-    Rect, Resolution, Scale, Sharpen, SharpenParams, SharpenVariant, Silhouette, Strength, Subject, UnknownRole,
-    Upscale, UpscaleParams, UpscaleVariant, VariantEntry, catalogue,
+    ObjectRemoval, ObjectRemovalVariant, Operation, OsakaPrecision, ParameterEntry, ParameterKind, ParameterValues,
+    Pass, Point, Precision, RangeError, Rect, RemovalMask, Resolution, Scale, Sharpen, SharpenParams, SharpenVariant,
+    Silhouette, Strength, Subject, UnknownRole, Upscale, UpscaleParams, UpscaleVariant, VariantEntry, catalogue,
 };
 pub use pipeline::TileCount;
 pub use progress::{Dependency, OnPlan, OnProgress, Phase, PlannedDependency, Progress};
@@ -813,8 +813,8 @@ impl Opai {
     ///
     /// # What is refused
     ///
-    /// No published enhancement is refused. All seven image families run, each running every variant it
-    /// publishes: upscale (Kyoto/Tokyo/Saitama as native passes, Osaka via diffusion), face recovery (align,
+    /// No published enhancement is refused. All eight image families run, each running every variant it
+    /// publishes: object removal (Dubai, region by region over the mask it carries), upscale (Kyoto/Tokyo/Saitama as native passes, Osaka via diffusion), face recovery (align,
     /// run, composite through one contract), light adjustment (both models at a fixed square, applied as a
     /// gain), colour balance (both models at a fixed square, applied as a fitted colour mapping), denoise (all
     /// three models over a tile grid at the photograph's own resolution, then the strength), sharpen (all three

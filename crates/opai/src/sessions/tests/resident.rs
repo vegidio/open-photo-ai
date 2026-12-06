@@ -334,6 +334,10 @@ fn no_two_operations_resolving_to_one_artifact_declare_different_profiles() {
         }
     }
 
-    assert_eq!(families.len(), 8, "the traversal did not reach all eight families: {families:?}");
+    assert_eq!(
+        families.len(),
+        crate::models::Family::ALL.len(),
+        "the traversal did not reach all nine families: {families:?}"
+    );
     assert!(!declared.is_empty(), "the traversal named no artifacts at all");
 }

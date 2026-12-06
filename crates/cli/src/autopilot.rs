@@ -184,7 +184,8 @@ mod tests {
         let models = read(&[]).expect("reads");
 
         assert_eq!(models, AutopilotModels::default());
-        assert_eq!(models.families(), Family::APPLY_ORDER);
+        // Every family the CLI can apply: object removal, first in the library's order, has no command here.
+        assert_eq!(models.families(), Family::APPLY_ORDER[1..]);
         assert_eq!(models.model_for(), Some(DenoiseModel::Stockholm));
         assert_eq!(models.model_for(), Some(FaceModel::Athens));
         assert_eq!(models.model_for(), Some(ColorizationModel::Delhi));
@@ -214,7 +215,8 @@ mod tests {
         assert_eq!(models.model_for(), Some(BalanceModel::SaoPaulo));
         assert_eq!(models.model_for(), Some(SharpenModel::Petersburg));
         assert_eq!(models.model_for(), Some(UpscaleModel::Osaka));
-        assert_eq!(models.families(), Family::APPLY_ORDER);
+        // Every family the CLI can apply: object removal, first in the library's order, has no command here.
+        assert_eq!(models.families(), Family::APPLY_ORDER[1..]);
     }
 
     #[test]

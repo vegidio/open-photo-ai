@@ -1,7 +1,7 @@
 //! The values that carry an operation of any family, so that holding, storing, sending or dispatching on one does not
 //! mean knowing which family it is.
 //!
-//! **Two of them, one per run path.** [`Operation`] carries the seven families whose result is an image and is what
+//! **Two of them, one per run path.** [`Operation`] carries the eight families whose result is an image and is what
 //! [`Opai::process`](crate::Opai::process) takes; [`Analysis`] carries the one family whose result is not and is what
 //! [`Opai::execute`](crate::Opai::execute) takes. Which of the two an operation is carried in follows from the model
 //! being named — every model's constructor returns the carrier for the path it runs on — so a caller naming a model
@@ -27,6 +27,7 @@ use super::detection::{Detection, DetectionVariant, Silhouette};
 use super::face::Faces;
 use super::face_recovery::FaceRecovery;
 use super::light_adjustment::LightAdjustment;
+use super::object_removal::ObjectRemoval;
 use super::precision::Precision;
 use super::sharpen::Sharpen;
 use super::upscale::Upscale;
@@ -57,7 +58,7 @@ use rust_sak::ai::Tuning;
 ///
 /// [`family`](Self::family), [`precision`](Self::precision), [`display_name`](Self::display_name),
 /// [`required_artifacts`](Self::required_artifacts) and [`cache_tag`](Self::cache_tag) — the five questions that
-/// mean the same thing for all eight families, each answered by the arm. [`Analysis`] answers the same five, so a
+/// mean the same thing for all nine families, each answered by the arm. [`Analysis`] answers the same five, so a
 /// consumer that only reports on a run can be written once over either. Anything only one family can answer stays
 /// on that family's type: [`Upscale::resolve`] and the per-family `params` are
 /// reached by matching this and asking the value inside.
@@ -73,6 +74,8 @@ pub enum Operation {
     //
     // The serialized representation is a compatibility surface once anything persists one, and is pinned by the tests
     // below rather than left to whatever the derive happens to produce.
+    /// An object removal run, over the mask it is to remove.
+    ObjectRemoval(ObjectRemoval),
     /// A denoise run.
     Denoise(Denoise),
     /// A face recovery run, over faces a detection run found.
@@ -99,6 +102,7 @@ pub enum Operation {
 macro_rules! forward {
     ($operation:ident, $question:ident) => {
         match $operation {
+            Self::ObjectRemoval(operation) => operation.$question(),
             Self::Denoise(operation) => operation.$question(),
             Self::FaceRecovery(operation) => operation.$question(),
             Self::LightAdjustment(operation) => operation.$question(),
@@ -116,6 +120,7 @@ impl Operation {
         // A match over the arms rather than a field, so the family cannot disagree with the value it is carried
         // beside, and a ninth arm cannot compile without answering.
         match self {
+            Self::ObjectRemoval(_) => Family::ObjectRemoval,
             Self::Denoise(_) => Family::Denoise,
             Self::FaceRecovery(_) => Family::FaceRecovery,
             Self::LightAdjustment(_) => Family::LightAdjustment,
@@ -207,6 +212,7 @@ impl Operation {
         // There is no arm here for an operation that produces no image: detection is carried in `Analysis`, which
         // never reaches a chain. A refusal replaced by a type is the trade the carrier split exists to make.
         match self {
+            Self::ObjectRemoval(removal) => Ok(removal.pipeline::<B>()),
             Self::Upscale(upscale) => upscale.pipeline::<B>(),
             // The one family seam that cannot refuse, wrapped here rather than made to return a `Result` it
             // has no failure to put in — see `FaceRecovery::pipeline`.
@@ -696,6 +702,13 @@ pub(crate) mod tests {
 
         vec![
             (
+                crate::models::ObjectRemoval::dubai(
+                    FloatPrecision::Fp16,
+                    &crate::models::object_removal::tests::square(32, 24, (4, 5), 6),
+                ),
+                Family::ObjectRemoval,
+            ),
+            (
                 Operation::Denoise(Denoise::new(DenoiseVariant::Stockholm(FloatPrecision::Fp32), strength)),
                 Family::Denoise,
             ),
@@ -732,7 +745,7 @@ pub(crate) mod tests {
             assert_eq!(operation.family(), family, "{operation:?} reported a family it does not belong to");
         }
 
-        // Every family, and each of them once, **across both carriers**: the seven whose result is an image and the
+        // Every family, and each of them once, **across both carriers**: the eight whose result is an image and the
         // one whose result is not. A list that had drifted or repeated an arm would pass the per-operation check
         // above and still leave a family uncarried.
         let mut carried: Vec<Family> = one_of_each()
@@ -973,7 +986,7 @@ pub(crate) mod tests {
             }
         }
 
-        assert_eq!(families.len(), 8, "the spread did not reach all eight families: {families:?}");
+        assert_eq!(families.len(), Family::ALL.len(), "the spread did not reach all nine families: {families:?}");
     }
 
     #[test]
@@ -1059,6 +1072,8 @@ pub(crate) mod tests {
             // variants are measured, and their two profiles deliberately disagree; which settings each declares
             // is pinned in the model's own directory rather than here.
             let measured_arm = match &operation {
+                // Dubai's compute units were measured at both precisions; its own directory pins which and why.
+                Operation::ObjectRemoval(_) => true,
                 Operation::Upscale(upscale) => measured.contains(&upscale.variant()),
                 Operation::FaceRecovery(_) => true,
                 // Both variants at FP16, which is the one family here that splits by precision on its own carrier

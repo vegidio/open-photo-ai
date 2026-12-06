@@ -4,9 +4,9 @@
 //! than by language. The reference builds an NRGBA mask because Go's blur takes an image, so its feathered rim —
 //! the one region the mask exists to make smooth — is quantised to 256 levels of alpha and then read back out of a
 //! byte. A float plane has nothing to round-trip through, the composite reads a weight rather than a colour, and
-//! the separable Gaussian below is a dozen lines over it.
+//! the separable Gaussian over it is `imaging::filter::gaussian`, shared with object removal's feathered mask.
 //!
-//! The kernel is written here rather than taken from `image::imageops::blur`, which takes an `ImageBuffer` of a
+//! The kernel is that crate's rather than `image::imageops::blur`, which takes an `ImageBuffer` of a
 //! pixel type and would mean materialising the mask as an image purely to blur it. It differs from
 //! `disintegration/imaging`'s by fractions of a percent at the rim — the same class of difference as New York's
 //! resampler, and on the more accurate side of it.
@@ -27,10 +27,6 @@ const OUTER_RADIUS: f32 = 1.0;
 
 /// The Gaussian's standard deviation, in pixels, at [`CACHED_EDGE`].
 const BLUR_SIGMA: f32 = 15.0;
-
-/// How many standard deviations the kernel is truncated at. Beyond three the weights are under 1.2% of the peak and
-/// the tail contributes less than the `f32` mantissa carries across a 512-pixel row.
-const KERNEL_RADIUS_SIGMAS: f32 = 3.0;
 
 /// The plane for the square the shipping variants restore at, built once for the process.
 ///
@@ -59,7 +55,7 @@ pub(crate) fn plane(edge: u32) -> std::borrow::Cow<'static, [f32]> {
 /// sigma is pinned separately.
 fn feathered(edge: u32, sigma: f32) -> Vec<f32> {
     let mut alpha = ellipse(edge);
-    blur(&mut alpha, edge, sigma);
+    imaging::filter::gaussian(&mut alpha, edge, edge, sigma);
 
     // The kernel's weights sum to one to within the `f32` mantissa rather than exactly, so a run of opaque taps can
     // accumulate a hair above it. An alpha over one brightens the restoration it weights and one under zero
@@ -111,128 +107,20 @@ fn ellipse(edge: u32) -> Vec<f32> {
     alpha
 }
 
-/// Blurs `alpha` in place with a separable Gaussian at `sigma`, horizontally then vertically.
-///
-/// Separable because a 2D Gaussian is the product of two 1D ones: two passes of `2r + 1` taps rather than one of
-/// `(2r + 1)^2`, which at this radius is 91 multiplies a pixel rather than 8281.
-///
-/// The edges are handled by **clamping** the tap to the plane's own boundary, not by reflecting it. The plane is
-/// zero out to its corners by construction — the ellipse is inscribed in it — so what a clamp repeats at the border
-/// is zero, and reflecting it back in would fold the rim's own falloff onto itself.
-fn blur(alpha: &mut [f32], edge: u32, sigma: f32) {
-    if sigma <= 0.0 || edge == 0 {
-        return;
-    }
-
-    let extent = edge as usize;
-    let kernel = gaussian_kernel(sigma);
-    let radius = (kernel.len() / 2) as isize;
-    let last = extent as isize - 1;
-
-    let mut scratch = vec![0.0_f32; alpha.len()];
-
-    // The span of columns whose every tap lands inside the row without being clamped. Empty when the plane is
-    // narrower than the kernel, in which case every column takes the clamped path below.
-    let reach = radius as usize;
-    let (interior_start, interior_end) = if extent > 2 * reach { (reach, extent - reach) } else { (0, 0) };
-
-    // Horizontally, into the scratch.
-    //
-    // Split into a clamped margin and a branch-free interior, which is the treatment `osaka::colorfix` gives its
-    // own separable pass and for the same reason: at sigma 15 the kernel is 91 taps, so the clamp inside the
-    // innermost loop is tens of millions of signed comparisons for a plane whose interior needs none of them. The
-    // taps are summed in kernel order in both halves, so the result is bit-identical to the single loop.
-    for y in 0..extent {
-        let row = y * extent;
-
-        for x in (0..interior_start).chain(interior_end..extent) {
-            let mut total = 0.0_f32;
-
-            for (index, weight) in kernel.iter().enumerate() {
-                let tap = (x as isize + index as isize - radius).clamp(0, last) as usize;
-                total += alpha[row + tap] * weight;
-            }
-
-            scratch[row + x] = total;
-        }
-
-        for x in interior_start..interior_end {
-            let mut total = 0.0_f32;
-            let first = row + x - reach;
-
-            for (index, weight) in kernel.iter().enumerate() {
-                total += alpha[first + index] * weight;
-            }
-
-            scratch[row + x] = total;
-        }
-    }
-
-    // Vertically, back into the caller's plane.
-    //
-    // The row each tap reads from depends only on the output row, so the clamp and the stride multiply are hoisted
-    // out of the column loop — `colorfix::convolve_vertical`'s own move. The alternative pays them once per column
-    // per tap while striding kilobytes between reads.
-    let mut rows = vec![0_usize; kernel.len()];
-
-    for y in 0..extent {
-        for (offset, index) in rows.iter_mut().zip(0..kernel.len()) {
-            *offset = (y as isize + index as isize - radius).clamp(0, last) as usize * extent;
-        }
-
-        for x in 0..extent {
-            let mut total = 0.0_f32;
-
-            for (&offset, weight) in rows.iter().zip(kernel.iter()) {
-                total += scratch[offset + x] * weight;
-            }
-
-            alpha[y * extent + x] = total;
-        }
-    }
-}
-
-/// The normalised 1D Gaussian at `sigma`, truncated at [`KERNEL_RADIUS_SIGMAS`] and of odd length.
-///
-/// Normalised to sum to exactly one over the taps it keeps rather than over the continuous curve, which is what
-/// keeps a fully opaque interior fully opaque: a kernel whose weights summed to 0.994 would dim the centre of every
-/// restored face by six parts in a thousand, uniformly and invisibly.
-fn gaussian_kernel(sigma: f32) -> Vec<f32> {
-    let radius = (sigma * KERNEL_RADIUS_SIGMAS).ceil().max(1.0) as usize;
-
-    let denominator = 2.0 * sigma * sigma;
-    let mut weights: Vec<f32> = (0..=2 * radius)
-        .map(|index| {
-            let offset = index as f32 - radius as f32;
-
-            (-(offset * offset) / denominator).exp()
-        })
-        .collect();
-
-    let total: f32 = weights.iter().sum();
-    for weight in &mut weights {
-        *weight /= total;
-    }
-
-    weights
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// `blur`'s single-loop form: every tap clamped, in kernel order, with no margin split and no hoisted rows.
-    ///
-    /// Kept as the definition the optimised pass is measured against. The split and the hoist are performance
-    /// changes and nothing else, so anything they alter in the output is a defect — which is only checkable
-    /// against the shape the optimisation replaced.
+    /// The square blur this file ran before it moved to `imaging::filter`, in its single-loop form: every tap
+    /// clamped, in kernel order. That file's optimised blur was proven bit-identical to this one before the move, so
+    /// it is the definition the shared blur is held to here.
     fn blur_unoptimised(alpha: &mut [f32], edge: u32, sigma: f32) {
         if sigma <= 0.0 || edge == 0 {
             return;
         }
 
         let extent = edge as usize;
-        let kernel = gaussian_kernel(sigma);
+        let kernel = gaussian_kernel_before(sigma);
         let radius = (kernel.len() / 2) as isize;
         let last = extent as isize - 1;
 
@@ -267,27 +155,39 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_split_and_hoisted_blur_is_bit_identical_to_the_single_loop_it_replaced() {
-        // Sigmas either side of the plane's half-width, so the case where the kernel is wider than the plane — the
-        // one where the interior span is empty and every column takes the clamped path — is covered as well as the
-        // ordinary one.
-        for edge in [1_u32, 2, 7, 16, 33] {
-            for sigma in [0.5_f32, 1.5, 4.0, 15.0] {
-                // A deterministic plane with no symmetry, so a tap read from the wrong side of centre shows up
-                // rather than cancelling out.
-                let mut optimised: Vec<f32> =
-                    (0..edge * edge).map(|index| ((index as f32) * 0.7).sin().mul_add(0.5, 0.5)).collect();
-                let mut reference = optimised.clone();
+    /// The kernel this file built before the blur moved to `imaging::filter`, kept as the other half of the definition
+    /// above.
+    fn gaussian_kernel_before(sigma: f32) -> Vec<f32> {
+        let radius = (sigma * imaging::filter::KERNEL_RADIUS_SIGMAS).ceil().max(1.0) as usize;
 
-                blur(&mut optimised, edge, sigma);
-                blur_unoptimised(&mut reference, edge, sigma);
+        let denominator = 2.0 * sigma * sigma;
+        let mut weights: Vec<f32> = (0..=2 * radius)
+            .map(|index| {
+                let offset = index as f32 - radius as f32;
 
-                // Exact equality, not a tolerance: the taps are summed in the same order, so the two are the same
-                // sequence of operations on the same values and any drift is a reordering that should not be here.
-                assert_eq!(optimised, reference, "the blur drifted at edge {edge}, sigma {sigma}");
-            }
+                (-(offset * offset) / denominator).exp()
+            })
+            .collect();
+
+        let total: f32 = weights.iter().sum();
+        for weight in &mut weights {
+            *weight /= total;
         }
+
+        weights
+    }
+
+    #[test]
+    fn the_shipping_plane_is_bit_identical_to_the_one_built_before_the_blur_moved_to_imaging() {
+        // The move generalised a square blur to width by height. The plane every restored face is composited through
+        // must not have changed by a single bit, or every cached face-recovery image would disagree with a rerun.
+        let mut before = ellipse(CACHED_EDGE);
+        blur_unoptimised(&mut before, CACHED_EDGE, BLUR_SIGMA);
+        for value in &mut before {
+            *value = value.clamp(0.0, 1.0);
+        }
+
+        assert_eq!(plane(CACHED_EDGE).as_ref(), before.as_slice());
     }
 
     /// The alpha at `(x, y)` of an `edge`-square plane.
@@ -354,7 +254,7 @@ mod tests {
         // about the pixel grid's centre instead, which is half a pixel away — so no edge rule can carry the
         // ellipse's symmetry exactly all the way to the border, and what is asserted is that the blur does not
         // *introduce* an asymmetry anywhere it has two real taps to work with.
-        let radius = (proportional_sigma(edge) * KERNEL_RADIUS_SIGMAS).ceil() as u32;
+        let radius = (proportional_sigma(edge) * imaging::filter::KERNEL_RADIUS_SIGMAS).ceil() as u32;
 
         for y in radius + 1..edge - radius {
             for x in radius + 1..edge - radius {
@@ -441,24 +341,5 @@ mod tests {
         let other = plane(64);
         assert!(matches!(other, std::borrow::Cow::Owned(_)), "another square was served the cached plane");
         assert_eq!(other.len(), 64 * 64);
-    }
-
-    #[test]
-    fn the_kernel_sums_to_one_so_the_opaque_interior_stays_opaque() {
-        // A kernel normalised over the continuous curve rather than over the taps it keeps would sum slightly below
-        // one, and every restored face would be dimmed towards the photograph beneath it by that fraction —
-        // uniformly, across the whole interior, with nothing to report it.
-        for sigma in [1.0_f32, 5.0, 15.0] {
-            let kernel = gaussian_kernel(sigma);
-
-            assert_eq!(kernel.len() % 2, 1, "the kernel has no centre tap at sigma {sigma}");
-            assert!((kernel.iter().sum::<f32>() - 1.0).abs() < 1e-6, "the kernel does not sum to one at {sigma}");
-
-            let centre = kernel.len() / 2;
-            for offset in 1..=centre {
-                assert!((kernel[centre - offset] - kernel[centre + offset]).abs() < 1e-9, "the kernel is lopsided");
-                assert!(kernel[centre - offset] <= kernel[centre - offset + 1], "the kernel does not fall outwards");
-            }
-        }
     }
 }

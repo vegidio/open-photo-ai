@@ -31,6 +31,7 @@ use super::face::{Faces, Point};
 use super::face_recovery::{FaceRecovery, FaceRecoveryVariant};
 use super::fidelity::Fidelity;
 use super::light_adjustment::{LightAdjustment, LightAdjustmentVariant};
+use super::object_removal::{ObjectRemoval, ObjectRemovalVariant, RemovalMask};
 use super::precision::Precision;
 use super::scale::Scale;
 use super::sharpen::{Sharpen, SharpenVariant};
@@ -38,6 +39,7 @@ use super::strength::Strength;
 use super::upscale::{Upscale, UpscaleVariant};
 
 use super::subject::Subject;
+use crate::image::Mask;
 
 /// Why a request naming a model could not be turned into a run.
 ///
@@ -112,6 +114,10 @@ pub struct ParameterValues {
     /// The one value with no neutral default, so it is optional here and a row that requires it is refused without
     /// it rather than built at an invented point.
     point: Option<Point>,
+    /// The mask an object removal removes, as the model reads it.
+    ///
+    /// Optional for the reason the point is: there is no neutral mask to build a removal over in its absence.
+    mask: Option<RemovalMask>,
 }
 
 impl ParameterValues {
@@ -131,6 +137,7 @@ impl ParameterValues {
             fidelity: Fidelity::MAXIMUM,
             faces: Faces::empty(),
             point: None,
+            mask: None,
         }
     }
 
@@ -173,6 +180,14 @@ impl ParameterValues {
     #[must_use]
     pub fn with_point(mut self, point: Point) -> Self {
         self.point = Some(point);
+        self
+    }
+
+    /// These values with `mask` as what an object removal removes, read at half coverage in the photograph's own
+    /// pixels.
+    #[must_use]
+    pub fn with_mask(mut self, mask: &Mask) -> Self {
+        self.mask = Some(RemovalMask::from(mask));
         self
     }
 
@@ -289,6 +304,15 @@ impl VariantEntry {
         let codename = self.codename;
 
         let enhancement = match self.family {
+            Family::ObjectRemoval => {
+                let variant = ObjectRemovalVariant::from_codename(codename, precision).ok_or_else(unpublished)?;
+                let mask = values
+                    .mask
+                    .clone()
+                    .ok_or(BuildError::MissingParameter { codename, name: super::catalogue::MASK_PARAMETER_NAME })?;
+
+                ObjectRemoval::carried(variant, mask)
+            }
             // The one family on the other run path, and the only arm that does not produce an `Operation`.
             Family::Detection => {
                 let variant = DetectionVariant::from_codename(codename, precision).ok_or_else(unpublished)?;
@@ -586,6 +610,31 @@ mod tests {
                 point
             )))
         );
+    }
+
+    #[test]
+    fn a_mask_taking_row_built_without_a_mask_is_refused_naming_the_mask() {
+        let dubai = VariantEntry::published(Family::ObjectRemoval, "dubai").expect("object removal publishes it");
+
+        for precision in [Precision::Fp32, Precision::Fp16] {
+            let refused = dubai.build(precision, &ParameterValues::new()).expect_err("there is no neutral mask");
+
+            assert_eq!(refused, BuildError::MissingParameter { codename: "dubai", name: "mask" });
+            assert_eq!(refused.to_string(), "`dubai` cannot be built without a `mask`");
+        }
+    }
+
+    #[test]
+    fn a_mask_taking_row_built_with_a_mask_is_the_removal_of_that_mask() {
+        let dubai = VariantEntry::published(Family::ObjectRemoval, "dubai").expect("object removal publishes it");
+        let mask = crate::models::object_removal::tests::square(64, 48, (5, 6), 7);
+
+        let built = dubai
+            .build(Precision::Fp16, &ParameterValues::new().with_mask(&mask))
+            .expect("Dubai is published at FP16");
+
+        assert_eq!(built, Subject::Enhancement(ObjectRemoval::dubai(FloatPrecision::Fp16, &mask)));
+        assert!(dubai.build(Precision::Int8, &ParameterValues::new().with_mask(&mask)).is_err());
     }
 
     #[test]

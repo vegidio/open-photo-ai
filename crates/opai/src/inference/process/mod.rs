@@ -485,6 +485,10 @@ pub(crate) async fn run<B: Backend>(
             RunFailure { error, step: Some((operation.operation().cache_tag(), index)) }
         };
 
+        // Before anything is installed or opened: a picture the operation cannot run over is refused here rather than
+        // after its model is loaded.
+        operation.pipeline.admit(&current).map_err(in_step)?;
+
         let reporter = Arc::new(progress.operation(index, operation.operation().clone()));
 
         let stages = operation.pipeline.stages();

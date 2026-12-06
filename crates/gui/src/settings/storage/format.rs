@@ -67,7 +67,7 @@ pub fn is_stale(last_used: Option<SystemTime>, now: SystemTime, draft: &Settings
 /// Whether `model` is the one its enhancement starts with, as the draft's Enhancements page has it. Face detection is
 /// not a choice, so it is never the default.
 pub fn is_default(model: ModelRef, draft: &Settings) -> bool {
-    model.family.applied_at().is_some()
+    crate::settings::enhancements::position(model.family).is_some()
         && resolved(&draft.models, model.family).is_some_and(|choice| choice.codename == model.codename)
 }
 

@@ -76,6 +76,14 @@ pub(crate) trait Model<B: Backend>: Send + Sync {
 
     /// Every session this operation needs before any of it runs, each paired with the settings it is opened under.
     fn sessions(&self) -> Vec<(&ArtifactId, &Tuning)>;
+
+    /// Whether this operation can run over `input` at all, asked before anything is installed or opened for it.
+    ///
+    /// Every model but one accepts any picture, which is the default. Object removal carries a mask made at the
+    /// photograph's own size, and a picture of another size is refused here rather than after its model is loaded.
+    fn admit(&self, _input: &DynamicImage) -> Result<(), InferenceError> {
+        Ok(())
+    }
 }
 
 /// One planned operation whose result is a picture, as the chain driver sees it.
