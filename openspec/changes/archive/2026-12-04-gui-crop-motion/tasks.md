@@ -1,0 +1,27 @@
+## 1. rust-sak: the general linear warp (in ../rust-sak)
+
+- [x] 1.1 Add the warp to `rust_sak::image` (design D3): a 2x2 linear map about the image's centre onto the expanded bounding box (at least 1x1), reusing `rotate`'s bilinear, alpha-weighted, depth-preserving sampler. Re-express `rotate` on it for every angle except the exact quarter turns. Verify that `rotate`'s existing tests pass unchanged.
+- [x] 1.2 Test the warp beside it: identity, horizontal and vertical mirrors equal to `imageops::flip_*`, a rotation equal to `rotate`'s output, a zero-scale axis giving a one-pixel line, transparent uncovered corners, 16-bit and f32 inputs keeping their depth. Document it in `src/image/README.md`. Verify with `cargo fmt --check`, `cargo clippy --all-features -- -D warnings` and `cargo test --features image` in `rust-sak`.
+- [x] 1.3 **Release checkpoint:** show the owner the `rust-sak` diff and **wait for the go-ahead**. Then commit and push. *Owner's decision at the checkpoint: no new tag; the existing `26.12.0` tag was moved onto the warp's commit (`d6da163`) and force-pushed.* Verify that `git ls-remote --tags origin 26.12.0` names the new commit.
+
+## 2. Adopt the moved rust-sak 26.12.0
+
+- [x] 2.1 Refresh `Cargo.lock` to the moved `26.12.0` tag (`cargo update -p rust-sak`). The five manifests already pin `26.12.0`, so none changes, and `gui_tauri` is not touched at all. Verify that `cargo tree -i rust-sak` shows a single `rust-sak` and that `cargo build --workspace` succeeds.
+
+## 3. gui: the pose and its transition
+
+- [x] 3.1 Add `Pose` in `crates/gui/src/crop/` (design D1): turn in degrees, mirror `(sx, sy)`, the photograph's window centre and scale, and the rectangle's window bounds. Implement `Interpolate`, plus the composed linear map `rotate(degrees) x scale(sx, sy)`. Verify with unit tests: the endpoints equal the model's drawing, the angle runs the way the action took it (90 to 0 on reset, 350 to 360 on a quarter turn), and the composed map halfway through a turn with both mirrors on has orthogonal columns (no shear).
+- [x] 3.2 Drive the pose from `Cropper::render` through `transition_with_status` (design D2): 350 ms, GPUI's `ease_in_out` and `ReducedMotion::Finish` when an action set the one-shot `animate` flag (mirror, quarter turn, reset, ratio), and zero duration for every other change. Keep `moving` from each render. Verify with `VisualTestContext` tests: each of the four actions is still moving at 175 ms and lands on the model's drawing after 350 ms, and the slider, a drag, typing, the swap and zoom land at once.
+
+## 4. gui: drawing the moving photograph
+
+- [x] 4.1 Extend `Turned` (design D4) with in-between `frame` warps of the draft through the pose's map: on the background executor, always drawing the latest, with replaced sprites released. The full-size `settle` turn is requested at the moment of the action and held until the motion ends. Verify with tests beside `turned.rs`: a burst of frame requests lands only the latest, at most two turned images are alive at once, and the settled image is not drawn while moving.
+- [x] 4.2 Paint from the pose in `cropper.rs`: the latest frame at the pose's centre and scale, sized by the frame's own extent, under the boundary clip; the stencil at the pose's rectangle; the settled image once the motion has finished. Verify with a test that the stencil's painted bounds halfway through a ratio change lie strictly between the old and new rectangles.
+- [x] 4.3 Ignore presses, the wheel and the pinch while `moving` (design D5). Verify with tests: a corner press during a quarter turn starts no drag, the rectangle ends where the turn leaves it, and the same press after the motion drags normally.
+- [x] 4.4 Add the spec's behaviour tests: a second quarter turn mid-motion carries on to a half turn without a jump in the drawn angle; Apply mid-motion records the action's result (`crop()` equals the model's); with `cx.set_reduce_motion(true)` every action lands in one render. Verify with `cargo test -p gui crop`.
+- [x] 4.5 Measure the in-between warp in a release build, with an ignored test beside `turn_speed` (1024 px draft of `fixtures/test.dat`, several angles and mirror scales). Set the draft bound to 1024 if the median warp is at most 16 ms, otherwise 768, and record the numbers in `turned.rs`'s docs. Verify by running `cargo test -p gui --release -- --ignored warp_speed --nocapture`.
+
+## 5. Verification
+
+- [x] 5.1 Run `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`. Verify that all pass.
+- [x] 5.2 Compare side by side with `gui_tauri` on macOS: record each app in turn (never both running) at 60 fps on `fixtures/test.dat` and on a 640x360 landscape copy of it. Cover a horizontal and a vertical mirror, a mirror at a 20 degree fine rotation, a quarter turn, the 4:5 ratio, and reset after a quarter turn with both mirrors on. Verify from the contact sheets that each motion has the same path and duration, except for the spec's recorded differences: no shear, the reset rectangle taking the full 350 ms, reduced motion, and (found here, kept at the owner's decision) the ratio, which `gui_tauri` snaps in one frame. *Result: every motion lasts 333-367 ms in `gui` against 333-350 ms in `gui_tauri`, with the same paths; `gui_tauri` also shears an unmirrored quarter turn, so the spec's shear note was widened.*
