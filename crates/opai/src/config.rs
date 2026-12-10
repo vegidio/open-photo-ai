@@ -6,18 +6,58 @@ use rust_sak::fs;
 
 use crate::error::InitError;
 
-/// Resolves and creates `<platform config dir>/<name>`, the directory every dependency installs beneath.
+/// The entry whose presence beside the executable turns portable mode on.
 ///
-/// `~/.config/<name>` on Linux, `~/Library/Application Support/<name>` on macOS, `%LOCALAPPDATA%\<name>` on Windows — so
-/// the same `name` has to be passed on every run for an installation to be found again.
+/// A file answers, a directory answers too — `exists` is the check — so a user may create either; a plain empty
+/// file is what the documentation suggests.
+pub(crate) const PORTABLE_MARKER: &str = "portable";
+
+/// The directory under the executable's folder that holds everything portable mode writes.
+pub(crate) const PORTABLE_DIR: &str = "data";
+
+/// The portable root when portable mode is on: `<executable's directory>/data`.
+///
+/// Portable mode is on when a [`PORTABLE_MARKER`] sits beside the executable. Everything then installs under
+/// [`PORTABLE_DIR`] there — this application's directory and the shared dependency root alike — so the folder
+/// travels with the executable and nothing lands in the user's configuration directory. Detection itself creates
+/// nothing, which [`logging::log_path`](crate::logging::log_path) depends on: its contract is to resolve without
+/// side effects.
+pub(crate) fn portable_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    portable_root_for(&exe)
+}
+
+/// [`portable_root`] for one executable path, the testable half.
+fn portable_root_for(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    dir.join(PORTABLE_MARKER).exists().then(|| dir.join(PORTABLE_DIR))
+}
+
+/// Resolves and creates the directory every dependency installs beneath, named after the application.
+///
+/// Portable mode resolves `<portable root>/<name>` — see [`portable_root`]. Otherwise the platform's
+/// configuration directory: `~/.config/<name>` on Linux, `~/Library/Application Support/<name>` on macOS,
+/// `%LOCALAPPDATA%\<name>` on Windows — so the same `name` has to be passed on every run for an installation to
+/// be found again.
 ///
 /// # Errors
 ///
-/// Returns [`InitError::InvalidName`] if `name` is not a usable directory segment, and [`InitError::Fs`] if the
-/// platform has no configuration directory or it could not be created.
+/// Returns [`InitError::InvalidName`] if `name` is not a usable directory segment, [`InitError::Fs`] if the
+/// platform has no configuration directory or it could not be created, and [`InitError::Io`] if the portable
+/// directory could not be created.
 pub(crate) fn app_dir(name: &str) -> Result<PathBuf, InitError> {
     validate_name(name)?;
-    Ok(fs::mk_user_config_dir(name, "")?)
+    match portable_root() {
+        Some(root) => app_dir_in(&root, name),
+        None => Ok(fs::mk_user_config_dir(name, "")?),
+    }
+}
+
+/// [`app_dir`]'s portable half: `<root>/<name>`, created. The name is validated by the caller first.
+fn app_dir_in(root: &Path, name: &str) -> Result<PathBuf, InitError> {
+    let dir = root.join(name);
+    std::fs::create_dir_all(&dir).map_err(InitError::io(&dir))?;
+    Ok(dir)
 }
 
 /// Deletes `%APPDATA%\<name>`, the roaming directory releases before `rust-sak` moved the configuration root to
@@ -29,6 +69,12 @@ pub(crate) fn app_dir(name: &str) -> Result<PathBuf, InitError> {
 // moved the directory.
 #[cfg(target_os = "windows")]
 pub(crate) fn remove_roaming_dir(name: &str, app_dir: &Path) {
+    // Portable mode touches nothing outside its own folder, and a portable `app_dir` is never the roaming one —
+    // without this guard the first portable launch would reach into the user's profile after all.
+    if portable_root().is_some() {
+        return;
+    }
+
     let Some(old) = dirs::config_dir().map(|root| root.join(name)) else {
         return;
     };
@@ -214,6 +260,54 @@ mod tests {
     }
 
     #[test]
+    fn a_marker_beside_the_executable_turns_portable_mode_on() {
+        let root = tempfile::tempdir().unwrap();
+        let exe = root.path().join("OpenPhotoAI.exe");
+        std::fs::write(&exe, b"binary").unwrap();
+        std::fs::write(root.path().join(PORTABLE_MARKER), b"").unwrap();
+
+        assert_eq!(portable_root_for(&exe), Some(root.path().join(PORTABLE_DIR)));
+    }
+
+    #[test]
+    fn portable_detection_creates_nothing() {
+        // `log_path`'s contract is to resolve without side effects, and its portable branch runs on the same
+        // detection, so the detection must not create the `data` folder it names.
+        let root = tempfile::tempdir().unwrap();
+        let exe = root.path().join("opai.exe");
+        std::fs::write(&exe, b"binary").unwrap();
+        std::fs::write(root.path().join(PORTABLE_MARKER), b"").unwrap();
+
+        portable_root_for(&exe);
+
+        assert!(!root.path().join(PORTABLE_DIR).exists(), "detection created the portable root");
+    }
+
+    #[test]
+    fn without_the_marker_portable_mode_stays_off() {
+        let root = tempfile::tempdir().unwrap();
+        let exe = root.path().join("opai.exe");
+        std::fs::write(&exe, b"binary").unwrap();
+
+        assert_eq!(portable_root_for(&exe), None);
+    }
+
+    #[test]
+    fn an_executable_without_a_directory_is_never_portable() {
+        assert_eq!(portable_root_for(Path::new("opai.exe")), None);
+    }
+
+    #[test]
+    fn a_portable_app_directory_is_created_under_the_portable_root() {
+        let root = tempfile::tempdir().unwrap();
+
+        let dir = app_dir_in(root.path(), "io.vinicius.opai").unwrap();
+
+        assert_eq!(dir, root.path().join("io.vinicius.opai"));
+        assert!(dir.is_dir());
+    }
+
+    #[test]
     fn the_old_install_folders_are_removed_and_nothing_else_is() {
         let root = tempfile::tempdir().unwrap();
         let app = root.path();
@@ -294,12 +388,16 @@ mod tests {
 
         let (log, ()) = crate::logging::records_of_blocking("info", || remove_old_install_dirs(app));
 
-        #[allow(
-            clippy::permissions_set_readonly_false,
-            reason = "restoring the folder so the temporary directory can go"
-        )]
-        permissions.set_readonly(false);
-        std::fs::set_permissions(&locked, permissions).unwrap();
+        // Windows deletes a readonly directory's children regardless of the attribute, so the removal
+        // may already have succeeded here; the restore only matters where the removal actually failed.
+        if locked.exists() {
+            #[allow(
+                clippy::permissions_set_readonly_false,
+                reason = "restoring the folder so the temporary directory can go"
+            )]
+            permissions.set_readonly(false);
+            std::fs::set_permissions(&locked, permissions).unwrap();
+        }
 
         if cfg!(unix) {
             let failed = crate::logging::records(&log, "the install folder earlier releases used could not be removed");

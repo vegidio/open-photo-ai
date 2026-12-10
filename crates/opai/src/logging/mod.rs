@@ -161,6 +161,7 @@ impl LogError {
 
 /// Where the log file for `name` is, **without creating anything or installing anything**.
 ///
+/// Portable mode puts it at `<executable's folder>/data/<name>/logs/opai.log`; otherwise it is
 /// `<platform config dir>/<name>/logs/opai.log`. The path is derived from the application name alone, so an interface
 /// can tell a user where to look whether or not this process is the one logging there. [`init`] opens the path this
 /// returns.
@@ -174,8 +175,13 @@ pub fn log_path(name: &str) -> Result<PathBuf, LogError> {
 
 /// The directory the log file lives in, resolved and not created.
 fn log_dir(name: &str) -> Result<PathBuf, LogError> {
-    // Through `rust-sak`'s non-creating `fs::user_config_dir` rather than the `mk_` variant `config::app_dir` uses,
-    // which is the whole of what makes `log_path` free of side effects.
+    // Portable mode's detection creates nothing, so the contract below holds on that branch too; and there, as
+    // here, the path is resolved rather than created — through `rust-sak`'s non-creating `fs::user_config_dir`
+    // rather than the `mk_` variant `config::app_dir` uses — which is the whole of what makes `log_path` free of
+    // side effects.
+    if let Some(root) = crate::config::portable_root() {
+        return Ok(root.join(name).join(LOGS_DIR));
+    }
     Ok(fs::user_config_dir(name, LOGS_DIR)?)
 }
 

@@ -396,13 +396,25 @@ fn joined<T>(joined: Result<Result<T, InitError>, tokio::task::JoinError>) -> Re
     }
 }
 
-/// The dependency root under the user's configuration directory, created if it is missing.
+/// The dependency root the runtime and the NVIDIA libraries install into, created if it is missing.
+///
+/// Portable mode puts it inside the portable root, at `<executable's folder>/data/io.vinicius.ai`, so a portable
+/// folder carries its own libraries; otherwise it is the shared `<platform config dir>/io.vinicius.ai`, shared
+/// with every other application installing from the same Hugging Face folders.
 ///
 /// # Errors
 ///
-/// [`InitError::Fs`] if the platform has no configuration directory or the root could not be created.
+/// [`InitError::Fs`] if the platform has no configuration directory or the root could not be created, and
+/// [`InitError::Io`] if the portable root could not be created.
 pub(crate) fn dependency_root() -> Result<PathBuf, InitError> {
-    Ok(rust_sak::fs::mk_user_config_dir(folders::ROOT, "")?)
+    match crate::config::portable_root() {
+        Some(base) => {
+            let root = base.join(folders::ROOT);
+            std::fs::create_dir_all(&root).map_err(InitError::io(&root))?;
+            Ok(root)
+        }
+        None => Ok(rust_sak::fs::mk_user_config_dir(folders::ROOT, "")?),
+    }
 }
 
 /// The version folders of every dependency under `root`, in install order, whether or not they are installed.
