@@ -308,13 +308,16 @@ pub const APP_NAME: &str = "io.vinicius.opai";
 ///
 /// The same directory [`Opai::config_dir`] reports once `Opai::initialize(APP_NAME, ..)` has run, resolved by the same
 /// code: `~/Library/Application Support/io.vinicius.opai` on macOS, `%LOCALAPPDATA%\io.vinicius.opai` on Windows and
-/// `~/.config/io.vinicius.opai` on Linux. It exists for what a front end has to read before initialisation, such as
+/// `~/.config/io.vinicius.opai` on Linux. With portable mode on — a `portable` file beside the executable — it is
+/// instead `<executable's folder>/data/io.vinicius.opai`. It exists for what a front end has to read before
+/// initialisation, such as
 /// the GUI's own settings file, so that file sits beside everything else this library installs and the directory is
 /// resolved in exactly one place.
 ///
 /// # Errors
 ///
-/// Returns [`InitError::Fs`] if the platform has no configuration directory or it could not be created.
+/// Returns [`InitError::Fs`] if the platform has no configuration directory or it could not be created, and
+/// [`InitError::Io`] if the portable directory could not be created.
 pub fn app_dir() -> Result<PathBuf, InitError> {
     config::app_dir(APP_NAME)
 }
@@ -533,7 +536,9 @@ impl Opai {
     /// Installs everything the application needs on disk and returns a handle to it.
     ///
     /// `name` determines the configuration directory — `~/.config/<name>` on Linux, `~/Library/Application
-    /// Support/<name>` on macOS, `%LOCALAPPDATA%\<name>` on Windows.
+    /// Support/<name>` on macOS, `%LOCALAPPDATA%\<name>` on Windows. With portable mode on — a `portable` file
+    /// beside the executable — everything instead installs under `<executable's folder>/data`, so the folder can
+    /// move with the binary; see [`crate::config::portable_root`].
     ///
     /// `options` is [`InitOptions`], or `None` for its defaults.
     ///

@@ -57,6 +57,12 @@ curl -fsSL https://vegidio.github.io/open-photo-ai/install.sh | OPAI_INSTALL=cli
 $env:OPAI_INSTALL='cli'; irm https://vegidio.github.io/open-photo-ai/install.ps1 | iex
 ```
 
+### Portable use
+
+Put an empty file named `portable` in the folder that contains the executable, and the app runs in portable mode: everything it downloads and writes - the ONNX Runtime and NVIDIA libraries, the models, the run cache, the logs and the settings - is kept in a `data` folder beside it, and nothing is put in the system's application-data directory.
+Remove the file to go back to the installed layout.
+The two layouts keep separate data and do not share models or settings.
+
 ## 🖼️ Usage
 
 There are two ways to use **Open Photo AI**: using the GUI or the CLI.
