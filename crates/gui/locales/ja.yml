@@ -323,7 +323,7 @@ shortcuts:
   undo: "取り消す"
   redo: "やり直す"
   cycleMode: "次の比較表示（全体、左右比較、分割）"
-  pan: "拡大表示を移動"
+  pan: "表示を移動"
   drawer: "開いている画像を表示/非表示"
   autopilot: "Autopilotをオン/オフ"
   options: "補正のオプションを開く"

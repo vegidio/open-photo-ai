@@ -345,7 +345,7 @@ shortcuts:
   undo: "Desfazer"
   redo: "Refazer"
   cycleMode: "Próxima comparação (Completa, Lado a lado, Dividida)"
-  pan: "Mover a visualização ampliada"
+  pan: "Mover a visualização"
   drawer: "Mostrar ou ocultar as imagens abertas"
   autopilot: "Ativar ou desativar o Autopilot"
   options: "Abrir as opções de um aprimoramento"

@@ -332,7 +332,7 @@ shortcuts:
   undo: "Ångra"
   redo: "Gör om"
   cycleMode: "Nästa jämförelse (Hel, Sida vid sida, Delad)"
-  pan: "Flytta den förstorade vyn"
+  pan: "Flytta vyn"
   drawer: "Visa eller dölj de öppna bilderna"
   autopilot: "Slå på eller av Autopilot"
   options: "Öppna en förbättrings alternativ"

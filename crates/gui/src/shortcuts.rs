@@ -281,19 +281,20 @@ pub fn init(cx: &mut App) {
 }
 
 /// The keys the application had before these, which the dialog lists too: the Edit menu's on macOS and a text field's
-/// elsewhere, and Quit, on macOS only.
+/// elsewhere.
 fn edit_keys(target_os: &str) -> Vec<(String, &'static str)> {
     let mac = target_os == "macos";
-    let mut rows = vec![
+    vec![
         (t!("appMenu.cut").to_string(), if mac { "cmd-x" } else { "ctrl-x" }),
         (t!("appMenu.copy").to_string(), if mac { "cmd-c" } else { "ctrl-c" }),
         (t!("appMenu.paste").to_string(), if mac { "cmd-v" } else { "ctrl-v" }),
         (t!("appMenu.selectAll").to_string(), if mac { "cmd-a" } else { "ctrl-a" }),
-    ];
-    if mac {
-        rows.push((t!("appMenu.quit").to_string(), "cmd-q"));
-    }
-    rows
+    ]
+}
+
+/// Quit, which the application had before these too, listed under File: on macOS only, where it is bound.
+fn quit_key(target_os: &str) -> Option<(String, &'static str)> {
+    (target_os == "macos").then(|| (t!("appMenu.quit").to_string(), "cmd-q"))
 }
 
 /// The dialog's overlay and card, for the shell to draw last while it is open. `on_close` is what its close control,
@@ -303,7 +304,10 @@ pub fn overlay(focus: &FocusHandle, on_close: OnDismiss, cx: &mut App) -> AnyEle
     let os = target_os();
 
     let view = VIEW.iter().map(|shortcut| row(shortcut.label(), listed(*shortcut, os), cx));
-    let file = FILE.iter().map(|shortcut| row(shortcut.label(), listed(*shortcut, os), cx));
+    let file = FILE
+        .iter()
+        .map(|shortcut| row(shortcut.label(), listed(*shortcut, os), cx))
+        .chain(quit_key(os).map(|(label, keys)| row(label, vec![keys], cx)));
     let enhancements = ENHANCEMENTS.iter().map(|shortcut| row(shortcut.label(), listed(*shortcut, os), cx));
     let edit = edit_keys(os).into_iter().map(|(label, keys)| row(label, vec![keys], cx));
     // Undo's keys on one row and Redo's on another, however many each has.

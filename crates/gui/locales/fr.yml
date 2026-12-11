@@ -341,7 +341,7 @@ shortcuts:
   undo: "Annuler"
   redo: "Rétablir"
   cycleMode: "Comparaison suivante (Complet, Côte à côte, Divisé)"
-  pan: "Déplacer la vue agrandie"
+  pan: "Déplacer la vue"
   drawer: "Afficher ou masquer les images ouvertes"
   autopilot: "Activer ou désactiver Autopilot"
   options: "Ouvrir les options d'une amélioration"

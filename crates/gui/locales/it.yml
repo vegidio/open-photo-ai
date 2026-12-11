@@ -341,7 +341,7 @@ shortcuts:
   undo: "Annulla"
   redo: "Ripeti"
   cycleMode: "Confronto successivo (Intera, Affiancate, Divisa)"
-  pan: "Sposta la vista ingrandita"
+  pan: "Sposta la vista"
   drawer: "Mostra o nascondi le immagini aperte"
   autopilot: "Attiva o disattiva Autopilot"
   options: "Apri le opzioni di un miglioramento"

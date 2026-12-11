@@ -323,7 +323,7 @@ shortcuts:
   undo: "撤销"
   redo: "重做"
   cycleMode: "下一种对比方式（整图、并排、分割）"
-  pan: "移动放大后的视图"
+  pan: "平移视图"
   drawer: "显示或隐藏已打开的图片"
   autopilot: "开启或关闭 Autopilot"
   options: "打开某项增强的选项"

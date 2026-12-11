@@ -332,7 +332,7 @@ shortcuts:
   undo: "Herstel"
   redo: "Opnieuw"
   cycleMode: "Volgende vergelijking (Volledig, Naast elkaar, Gesplitst)"
-  pan: "Vergrote weergave verplaatsen"
+  pan: "Weergave verplaatsen"
   drawer: "Geopende afbeeldingen tonen of verbergen"
   autopilot: "Autopilot aan- of uitzetten"
   options: "Opties van een verbetering openen"

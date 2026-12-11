@@ -332,7 +332,7 @@ shortcuts:
   undo: "Undo"
   redo: "Redo"
   cycleMode: "Next comparison (Full, Side by Side, Split)"
-  pan: "Move the magnified view"
+  pan: "Pan the view"
   drawer: "Show or hide the open images"
   autopilot: "Turn Autopilot on or off"
   options: "Open an enhancement's options"
