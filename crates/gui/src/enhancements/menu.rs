@@ -120,6 +120,27 @@ impl MenuState {
     }
 }
 
+/// The Add enhancement button as it was last drawn, for [`open`] to reach: its state, and whether it was available.
+/// The window draws one.
+struct Drawn {
+    state: WeakEntity<MenuState>,
+    live: bool,
+}
+
+impl Global for Drawn {}
+
+/// Opens the menu as a press on its button would, with the keyboard in it: what E does. Nothing while the button is
+/// unavailable or not drawn, and nothing more while the menu is already open.
+pub fn open(window: &mut Window, cx: &mut App) {
+    let Some(state) = cx.try_global::<Drawn>().filter(|drawn| drawn.live).and_then(|drawn| drawn.state.upgrade())
+    else {
+        return;
+    };
+    if !state.read(cx).popover.read(cx).is_open() {
+        toggle(&state, false, window, cx);
+    }
+}
+
 /// Opens the menu, or closes it. `was_open` is whether it was open when the button was drawn: a press on the button of
 /// an open menu has already dismissed it as a press outside the menu, and must not reopen it.
 fn toggle(state: &Entity<MenuState>, was_open: bool, window: &mut Window, cx: &mut App) {
@@ -209,6 +230,7 @@ impl RenderOnce for AddEnhancement {
         };
         let has_image = !self.disabled && files::files(cx).read(cx).current().is_some();
         let open = popover.read(cx).is_open() && has_image;
+        cx.set_global(Drawn { state: state.downgrade(), live: has_image });
         let secondary = cx.theme().secondary;
 
         let trigger = Button::new((self.id.clone(), "trigger"))

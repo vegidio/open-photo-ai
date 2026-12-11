@@ -25,7 +25,7 @@ use crate::drawer::state::{DrawerState, drawer_state};
 use crate::drawer::{DRAWER_BLEEDING, DRAWER_HEIGHT};
 use crate::enhancements::run::{self, Run};
 use crate::images::showing::{Showing, Shown, fit_inside};
-use crate::images::views::{self, View, Viewport, Views, ZOOM_WHEEL_STEP};
+use crate::images::views::{self, View, Viewport, Views, ZOOM_BUTTON_STEP, ZOOM_MIN, ZOOM_WHEEL_STEP};
 use crate::images::{Files, files, framings, opening, pixels};
 use crate::settings;
 use crate::theme::{ActiveAppTheme, RADIUS_XL};
@@ -134,6 +134,16 @@ pub enum PreviewMode {
 }
 
 impl PreviewMode {
+    /// The comparison after this one, in the order the control offers them, the last followed by the first: what V
+    /// steps through.
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Full => Self::Side,
+            Self::Side => Self::Split,
+            Self::Split => Self::Full,
+        }
+    }
+
     /// The stored spelling, which the analytics events carry too.
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -202,6 +212,8 @@ pub struct Preview {
     held: Option<(PathBuf, String, String)>,
     /// The stored views [`Self::drawn_views`] found when the canvas was last drawn.
     drawn: [Option<View>; 2],
+    /// Whether the enhanced pane draws the original instead, while Backslash is held.
+    original_held: bool,
     _files: Subscription,
     _views: Subscription,
     _drawer: Subscription,
@@ -263,6 +275,7 @@ impl Preview {
             panning: None,
             held,
             drawn: [None, None],
+            original_held: false,
             _files: subscription,
             _views: views_changed,
             _drawer: drawer_changed,
@@ -326,7 +339,7 @@ impl Preview {
 
     /// The enhanced pane's label: named for what it draws, so Enhanced only while it draws a result.
     fn enhanced_label(&self) -> String {
-        if self.result.shown().is_some() {
+        if self.result.shown().is_some() && !self.original_held {
             t!("preview.pane.enhanced")
         } else {
             t!("preview.pane.original")
@@ -334,8 +347,12 @@ impl Preview {
         .to_string()
     }
 
-    /// What the enhanced pane draws: the result once one is shown, the photograph otherwise.
+    /// What the enhanced pane draws: the result once one is shown, the photograph otherwise, and the photograph while
+    /// the original is held.
     fn enhanced_shown(&self) -> Option<&Shown> {
+        if self.original_held {
+            return self.showing.shown();
+        }
         self.result.shown().or(self.showing.shown())
     }
 
@@ -405,6 +422,56 @@ impl Preview {
         let scale = view.scale + delta.signum() * ZOOM_WHEEL_STEP;
         let next = views::zoom_about(view, scale, anchor, geometry.fitted, geometry.pane);
         views::update(cx, |views| views.set(&geometry.path, next));
+    }
+
+    /// What the keyboard's zoom in and zoom out do: the shown photograph magnified by `steps` of the drawer's
+    /// [`ZOOM_BUTTON_STEP`], about the middle of the pane, as its − and + buttons do.
+    pub fn zoom_step(&mut self, steps: f32, cx: &mut Context<Self>) {
+        let Some(geometry) = self.geometry(settings::get(cx).preview_mode) else { return };
+        let path = geometry.path;
+        views::update(cx, |views| {
+            let scale = views.get(&path).scale + steps * ZOOM_BUTTON_STEP;
+            views.zoom_to(&path, scale)
+        });
+    }
+
+    /// The shown photograph drawn whole and centred: what the keyboard's fit to window does.
+    pub fn zoom_fit(&mut self, cx: &mut Context<Self>) {
+        let Some(geometry) = self.geometry(settings::get(cx).preview_mode) else { return };
+        views::update(cx, |views| views.set(&geometry.path, View::FITTED));
+    }
+
+    /// The shown photograph at one of its pixels to one of the display's, about the middle of the pane: what the
+    /// keyboard's actual pixels does. Held to the zoom's range, so a photograph smaller than the pane stays fitted.
+    pub fn zoom_actual(&mut self, cx: &mut Context<Self>) {
+        let Some((path, scale)) = self.actual_scale(cx) else { return };
+        views::update(cx, |views| views.zoom_to(&path, scale));
+    }
+
+    /// Fitted to actual pixels, or anything else back to fitted: what Z does.
+    pub fn toggle_zoom(&mut self, cx: &mut Context<Self>) {
+        let Some(geometry) = self.geometry(settings::get(cx).preview_mode) else { return };
+        if geometry.view(self.views.read(cx)).scale > ZOOM_MIN {
+            self.zoom_fit(cx);
+        } else {
+            self.zoom_actual(cx);
+        }
+    }
+
+    /// The shown photograph's path, and the magnification that draws it at actual pixels in the pane now.
+    fn actual_scale(&self, cx: &App) -> Option<(PathBuf, f32)> {
+        let shown = self.showing.shown()?;
+        let geometry = self.geometry_of(shown, settings::get(cx).preview_mode)?;
+        Some((geometry.path, actual_scale(shown.dimensions.0, geometry.fitted.width, self.scale)))
+    }
+
+    /// Draws the original in the enhanced pane while `held`, so the result can be compared with what it was made
+    /// from in place: what holding Backslash does.
+    pub fn hold_original(&mut self, held: bool, cx: &mut Context<Self>) {
+        if self.original_held != held {
+            self.original_held = held;
+            cx.notify();
+        }
     }
 
     /// A press on a pane: the start of a pan of the shown photograph, from its view now. The closed hand is drawn from
@@ -498,6 +565,14 @@ impl Preview {
     fn step_divider(&mut self, steps: f32, cx: &mut Context<Self>) {
         self.set_divider(self.divider + steps * DIVIDER_STEP, cx);
     }
+}
+
+/// The magnification at which a photograph `width` pixels wide, drawn `fitted` pane pixels wide at 1x, has one of its
+/// pixels on each of the display's at `device_scale` device pixels per pane pixel. Not clamped: [`views`] holds it to
+/// the zoom's range when it is written.
+pub(crate) fn actual_scale(width: u32, fitted: f32, device_scale: f32) -> f32 {
+    let drawn = fitted * device_scale;
+    if drawn <= 0.0 || !drawn.is_finite() { ZOOM_MIN } else { width as f32 / drawn }
 }
 
 /// Each pane's size in a canvas of `canvas` drawn in `mode`: half of what is inside the padding, less the gap between the
@@ -894,6 +969,19 @@ fn empty(cx: &App) -> impl IntoElement {
                     .on_click(|_, _, cx| opening::browse(crate::events::Source::Empty, cx)),
             ),
         )
+}
+
+#[cfg(test)]
+impl Preview {
+    /// Where the split's divider sits, for a test outside the canvas.
+    pub(crate) fn test_divider(&self) -> f32 {
+        self.divider
+    }
+
+    /// Whether the original is held, for a test outside the canvas.
+    pub(crate) fn test_original_held(&self) -> bool {
+        self.original_held
+    }
 }
 
 #[cfg(test)]

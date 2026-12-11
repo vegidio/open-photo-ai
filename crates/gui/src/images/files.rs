@@ -81,6 +81,19 @@ impl Files {
         }
     }
 
+    /// Makes the image before the current one current, or the one after it when `forward`, in the order opened: what
+    /// Left and Right do on the canvas. Stops at either end rather than wrapping round. Answers whether it moved.
+    pub fn step_current(&mut self, forward: bool) -> bool {
+        let next = if forward { self.current.checked_add(1) } else { self.current.checked_sub(1) };
+        match next.filter(|next| *next < self.records.len()) {
+            Some(next) => {
+                self.current = next;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Picks an open image that was not picked, or unpicks one that was. A path that is not open is ignored.
     pub fn toggle_picked(&mut self, path: &Path) {
         if !self.records.iter().any(|record| record.path == path) {
@@ -260,6 +273,26 @@ pub(crate) mod tests {
 
         files.set_current_path(Path::new("/gone.jpg"));
         assert_eq!(current(&files), Some("/c.jpg"), "a path not open changed the current image");
+    }
+
+    #[test]
+    fn stepping_moves_through_the_images_in_order_and_stops_at_either_end() {
+        let mut files = Files::default();
+        assert!(!files.step_current(true), "an empty window stepped");
+        assert!(!files.step_current(false), "an empty window stepped");
+
+        files.admit(vec![record("/a.jpg", 4, 3), record("/b.jpg", 4, 3), record("/c.jpg", 4, 3)]);
+        assert!(!files.step_current(false), "stepped back past the first image");
+        assert_eq!(current(&files), Some("/a.jpg"));
+
+        assert!(files.step_current(true));
+        assert!(files.step_current(true));
+        assert_eq!(current(&files), Some("/c.jpg"));
+        assert!(!files.step_current(true), "stepped on past the last image");
+        assert_eq!(current(&files), Some("/c.jpg"));
+
+        assert!(files.step_current(false));
+        assert_eq!(current(&files), Some("/b.jpg"));
     }
 
     #[test]
