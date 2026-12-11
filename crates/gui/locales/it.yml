@@ -329,6 +329,7 @@ appMenu:
   actual: "Pixel effettivi"
   help: "Aiuto"
   shortcuts: "Abbreviazioni da tastiera"
+  drawer: "Mostra/nascondi immagini aperte"
 shortcuts:
   title: "Abbreviazioni da tastiera"
   fit: "Adatta alla finestra"
@@ -340,6 +341,10 @@ shortcuts:
   undo: "Annulla"
   redo: "Ripeti"
   cycleMode: "Confronto successivo (Intera, Affiancate, Divisa)"
+  pan: "Sposta la vista ingrandita"
+  drawer: "Mostra o nascondi le immagini aperte"
+  autopilot: "Attiva o disattiva Autopilot"
+  options: "Apri le opzioni di un miglioramento"
 errors:
   autopilotFailed: "Si è verificato un problema. Impossibile eseguire l'Autopilota."
   showLogsFailed: "Impossibile aprire il file di log. Puoi trovarlo nella cartella di configurazione dell'app."

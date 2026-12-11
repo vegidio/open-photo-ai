@@ -333,6 +333,7 @@ appMenu:
   actual: "Pixels reais"
   help: "Ajuda"
   shortcuts: "Atalhos de teclado"
+  drawer: "Mostrar ou ocultar imagens abertas"
 shortcuts:
   title: "Atalhos de teclado"
   fit: "Ajustar à janela"
@@ -344,6 +345,10 @@ shortcuts:
   undo: "Desfazer"
   redo: "Refazer"
   cycleMode: "Próxima comparação (Completa, Lado a lado, Dividida)"
+  pan: "Mover a visualização ampliada"
+  drawer: "Mostrar ou ocultar as imagens abertas"
+  autopilot: "Ativar ou desativar o Autopilot"
+  options: "Abrir as opções de um aprimoramento"
 errors:
   autopilotFailed: "Algo deu errado. Falha ao executar o piloto automático."
   showLogsFailed: "Não foi possível abrir o arquivo de log. Você pode encontrá-lo na pasta de configurações do aplicativo."

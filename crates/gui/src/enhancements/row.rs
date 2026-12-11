@@ -21,7 +21,9 @@
 //! upscale's Scale field or the amount field of a bias or a strength beside it, so both survive the re-render an edit
 //! causes and leave with the row.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gpui_kit::base::{Button as BaseButton, Placement, PopoverState};
 use gpui_kit::component::{ActiveTheme, Icon};
@@ -90,6 +92,8 @@ pub fn list(path: &Path, cx: &App) -> Option<Div> {
         kept.as_ref()
             .map(|kept| RemovalRow { path: path.to_path_buf(), line: kept.line(), model: kept.model });
     let operation = kept.as_ref().map(|kept| &kept.removal);
+    // A row's place on the list, counted from 0, which the digit keys name.
+    let first = usize::from(removal.is_some());
     if entries.is_empty() && removal.is_none() {
         return None;
     }
@@ -107,12 +111,66 @@ pub fn list(path: &Path, cx: &App) -> Option<Div> {
             .flex_col()
             .py_2()
             .children(removal)
-            .children(entries.into_iter().zip(marks).map(|(enhancement, skipped)| EnhancementRow {
-                path: path.to_path_buf(),
-                enhancement,
-                skipped,
+            .children(entries.into_iter().zip(marks).enumerate().map(|(place, (enhancement, skipped))| {
+                EnhancementRow { path: path.to_path_buf(), enhancement, skipped, place: first + place }
             })),
     )
+}
+
+/// Each drawn row's panel and focus, by its image and its place on the list, for [`open_options`] to reach.
+#[derive(Default)]
+struct DrawnRows(HashMap<(PathBuf, usize), (WeakEntity<PopoverState>, FocusHandle)>);
+
+impl Global for DrawnRows {}
+
+/// Records the row drawn at `place` on the list of the image at `path`, forgetting rows no longer drawn.
+fn register(path: &Path, place: usize, core: &RowCore, cx: &mut App) {
+    let rows = &mut cx.default_global::<DrawnRows>().0;
+    rows.retain(|_, (popover, _)| popover.upgrade().is_some());
+    rows.insert((path.to_path_buf(), place), (core.popover.downgrade(), core.trigger.clone()));
+}
+
+/// Opens the options of the row at `place` on the current image's list, counted from 0, as a press on the row would,
+/// with the keyboard in them: what the digit keys do. Nothing past the end of the list, nor while they are open.
+pub fn open_options(place: usize, window: &mut Window, cx: &mut App) {
+    let Some(path) = crate::images::files::files(cx).read(cx).current().map(|record| record.path.clone()) else {
+        return;
+    };
+    let rows = enhancements(cx).read(cx).get(&path).len() + usize::from(crate::removal::store::contains(&path, cx));
+    if place >= rows {
+        return;
+    }
+    let Some((popover, focus)) = cx
+        .try_global::<DrawnRows>()
+        .and_then(|drawn| drawn.0.get(&(path, place)))
+        .and_then(|(popover, focus)| Some((popover.upgrade()?, focus.clone())))
+    else {
+        return;
+    };
+    if !popover.read(cx).is_open() {
+        // As a press does: the row takes focus first, so closing the panel returns it there.
+        focus.focus(window, cx);
+        toggle(&popover, false, window, cx);
+    }
+}
+
+/// What Delete and Backspace do on a row while its trigger or its remove control has the keyboard: what its ✕ does.
+/// Only there, so a key typed in its panel's fields stays theirs.
+fn remove_on_key(
+    core: &RowCore,
+    remove: Rc<dyn Fn(&mut App)>,
+) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + use<> {
+    let (trigger, own) = (core.trigger.clone(), core.remove.clone());
+    move |event, window, cx| {
+        let key = event.keystroke.key.as_str();
+        if matches!(key, "delete" | "backspace")
+            && !event.keystroke.modifiers.modified()
+            && (trigger.is_focused(window) || own.is_focused(window))
+        {
+            remove(cx);
+            cx.stop_propagation();
+        }
+    }
 }
 
 /// The Object Removal row of an image that carries a mask: the eraser, the name, the model that removes what is masked
@@ -143,8 +201,10 @@ impl RenderOnce for RemovalRow {
             let subscription = cx.observe(&core.popover, |_, _, cx| cx.notify());
             RemovalRowState { core, _popover: subscription }
         });
-        let RowCore { hovered, trigger: trigger_focus, remove: remove_focus, popover, bounds } =
-            state.read(cx).core.clone();
+        let core = state.read(cx).core.clone();
+        // First on the list whenever it is drawn.
+        register(&self.path, 0, &core, cx);
+        let RowCore { hovered, trigger: trigger_focus, remove: remove_focus, popover, bounds } = core.clone();
         let open = popover.read(cx).is_open();
         let revealed = hovered || keyboard_focused(&remove_focus, window) || keyboard_focused(&trigger_focus, window);
         let theme = cx.theme();
@@ -153,13 +213,17 @@ impl RenderOnce for RemovalRow {
         let line = self.line;
         let name = t!(OBJECT_REMOVAL.name).to_string();
 
-        let remove = remove_button(&key, &remove_focus, (secondary, input, foreground), {
+        let remove_mask: Rc<dyn Fn(&mut App)> = Rc::new({
             let path = self.path.clone();
             move |cx| {
                 if crate::removal::store::remove(&path, cx) {
                     crate::events::enhancement_removed(Family::ObjectRemoval);
                 }
             }
+        });
+        let remove = remove_button(&key, &remove_focus, (secondary, input, foreground), {
+            let remove_mask = remove_mask.clone();
+            move |cx| remove_mask(cx)
         });
         let trigger =
             trigger_button(&key, || "removal-row-trigger".into(), name.clone(), &popover, &trigger_focus, open);
@@ -181,6 +245,7 @@ impl RenderOnce for RemovalRow {
         })
         .debug_selector(|| "removal-row".into())
         .border_color(border)
+        .on_key_down(remove_on_key(&core, remove_mask))
         .on_hover(hover_updater(state.clone(), |state: &mut RemovalRowState| &mut state.core.hovered))
         // Measures the row, which the panel is placed from.
         .child(popup::measure(state, |state| &mut state.core.bounds));
@@ -329,6 +394,8 @@ struct EnhancementRow {
     enhancement: Enhancement,
     /// Whether the held result marks it skipped.
     skipped: bool,
+    /// Its place on the list, counted from 0.
+    place: usize,
 }
 
 impl RenderOnce for EnhancementRow {
@@ -346,10 +413,12 @@ impl RenderOnce for EnhancementRow {
         let state = window.use_keyed_state(ElementId::Name(key.clone()), cx, |window, cx| {
             RowState::new(&self.path, self.enhancement, window, cx)
         });
-        let (RowCore { hovered, trigger: trigger_focus, remove: remove_focus, popover, bounds }, scale, intensity) = {
+        let (core, scale, intensity) = {
             let state = state.read(cx);
             (state.core.clone(), state.scale.clone(), state.intensity.clone())
         };
+        register(&self.path, self.place, &core, cx);
+        let RowCore { hovered, trigger: trigger_focus, remove: remove_focus, popover, bounds } = core.clone();
         let open = popover.read(cx).is_open();
         // A face recovery counts its image's faces once they are known.
         let faces = (family == Family::FaceRecovery)
@@ -376,7 +445,7 @@ impl RenderOnce for EnhancementRow {
             (warning_icon(&key, index, message, &overlay, warning, revealed), overlay)
         });
 
-        let remove = remove_button(&key, &remove_focus, (secondary, input, foreground), {
+        let remove_entry: Rc<dyn Fn(&mut App)> = Rc::new({
             let path = self.path.clone();
             move |cx| {
                 super::update(cx, |list| {
@@ -387,6 +456,10 @@ impl RenderOnce for EnhancementRow {
                     removed
                 })
             }
+        });
+        let remove = remove_button(&key, &remove_focus, (secondary, input, foreground), {
+            let remove_entry = remove_entry.clone();
+            move |cx| remove_entry(cx)
         });
         let trigger = trigger_button(
             &key,
@@ -422,6 +495,7 @@ impl RenderOnce for EnhancementRow {
         })
         .debug_selector(move || format!("enhancement-row-{index}"))
         .border_color(border)
+        .on_key_down(remove_on_key(&core, remove_entry))
         .on_hover(hover_updater(state.clone(), |state: &mut RowState| &mut state.core.hovered))
         // A skipped row's warning icon, left of the remove control while that shows, and its tooltip's overlay.
         .when_some(warning_icon, |row, (icon, overlay)| row.child(icon).child(overlay))

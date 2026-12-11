@@ -311,6 +311,7 @@ appMenu:
   actual: "实际像素"
   help: "帮助"
   shortcuts: "键盘快捷键"
+  drawer: "显示或隐藏已打开的图片"
 shortcuts:
   title: "键盘快捷键"
   fit: "适合窗口"
@@ -322,6 +323,10 @@ shortcuts:
   undo: "撤销"
   redo: "重做"
   cycleMode: "下一种对比方式（整图、并排、分割）"
+  pan: "移动放大后的视图"
+  drawer: "显示或隐藏已打开的图片"
+  autopilot: "开启或关闭 Autopilot"
+  options: "打开某项增强的选项"
 errors:
   autopilotFailed: "出了点问题。自动优化运行失败。"
   showLogsFailed: "无法打开日志文件。你可以在应用的配置文件夹中找到它。"

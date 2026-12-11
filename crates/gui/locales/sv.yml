@@ -320,6 +320,7 @@ appMenu:
   actual: "Faktiska pixlar"
   help: "Hjälp"
   shortcuts: "Kortkommandon"
+  drawer: "Visa eller dölj öppna bilder"
 shortcuts:
   title: "Kortkommandon"
   fit: "Anpassa till fönstret"
@@ -331,6 +332,10 @@ shortcuts:
   undo: "Ångra"
   redo: "Gör om"
   cycleMode: "Nästa jämförelse (Hel, Sida vid sida, Delad)"
+  pan: "Flytta den förstorade vyn"
+  drawer: "Visa eller dölj de öppna bilderna"
+  autopilot: "Slå på eller av Autopilot"
+  options: "Öppna en förbättrings alternativ"
 errors:
   autopilotFailed: "Något gick fel. Kunde inte köra autopiloten."
   showLogsFailed: "Det gick inte att öppna loggfilen. Du hittar den i appens konfigurationsmapp."

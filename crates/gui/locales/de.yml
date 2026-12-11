@@ -320,6 +320,7 @@ appMenu:
   actual: "Originalgröße"
   help: "Hilfe"
   shortcuts: "Tastaturkurzbefehle"
+  drawer: "Geöffnete Bilder ein-/ausblenden"
 shortcuts:
   title: "Tastaturkurzbefehle"
   fit: "In Fenster einpassen"
@@ -331,6 +332,10 @@ shortcuts:
   undo: "Widerrufen"
   redo: "Wiederholen"
   cycleMode: "Nächster Vergleich (Voll, Nebeneinander, Geteilt)"
+  pan: "Vergrößerte Ansicht verschieben"
+  drawer: "Geöffnete Bilder ein- oder ausblenden"
+  autopilot: "Autopilot ein- oder ausschalten"
+  options: "Optionen einer Verbesserung öffnen"
 errors:
   autopilotFailed: "Etwas ist schiefgelaufen. Der Autopilot konnte nicht ausgeführt werden."
   showLogsFailed: "Die Protokolldatei konnte nicht geöffnet werden. Sie befindet sich im Konfigurationsordner der App."

@@ -320,6 +320,7 @@ appMenu:
   actual: "Actual Pixels"
   help: "Help"
   shortcuts: "Keyboard Shortcuts"
+  drawer: "Show or Hide Open Images"
 shortcuts:
   title: "Keyboard shortcuts"
   fit: "Fit to window"
@@ -331,6 +332,10 @@ shortcuts:
   undo: "Undo"
   redo: "Redo"
   cycleMode: "Next comparison (Full, Side by Side, Split)"
+  pan: "Move the magnified view"
+  drawer: "Show or hide the open images"
+  autopilot: "Turn Autopilot on or off"
+  options: "Open an enhancement's options"
 errors:
   autopilotFailed: "Something went wrong. Failed to run autopilot."
   showLogsFailed: "Couldn't open the log file. You can find it in the app's configuration folder."

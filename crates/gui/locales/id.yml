@@ -311,6 +311,7 @@ appMenu:
   actual: "Piksel Asli"
   help: "Bantuan"
   shortcuts: "Pintasan Papan Ketik"
+  drawer: "Tampilkan/Sembunyikan Gambar Terbuka"
 shortcuts:
   title: "Pintasan papan ketik"
   fit: "Sesuaikan dengan jendela"
@@ -322,6 +323,10 @@ shortcuts:
   undo: "Urungkan"
   redo: "Ulangi"
   cycleMode: "Perbandingan berikutnya (Penuh, Berdampingan, Terbagi)"
+  pan: "Geser tampilan yang diperbesar"
+  drawer: "Tampilkan atau sembunyikan gambar yang terbuka"
+  autopilot: "Nyalakan atau matikan Autopilot"
+  options: "Buka opsi sebuah peningkatan"
 errors:
   autopilotFailed: "Terjadi kesalahan. Gagal menjalankan autopilot."
   showLogsFailed: "Tidak dapat membuka file log. Anda bisa menemukannya di folder konfigurasi aplikasi."

@@ -54,6 +54,9 @@ const LABEL_GAP: Pixels = px(10.0);
 /// Where the split's divider starts, as a fraction of the canvas: 50%.
 const DIVIDER_START: f32 = 0.5;
 
+/// How far the platform key and an arrow move a magnified photograph: a fifth of the pane.
+const PAN_STEP: f32 = 0.2;
+
 /// How far an arrow key moves the divider: 2% of the canvas.
 const DIVIDER_STEP: f32 = 0.02;
 
@@ -446,6 +449,19 @@ impl Preview {
     pub fn zoom_actual(&mut self, cx: &mut Context<Self>) {
         let Some((path, scale)) = self.actual_scale(cx) else { return };
         views::update(cx, |views| views.zoom_to(&path, scale));
+    }
+
+    /// Moves a magnified photograph a [`PAN_STEP`] of the pane the way `direction` points, -1, 0 or 1 along each axis:
+    /// right shows more of its right side. Kept inside the pane, so a fitted photograph does not move. What the
+    /// platform key and an arrow do.
+    pub fn pan_step(&mut self, direction: Point<f32>, cx: &mut Context<Self>) {
+        let Some(geometry) = self.geometry(settings::get(cx).preview_mode) else { return };
+        let view = geometry.view(self.views.read(cx));
+        // The photograph moves against the view: showing more of its right side moves it left.
+        let delta =
+            point(-direction.x * PAN_STEP * geometry.pane.width, -direction.y * PAN_STEP * geometry.pane.height);
+        let next = views::pan(view, delta, geometry.fitted, geometry.pane);
+        views::update(cx, |views| views.set(&geometry.path, next));
     }
 
     /// Fitted to actual pixels, or anything else back to fitted: what Z does.

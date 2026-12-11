@@ -216,3 +216,103 @@ fn e_with_no_image_open_opens_nothing(cx: &mut TestAppContext) {
     press("e", cx);
     assert!(cx.debug_bounds("add-enhancement-menu").is_none());
 }
+
+fn add(family: opai::Family, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        let record = test_record(A, 3000, 1000);
+        let enhancement =
+            crate::enhancements::new_enhancement(family, &record, &settings::Settings::default()).expect("buildable");
+        crate::enhancements::update(cx, |list| list.add(Path::new(A), enhancement).expect("added"));
+    });
+    cx.run_until_parked();
+}
+
+fn families(cx: &mut VisualTestContext) -> Vec<opai::Family> {
+    cx.update(|_, cx| {
+        crate::enhancements::enhancements(cx)
+            .read(cx)
+            .get(Path::new(A))
+            .iter()
+            .map(|entry| entry.family)
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn the_platform_key_with_backslash_folds_and_unfolds_the_drawer(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    let open =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| crate::drawer::state::drawer_state(cx).read(cx).is_open());
+    let before = open(cx);
+
+    press("secondary-\\", cx);
+    assert_ne!(open(cx), before, "the drawer did not change");
+    press("secondary-\\", cx);
+    assert_eq!(open(cx), before, "the drawer did not change back");
+}
+
+#[gpui::test]
+fn the_platform_key_with_an_arrow_pans_a_magnified_photograph_that_way(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    let view = |cx: &mut VisualTestContext| cx.update(|_, cx| views::views(cx).read(cx).get(Path::new(A)));
+
+    press("secondary-right", cx);
+    assert_eq!(view(cx), views::View::FITTED, "a fitted photograph moved");
+
+    press("secondary-1", cx);
+    let centre = view(cx).centre;
+    press("secondary-right", cx);
+    assert!(
+        view(cx).centre.x > centre.x,
+        "the view did not move right: {:?} from {centre:?}",
+        view(cx).centre
+    );
+    press("secondary-left", cx);
+    press("secondary-left", cx);
+    assert!(view(cx).centre.x < centre.x, "the view did not move left");
+    assert_eq!(current(cx).as_deref(), Some(Path::new(A)), "an arrow with the platform key changed the image");
+}
+
+#[gpui::test]
+fn a_turns_autopilot_on_and_off(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    let autopilot = |cx: &mut VisualTestContext| cx.update(|_, cx| settings::get(cx).autopilot);
+    let before = autopilot(cx);
+
+    press("a", cx);
+    assert_eq!(autopilot(cx), !before);
+    press("a", cx);
+    assert_eq!(autopilot(cx), before);
+}
+
+#[gpui::test]
+fn c_opens_crop_and_rotate_on_the_current_image(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    press("c", cx);
+    assert_eq!(modal(cx), Some(Modal::Crop));
+}
+
+#[gpui::test]
+fn a_digit_opens_that_rows_options_and_delete_on_the_row_removes_it(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    add(opai::Family::Denoise, cx);
+    add(opai::Family::Upscale, cx);
+
+    press("3", cx);
+    assert!(cx.debug_bounds("row-options").is_none(), "a digit past the end of the list opened something");
+
+    press("2", cx);
+    assert!(cx.debug_bounds("row-options").is_some(), "2 did not open the second row's options");
+
+    // Escape gives the keyboard back to the row, where Backspace removes it.
+    press("escape", cx);
+    assert!(cx.debug_bounds("row-options").is_none());
+    press("backspace", cx);
+    assert_eq!(families(cx), [opai::Family::Denoise]);
+
+    // With the shell's focus rather than a row's, Delete removes nothing.
+    let shell = shell(cx);
+    cx.update(|window, cx| shell.read(cx).focus.clone().focus(window, cx));
+    press("delete", cx);
+    assert_eq!(families(cx), [opai::Family::Denoise]);
+}

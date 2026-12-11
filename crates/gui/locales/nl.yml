@@ -320,6 +320,7 @@ appMenu:
   actual: "Werkelijke pixels"
   help: "Help"
   shortcuts: "Toetscombinaties"
+  drawer: "Toon of verberg geopende afbeeldingen"
 shortcuts:
   title: "Toetscombinaties"
   fit: "Passend in venster"
@@ -331,6 +332,10 @@ shortcuts:
   undo: "Herstel"
   redo: "Opnieuw"
   cycleMode: "Volgende vergelijking (Volledig, Naast elkaar, Gesplitst)"
+  pan: "Vergrote weergave verplaatsen"
+  drawer: "Geopende afbeeldingen tonen of verbergen"
+  autopilot: "Autopilot aan- of uitzetten"
+  options: "Opties van een verbetering openen"
 errors:
   autopilotFailed: "Er is iets misgegaan. Autopilot kon niet worden uitgevoerd."
   showLogsFailed: "Kan het logbestand niet openen. Je vindt het in de configuratiemap van de app."

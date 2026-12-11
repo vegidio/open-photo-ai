@@ -329,6 +329,7 @@ appMenu:
   actual: "Pixels réels"
   help: "Aide"
   shortcuts: "Raccourcis clavier"
+  drawer: "Afficher ou masquer les images ouvertes"
 shortcuts:
   title: "Raccourcis clavier"
   fit: "Ajuster à la fenêtre"
@@ -340,6 +341,10 @@ shortcuts:
   undo: "Annuler"
   redo: "Rétablir"
   cycleMode: "Comparaison suivante (Complet, Côte à côte, Divisé)"
+  pan: "Déplacer la vue agrandie"
+  drawer: "Afficher ou masquer les images ouvertes"
+  autopilot: "Activer ou désactiver Autopilot"
+  options: "Ouvrir les options d'une amélioration"
 errors:
   autopilotFailed: "Une erreur s'est produite. Impossible d'exécuter l'autopilote."
   showLogsFailed: "Impossible d'ouvrir le fichier journal. Vous le trouverez dans le dossier de configuration de l'application."

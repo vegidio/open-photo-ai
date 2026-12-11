@@ -51,6 +51,14 @@ actions!(
         CloseAllImages,
         OpenSettings,
         ShowShortcuts,
+        PanLeft,
+        PanRight,
+        PanUp,
+        PanDown,
+        ToggleDrawer,
+        RevealImage,
+        ToggleAutopilot,
+        OpenCrop,
     ]
 );
 
@@ -73,10 +81,17 @@ pub enum Shortcut {
     Settings,
     Shortcuts,
     AddEnhancement,
+    Pan,
+    Drawer,
+    Reveal,
+    Autopilot,
+    Crop,
+    Options,
+    Remove,
 }
 
 /// The shortcuts that act on the image on the canvas.
-pub const VIEW: [Shortcut; 9] = [
+pub const VIEW: [Shortcut; 11] = [
     Shortcut::ZoomIn,
     Shortcut::ZoomOut,
     Shortcut::Fit,
@@ -84,22 +99,31 @@ pub const VIEW: [Shortcut; 9] = [
     Shortcut::ToggleZoom,
     Shortcut::ShowOriginal,
     Shortcut::CycleMode,
+    Shortcut::Pan,
     Shortcut::Previous,
     Shortcut::Next,
+    Shortcut::Drawer,
 ];
 
 /// The shortcuts that act on the open files and the application.
-pub const FILE: [Shortcut; 6] = [
+pub const FILE: [Shortcut; 7] = [
     Shortcut::AddImages,
     Shortcut::Export,
     Shortcut::CloseImage,
     Shortcut::CloseAll,
+    Shortcut::Reveal,
     Shortcut::Settings,
     Shortcut::Shortcuts,
 ];
 
 /// The shortcuts that act on the current image's enhancements.
-pub const ENHANCEMENTS: [Shortcut; 1] = [Shortcut::AddEnhancement];
+pub const ENHANCEMENTS: [Shortcut; 5] = [
+    Shortcut::AddEnhancement,
+    Shortcut::Options,
+    Shortcut::Remove,
+    Shortcut::Autopilot,
+    Shortcut::Crop,
+];
 
 impl Shortcut {
     /// Its keys on `target_os`, as GPUI spells them, the first the one the menu bar shows. All of them are bound, and
@@ -137,14 +161,26 @@ impl Shortcut {
             // no modifier would take `?` from a text field.
             Self::Shortcuts if mac => &["cmd-/", "?"],
             Self::Shortcuts => &["ctrl-/", "?"],
+            Self::Pan if mac => &["cmd-left", "cmd-right", "cmd-up", "cmd-down"],
+            Self::Pan => &["ctrl-left", "ctrl-right", "ctrl-up", "ctrl-down"],
+            Self::Drawer if mac => &["cmd-\\"],
+            Self::Drawer => &["ctrl-\\"],
+            Self::Reveal if mac => &["cmd-shift-r"],
+            Self::Reveal => &["ctrl-shift-r"],
+            Self::Autopilot => &["a"],
+            Self::Crop => &["c"],
+            Self::Options => &["1", "2", "3", "4", "5", "6", "7"],
+            // macOS spells the Backspace key Delete, and its glyph is the same for both.
+            Self::Remove => &["backspace", "delete"],
         }
     }
 
     /// Keys [`Self::keys`] binds only so the same press is heard however a platform reports it, which the dialog
     /// leaves out.
-    fn aliases(self) -> &'static [&'static str] {
+    fn aliases(self, target_os: &str) -> &'static [&'static str] {
         match self {
             Self::ZoomIn => &["ctrl-shift-="],
+            Self::Remove if target_os == "macos" => &["delete"],
             _ => &[],
         }
     }
@@ -168,12 +204,19 @@ impl Shortcut {
             Self::Shortcuts => t!("shortcuts.title"),
             Self::CycleMode => t!("shortcuts.cycleMode"),
             Self::AddEnhancement => t!("enhancements.add"),
+            Self::Pan => t!("shortcuts.pan"),
+            Self::Drawer => t!("shortcuts.drawer"),
+            Self::Reveal => t!(crate::reveal::show_in_key()),
+            Self::Autopilot => t!("shortcuts.autopilot"),
+            Self::Crop => t!("crop.open"),
+            Self::Options => t!("shortcuts.options"),
+            Self::Remove => t!("enhancements.remove"),
         }
         .to_string()
     }
 
-    /// `keys` bound to this shortcut's action in [`CONTEXT`]: `None` for Backslash, which the shell reads from the
-    /// key events.
+    /// `keys` bound to this shortcut's action in [`CONTEXT`]: `None` for Backslash and the digits, which the shell
+    /// reads from the key events, and for Delete and Backspace, which an enhancement's row reads.
     fn binding(self, keys: &'static str) -> Option<KeyBinding> {
         let context = Some(CONTEXT);
         Some(match self {
@@ -182,7 +225,6 @@ impl Shortcut {
             Self::Fit => KeyBinding::new(keys, ZoomToFit, context),
             Self::Actual => KeyBinding::new(keys, ZoomToActual, context),
             Self::ToggleZoom => KeyBinding::new(keys, ToggleZoom, context),
-            Self::ShowOriginal => return None,
             Self::Previous => KeyBinding::new(keys, PreviousImage, context),
             Self::Next => KeyBinding::new(keys, NextImage, context),
             Self::AddImages => KeyBinding::new(keys, AddImages, context),
@@ -193,6 +235,17 @@ impl Shortcut {
             Self::Shortcuts => KeyBinding::new(keys, ShowShortcuts, context),
             Self::CycleMode => KeyBinding::new(keys, CyclePreviewMode, context),
             Self::AddEnhancement => KeyBinding::new(keys, OpenEnhancementMenu, context),
+            Self::Pan => match keys.rsplit('-').next() {
+                Some("left") => KeyBinding::new(keys, PanLeft, context),
+                Some("right") => KeyBinding::new(keys, PanRight, context),
+                Some("up") => KeyBinding::new(keys, PanUp, context),
+                _ => KeyBinding::new(keys, PanDown, context),
+            },
+            Self::Drawer => KeyBinding::new(keys, ToggleDrawer, context),
+            Self::Reveal => KeyBinding::new(keys, RevealImage, context),
+            Self::Autopilot => KeyBinding::new(keys, ToggleAutopilot, context),
+            Self::Crop => KeyBinding::new(keys, OpenCrop, context),
+            Self::ShowOriginal | Self::Options | Self::Remove => return None,
         })
     }
 }
@@ -200,6 +253,15 @@ impl Shortcut {
 /// The platform this build runs on, as [`Shortcut::keys`] and `removal::dialog::bindings` take it.
 fn target_os() -> &'static str {
     if cfg!(target_os = "macos") { "macos" } else { "other" }
+}
+
+/// Which row a digit with no modifier names, counted from 0: 1 to 7 for the first seven rows of the enhancement list.
+pub fn options_place(keystroke: &Keystroke) -> Option<usize> {
+    if keystroke.modifiers.modified() {
+        return None;
+    }
+    let place = Shortcut::Options.keys("any").iter().position(|key| *key == keystroke.key)?;
+    Some(place)
 }
 
 /// Whether `keystroke` is Backslash with no modifier, the key that shows the original while it is held.
@@ -278,13 +340,18 @@ pub fn overlay(focus: &FocusHandle, on_close: OnDismiss, cx: &mut App) -> AnyEle
     modal::overlay("shortcuts", focus, Some(title), card, modal::Dismiss::Anywhere(on_close), cx)
 }
 
-/// The keys the dialog lists for `shortcut` on `target_os`: all it binds but its aliases.
+/// The keys the dialog lists for `shortcut` on `target_os`: all it binds but its aliases, and the digits as the run
+/// they are.
 fn listed(shortcut: Shortcut, target_os: &str) -> Vec<&'static str> {
+    if shortcut == Shortcut::Options {
+        let digits = shortcut.keys(target_os);
+        return vec![digits[0], "–", digits[digits.len() - 1]];
+    }
     shortcut
         .keys(target_os)
         .iter()
         .copied()
-        .filter(|keys| !shortcut.aliases().contains(keys))
+        .filter(|keys| !shortcut.aliases(target_os).contains(keys))
         .collect()
 }
 
@@ -320,13 +387,13 @@ fn row(label: String, keys: Vec<&'static str>, cx: &App) -> Div {
         .h(ROW)
         .text_size(TEXT_13)
         .child(div().min_w_0().truncate().child(label))
-        .child(
-            div().flex().flex_none().gap_1().children(
-                keys.into_iter()
-                    .filter_map(|keys| Keystroke::parse_with_os(keys, os).ok())
-                    .map(|keystroke| Kbd::new(keystroke).outline()),
-            ),
-        )
+        .child(div().flex().flex_none().items_center().gap_1().children(keys.into_iter().map(|keys| {
+            match Keystroke::parse_with_os(keys, os) {
+                Ok(keystroke) => Kbd::new(keystroke).outline().into_any_element(),
+                // The dash of a run of keys, such as 1–7.
+                Err(_) => div().text_color(cx.theme().muted_foreground).child(keys).into_any_element(),
+            }
+        })))
 }
 
 #[cfg(test)]
@@ -365,6 +432,10 @@ mod tests {
         assert_eq!(Shortcut::ShowOriginal.keys("macos"), ["\\"]);
         assert_eq!(Shortcut::CycleMode.keys("macos"), ["v"]);
         assert_eq!(Shortcut::AddEnhancement.keys("other"), ["e"]);
+        assert_eq!(Shortcut::Drawer.keys("macos"), ["cmd-\\"]);
+        assert_eq!(Shortcut::Reveal.keys("other"), ["ctrl-shift-r"]);
+        assert_eq!(Shortcut::Autopilot.keys("macos"), ["a"]);
+        assert_eq!(Shortcut::Crop.keys("macos"), ["c"]);
         assert_eq!(Shortcut::Previous.keys("other"), ["left"]);
         assert_eq!(Shortcut::Next.keys("other"), ["right"]);
         assert_eq!(Shortcut::Export.keys("other"), ["ctrl-s", "ctrl-shift-e"]);
@@ -390,7 +461,8 @@ mod tests {
     /// The menu bar shows the first key, so a shortcut with a key that has no modifier lists another first.
     #[test]
     fn the_first_key_has_a_modifier_wherever_the_menu_bar_shows_it() {
-        for shortcut in FILE.into_iter().chain([Shortcut::ZoomIn, Shortcut::ZoomOut, Shortcut::Fit, Shortcut::Actual]) {
+        let menus = [Shortcut::ZoomIn, Shortcut::ZoomOut, Shortcut::Fit, Shortcut::Actual, Shortcut::Drawer];
+        for shortcut in FILE.into_iter().chain(menus) {
             let first = Keystroke::parse(shortcut.keys("macos")[0]).expect("the key parses");
             assert!(first.modifiers.platform, "{shortcut:?}'s menu item would take {first:?} from typing");
         }
@@ -401,5 +473,17 @@ mod tests {
         assert_eq!(listed(Shortcut::ZoomIn, "other"), ["ctrl-=", "ctrl-+"]);
         assert_eq!(listed(Shortcut::ZoomIn, "macos"), ["cmd-=", "cmd-+"]);
         assert_eq!(listed(Shortcut::Export, "macos"), ["cmd-s", "cmd-shift-e"]);
+        assert_eq!(listed(Shortcut::Remove, "macos"), ["backspace"]);
+        assert_eq!(listed(Shortcut::Remove, "other"), ["backspace", "delete"]);
+        assert_eq!(listed(Shortcut::Options, "macos"), ["1", "–", "7"]);
+    }
+
+    #[test]
+    fn a_digit_names_its_row_and_only_with_no_modifier() {
+        let place = |keys| super::options_place(&Keystroke::parse(keys).expect("the key parses"));
+        assert_eq!(place("1"), Some(0));
+        assert_eq!(place("7"), Some(6));
+        assert_eq!(place("8"), None);
+        assert_eq!(place("cmd-1"), None);
     }
 }

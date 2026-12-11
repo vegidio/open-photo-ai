@@ -569,6 +569,11 @@ impl Shell {
     }
 }
 
+/// The current image's path, while one is open.
+fn current_path(cx: &App) -> Option<std::path::PathBuf> {
+    crate::images::files::files(cx).read(cx).current().map(|record| record.path.clone())
+}
+
 /// Raises the notice for a run that ended with something to say, in the window's language as it is now: an error notice
 /// for a run that failed, and another for a face detection that failed inside a run that still landed. A stopped run says
 /// nothing and never gets here.
@@ -611,6 +616,11 @@ impl Shell {
             return;
         }
         self.preview.update(cx, act);
+    }
+
+    /// Moves a magnified photograph the way an arrow with the platform key points.
+    fn pan(&mut self, x: f32, y: f32, window: &Window, cx: &mut Context<Self>) {
+        self.on_canvas(false, window, cx, |preview, cx| preview.pan_step(point(x, y), cx));
     }
 
     /// Makes the image before or after the current one current: Left and Right.
@@ -686,6 +696,41 @@ impl Shell {
                     cx.propagate();
                 }
             }))
+            .on_action(cx.listener(|this, _: &PanLeft, window, cx| this.pan(-1.0, 0.0, window, cx)))
+            .on_action(cx.listener(|this, _: &PanRight, window, cx| this.pan(1.0, 0.0, window, cx)))
+            .on_action(cx.listener(|this, _: &PanUp, window, cx| this.pan(0.0, -1.0, window, cx)))
+            .on_action(cx.listener(|this, _: &PanDown, window, cx| this.pan(0.0, 1.0, window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleDrawer, window, cx| {
+                // As the drawer's fold control, which is unavailable with no image open.
+                if this.takes_key(false, window, cx) && crate::images::files::files(cx).read(cx).has_images() {
+                    crate::drawer::state::drawer_state(cx).update(cx, |drawer, cx| drawer.toggle(cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &RevealImage, window, cx| {
+                if this.takes_key(false, window, cx)
+                    && let Some(path) = current_path(cx)
+                {
+                    crate::images::reveal::reveal(&path, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleAutopilot, window, cx| {
+                if !this.takes_key(true, window, cx) {
+                    cx.propagate();
+                    return;
+                }
+                // As the sidebar's switch: written through the settings.
+                let on = !settings::get(cx).autopilot;
+                settings::update(cx, |settings| settings.autopilot = on);
+            }))
+            .on_action(cx.listener(|this, _: &OpenCrop, window, cx| {
+                if !this.takes_key(true, window, cx) {
+                    cx.propagate();
+                    return;
+                }
+                if let Some(path) = current_path(cx) {
+                    crate::crop::open(&path, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &PreviousImage, window, cx| this.step_image(false, window, cx)))
             .on_action(cx.listener(|this, _: &NextImage, window, cx| this.step_image(true, window, cx)))
             .on_action(cx.listener(|this, _: &AddImages, window, cx| {
@@ -702,8 +747,15 @@ impl Shell {
             // Backslash shows the original for as long as it is held, so it is read from the key events rather than
             // bound. Its release is always heard, wherever focus went meanwhile, so the original is never left up.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if is_show_original(&event.keystroke) && this.takes_key(true, window, cx) {
+                if !this.takes_key(true, window, cx) {
+                    return;
+                }
+                if is_show_original(&event.keystroke) {
                     this.preview.update(cx, |preview, cx| preview.hold_original(true, cx));
+                    cx.stop_propagation();
+                } else if let Some(place) = options_place(&event.keystroke) {
+                    // The digits open an enhancement's options, read here as Backslash is: one key per row.
+                    crate::enhancements::row::open_options(place, window, cx);
                     cx.stop_propagation();
                 }
             }))

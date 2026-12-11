@@ -311,6 +311,7 @@ appMenu:
   actual: "実際のピクセル"
   help: "ヘルプ"
   shortcuts: "キーボードショートカット"
+  drawer: "開いている画像を表示/非表示"
 shortcuts:
   title: "キーボードショートカット"
   fit: "ウインドウに合わせる"
@@ -322,6 +323,10 @@ shortcuts:
   undo: "取り消す"
   redo: "やり直す"
   cycleMode: "次の比較表示（全体、左右比較、分割）"
+  pan: "拡大表示を移動"
+  drawer: "開いている画像を表示/非表示"
+  autopilot: "Autopilotをオン/オフ"
+  options: "補正のオプションを開く"
 errors:
   autopilotFailed: "問題が発生しました。自動補正を実行できませんでした。"
   showLogsFailed: "ログファイルを開けませんでした。アプリの設定フォルダー内にあります。"
