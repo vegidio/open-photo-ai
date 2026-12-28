@@ -455,6 +455,8 @@ With an output **file**, the format is the one its extension names. With an outp
 
 **Transparency is not kept.** Transparent areas are filled with black during processing.
 
+**Metadata is kept.** The result carries the source's color profile (ICC) and its EXIF, XMP and IPTC metadata, corrected to describe the new file: its size, an upright orientation, no thumbnail, `Open Photo AI` as the software and the time it was written as the modification date. The date the photo was taken is kept, and so is the color profile, which isn't converted. Camera RAW sources carry no metadata. What the output format has no place for (EXIF in GIF and BMP, XMP in BMP, IPTC in anything but JPEG and TIFF) is left out, and so is metadata that can't be read or corrected; neither makes the run fail.
+
 ## What happens during a run
 
 1. **The command is checked.** The arguments, the output, and every input are all checked before anything is downloaded or loaded. A typo fails right away with [exit code 2](#exit-codes), even if it's in the fortieth path. Specifically, the run is refused if:

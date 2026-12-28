@@ -11,6 +11,8 @@
 //! - [`mod@claim`]: holding that destination while the file is written ([`claim()`]) — the first free numbered name
 //!   without overwriting, or a hidden name renamed over the destination on [`Claim::commit`] with it — and giving it
 //!   back when the write does not finish.
+//! - [`mod@metadata`]: which of the source's metadata an export keeps ([`MetadataChoice`]), corrected to be true of the
+//!   file written.
 //! - [`mod@write`]: the claim, the save and the commit together ([`write()`]), which is how a front end writes one.
 //!
 //! # Why this sits beside `image` and not inside it
@@ -21,6 +23,7 @@
 
 pub mod claim;
 pub mod format;
+pub mod metadata;
 pub mod name;
 pub mod write;
 
@@ -28,5 +31,6 @@ pub use claim::{Claim, claim};
 pub use format::{
     ExportFormat, ExportFormats, FormatCapability, FormatChoice, QualityRange, UnknownFormat, capabilities,
 };
+pub use metadata::{MetadataChoice, UnknownMetadataChoice};
 pub use name::{Named, Naming, destination_for, name_for};
 pub use write::{WriteError, WriteOptions, Written, write};

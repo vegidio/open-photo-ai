@@ -1,0 +1,378 @@
+//! The source's XMP, made true of the export by changing as little of it as will do.
+//!
+//! The packet is parsed only to find what has to change, and the change is made in its own bytes: everything else is
+//! written exactly as it was, layout, prefixes and properties this module knows nothing about included. Only the
+//! properties of the `rdf:Description`s directly under an `rdf:RDF` (every one, should there be several, as there are
+//! once a JPEG's extended XMP is joined in) are looked at, by namespace rather than by prefix, whether written as an
+//! attribute (`tiff:Orientation="6"`) or as an element (`<tiff:Orientation>6</tiff:Orientation>`).
+//!
+//! What changes:
+//!
+//! - Camera Raw's develop settings (`crs:`) and `xmp:Thumbnails` are removed: they describe an edit of, and pictures
+//!   of, other pixels.
+//! - `tiff:Orientation` becomes 1, since the export is upright, and `tiff:ImageWidth`, `tiff:ImageLength`,
+//!   `exif:PixelXDimension` and `exif:PixelYDimension` become the export's size, where the packet has them. One that
+//!   is not a plain value is removed instead.
+//! - Without location: the `exif:GPS…` properties, `photoshop:City`, `State` and `Country`, `Iptc4xmpCore:Location`
+//!   and `CountryCode`, `Iptc4xmpExt:LocationCreated` and `LocationShown`, and a DJI drone's position, altitudes and
+//!   RTK fields (`drone-dji:Gps…`, `AbsoluteAltitude`, `RelativeAltitude`, `Rtk…`) are removed.
+//! - Without the maker note: a Google Pixel's `GCamera:HdrPlusMakernote` is removed. It is the camera's maker note,
+//!   kept in the XMP rather than the EXIF, and goes whenever the EXIF's does, for the same reasons.
+//!
+//! The history and the document and instance IDs are left as they are.
+
+use std::ops::Range;
+
+use roxmltree::{Document, Node, ParsingOptions};
+
+const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+const XMP: &str = "http://ns.adobe.com/xap/1.0/";
+const CRS: &str = "http://ns.adobe.com/camera-raw-settings/1.0/";
+const TIFF: &str = "http://ns.adobe.com/tiff/1.0/";
+const EXIF: &str = "http://ns.adobe.com/exif/1.0/";
+const PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
+const IPTC_CORE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
+const IPTC_EXT: &str = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/";
+const DRONE_DJI: &str = "http://www.dji.com/drone-dji/1.0/";
+const GOOGLE_CAMERA: &str = "http://ns.google.com/photos/1.0/camera/";
+
+/// What happens to a property.
+enum Change {
+    Remove,
+    Set(String),
+}
+
+/// What a corrected packet leaves out besides what it always does.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Without {
+    /// Where the photograph was taken.
+    pub location: bool,
+    /// The camera's maker note.
+    pub maker_note: bool,
+}
+
+/// `packet` corrected for an export `size` pixels wide and high, and without what `without` says.
+///
+/// # Errors
+///
+/// Why the packet cannot be corrected safely: it is not UTF-8, it is not well-formed XML or declares a DTD, or it has
+/// no `rdf:RDF`.
+pub(super) fn corrected(packet: &[u8], size: (u32, u32), without: Without) -> Result<Vec<u8>, String> {
+    let text = std::str::from_utf8(packet).map_err(|_| "it is not UTF-8".to_owned())?;
+    // A DTD is refused rather than read: XMP has no use for one, and entities are how a packet would grow without
+    // bound or say something other than its bytes.
+    let options = ParsingOptions { allow_dtd: false, ..ParsingOptions::default() };
+    let document = Document::parse_with_options(text, options).map_err(|error| error.to_string())?;
+    if !document.descendants().any(|node| node.has_tag_name((RDF, "RDF"))) {
+        return Err("it has no rdf:RDF".to_owned());
+    }
+    let descriptions = document.descendants().filter(|node| {
+        node.has_tag_name((RDF, "Description")) && node.parent().is_some_and(|rdf| rdf.has_tag_name((RDF, "RDF")))
+    });
+
+    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    for description in descriptions {
+        for attribute in description.attributes() {
+            match attribute.namespace().and_then(|ns| change(ns, attribute.name(), size, without)) {
+                Some(Change::Remove) => edits.push((with_space_before(text, attribute.range()), String::new())),
+                Some(Change::Set(value)) => edits.push((attribute.range_value(), value)),
+                None => {}
+            }
+        }
+        for property in description.children().filter(Node::is_element) {
+            let name = property.tag_name();
+            match name.namespace().and_then(|ns| change(ns, name.name(), size, without)) {
+                Some(Change::Set(value)) => match plain_value(property) {
+                    Some(range) => edits.push((range, value)),
+                    None => edits.push((with_space_before(text, property.range()), String::new())),
+                },
+                Some(Change::Remove) => edits.push((with_space_before(text, property.range()), String::new())),
+                None => {}
+            }
+        }
+    }
+
+    splice(text, edits)
+}
+
+/// What happens to the property `ns`:`local`, if anything.
+fn change(ns: &str, local: &str, (width, height): (u32, u32), without: Without) -> Option<Change> {
+    match (ns, local) {
+        (CRS, _) | (XMP, "Thumbnails") => Some(Change::Remove),
+        (TIFF, "Orientation") => Some(Change::Set("1".to_owned())),
+        (TIFF, "ImageWidth") | (EXIF, "PixelXDimension") => Some(Change::Set(width.to_string())),
+        (TIFF, "ImageLength") | (EXIF, "PixelYDimension") => Some(Change::Set(height.to_string())),
+        (GOOGLE_CAMERA, "HdrPlusMakernote") if without.maker_note => Some(Change::Remove),
+        _ if without.location && is_location(ns, local) => Some(Change::Remove),
+        _ => None,
+    }
+}
+
+/// Whether the property `ns`:`local` says where the photograph was taken.
+fn is_location(ns: &str, local: &str) -> bool {
+    match ns {
+        EXIF => local.starts_with("GPS"),
+        PHOTOSHOP => matches!(local, "City" | "State" | "Country"),
+        IPTC_CORE => matches!(local, "Location" | "CountryCode"),
+        IPTC_EXT => matches!(local, "LocationCreated" | "LocationShown"),
+        // `Gps` covers DJI's own misspelt `GpsLongtitude` beside `GpsLongitude`.
+        DRONE_DJI => {
+            local.starts_with("Gps")
+                || local.starts_with("Rtk")
+                || matches!(local, "AbsoluteAltitude" | "RelativeAltitude")
+        }
+        _ => false,
+    }
+}
+
+/// Where the value of a property element is written, if it is a plain one: text and nothing else.
+fn plain_value(property: Node) -> Option<Range<usize>> {
+    let mut children = property.children();
+    match (children.next(), children.next()) {
+        (Some(text), None) if text.is_text() && property.attributes().len() == 0 => Some(text.range()),
+        _ => None,
+    }
+}
+
+/// `range` widened back over the white space before it, so that a removal leaves no gap or empty line.
+fn with_space_before(text: &str, range: Range<usize>) -> Range<usize> {
+    let before = &text.as_bytes()[..range.start];
+    let space = before.iter().rev().take_while(|byte| byte.is_ascii_whitespace()).count();
+    range.start - space..range.end
+}
+
+/// `text` with each range replaced by its text.
+fn splice(text: &str, mut edits: Vec<(Range<usize>, String)>) -> Result<Vec<u8>, String> {
+    edits.sort_by_key(|(range, _)| range.start);
+    let mut spliced = String::with_capacity(text.len());
+    let mut at = 0;
+    for (range, replacement) in edits {
+        // Ranges from one parse of one packet do not overlap; one that did would be a change this module cannot make.
+        if range.start < at || range.end > text.len() {
+            return Err("two of its changes overlap".to_owned());
+        }
+        spliced.push_str(&text[at..range.start]);
+        spliced.push_str(&replacement);
+        at = range.end;
+    }
+    spliced.push_str(&text[at..]);
+    Ok(spliced.into_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A packet as Lightroom writes one, cut down: properties as attributes and as elements, under the usual prefixes.
+    const LIGHTROOM: &str = r#"<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:tiff="http://ns.adobe.com/tiff/1.0/"
+    xmlns:exif="http://ns.adobe.com/exif/1.0/"
+    xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/"
+    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+    xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+   xmp:Rating="4"
+   tiff:Orientation="6"
+   exif:PixelXDimension="6000"
+   exif:GPSLatitude="42,20.5N"
+   xmpMM:InstanceID="xmp.iid:1234"
+   crs:Exposure2012="+0.50"
+   photoshop:City="Boston">
+   <tiff:ImageWidth>6000</tiff:ImageWidth>
+   <exif:PixelYDimension>4000</exif:PixelYDimension>
+   <crs:ToneCurvePV2012>
+    <rdf:Seq>
+     <rdf:li>0, 0</rdf:li>
+    </rdf:Seq>
+   </crs:ToneCurvePV2012>
+   <xmp:Thumbnails>
+    <rdf:Alt>
+     <rdf:li rdf:parseType="Resource"/>
+    </rdf:Alt>
+   </xmp:Thumbnails>
+   <dc:subject>
+    <rdf:Bag>
+     <rdf:li>harbour</rdf:li>
+    </rdf:Bag>
+   </dc:subject>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>"#;
+
+    fn corrected_text(packet: &str, without_location: bool) -> String {
+        let without = Without { location: without_location, maker_note: without_location };
+        corrected_without(packet, without)
+    }
+
+    fn corrected_without(packet: &str, without: Without) -> String {
+        String::from_utf8(corrected(packet.as_bytes(), (1200, 1800), without).expect("correctable")).unwrap()
+    }
+
+    #[test]
+    fn the_develop_settings_and_thumbnails_go_and_the_sizes_and_orientation_become_the_exports() {
+        let text = corrected_text(LIGHTROOM, false);
+
+        assert!(!text.contains("crs:Exposure2012") && !text.contains("ToneCurve"), "{text}");
+        assert!(!text.contains("xmp:Thumbnails"), "{text}");
+        assert!(text.contains(r#"tiff:Orientation="1""#), "{text}");
+        assert!(text.contains(r#"exif:PixelXDimension="1200""#), "{text}");
+        assert!(text.contains("<tiff:ImageWidth>1200</tiff:ImageWidth>"), "{text}");
+        assert!(text.contains("<exif:PixelYDimension>1800</exif:PixelYDimension>"), "{text}");
+    }
+
+    #[test]
+    fn everything_else_is_kept_byte_for_byte() {
+        let text = corrected_text(LIGHTROOM, false);
+
+        for kept in [
+            r#"xmp:Rating="4""#,
+            r#"xmpMM:InstanceID="xmp.iid:1234""#,
+            r#"exif:GPSLatitude="42,20.5N""#,
+            r#"photoshop:City="Boston""#,
+            "   <dc:subject>\n    <rdf:Bag>\n     <rdf:li>harbour</rdf:li>\n    </rdf:Bag>\n   </dc:subject>\n",
+            r#"<?xpacket end="w"?>"#,
+        ] {
+            assert!(text.contains(kept), "{kept} was not kept as written:\n{text}");
+        }
+        // A removal takes its indentation with it, so it leaves no blank line.
+        assert!(!text.lines().any(|line| line.trim().is_empty()), "{text}");
+    }
+
+    #[test]
+    fn the_corrected_packet_still_parses() {
+        let text = corrected_text(LIGHTROOM, true);
+
+        Document::parse(&text).expect("still well-formed");
+    }
+
+    #[test]
+    fn without_location_the_gps_and_the_place_go() {
+        let text = corrected_text(LIGHTROOM, true);
+
+        assert!(!text.contains("GPSLatitude") && !text.contains("Boston"), "{text}");
+        assert!(text.contains(r#"xmp:Rating="4""#), "{text}");
+    }
+
+    #[test]
+    fn the_iptc_location_structures_go_without_location() {
+        let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:Iptc4xmpCore="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/"
+ xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" Iptc4xmpCore:Location="Back Bay">
+ <Iptc4xmpCore:CountryCode>US</Iptc4xmpCore:CountryCode>
+ <Iptc4xmpExt:LocationShown><rdf:Bag><rdf:li rdf:parseType="Resource"><Iptc4xmpExt:City>Boston</Iptc4xmpExt:City></rdf:li></rdf:Bag></Iptc4xmpExt:LocationShown>
+ <Iptc4xmpExt:PersonInImage><rdf:Bag><rdf:li>Someone</rdf:li></rdf:Bag></Iptc4xmpExt:PersonInImage>
+</rdf:Description></rdf:RDF></x:xmpmeta>"#;
+
+        let text = corrected_text(packet, true);
+
+        assert!(!text.contains("Back Bay") && !text.contains(">US<") && !text.contains("Boston"), "{text}");
+        assert!(text.contains("Someone"), "{text}");
+        assert_eq!(
+            corrected_text(packet, false),
+            packet,
+            "keeping location changed a packet with nothing to correct"
+        );
+    }
+
+    #[test]
+    fn a_drone_position_goes_without_location_in_every_rdf_block() {
+        let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+ <rdf:Description rdf:about="" xmlns:drone-dji="http://www.dji.com/drone-dji/1.0/"
+   drone-dji:GpsLatitude="+42.35" drone-dji:GpsLongtitude="-71.06" drone-dji:GpsLongitude="-71.06"
+   drone-dji:AbsoluteAltitude="+120.5" drone-dji:RelativeAltitude="+80.0" drone-dji:RtkFlag="50"
+   drone-dji:RtkStdLon="0.01" drone-dji:FlightYawDegree="+12.3"/>
+</rdf:RDF>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+ <rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/">
+  <exif:GPSAltitude>120/1</exif:GPSAltitude>
+ </rdf:Description>
+</rdf:RDF>
+</x:xmpmeta>"#;
+
+        let text = corrected_text(packet, true);
+
+        for gone in ["Gps", "Altitude", "Rtk", "120/1"] {
+            assert!(!text.contains(gone), "{gone} was kept:\n{text}");
+        }
+        assert!(text.contains(r#"drone-dji:FlightYawDegree="+12.3""#), "{text}");
+        assert_eq!(corrected_text(packet, false), packet);
+    }
+
+    #[test]
+    fn location_is_found_by_namespace_whatever_its_prefix() {
+        let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description xmlns:e="http://ns.adobe.com/exif/1.0/" xmlns:ps="http://ns.adobe.com/photoshop/1.0/"
+ xmlns:ic="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/" xmlns:ix="http://iptc.org/std/Iptc4xmpExt/2008-02-29/"
+ xmlns:dj="http://www.dji.com/drone-dji/1.0/" e:GPSLatitude="42,20.5N" ps:City="Boston" ic:Location="Back Bay"
+ dj:GpsLatitude="+42.35" ps:Headline="Harbour">
+ <ix:LocationCreated><rdf:Bag><rdf:li rdf:parseType="Resource"><ix:City>Boston</ix:City></rdf:li></rdf:Bag></ix:LocationCreated>
+</rdf:Description></rdf:RDF></x:xmpmeta>"#;
+
+        let text = corrected_text(packet, true);
+
+        assert!(!text.contains("42") && !text.contains("Boston") && !text.contains("Back Bay"), "{text}");
+        assert!(text.contains(r#"ps:Headline="Harbour""#), "{text}");
+    }
+
+    #[test]
+    fn properties_are_found_by_namespace_whatever_their_prefix() {
+        let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description xmlns:t="http://ns.adobe.com/tiff/1.0/" xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/" t:Orientation="8" c:Exposure2012="1"/>
+</rdf:RDF></x:xmpmeta>"#;
+
+        let text = corrected_text(packet, false);
+
+        assert!(text.contains(r#"t:Orientation="1""#) && !text.contains("Exposure2012"), "{text}");
+    }
+
+    #[test]
+    fn a_byte_order_mark_in_front_of_the_packet_does_not_move_the_changes() {
+        let packet = "\u{feff}<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description xmlns:tiff=\"http://ns.adobe.com/tiff/1.0/\" tiff:Orientation=\"6\"/></rdf:RDF></x:xmpmeta>";
+
+        assert_eq!(corrected_text(packet, false), packet.replace("\"6\"", "\"1\""));
+    }
+
+    #[test]
+    fn a_size_that_is_not_a_plain_value_is_removed_rather_than_left_wrong() {
+        let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description xmlns:tiff="http://ns.adobe.com/tiff/1.0/"><tiff:ImageWidth rdf:parseType="Resource"><rdf:value>6000</rdf:value></tiff:ImageWidth></rdf:Description>
+</rdf:RDF></x:xmpmeta>"#;
+
+        assert!(!corrected_text(packet, false).contains("6000"));
+    }
+
+    #[test]
+    fn a_pixels_maker_note_goes_only_without_the_maker_note_whatever_its_prefix() {
+        let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+ <rdf:Description rdf:about="" xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" GCamera:HdrPlusMakernote="SGRSUExVUw==" GCamera:MotionPhoto="1"/>
+ <rdf:Description rdf:about="" xmlns:g="http://ns.google.com/photos/1.0/camera/">
+  <g:HdrPlusMakernote>SGRSUExVUw==</g:HdrPlusMakernote>
+ </rdf:Description>
+</rdf:RDF></x:xmpmeta>"#;
+        let unchanged = corrected_without(packet, Without { location: true, maker_note: false });
+        assert_eq!(unchanged, packet);
+
+        let text = corrected_without(packet, Without { location: false, maker_note: true });
+        assert!(!text.contains("HdrPlusMakernote"), "{text}");
+        assert!(text.contains(r#"GCamera:MotionPhoto="1""#), "{text}");
+        Document::parse(&text).expect("the corrected packet parses");
+    }
+
+    #[test]
+    fn a_packet_that_cannot_be_corrected_safely_is_refused() {
+        for packet in [
+            &b"\xff\xfe not UTF-8"[..],
+            b"<x:xmpmeta xmlns:x='adobe:ns:meta/'><unclosed></x:xmpmeta>",
+            b"<?xml version='1.0'?><!DOCTYPE x [<!ENTITY e 'boom'>]><x>&e;</x>",
+            b"<x:xmpmeta xmlns:x='adobe:ns:meta/'/>",
+        ] {
+            assert!(corrected(packet, (1, 1), Without::default()).is_err(), "{}", String::from_utf8_lossy(packet));
+        }
+    }
+}

@@ -818,6 +818,17 @@ fn image_io_is_reachable_from_the_crate_root() {
     let rebuilt = Picture::new(loaded.path(), loaded.shared_pixels(), loaded.identity());
     assert_eq!(rebuilt.identity(), loaded.identity());
 
+    // The metadata a loaded picture carries and the save that writes it back, both named without `rust-sak`, and the
+    // choice an export makes of it.
+    let metadata = opai::image::Metadata::default().with_xmp("<x:xmpmeta xmlns:x='adobe:ns:meta/'/>");
+    let tagged = dir.path().join("tagged.png");
+    opai::image::save_with_metadata_blocking(loaded.pixels(), &tagged, ImageFormat::Png, None, metadata.clone())
+        .expect("writable");
+    let reloaded = opai::image::load_blocking(&tagged).expect("decodable");
+    assert_eq!(reloaded.metadata(), &metadata);
+    assert!(opai::image::ImageFormat::Gif.supports_metadata(opai::image::MetadataKind::Xmp));
+    assert_eq!(opai::export::MetadataChoice::default(), opai::export::MetadataChoice::Keep);
+
     // The identity without the decode, which is what a file listing is built on: the same value the loaded picture
     // above carries, for a file that was never opened.
     let named: String = opai::image::identity_blocking(&destination).expect("readable");

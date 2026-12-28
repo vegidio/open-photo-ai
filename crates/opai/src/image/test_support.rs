@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use ::image::{DynamicImage, RgbImage};
-use rust_sak::image::{EncodeOptions, ImageFormat, encode_writer};
+use rust_sak::image::{EncodeOptions, Exif, ExifTag, ImageFormat, Metadata, encode_writer};
 
 // Above 16x16 deliberately. `rust-sak`'s `image` module records that the bundled AVIF encoder **hangs** on sub-16px
 // frames rather than returning an error, so a fixture below that turns a failing test into a CI job that never
@@ -65,6 +65,25 @@ pub(crate) fn written_jpeg() -> Vec<u8> {
 /// [`sample_image`] as TIFF, for the tests about RAW: a RAW file is a TIFF as far as its magic bytes go.
 pub(crate) fn written_tiff() -> Vec<u8> {
     encoded(ImageFormat::Tiff, None)
+}
+
+/// A Display P3 ICC profile: `DisplayP3-v4.icc` from saucecontrol/Compact-ICC-Profiles (CC0 1.0), 480 bytes, at the
+/// workspace root's `fixtures/` so every crate's tests reach the same file.
+///
+/// Committed rather than generated, unlike the pictures: a profile is not something these tests can produce, and what
+/// they assert is that a real one travels byte for byte.
+pub(crate) const DISPLAY_P3: &[u8] =
+    include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/DisplayP3-v4.icc"));
+
+/// Metadata of every kind, as a camera and a photo library would leave it: EXIF naming the camera, the Display P3
+/// profile, an XMP packet with a rating, and an IPTC caption.
+pub(crate) fn sample_metadata() -> Metadata {
+    let mut exif = Exif::new();
+    exif.set_text(ExifTag::MAKE, "Camera Maker").expect("room for a tag");
+    exif.set_text(ExifTag::DATE_TIME_ORIGINAL, "2024:06:01 09:00:00").expect("room for a tag");
+    let xmp = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"/></rdf:RDF></x:xmpmeta>"#;
+    let iptc = [&[0x1C, 2, 120, 0, 7][..], b"Caption"].concat();
+    Metadata::default().with_exif(exif).with_icc(DISPLAY_P3).with_xmp(xmp).with_iptc(iptc)
 }
 
 /// Writes `bytes` into `dir` under `name` and hands back the path.

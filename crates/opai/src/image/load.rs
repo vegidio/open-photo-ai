@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rust_sak::crypto::xxh3_bytes;
-use rust_sak::image::{decode_bytes, decode_raw_bytes};
+use rust_sak::image::{Metadata, decode_bytes, decode_raw_bytes, read_metadata_bytes};
 
 use super::error::{self, ImageIoError};
 use super::picture::Picture;
@@ -27,8 +27,12 @@ pub async fn load(path: impl Into<PathBuf>) -> Result<Picture, ImageIoError> {
 
 /// Reads and decodes the image at `path`, on the calling thread.
 ///
-/// The result carries the pixels, the path they came from, and the XXH3-64 of the whole of the file's bytes. See
-/// [`Picture`] for what that identity promises.
+/// The result carries the pixels, the path they came from, the XXH3-64 of the whole of the file's bytes, and the
+/// file's metadata. See [`Picture`] for what that identity promises.
+///
+/// The metadata (EXIF, ICC profile, XMP and IPTC) is read from the same bytes and describes the upright picture the
+/// decode returns. It is best effort: metadata that cannot be read is logged and left out, and never fails the load.
+/// A camera RAW carries none.
 ///
 /// The format is read from the content's magic bytes, not from the file's name, so a JPEG saved as `.png` decodes as
 /// the JPEG it is. Camera RAW is the exception and routes on the extension; see [`is_raw`](super::is_raw).
@@ -78,7 +82,19 @@ fn read(path: &Path) -> Result<Picture, ImageIoError> {
     let decoded = if raw_extension.is_some() { decode_raw_bytes(&bytes) } else { decode_bytes(&bytes) };
     let pixels = decoded.map_err(ImageIoError::decode(path))?;
 
-    Ok(Picture::new(path, Arc::new(pixels), identity))
+    // A developed RAW carries none: its first directory may describe the embedded preview rather than the photograph,
+    // and `rust-sak` reads only the TIFF-based containers, which nothing here has been checked against yet.
+    let metadata = if raw_extension.is_some() { Metadata::default() } else { metadata_of(&bytes, path) };
+
+    Ok(Picture::new(path, Arc::new(pixels), identity).with_metadata(metadata))
+}
+
+/// The metadata of the image in `bytes`, or none where it cannot be read: the pixels decoded, so the photograph opens.
+fn metadata_of(bytes: &[u8], path: &Path) -> Metadata {
+    read_metadata_bytes(bytes).unwrap_or_else(|error| {
+        tracing::warn!(target: crate::logging::LOCAL_TARGET, path = %path.display(), %error, "an image's metadata could not be read; it is left out");
+        Metadata::default()
+    })
 }
 
 #[cfg(test)]

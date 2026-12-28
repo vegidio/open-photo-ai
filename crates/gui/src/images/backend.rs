@@ -948,7 +948,12 @@ async fn write_result(
     };
 
     reports.post(&ExportProgress::Writing);
-    let options = WriteOptions { quality: target.quality, overwrite: target.overwrite, create_parent: false };
+    let options = WriteOptions {
+        quality: target.quality,
+        overwrite: target.overwrite,
+        create_parent: false,
+        ..Default::default()
+    };
     match opai::export::write(&picture, &target.destination, target.format.into(), options).await {
         Ok(Written { path, bytes }) => ExportOutcome::Exported { path, bytes, tiles },
         // The filesystem's own text, which names no path: the destination is carried beside it.

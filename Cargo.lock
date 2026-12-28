@@ -6340,6 +6340,7 @@ checksum = "d6790f58c7ff633d8771f42965289203411a5e5c68388703c06e14f24770b41e"
 name = "opai"
 version = "26.10.0"
 dependencies = [
+ "chrono",
  "ctor 0.8.0",
  "dirs 7.0.0",
  "file-rotate",
@@ -6347,6 +6348,7 @@ dependencies = [
  "imaging",
  "rand_chacha 0.10.0",
  "rand_core 0.10.1",
+ "roxmltree 0.21.2",
  "rust-sak",
  "serde",
  "serde_json",

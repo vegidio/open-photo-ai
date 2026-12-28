@@ -130,7 +130,12 @@ pub async fn write(
     format: ImageFormat,
     overwrite: bool,
 ) -> Result<PathBuf, CliError> {
-    let options = WriteOptions { quality: None, overwrite, create_parent: matches!(target, Target::Directory { .. }) };
+    let options = WriteOptions {
+        quality: None,
+        overwrite,
+        create_parent: matches!(target, Target::Directory { .. }),
+        ..WriteOptions::default()
+    };
 
     export::write(picture, destination, format, options)
         .await

@@ -131,6 +131,15 @@ rand_chacha = { version = "0.10.0", default-features = false }
 # and nothing else.
 rand_core = { version = "0.10.1", default-features = false }
 
+# An export's XMP is corrected in place (`export/metadata/xmp.rs`): parsed to find the few properties that change, and
+# those changed in the packet's own bytes, which needs a parser that reports where each node is. `roxmltree` because it
+# is the one `rust-sak` reads XMP with, at the same version, so it compiles nothing new; it refuses a DTD by default.
+roxmltree = "0.21.2"
+
+# The local time an export is written at, for its EXIF `DateTime` and `OffsetTime`. Already compiled with `clock` for
+# the log's timestamps (`tracing-subscriber`'s `chrono`), so naming it adds nothing; `std` has no local time.
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 thiserror = "2.0.20"

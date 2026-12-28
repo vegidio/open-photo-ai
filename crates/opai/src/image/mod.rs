@@ -1,8 +1,8 @@
 //! Reading, writing and describing image files.
 //!
 //! Six operations, each offered twice. [`fn@load`] reads a file into a [`Picture`], camera RAW included; [`fn@save`]
-//! writes an image to a destination the caller names, in a format the caller names, and [`fn@encode`] produces the same
-//! bytes with no file at the end of them; [`fn@identity`] names a file from its bytes without decoding it; [`fn@probe`]
+//! writes an image to a destination the caller names, in a format the caller names ([`fn@save_with_metadata`] with
+//! metadata written into it), and [`fn@encode`] produces the same bytes with no file at the end of them; [`fn@identity`] names a file from its bytes without decoding it; [`fn@probe`]
 //! reports a file's format, size, colour type and bit depth without decoding it, and [`probe_raw`] does the same for
 //! a RAW file, which has different facts to report and a different cost.
 //!
@@ -34,11 +34,18 @@
 //! What differs is what survives the write. **PNG, TIFF, AVIF and HEIF keep 16 bits per channel; BMP, GIF, JPEG and
 //! WebP are 8-bit**, so a RAW exported to one of those four comes back at 8.
 //!
+//! # Metadata
+//!
+//! [`fn@load`] reads a file's EXIF, ICC profile, XMP and IPTC beside its pixels, onto the [`Picture`], and
+//! [`save_with_metadata`] writes them back, leaving out what the format or the encoder will not take rather than
+//! failing. The blocks are carried as they are: correcting them for a picture that has changed is the export's work
+//! (`crate::export`).
+//!
 //! # What is not here
 //!
 //! No caching: the identity is designed to key one, and the cache itself lives in `crate::cache`. No colour
-//! management or ICC profiles. EXIF orientation is applied by `rust-sak` when a JPEG, PNG or TIFF is decoded, and
-//! [`fn@probe`] reports the upright size to match.
+//! management: an ICC profile is carried with the pixels it describes and never applied to them. EXIF orientation is
+//! applied by `rust-sak` when a JPEG, PNG or TIFF is decoded, and [`fn@probe`] reports the upright size to match.
 
 // Both forms exist because the GUI's async runtime must not be blocked: a decode is tens of milliseconds for a phone
 // photograph and seconds for a 100-megapixel scan, and inline it would stall the runtime rather than merely slow this
@@ -59,8 +66,9 @@
 // JPEG that predates the sensor — and lives in `rust-sak`'s encode dispatch, where every consumer gets it; nothing in
 // this module converts pixels before handing them over.
 //
-// Colour management and ICC profiles are absent because neither the reference nor `rust-sak` handles them today, so
-// nothing here differs either way.
+// Colour management is absent because neither the reference nor `rust-sak` converts between profiles. The models
+// work on the pixel values as they are, so carrying the source's profile through unchanged is what keeps a wide-gamut
+// photograph's colours where they were.
 
 mod encode;
 mod error;
@@ -76,7 +84,7 @@ mod save;
 #[cfg(test)]
 mod test_log;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
 pub use encode::{encode, encode_blocking};
 pub use error::ImageIoError;
@@ -88,7 +96,7 @@ pub use picture::Picture;
 pub use probe::{identify_raw_blocking, probe, probe_blocking, probe_raw, probe_raw_blocking};
 pub use raw::is_raw;
 pub use recommended::{MAX_QUALITY, MIN_QUALITY, default_quality, recommended_encode_options};
-pub use save::{save, save_blocking};
+pub use save::{save, save_blocking, save_with_metadata, save_with_metadata_blocking};
 
 // `rust-sak`'s own vocabulary, re-exported rather than restated. A caller has to name an `ImageFormat` to save and
 // reads an `ImageInfo` back from a probe, and making it depend on `rust-sak` directly to spell the arguments to this
@@ -102,9 +110,12 @@ pub use save::{save, save_blocking};
 // `RawFormat` is one of its fields. `rust_sak::image::is_raw_bytes` is deliberately **not** among them — it answers
 // `true` for a plain TIFF, so it cannot route between the RAW and the TIFF decoder, and [`is_raw`] is the function
 // that can. Keeping it off this surface stops it being reached for.
+//
+// `Metadata` and `MetadataKind` for the same reason again: [`Picture::metadata`] hands back the one, and
+// [`save_with_metadata`] takes it.
 pub use rust_sak::image::{
-    Chroma, EncodeOptions, ImageError, ImageFormat, ImageInfo, PngCompression, PngFilter, Preset, RawFormat,
-    RawImageInfo,
+    Chroma, EncodeOptions, ImageError, ImageFormat, ImageInfo, Metadata, MetadataKind, PngCompression, PngFilter,
+    Preset, RawFormat, RawImageInfo,
 };
 
 #[cfg(test)]
@@ -148,6 +159,45 @@ mod tests {
             let probed = probe_blocking(&destination).unwrap_or_else(|err| panic!("{format:?} header: {err}"));
             assert_eq!(probed.format, format, "{format:?} was written as something else");
             assert_eq!((probed.width, probed.height), loaded.dimensions(), "{format:?} probed and loaded differently");
+        }
+    }
+
+    #[test]
+    fn every_format_keeps_the_metadata_it_has_a_place_for_and_leaves_out_the_rest() {
+        use rust_sak::image::{Exif, ExifTag};
+
+        let dir = tempdir().expect("a temporary directory");
+        let metadata = test_support::sample_metadata();
+
+        for format in EVERY_FORMAT {
+            let destination = dir.path().join(format!("metadata.{}", format.extension()));
+
+            save_with_metadata_blocking(&sample_image(), &destination, format, None, metadata.clone())
+                .unwrap_or_else(|err| panic!("{format:?} could not be written: {err}"));
+            let read = load_blocking(&destination).unwrap_or_else(|err| panic!("{format:?} did not decode: {err}"));
+            let read = read.metadata();
+
+            for kind in MetadataKind::ALL {
+                let block = match kind {
+                    MetadataKind::Exif => &read.exif,
+                    MetadataKind::Icc => &read.icc,
+                    MetadataKind::Xmp => &read.xmp,
+                    MetadataKind::Iptc => &read.iptc,
+                };
+                assert_eq!(block.is_some(), format.supports_metadata(kind), "{format:?} and {kind}");
+            }
+            // TIFF merges the EXIF into its own tags, so it is compared by what it says rather than byte for byte.
+            if let Some(exif) = &read.exif {
+                let exif = Exif::parse(exif.clone()).expect("readable EXIF");
+                assert_eq!(exif.text(ExifTag::MAKE).as_deref(), Some("Camera Maker"), "{format:?}");
+            }
+            assert_eq!(read.icc.as_deref(), Some(test_support::DISPLAY_P3), "{format:?} changed the profile");
+            if let Some(xmp) = &read.xmp {
+                assert!(String::from_utf8_lossy(xmp).contains(r#"xmp:Rating="4""#), "{format:?}");
+            }
+            if format.supports_metadata(MetadataKind::Iptc) {
+                assert_eq!(read.iptc, metadata.iptc, "{format:?}");
+            }
         }
     }
 
