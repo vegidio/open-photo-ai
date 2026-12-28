@@ -364,6 +364,20 @@ impl Preview {
         self.geometry_of(self.showing.shown()?, mode)
     }
 
+    /// [`Self::geometry`], only while the photograph shown is the current image's: what the keyboard's zoom and pan act
+    /// on. `None` while the image before is still shown as the current one decodes, so a key pressed then never moves
+    /// the image the user has just left.
+    fn current_geometry(&self, cx: &App) -> Option<Geometry> {
+        let current = self.files.read(cx).current()?;
+        let shown = self.showing.shown().filter(|shown| shown.path == current.path)?;
+        self.geometry_of(shown, settings::get(cx).preview_mode)
+    }
+
+    /// Whether the split's divider has the keyboard, which takes the arrows.
+    pub fn divider_focused(&self, window: &Window) -> bool {
+        self.divider_focus.is_focused(window)
+    }
+
     /// What a pane draws `shown` at in `mode`: its fitted size at its own dimensions, and the pane's size.
     fn geometry_of(&self, shown: &Shown, mode: PreviewMode) -> Option<Geometry> {
         let pane = pane_size(self.measured, mode);
@@ -430,7 +444,7 @@ impl Preview {
     /// What the keyboard's zoom in and zoom out do: the shown photograph magnified by `steps` of the drawer's
     /// [`ZOOM_BUTTON_STEP`], about the middle of the pane, as its − and + buttons do.
     pub fn zoom_step(&mut self, steps: f32, cx: &mut Context<Self>) {
-        let Some(geometry) = self.geometry(settings::get(cx).preview_mode) else { return };
+        let Some(geometry) = self.current_geometry(cx) else { return };
         let path = geometry.path;
         views::update(cx, |views| {
             let scale = views.get(&path).scale + steps * ZOOM_BUTTON_STEP;
@@ -440,7 +454,7 @@ impl Preview {
 
     /// The shown photograph drawn whole and centred: what the keyboard's fit to window does.
     pub fn zoom_fit(&mut self, cx: &mut Context<Self>) {
-        let Some(geometry) = self.geometry(settings::get(cx).preview_mode) else { return };
+        let Some(geometry) = self.current_geometry(cx) else { return };
         views::update(cx, |views| views.set(&geometry.path, View::FITTED));
     }
 
@@ -455,7 +469,7 @@ impl Preview {
     /// right shows more of its right side. Kept inside the pane, so a fitted photograph does not move. What the
     /// platform key and an arrow do.
     pub fn pan_step(&mut self, direction: Point<f32>, cx: &mut Context<Self>) {
-        let Some(geometry) = self.geometry(settings::get(cx).preview_mode) else { return };
+        let Some(geometry) = self.current_geometry(cx) else { return };
         let view = geometry.view(self.views.read(cx));
         // The photograph moves against the view: showing more of its right side moves it left.
         let delta =
@@ -466,7 +480,7 @@ impl Preview {
 
     /// Fitted to actual pixels, or anything else back to fitted: what Z does.
     pub fn toggle_zoom(&mut self, cx: &mut Context<Self>) {
-        let Some(geometry) = self.geometry(settings::get(cx).preview_mode) else { return };
+        let Some(geometry) = self.current_geometry(cx) else { return };
         if geometry.view(self.views.read(cx)).scale > ZOOM_MIN {
             self.zoom_fit(cx);
         } else {
@@ -474,11 +488,12 @@ impl Preview {
         }
     }
 
-    /// The shown photograph's path, and the magnification that draws it at actual pixels in the pane now.
+    /// The shown photograph's path, and the magnification that draws it at actual pixels in the pane now. `None`
+    /// while it is not yet the current image's, as [`Self::current_geometry`].
     fn actual_scale(&self, cx: &App) -> Option<(PathBuf, f32)> {
-        let shown = self.showing.shown()?;
-        let geometry = self.geometry_of(shown, settings::get(cx).preview_mode)?;
-        Some((geometry.path, actual_scale(shown.dimensions.0, geometry.fitted.width, self.scale)))
+        let geometry = self.current_geometry(cx)?;
+        let width = self.showing.shown()?.dimensions.0;
+        Some((geometry.path, actual_scale(width, geometry.fitted.width, self.scale)))
     }
 
     /// Draws the original in the enhanced pane while `held`, so the result can be compared with what it was made

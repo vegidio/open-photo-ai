@@ -154,6 +154,25 @@ pub fn open_options(place: usize, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Closes the options of any row that has them open: what closing an image from the keyboard does first, since they act
+/// on its list.
+pub fn dismiss_options(window: &mut Window, cx: &mut App) {
+    let open: Vec<_> = cx
+        .try_global::<DrawnRows>()
+        .map(|drawn| drawn.0.values().filter_map(|(popover, _)| popover.upgrade()).collect())
+        .unwrap_or_default();
+    for popover in open {
+        if popover.read(cx).is_open() {
+            popup::dismiss(&popover, window, cx);
+        }
+    }
+}
+
+/// The key context of a row, which hears Delete and Backspace itself ([`remove_on_key`]). Declared so the shell, which
+/// takes the keyboard back from a pressed control that reads none of its own keys, leaves it with a row that was
+/// clicked.
+const CONTEXT: &str = "EnhancementRow";
+
 /// What Delete and Backspace do on a row while its trigger or its remove control has the keyboard: what its ✕ does.
 /// Only there, so a key typed in its panel's fields stays theirs.
 fn remove_on_key(
@@ -245,6 +264,7 @@ impl RenderOnce for RemovalRow {
         })
         .debug_selector(|| "removal-row".into())
         .border_color(border)
+        .key_context(CONTEXT)
         .on_key_down(remove_on_key(&core, remove_mask))
         .on_hover(hover_updater(state.clone(), |state: &mut RemovalRowState| &mut state.core.hovered))
         // Measures the row, which the panel is placed from.
@@ -495,6 +515,7 @@ impl RenderOnce for EnhancementRow {
         })
         .debug_selector(move || format!("enhancement-row-{index}"))
         .border_color(border)
+        .key_context(CONTEXT)
         .on_key_down(remove_on_key(&core, remove_entry))
         .on_hover(hover_updater(state.clone(), |state: &mut RowState| &mut state.core.hovered))
         // A skipped row's warning icon, left of the remove control while that shows, and its tooltip's overlay.

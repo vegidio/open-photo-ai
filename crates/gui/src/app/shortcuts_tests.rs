@@ -50,6 +50,37 @@ fn press(key: &str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// Whether the shell's own focus has the keyboard, so the keys with no modifier are the canvas's.
+fn shell_focused(cx: &mut VisualTestContext) -> bool {
+    let shell = shell(cx);
+    cx.update(|window, cx| shell.read(cx).focus.is_focused(window))
+}
+
+fn original_held(cx: &mut VisualTestContext) -> bool {
+    let preview = super::test_preview(cx);
+    cx.update(|_, cx| preview.read(cx).test_original_held())
+}
+
+fn key_down(keystroke: &Keystroke, cx: &mut VisualTestContext) {
+    cx.simulate_event(KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false });
+    cx.run_until_parked();
+}
+
+fn key_up(keystroke: Keystroke, cx: &mut VisualTestContext) {
+    cx.simulate_event(KeyUpEvent { keystroke });
+    cx.run_until_parked();
+}
+
+fn backslash(cx: &mut VisualTestContext) -> Keystroke {
+    cx.update(|_, cx| Keystroke::parse_with_os("\\", cx.platform_info().os).expect("a valid key"))
+}
+
+fn click_on(selector: &'static str, cx: &mut VisualTestContext) {
+    let bounds = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not drawn"));
+    cx.simulate_click(bounds.center(), Modifiers::default());
+    cx.run_until_parked();
+}
+
 #[gpui::test]
 fn the_platform_key_zooms_the_canvas_in_out_to_fit_and_to_actual_pixels(cx: &mut TestAppContext) {
     let cx = frame(cx);
@@ -134,25 +165,77 @@ fn question_mark_lists_the_shortcuts_and_escape_gives_the_keys_back(cx: &mut Tes
     assert_eq!(modal(cx), Some(Modal::Shortcuts));
 }
 
+/// The dialog is wider than it was, so labels wrap rather than being cut off, and still fits the smallest window.
+#[gpui::test]
+fn the_shortcuts_dialog_fits_the_smallest_window(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    press("?", cx);
+    let card = cx.debug_bounds("shortcuts-card").expect("the dialog is drawn");
+    let window = cx.update(|window, _| window.viewport_size());
+    assert_eq!(card.size.width, crate::shortcuts::WIDTH);
+    assert!(
+        card.size.width < window.width && card.size.height < window.height,
+        "{card:?} overflows {window:?}"
+    );
+    assert!(
+        card.origin.x >= gpui_kit::px(0.0) && card.origin.y >= gpui_kit::px(0.0),
+        "{card:?} is off the window"
+    );
+}
+
 #[gpui::test]
 fn backslash_shows_the_original_while_it_is_held(cx: &mut TestAppContext) {
     let cx = frame(cx);
-    let preview = super::test_preview(cx);
-    let keystroke = cx.update(|_, cx| Keystroke::parse_with_os("\\", cx.platform_info().os).expect("a valid key"));
+    let keystroke = backslash(cx);
 
-    cx.simulate_event(KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false });
-    cx.run_until_parked();
-    assert!(
-        cx.update(|_, cx| preview.read(cx).test_original_held()),
-        "holding Backslash did not show the original"
-    );
+    key_down(&keystroke, cx);
+    assert!(original_held(cx), "holding Backslash did not show the original");
+    key_up(keystroke, cx);
+    assert!(!original_held(cx), "letting Backslash go left the original up");
+}
 
-    cx.simulate_event(KeyUpEvent { keystroke });
+/// On a German Mac, Backslash is Option, Shift and 7, which macOS reports as `/` with Option, typing Backslash. Its
+/// release is `/` with Option while the modifiers are still down, and a bare `7` once they are up: either lets the
+/// original go.
+#[gpui::test]
+fn backslash_typed_with_option_shows_the_original_until_its_key_is_let_go(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    let option = Modifiers { alt: true, ..Modifiers::default() };
+    let down = Keystroke { key: "/".into(), key_char: Some("\\".into()), modifiers: option };
+
+    key_down(&down, cx);
+    assert!(original_held(cx), "Option, Shift and 7 did not show the original");
+    key_up(Keystroke { key: "/".into(), key_char: Some("\\".into()), modifiers: option }, cx);
+    assert!(!original_held(cx), "letting the keys go together left the original up");
+
+    key_down(&down, cx);
+    assert!(original_held(cx), "Option, Shift and 7 did not show the original again");
+    key_up(Keystroke { key: "7".into(), key_char: Some("7".into()), modifiers: Modifiers::default() }, cx);
+    assert!(!original_held(cx), "letting the 7 go after the modifiers left the original up");
+}
+
+/// Backslash let go in another application is never heard: the original goes when the window stops being active.
+#[gpui::test]
+fn the_original_goes_when_the_window_is_left_with_backslash_held(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    key_down(&backslash(cx), cx);
+    assert!(original_held(cx));
+
+    cx.deactivate_window();
     cx.run_until_parked();
-    assert!(
-        !cx.update(|_, cx| preview.read(cx).test_original_held()),
-        "letting Backslash go left the original up"
-    );
+    assert!(!original_held(cx), "the original stayed up after the window was left");
+}
+
+#[gpui::test]
+fn the_original_goes_when_the_shell_loses_focus_with_backslash_held(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    key_down(&backslash(cx), cx);
+    assert!(original_held(cx));
+
+    let shell = shell(cx);
+    cx.update(|window, cx| shell.read(cx).dialog_focus.clone().focus(window, cx));
+    cx.run_until_parked();
+    assert!(!original_held(cx), "the original stayed up after the shell's focus went");
 }
 
 #[gpui::test]
@@ -307,12 +390,127 @@ fn a_digit_opens_that_rows_options_and_delete_on_the_row_removes_it(cx: &mut Tes
     // Escape gives the keyboard back to the row, where Backspace removes it.
     press("escape", cx);
     assert!(cx.debug_bounds("row-options").is_none());
+    assert!(!shell_focused(cx), "the row did not get the keyboard back");
     press("backspace", cx);
     assert_eq!(families(cx), [opai::Family::Denoise]);
 
+    // The row that had the keyboard is gone, and the shell takes it back on its own: the keys work again.
+    assert!(shell_focused(cx), "the shell did not take the keyboard back from the removed row");
     // With the shell's focus rather than a row's, Delete removes nothing.
-    let shell = shell(cx);
-    cx.update(|window, cx| shell.read(cx).focus.clone().focus(window, cx));
     press("delete", cx);
     assert_eq!(families(cx), [opai::Family::Denoise]);
+    press("right", cx);
+    assert_eq!(current(cx).as_deref(), Some(Path::new(B)), "the keys did not work after the row was removed");
+}
+
+/// The digits reach the eighth row: Object Removal and the seven other enhancements.
+#[gpui::test]
+fn eight_opens_the_eighth_rows_options(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    for family in crate::settings::enhancements::ENHANCEMENTS.map(|entry| entry.family) {
+        add(family, cx);
+    }
+    crate::enhancements::options::testing::apply_mask(A, cx);
+    assert_eq!(families(cx).len(), 7);
+
+    press("8", cx);
+    assert!(cx.debug_bounds("row-options").is_some(), "8 did not open the eighth row's options");
+}
+
+/// Closing the image whose row has the keyboard gives it back to the shell, whose keys then work.
+#[gpui::test]
+fn closing_the_image_whose_row_has_the_keyboard_gives_it_back_to_the_shell(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    add(opai::Family::Denoise, cx);
+    press("1", cx);
+    press("escape", cx);
+    assert!(!shell_focused(cx), "the row did not get the keyboard back");
+
+    press("secondary-w", cx);
+    assert_eq!(current(cx).as_deref(), Some(Path::new(B)));
+    assert!(shell_focused(cx), "the shell did not take the keyboard back from the closed image's row");
+    press("right", cx);
+    assert_eq!(current(cx).as_deref(), Some(Path::new(C)), "the keys did not work after the image closed");
+}
+
+/// A thumbnail clicked chooses its image and leaves the arrows the canvas's.
+#[gpui::test]
+fn after_a_click_on_a_thumbnail_the_arrows_still_step_through_the_images(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    // The drawer slides open as the images arrive.
+    crate::drawer::tests::settle(cx);
+    click_on("drawer-item-1", cx);
+    assert_eq!(current(cx).as_deref(), Some(Path::new(B)), "the click did not choose the image");
+    assert!(shell_focused(cx), "the thumbnail kept the keyboard");
+
+    press("right", cx);
+    assert_eq!(current(cx).as_deref(), Some(Path::new(C)), "Right did nothing after the click");
+}
+
+#[gpui::test]
+fn after_a_click_on_the_autopilot_switch_the_keys_are_the_canvass(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    let autopilot = |cx: &mut VisualTestContext| cx.update(|_, cx| settings::get(cx).autopilot);
+    let before = autopilot(cx);
+    click_on("autopilot-switch", cx);
+    assert_eq!(autopilot(cx), !before, "the click did not flip the switch");
+
+    press("right", cx);
+    assert_eq!(current(cx).as_deref(), Some(Path::new(B)), "Right did nothing after the click");
+}
+
+/// A row clicked keeps the keyboard once its panel closes, as one reached with Tab does: Delete then removes it. A row
+/// hears keys of its own, so a press on it is not one the shell takes the keyboard back from.
+#[gpui::test]
+fn after_a_click_on_a_row_delete_removes_it(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    add(opai::Family::Denoise, cx);
+    add(opai::Family::Upscale, cx);
+
+    // Rows are named by their family's index in the Add enhancement menu, which is 6 for the upscale.
+    click_on("enhancement-row-6", cx);
+    assert!(cx.debug_bounds("row-options").is_some(), "the click did not open the row's options");
+    click_on("enhancement-row-6", cx);
+    assert!(cx.debug_bounds("row-options").is_none(), "a second click did not close the row's options");
+    assert!(!shell_focused(cx), "the shell took the keyboard from the clicked row");
+
+    press("delete", cx);
+    assert_eq!(families(cx), [opai::Family::Denoise], "Delete did not remove the clicked row");
+    assert!(shell_focused(cx), "the shell did not take the keyboard back from the removed row");
+}
+
+/// While the next image decodes, the canvas still shows the one before: the keyboard's zoom and pan leave it alone.
+#[gpui::test]
+fn zoom_and_pan_never_move_the_image_still_shown_while_the_next_decodes(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    let view_of = |path: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| views::views(cx).read(cx).get(Path::new(path)))
+    };
+
+    // B is current, but nothing for it has landed, so A is still on screen.
+    press("right", cx);
+    assert_eq!(current(cx).as_deref(), Some(Path::new(B)));
+    for key in ["secondary-=", "secondary-1", "z", "secondary-right", "secondary--"] {
+        press(key, cx);
+        assert_eq!(view_of(A, cx), views::View::FITTED, "{key} changed the image left behind");
+    }
+    press("secondary-0", cx);
+    assert_eq!(view_of(A, cx), views::View::FITTED);
+}
+
+/// ⌘W with a menu open closes the menu too, rather than leaving it hanging from an image that has gone.
+#[gpui::test]
+fn closing_an_image_dismisses_an_open_menu(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    press("e", cx);
+    assert!(cx.debug_bounds("add-enhancement-menu").is_some());
+    press("secondary-w", cx);
+    assert!(cx.debug_bounds("add-enhancement-menu").is_none(), "the Add enhancement menu stayed open");
+    assert_eq!(current(cx).as_deref(), Some(Path::new(B)));
+
+    click_on("navbar-file-options", cx);
+    assert!(cx.debug_bounds("file-menu").is_some(), "the file menu did not open");
+    press("secondary-w", cx);
+    assert!(cx.debug_bounds("file-menu").is_none(), "the file menu stayed open");
+    assert_eq!(current(cx).as_deref(), Some(Path::new(C)));
 }

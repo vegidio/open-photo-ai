@@ -2,16 +2,19 @@
 //!
 //! **Which keys.** Zoom in, zoom out, fit to window and actual pixels on the platform key (⌘ on macOS, Ctrl elsewhere)
 //! with `=`, `-`, `0` and `1`; Z between fitted and actual pixels; Backslash held to show the original; V through the
-//! comparisons; E to open the Add enhancement menu; Left and Right through the open images; and the platform key with O, S (or Shift+E), W, Shift+W and `,` for Add images, Export,
-//! Close image, Close all images and Settings. `?`, or the platform key with `/`, lists them all. The defaults follow
-//! Topaz Photo AI first and Lightroom Classic second. The original is shown on Backslash rather than Space, which
-//! presses whichever control has focus.
+//! comparisons; E to open the Add enhancement menu; Left and Right through the open images; 1 to 8 for the options of
+//! the enhancement list's rows; and the platform key with O, S (or Shift+E), W, Shift+W and `,` for Add images,
+//! Export, Close image, Close all images and Settings. `?`, or the platform key with `/`, lists them all. The defaults
+//! follow Topaz Photo AI first and Lightroom Classic second. The original is shown on Backslash rather than Space,
+//! which presses whichever control has focus.
 //!
 //! **Where they apply.** Each is bound under [`CONTEXT`], the shell's own key context, and answered by the shell (see
 //! `app::Shell`), which does nothing while a dialog is up. A key with no modifier is the canvas's only while the shell's
 //! own focus has the keyboard, so it never takes an arrow or a letter from a text field, a popup, a slider, the split's
-//! divider or a roving list: the shell lets it go on to them instead. A press on the canvas gives the shell its focus
-//! back. Backslash is read from the key events themselves rather than bound, since it acts until it is let go.
+//! divider or a roving list: the shell lets it go on to them instead. The shell takes its focus back on a press on the
+//! canvas, after a press on a button, a thumbnail or a switch, which read none of these keys, and when whatever had
+//! focus is removed. Backslash is read from the key events themselves rather than bound, since it acts until it is let
+//! go; on a layout where Backslash is typed with Option or AltGr, the key that types it serves.
 //!
 //! **Which GPUI-Kit layer.** The dialog is [`ui::modal`](crate::ui::modal), as the About dialog is, and each key is
 //! Kit's styled `Kbd`, which spells a keystroke the platform's way (`⇧⌘W`, `Ctrl+Shift+W`).
@@ -27,11 +30,18 @@ use crate::ui::modal::{self, OnDismiss};
 /// The shell's key context, where every shortcut is bound.
 pub const CONTEXT: &str = "Shell";
 
-/// The dialog's width: two columns of rows.
-pub const WIDTH: Pixels = px(640.0);
+/// The dialog's width: two columns of rows, wide enough for most languages' labels on one line within the window's
+/// smallest width (1280).
+pub const WIDTH: Pixels = px(880.0);
 
-/// One row's height.
+/// One row's height, and its least where its label wraps.
 const ROW: Pixels = px(28.0);
+
+/// The line height of a label that wraps onto a second line, so the two lines fit a row little taller than one.
+const LABEL_LINE: Pixels = px(18.0);
+
+/// The dash of a run of keys, such as 1–8, which the dialog draws as text rather than as a key.
+const RUN_DASH: &str = "–";
 
 actions!(
     shortcuts,
@@ -169,7 +179,8 @@ impl Shortcut {
             Self::Reveal => &["ctrl-shift-r"],
             Self::Autopilot => &["a"],
             Self::Crop => &["c"],
-            Self::Options => &["1", "2", "3", "4", "5", "6", "7"],
+            // Object Removal and the seven other enhancements: eight rows at most.
+            Self::Options => &["1", "2", "3", "4", "5", "6", "7", "8"],
             // macOS spells the Backspace key Delete, and its glyph is the same for both.
             Self::Remove => &["backspace", "delete"],
         }
@@ -255,7 +266,7 @@ fn target_os() -> &'static str {
     if cfg!(target_os = "macos") { "macos" } else { "other" }
 }
 
-/// Which row a digit with no modifier names, counted from 0: 1 to 7 for the first seven rows of the enhancement list.
+/// Which row a digit with no modifier names, counted from 0: 1 to 8 for the eight rows the enhancement list can hold.
 pub fn options_place(keystroke: &Keystroke) -> Option<usize> {
     if keystroke.modifiers.modified() {
         return None;
@@ -264,9 +275,19 @@ pub fn options_place(keystroke: &Keystroke) -> Option<usize> {
     Some(place)
 }
 
-/// Whether `keystroke` is Backslash with no modifier, the key that shows the original while it is held.
+/// Whether `keystroke` is Backslash with no modifier, the key that shows the original while it is held. On a layout
+/// with no Backslash key of its own, where it is typed with Option (macOS) or AltGr (reported as Control and Alt), and
+/// maybe Shift, the key is another (`/` with Option on a German Mac, where Shift is folded into the key) and the
+/// character typed is Backslash: that counts too. Not with the platform key, which makes it another shortcut.
 pub fn is_show_original(keystroke: &Keystroke) -> bool {
-    keystroke.key == "\\" && !keystroke.modifiers.modified()
+    let modifiers = &keystroke.modifiers;
+    if keystroke.key == "\\" {
+        return !modifiers.modified();
+    }
+    keystroke.key_char.as_deref() == Some("\\")
+        && !modifiers.platform
+        && !modifiers.function
+        && (!modifiers.control || modifiers.alt)
 }
 
 /// Binds every shortcut in [`CONTEXT`], as this platform spells it.
@@ -349,7 +370,7 @@ pub fn overlay(focus: &FocusHandle, on_close: OnDismiss, cx: &mut App) -> AnyEle
 fn listed(shortcut: Shortcut, target_os: &str) -> Vec<&'static str> {
     if shortcut == Shortcut::Options {
         let digits = shortcut.keys(target_os);
-        return vec![digits[0], "–", digits[digits.len() - 1]];
+        return vec![digits[0], RUN_DASH, digits[digits.len() - 1]];
     }
     shortcut
         .keys(target_os)
@@ -380,7 +401,8 @@ fn group(heading: String, rows: impl IntoIterator<Item = Div>, cx: &App) -> Div 
         .children(rows)
 }
 
-/// One row: what the shortcut does, and its keys at the right.
+/// One row: what the shortcut does, and its keys at the right. A label too long for its column wraps onto a second
+/// line rather than being cut off, and the row grows to hold it.
 fn row(label: String, keys: Vec<&'static str>, cx: &App) -> Div {
     let os = cx.platform_info().os;
     div()
@@ -388,13 +410,17 @@ fn row(label: String, keys: Vec<&'static str>, cx: &App) -> Div {
         .items_center()
         .justify_between()
         .gap_3()
-        .h(ROW)
+        .min_h(ROW)
+        .py_0p5()
         .text_size(TEXT_13)
-        .child(div().min_w_0().truncate().child(label))
+        .child(div().flex_1().min_w_0().line_height(LABEL_LINE).child(label))
         .child(div().flex().flex_none().items_center().gap_1().children(keys.into_iter().map(|keys| {
+            // Before parsing: GPUI takes the dash for a key of its own.
+            if keys == RUN_DASH {
+                return div().text_color(cx.theme().muted_foreground).child(keys).into_any_element();
+            }
             match Keystroke::parse_with_os(keys, os) {
                 Ok(keystroke) => Kbd::new(keystroke).outline().into_any_element(),
-                // The dash of a run of keys, such as 1–7.
                 Err(_) => div().text_color(cx.theme().muted_foreground).child(keys).into_any_element(),
             }
         })))
@@ -479,7 +505,7 @@ mod tests {
         assert_eq!(listed(Shortcut::Export, "macos"), ["cmd-s", "cmd-shift-e"]);
         assert_eq!(listed(Shortcut::Remove, "macos"), ["backspace"]);
         assert_eq!(listed(Shortcut::Remove, "other"), ["backspace", "delete"]);
-        assert_eq!(listed(Shortcut::Options, "macos"), ["1", "–", "7"]);
+        assert_eq!(listed(Shortcut::Options, "macos"), ["1", super::RUN_DASH, "8"]);
     }
 
     #[test]
@@ -487,7 +513,45 @@ mod tests {
         let place = |keys| super::options_place(&Keystroke::parse(keys).expect("the key parses"));
         assert_eq!(place("1"), Some(0));
         assert_eq!(place("7"), Some(6));
-        assert_eq!(place("8"), None);
+        assert_eq!(place("8"), Some(7));
+        assert_eq!(place("9"), None);
         assert_eq!(place("cmd-1"), None);
+    }
+
+    /// Object Removal and every other enhancement the menu offers: one digit for each row the list can hold.
+    #[test]
+    fn there_is_a_digit_for_every_row_the_list_can_hold() {
+        let rows = crate::settings::enhancements::ENHANCEMENTS.len() + 1;
+        assert_eq!(Shortcut::Options.keys("macos").len(), rows);
+    }
+
+    fn keystroke(key: &str, key_char: Option<&str>, modifiers: gpui_kit::Modifiers) -> Keystroke {
+        Keystroke { key: key.into(), key_char: key_char.map(Into::into), modifiers }
+    }
+
+    #[test]
+    fn backslash_shows_the_original_however_the_layout_types_it() {
+        use gpui_kit::Modifiers;
+
+        let show = super::is_show_original;
+        assert!(show(&keystroke("\\", Some("\\"), Modifiers::default())), "US layout");
+        // A German Mac: Option, Shift and 7, which macOS reports as `/` with Option (Shift is folded into the key).
+        let option = Modifiers { alt: true, ..Modifiers::default() };
+        assert!(show(&keystroke("/", Some("\\"), option)), "German Mac layout");
+        let option_shift = Modifiers { alt: true, shift: true, ..Modifiers::default() };
+        // Windows and Linux report AltGr as Control and Alt.
+        let alt_gr = Modifiers { control: true, alt: true, ..Modifiers::default() };
+        assert!(show(&keystroke("ß", Some("\\"), alt_gr)), "AltGr layout");
+
+        assert!(!show(&keystroke("\\", None, Modifiers::command())), "the drawer's key");
+        assert!(!show(&keystroke("\\", None, Modifiers::control())), "the drawer's key elsewhere");
+        assert!(!show(&keystroke("7", Some("7"), Modifiers::default())), "a plain 7");
+        assert!(!show(&keystroke("7", Some("{"), option_shift)), "another character");
+    }
+
+    /// GPUI parses the dash as a key, so the dialog must tell it apart before parsing.
+    #[test]
+    fn the_run_dash_would_parse_as_a_key() {
+        assert!(Keystroke::parse(super::RUN_DASH).is_ok());
     }
 }

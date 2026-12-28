@@ -141,6 +141,17 @@ pub fn open(window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Closes the menu if it is open: what closing an image from the keyboard does first.
+pub fn dismiss(window: &mut Window, cx: &mut App) {
+    let Some(state) = cx.try_global::<Drawn>().and_then(|drawn| drawn.state.upgrade()) else {
+        return;
+    };
+    let popover = state.read(cx).popover.clone();
+    if popover.read(cx).is_open() {
+        popup::dismiss(&popover, window, cx);
+    }
+}
+
 /// Opens the menu, or closes it. `was_open` is whether it was open when the button was drawn: a press on the button of
 /// an open menu has already dismissed it as a press outside the menu, and must not reopen it.
 fn toggle(state: &Entity<MenuState>, was_open: bool, window: &mut Window, cx: &mut App) {

@@ -152,6 +152,10 @@ pub struct Shell {
     /// The shell's own focus, under [`shortcuts::CONTEXT`]: held while no control has the keyboard, which is when a
     /// shortcut with no modifier is the canvas's.
     focus: FocusHandle,
+    /// Whether Backslash is showing the original. Any key's release lets it go: on a layout with no Backslash key of
+    /// its own the press and the release can name different keys (`/` with Option, then `7` once Option and Shift are
+    /// up, on a German Mac), so the release is not matched to the press.
+    holding_original: bool,
     /// The timer that takes the failure dialog's "Copied!" down, while it is up. View state, not setup state: dropping
     /// it cancels the timer, which is what Try again does.
     copied: Option<Task<()>>,
@@ -183,6 +187,14 @@ pub struct Shell {
     /// Notes the window's placement as it changes, for the settings to record on quit.
     _placement: Subscription,
     _update: Subscription,
+    /// Gives the shell its focus back when whatever had it is no longer drawn, as a removed row or a closed image's
+    /// thumbnail is, so the keys never go nowhere.
+    _focus_lost: Subscription,
+    /// Lets the original go when the window stops being active: Backslash let go in another application is never
+    /// heard here.
+    _activation: Subscription,
+    /// Lets the original go when the shell's own focus goes, since Backslash only shows it while the shell has it.
+    _blur: Subscription,
 }
 
 /// The view the shell draws its dialog in. It holds nothing: what it draws is the shell's, and it is redrawn when the
@@ -263,6 +275,13 @@ impl Shell {
         // The keys are the canvas's from the start, before anything is pressed.
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        let focus_lost = cx.on_focus_lost(window, |this, window, cx| this.reclaim_focus(window, cx));
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.let_original_go(cx);
+            }
+        });
+        let blur = cx.on_blur(&focus, window, |this, _, cx| this.let_original_go(cx));
 
         let sidebar = cx.new(|cx| Sidebar::new(window, cx));
         let open_export =
@@ -281,6 +300,7 @@ impl Shell {
             modal_layer,
             dialog_focus: cx.focus_handle(),
             focus,
+            holding_original: false,
             copied: None,
             opened: None,
             announced_ready: false,
@@ -296,6 +316,9 @@ impl Shell {
             _open_export: open_export,
             _modal_layer: follow_layer,
             _placement: crate::placement::track(window, cx),
+            _focus_lost: focus_lost,
+            _activation: activation,
+            _blur: blur,
         }
     }
 
@@ -602,6 +625,61 @@ impl Shell {
         self.modal(cx).is_none() && (!bare || self.focus.is_focused(window))
     }
 
+    /// Gives the keys back once whatever had focus is no longer drawn: to the dialog that is up, or else to the shell,
+    /// whose shortcuts then work again without a press on the canvas.
+    fn reclaim_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal(cx).is_some() {
+            self.dialog_focus.focus(window, cx);
+        } else {
+            self.focus.focus(window, cx);
+        }
+    }
+
+    /// After a press of the pointer, gives the shell its focus back from the control the press left it on, where that
+    /// control reads none of the keys the shell answers: a button, a thumbnail, a switch, a checkbox. So a thumbnail
+    /// clicked leaves Left and Right the canvas's. Not from a control with a key context of its own, such as an open
+    /// menu or panel or an enhancement's row (which Delete removes), nor from the split's divider, which takes the
+    /// arrows; and focus that came from the keyboard stays where it is. Deferred, so the press's own click acts first.
+    fn reclaim_after_press(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.defer_in(window, |this, window, cx| {
+            if this.modal(cx).is_some() || this.focus.is_focused(window) || !this.focus.contains_focused(window, cx) {
+                return;
+            }
+            // The innermost key context on the way to the focused control is the shell's own: the control declares
+            // none, so it binds no key of its own.
+            let plain = window.context_stack().last().is_some_and(|context| context.contains(shortcuts::CONTEXT));
+            if plain && !this.preview.read(cx).divider_focused(window) {
+                this.focus.focus(window, cx);
+            }
+        });
+    }
+
+    /// An empty element that hears every release of the pointer button in the window, for
+    /// [`Self::reclaim_after_press`]. Heard at the window rather than on a region: a control may block the pointer from
+    /// what is behind it, which a region's own listener would then never hear.
+    fn press_listener(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let shell = cx.entity().downgrade();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let shell = shell.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+                        let _ = shell.update(cx, |shell, cx| shell.reclaim_after_press(window, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    /// Stops showing the original, whichever key was showing it.
+    fn let_original_go(&mut self, cx: &mut Context<Self>) {
+        self.holding_original = false;
+        self.preview.update(cx, |preview, cx| preview.hold_original(false, cx));
+    }
+
     /// Answers a shortcut with `act` on the canvas when it is the shell's to answer, and otherwise lets it go on to
     /// whatever has focus.
     fn on_canvas(
@@ -651,12 +729,17 @@ impl Shell {
         settings::update(cx, |settings| settings.preview_mode = mode);
     }
 
-    /// Closes the current image, or every open image. Not behind a dialog.
-    fn close_images(&mut self, all: bool, window: &Window, cx: &mut Context<Self>) {
+    /// Closes the current image, or every open image. Not behind a dialog. Any menu or panel that is open is dismissed
+    /// first, as the file menu's own Close is: it may act on the image that closes, and closing it first hands focus
+    /// back before the trigger it returns to can go.
+    fn close_images(&mut self, all: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.takes_key(false, window, cx) {
             cx.propagate();
             return;
         }
+        crate::file_menu::dismiss_open_menu(window, cx);
+        crate::enhancements::menu::dismiss(window, cx);
+        crate::enhancements::row::dismiss_options(window, cx);
         crate::images::files::files(cx).update(cx, |files, cx| {
             match files.current().map(|record| record.path.clone()) {
                 Some(_) if all => files.close_all(),
@@ -745,12 +828,16 @@ impl Shell {
             .on_action(cx.listener(|this, _: &CloseImage, window, cx| this.close_images(false, window, cx)))
             .on_action(cx.listener(|this, _: &CloseAllImages, window, cx| this.close_images(true, window, cx)))
             // Backslash shows the original for as long as it is held, so it is read from the key events rather than
-            // bound. Its release is always heard, wherever focus went meanwhile, so the original is never left up.
+            // bound. Its release is heard wherever focus went meanwhile inside the window, and the original also goes
+            // when the shell's focus or the window's activation does, so it is never left up.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if !this.takes_key(true, window, cx) {
                     return;
                 }
                 if is_show_original(&event.keystroke) {
+                    // The key as pressed, which may be 7 with Option and Shift rather than Backslash itself: its
+                    // release is what lets the original go.
+                    this.holding_original = true;
                     this.preview.update(cx, |preview, cx| preview.hold_original(true, cx));
                     cx.stop_propagation();
                 } else if let Some(place) = options_place(&event.keystroke) {
@@ -759,9 +846,9 @@ impl Shell {
                     cx.stop_propagation();
                 }
             }))
-            .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
-                if event.keystroke.key == "\\" {
-                    this.preview.update(cx, |preview, cx| preview.hold_original(false, cx));
+            .on_key_up(cx.listener(|this, _: &KeyUpEvent, _, cx| {
+                if this.holding_original {
+                    this.let_original_go(cx);
                 }
             }))
     }
@@ -865,6 +952,7 @@ impl Render for Shell {
                         .child(div().occlude().child(self.update_button.clone())),
                 )
             })
+            .child(self.press_listener(cx))
             .children(modal)
     }
 }
