@@ -116,6 +116,21 @@ Text added before and after each image's name, before the extension: `--prefix n
 
 Replaces a file that already exists at a destination instead of [numbering](#numbering-and---overwrite) the result.
 
+### `--metadata <CHOICE>` (default: `keep`)
+
+Whether each image's [metadata](#output-formats) is kept in its result.
+
+| Value | Result |
+|-------|--------|
+| `keep` (default) | The EXIF, XMP and IPTC metadata, corrected to describe the new file. |
+| `none` | No EXIF, XMP or IPTC metadata. |
+
+Both keep the color profile (ICC), which the colors depend on. The value is case-insensitive.
+
+### `--no-location`
+
+Leaves out where each photo was taken from the metadata that's kept: the EXIF GPS position, the XMP location fields (GPS, city, state, country, the IPTC location and a DJI drone's position and altitude), the IPTC city, sub-location, state and country, and the camera's maker note, which some cameras use to record the place. It can't be combined with `--metadata none`, which already leaves out all metadata; the two together fail with exit code `2`.
+
 ### `--verbose`
 
 Names, on each written image's line, the enhancements it received: each model, its strength, bias or upscale factor, and whether the [run cache](#run-cache) served them, as in `🖼️ [100%] Enhancements applied to photo.jpg: Denoise Stockholm strength 100, Upscale Tokyo 2x`. Without it, the line ends with the path. It has no short form: `-v` prints the version. See [Terminal output](#terminal-output).
@@ -354,7 +369,7 @@ Option: `--scale <FACTOR>`, the upscale factor, from `1.0` to `8.0`. Decimals ar
 opai photos --ap -o enhanced
 ```
 
-- **It replaces the enhancement flags.** Combining `--ap` with any enhancement flag (`--dn`, `--fr`, `--cl`, `--la`, `--cb`, `--sh`, `--up`) or their options (`--dn-str`, `--sh-str`, `--la-bias`, `--cb-bias`, `--scale`) fails with exit code `2`, for example `error: the argument '--autopilot' cannot be used with '--upscale [<MODEL>]'`. Every other option (`-q`, `-p`, `-r`, `--format`, `--prefix`, `--suffix`, `--overwrite`, `-o`) works as usual, and `-q` picks the build of the models autopilot runs.
+- **It replaces the enhancement flags.** Combining `--ap` with any enhancement flag (`--dn`, `--fr`, `--cl`, `--la`, `--cb`, `--sh`, `--up`) or their options (`--dn-str`, `--sh-str`, `--la-bias`, `--cb-bias`, `--scale`) fails with exit code `2`, for example `error: the argument '--autopilot' cannot be used with '--upscale [<MODEL>]'`. Every other option (`-q`, `-p`, `-r`, `--format`, `--prefix`, `--suffix`, `--overwrite`, `--metadata`, `--no-location`, `-o`) works as usual, and `-q` picks the build of the models autopilot runs.
 - **Each enhancement uses its default strength or bias**: strength `100` for denoise and sharpen, bias `50` for light adjustment and color balance. An upscale runs at the factor the image's size calls for (see [Upscale](#upscale---upscale-model---up-model)); an image above 4 MP is not upscaled.
 - **An image that needs nothing is still written**, unchanged, in the format asked for. Its row ends with `Enhancements applied to` as any other.
 - **If face detection can't run** (for example, its model can't be downloaded), the image still gets the other enhancements, without face recovery, and the [log file](#log-file) records a warning.
@@ -455,7 +470,7 @@ With an output **file**, the format is the one its extension names. With an outp
 
 **Transparency is not kept.** Transparent areas are filled with black during processing.
 
-**Metadata is kept.** The result carries the source's color profile (ICC) and its EXIF, XMP and IPTC metadata, corrected to describe the new file: its size, an upright orientation, no thumbnail, `Open Photo AI` as the software and the time it was written as the modification date. The date the photo was taken is kept, and so is the color profile, which isn't converted. Camera RAW sources carry no metadata. What the output format has no place for (EXIF in GIF and BMP, XMP in BMP, IPTC in anything but JPEG and TIFF) is left out, and so is metadata that can't be read or corrected; neither makes the run fail.
+**Metadata is kept**, unless [`--metadata`](#--metadata-choice-default-keep) says otherwise. The result carries the source's color profile (ICC) and its EXIF, XMP and IPTC metadata, corrected to describe the new file: its size, an upright orientation, no thumbnail, `Open Photo AI` as the software and the time it was written as the modification date. The date the photo was taken is kept, and so is the color profile, which isn't converted. Camera RAW sources carry no metadata. What the output format has no place for (EXIF in GIF and BMP, XMP in BMP, IPTC in anything but JPEG and TIFF) is left out, and so is metadata that can't be read or corrected; neither makes the run fail.
 
 ## What happens during a run
 

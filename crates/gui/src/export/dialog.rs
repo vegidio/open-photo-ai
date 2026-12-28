@@ -30,12 +30,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::base::slider::{SliderEvent, SliderState};
-use gpui_kit::base::{Placement, Scrollbar, TooltipOverlay};
+use gpui_kit::base::{CheckboxState, Placement, Scrollbar, TooltipOverlay};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use opai::export::{ExportFormat, FormatChoice};
+use opai::export::{ExportFormat, FormatChoice, MetadataChoice};
 use opai::{CancellationToken, Family};
 use rust_i18n::t;
 
@@ -55,7 +55,7 @@ use crate::reveal::show_in_key;
 use crate::settings::{self, export::ExportQualities};
 use crate::theme::{ActiveAppTheme, RADIUS_LG, RADIUS_SM, TEXT_13};
 use crate::ui::tooltip::{self, Align, HoverOptions, Tone};
-use crate::ui::{Button, ButtonVariant, Input, Progress, Select, SelectItem, Slider, Switch, modal};
+use crate::ui::{Button, ButtonVariant, Checkbox, Input, Progress, Select, SelectItem, Slider, Switch, modal};
 
 /// The card's width.
 const WIDTH: Pixels = px(1120.0);
@@ -389,6 +389,8 @@ impl ExportDialog {
             folder: choices.folder.clone(),
             overwrite: choices.overwrite,
             qualities: settings::get(cx).quality,
+            metadata: choices.metadata,
+            remove_location: choices.remove_location,
             numbered,
         };
 

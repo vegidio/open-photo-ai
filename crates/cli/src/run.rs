@@ -310,7 +310,9 @@ async fn enhance_one(
     }
 
     let (destination, format) = output::destination(target, source);
-    let written = output::write(target, &enhanced.picture, &destination, format, args.overwrite).await?;
+    let written =
+        output::write(target, &enhanced.picture, &destination, format, args.overwrite, args.metadata, args.no_location)
+            .await?;
 
     let (width, height) = enhanced.picture.dimensions();
     let verdict = enhanced.providers.verdict();

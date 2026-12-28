@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex, Weak};
 
 use gpui_kit::{App, Global, RenderImage, SharedString, Task};
-use opai::export::{ExportFormat, WriteError, WriteOptions, Written};
+use opai::export::{ExportFormat, MetadataChoice, WriteError, WriteOptions, Written};
 use opai::{
     CancellationToken, ChainFaces, Detection, DetectionVariant, ExecuteOptions, ExecutionProvider, FaceSelection,
     Faces, Family, InferenceError, InferenceProgress, OnInference, Operation, OutputDepth, Picture, ProcessOptions,
@@ -247,6 +247,10 @@ pub struct ExportRequest {
     pub quality: Option<f64>,
     /// Replace a file already at the destination, rather than numbering the result beside it.
     pub overwrite: bool,
+    /// Whether the file keeps the source's metadata.
+    pub metadata: MetadataChoice,
+    /// Whether the metadata kept leaves out where the photograph was taken.
+    pub remove_location: bool,
 }
 
 /// What an export reports while it runs.
@@ -816,6 +820,8 @@ async fn export_file(
         format,
         quality,
         overwrite,
+        metadata,
+        remove_location,
     } = request;
     let stages = Stages::new(removal.is_some(), operations.len());
     let progress = reports.clone();
@@ -864,7 +870,7 @@ async fn export_file(
             Err(error) => (Err(error), Vec::new()),
         }
     };
-    let target = Target { destination, format, quality, overwrite };
+    let target = Target { destination, format, quality, overwrite, metadata, remove_location };
     write_result(enhanced, tiles, &target, &reports, &cancel).await
 }
 
@@ -922,6 +928,8 @@ struct Target {
     format: ExportFormat,
     quality: Option<f64>,
     overwrite: bool,
+    metadata: MetadataChoice,
+    remove_location: bool,
 }
 
 /// What an export's chain answered becomes: steps 4 to 7 of `export_with`, apart from the chain so they are tested
@@ -952,7 +960,8 @@ async fn write_result(
         quality: target.quality,
         overwrite: target.overwrite,
         create_parent: false,
-        ..Default::default()
+        metadata: target.metadata,
+        remove_location: target.remove_location,
     };
     match opai::export::write(&picture, &target.destination, target.format.into(), options).await {
         Ok(Written { path, bytes }) => ExportOutcome::Exported { path, bytes, tiles },

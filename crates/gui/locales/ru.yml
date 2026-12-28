@@ -401,6 +401,11 @@ export:
       title: "Сохранить в"
       original: "Исходная папка"
       browse: "Обзор..."
+    metadata:
+      title: "Метаданные"
+      keep: "Сохранить все"
+      none: "Удалить все"
+      removeLocation: "Удалить местоположение"
   queue:
     title: "Очередь (%{count})"
     pipelineOrder: "в порядке обработки"

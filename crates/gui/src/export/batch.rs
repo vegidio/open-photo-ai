@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use opai::export::{Naming, destination_for};
+use opai::export::{MetadataChoice, Naming, destination_for};
 use opai::{CancellationToken, ExecutionProvider, Operation};
 use rust_i18n::t;
 
@@ -332,6 +332,10 @@ pub struct Snapshot {
     pub folder: Option<PathBuf>,
     pub overwrite: bool,
     pub qualities: ExportQualities,
+    /// Whether each file keeps its source's metadata.
+    pub metadata: MetadataChoice,
+    /// Whether the metadata kept leaves out where the photograph was taken.
+    pub remove_location: bool,
     /// The queued files written under a numbered name even with [`overwrite`](Self::overwrite) on: those whose
     /// destination clashes with something else in the same batch ([`colliding`]).
     pub numbered: HashSet<PathBuf>,
@@ -399,6 +403,8 @@ pub fn request(
         format: named.format,
         quality,
         overwrite: snapshot.overwrite && !snapshot.numbered.contains(&record.path),
+        metadata: snapshot.metadata,
+        remove_location: snapshot.remove_location,
     })
 }
 
@@ -578,6 +584,8 @@ mod tests {
             folder: folder.map(PathBuf::from),
             overwrite: false,
             qualities,
+            metadata: MetadataChoice::Keep,
+            remove_location: false,
             numbered: HashSet::new(),
         }
     }
@@ -718,6 +726,18 @@ mod tests {
         let numbered = colliding(&paths(&["/p/a.jpg", "/p/b.png"]), &naming(FormatChoice::Preserve), None);
 
         assert!(numbered.is_empty());
+    }
+
+    #[test]
+    fn every_file_is_written_with_the_snapshots_metadata_choices() {
+        let base = snapshot(ExportFormat::Png.into(), None, Default::default());
+        let request = built("/p/a.jpg", &base);
+        assert_eq!((request.metadata, request.remove_location), (MetadataChoice::Keep, false));
+
+        let snapshot = Snapshot { remove_location: true, ..base.clone() };
+        assert!(built("/p/a.jpg", &snapshot).remove_location);
+        let snapshot = Snapshot { metadata: MetadataChoice::None, ..base };
+        assert_eq!(built("/p/a.jpg", &snapshot).metadata, MetadataChoice::None);
     }
 
     #[test]

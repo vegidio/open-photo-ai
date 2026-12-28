@@ -374,6 +374,11 @@ export:
       title: "Simpan ke"
       original: "Folder asli"
       browse: "Telusuri..."
+    metadata:
+      title: "Metadata"
+      keep: "Simpan semua"
+      none: "Hapus semua"
+      removeLocation: "Hapus lokasi"
   queue:
     title: "Antrean (%{count})"
     pipelineOrder: "dalam urutan pipeline"

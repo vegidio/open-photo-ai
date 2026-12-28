@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use clap::{ArgAction, CommandFactory, Parser, ValueEnum};
 use opai::Scale;
-use opai::export::{ExportFormat, FormatChoice};
+use opai::export::{ExportFormat, FormatChoice, MetadataChoice};
 
 use crate::autopilot::AutopilotModels;
 
@@ -71,6 +71,16 @@ pub struct Args {
     /// Replace a file already at a destination, once the new one is complete, instead of numbering the result.
     #[arg(long)]
     pub overwrite: bool,
+
+    /// Whether each result keeps its source's metadata: `keep` (EXIF, XMP and IPTC, corrected for the new file) or
+    /// `none`. The colour profile is kept either way.
+    #[arg(long, value_name = "CHOICE", value_parser = parse_metadata, default_value_t = MetadataChoice::Keep)]
+    pub metadata: MetadataChoice,
+
+    /// Leave out of the kept metadata where each photo was taken: the GPS position, the place names and the camera's
+    /// maker note. Cannot be combined with `--metadata none`, which leaves out everything.
+    #[arg(long)]
+    pub no_location: bool,
 
     /// The file or directory to write to.
     #[arg(long, short = 'o', value_name = "OUTPUT")]
@@ -397,6 +407,16 @@ where
         ));
     }
 
+    // Not `conflicts_with`: that refuses the flag beside any `--metadata`, and `--metadata keep --no-location` is
+    // a fair thing to write. Refused rather than ignored, since a flag that silently does nothing misleads.
+    if args.no_location && args.metadata == MetadataChoice::None {
+        return Err(Args::command().error(
+            clap::error::ErrorKind::ArgumentConflict,
+            "the argument '--no-location' cannot be used with '--metadata none', which already leaves out all \
+             metadata, the location included",
+        ));
+    }
+
     Ok(args)
 }
 
@@ -415,6 +435,14 @@ fn parse_format(text: &str) -> Result<FormatChoice, String> {
             let names: Vec<_> = ExportFormat::ALL.into_iter().map(ExportFormat::name).collect();
             format!("{text:?} is not a format; use preserve, {}", names.join(", "))
         })
+}
+
+/// A `--metadata` value, in any case.
+fn parse_metadata(text: &str) -> Result<MetadataChoice, String> {
+    MetadataChoice::from_str(&text.trim().to_lowercase()).map_err(|_| {
+        let names: Vec<_> = MetadataChoice::ALL.into_iter().map(MetadataChoice::name).collect();
+        format!("{text:?} is not a metadata choice; use {}", names.join(", "))
+    })
 }
 
 /// A `--scale` value, refused with the accepted range where the library's [`Scale`] refuses it.
@@ -876,6 +904,34 @@ mod tests {
 
         let args = parse("opai photos --recursive --up -o out").expect("parses");
         assert!(args.recursive);
+    }
+
+    #[test]
+    fn the_metadata_choice_is_read_and_defaults_to_keeping_everything() {
+        assert_eq!(parse("opai a.jpg --up -o out").expect("parses").metadata, MetadataChoice::Keep);
+
+        for (word, choice) in [("keep", MetadataChoice::Keep), ("NONE", MetadataChoice::None)] {
+            let args = parse(&format!("opai a.jpg --up --metadata {word} -o out")).expect("parses");
+            assert_eq!(args.metadata, choice, "{word}");
+        }
+
+        for word in ["gps", "no-location"] {
+            let error = parse(&format!("opai a.jpg --up --metadata {word} -o out")).expect_err("not a choice");
+            assert_eq!(error.kind(), ErrorKind::ValueValidation);
+            assert!(error.to_string().contains("keep, none"), "{error}");
+        }
+    }
+
+    #[test]
+    fn no_location_is_its_own_flag_and_is_refused_beside_metadata_none() {
+        assert!(!parse("opai a.jpg --up -o out").expect("parses").no_location);
+        let args = parse("opai a.jpg --up --no-location -o out").expect("parses");
+        assert!(args.no_location && args.metadata == MetadataChoice::Keep);
+        assert!(parse("opai a.jpg --up --metadata keep --no-location -o out").expect("parses").no_location);
+
+        let error = parse("opai a.jpg --up --metadata none --no-location -o out").expect_err("contradictory");
+        assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
+        assert!(error.to_string().contains("'--no-location' cannot be used with '--metadata none'"), "{error}");
     }
 
     #[test]

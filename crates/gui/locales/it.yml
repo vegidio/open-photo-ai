@@ -392,6 +392,11 @@ export:
       title: "Salva in"
       original: "Cartella originale"
       browse: "Sfoglia..."
+    metadata:
+      title: "Metadati"
+      keep: "Mantieni tutti"
+      none: "Rimuovi tutti"
+      removeLocation: "Rimuovi la posizione"
   queue:
     title: "Coda (%{count})"
     pipelineOrder: "in ordine di elaborazione"

@@ -383,6 +383,11 @@ export:
       title: "Opslaan in"
       original: "Oorspronkelijke map"
       browse: "Bladeren..."
+    metadata:
+      title: "Metadata"
+      keep: "Alles behouden"
+      none: "Alles verwijderen"
+      removeLocation: "Locatie verwijderen"
   queue:
     title: "Wachtrij (%{count})"
     pipelineOrder: "in pijplijnvolgorde"

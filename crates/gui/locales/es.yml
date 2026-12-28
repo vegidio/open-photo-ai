@@ -396,6 +396,11 @@ export:
       title: "Guardar en"
       original: "Carpeta original"
       browse: "Examinar..."
+    metadata:
+      title: "Metadatos"
+      keep: "Conservar todos"
+      none: "Quitar todos"
+      removeLocation: "Quitar la ubicación"
   queue:
     title: "Cola (%{count})"
     pipelineOrder: "en orden de procesamiento"

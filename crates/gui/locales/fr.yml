@@ -392,6 +392,11 @@ export:
       title: "Enregistrer dans"
       original: "Dossier d'origine"
       browse: "Parcourir..."
+    metadata:
+      title: "Métadonnées"
+      keep: "Tout conserver"
+      none: "Tout retirer"
+      removeLocation: "Retirer la localisation"
   queue:
     title: "File d'attente (%{count})"
     pipelineOrder: "dans l'ordre de traitement"

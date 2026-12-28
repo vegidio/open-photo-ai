@@ -374,6 +374,11 @@ export:
       title: "保存到"
       original: "原始目录"
       browse: "浏览…"
+    metadata:
+      title: "元数据"
+      keep: "全部保留"
+      none: "全部移除"
+      removeLocation: "移除位置信息"
   queue:
     title: "队列（%{count}）"
     pipelineOrder: "按处理顺序"

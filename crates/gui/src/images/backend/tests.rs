@@ -599,7 +599,14 @@ fn written(path: &std::path::Path) -> ((u32, u32), image::ColorType) {
 }
 
 fn png_target(destination: std::path::PathBuf, overwrite: bool) -> super::Target {
-    super::Target { destination, format: opai::export::ExportFormat::Png, quality: None, overwrite }
+    super::Target {
+        destination,
+        format: opai::export::ExportFormat::Png,
+        quality: None,
+        overwrite,
+        metadata: opai::export::MetadataChoice::Keep,
+        remove_location: false,
+    }
 }
 
 /// [`super::write_result`] over `enhanced`, on a fresh runtime, with what it reported.
@@ -731,6 +738,8 @@ fn export_for_real(
         format: opai::export::ExportFormat::Png,
         quality: None,
         overwrite: false,
+        metadata: opai::export::MetadataChoice::Keep,
+        remove_location: false,
     };
     let (mailbox, inbox) = crate::enhancements::progress::mailbox_of();
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
@@ -817,6 +826,8 @@ fn the_scripted_backend_records_each_export_passes_its_reports_and_answers_it(cx
         format: opai::export::ExportFormat::Png,
         quality: None,
         overwrite: false,
+        metadata: opai::export::MetadataChoice::Keep,
+        remove_location: false,
     };
     let task = cx.update(|cx| super::backend(cx).export(request, mailbox, cancel.clone(), cx));
 
@@ -1271,6 +1282,8 @@ fn masked_fixture_through_the_backend(provider: opai::ExecutionProvider) {
         format: opai::export::ExportFormat::Png,
         quality: None,
         overwrite: true,
+        metadata: opai::export::MetadataChoice::Keep,
+        remove_location: false,
     };
     let (mailbox, _inbox) = crate::enhancements::progress::mailbox_of();
     let outcome = runtime.block_on(async {
