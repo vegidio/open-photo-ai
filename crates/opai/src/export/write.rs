@@ -87,7 +87,8 @@ pub async fn write(
     let pixels = picture.shared_pixels();
     let encode = recommended_encode_options(format, options.quality);
     let now = chrono::Local::now().fixed_offset();
-    let (source, size, parts_removed) = (picture.metadata().clone(), picture.dimensions(), picture.parts_removed());
+    let (source, size) = (picture.metadata().clone(), picture.dimensions());
+    let edits = metadata::Edits { parts_removed: picture.parts_removed(), reframed: picture.reframed() };
     let (choice, remove_location) = (options.metadata, options.remove_location);
     let (overwrite, requested) = (options.overwrite, destination.to_path_buf());
 
@@ -96,7 +97,7 @@ pub async fn write(
         let named = if overwrite { requested } else { path.clone() };
         // Parsing a packet is small, but it is still not work for the thread driving the caller.
         let metadata = spawn_blocking::<_, ImageIoError, _>(move || {
-            metadata::for_export(&source, size, parts_removed, choice, remove_location, now, &named)
+            metadata::for_export(&source, size, edits, choice, remove_location, now, &named)
         })
         .await?;
         image::save_with_metadata(pixels, path, format, Some(encode), metadata).await

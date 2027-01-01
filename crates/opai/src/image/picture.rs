@@ -41,6 +41,9 @@ use rust_sak::image::Metadata;
 /// crop ([`parts_removed`](Self::parts_removed)), which every picture derived from it inherits. An export then leaves out
 /// what in the metadata could still show the original, such as a camera's maker note.
 ///
+/// Likewise whether its pixels no longer sit where the source file's do ([`reframed`](Self::reframed)), so that an
+/// export leaves out what gives a position in the source, such as a face region.
+///
 /// # Cost of cloning
 ///
 /// Cloning shares the pixels rather than copying them, which after an 8x upscale is the difference between a
@@ -61,6 +64,8 @@ pub struct Picture {
     metadata: Arc<Metadata>,
     /// Whether part of what the source shows has been taken out of these pixels: a removal, or a crop.
     parts_removed: bool,
+    /// Whether positions in the source file no longer hold in these pixels: a crop, flip or turn.
+    reframed: bool,
 }
 
 impl Picture {
@@ -77,6 +82,7 @@ impl Picture {
             identity: identity.into(),
             metadata: Arc::default(),
             parts_removed: false,
+            reframed: false,
         }
     }
 
@@ -92,13 +98,23 @@ impl Picture {
         self
     }
 
+    /// This picture, marked as cropped, flipped or turned from what its source file stores.
+    pub fn with_reframed(mut self) -> Self {
+        self.reframed = true;
+        self
+    }
+
     /// A picture computed from this one: `pixels` under the `identity` that describes them, at this picture's path,
-    /// with its metadata and whether parts of it were removed.
+    /// with its metadata and whether parts of it were removed or it was reframed.
     ///
     /// The caller is responsible for the pairing, as with [`Picture::new`].
     pub fn derive(&self, pixels: impl Into<Arc<DynamicImage>>, identity: impl Into<String>) -> Self {
-        Self { parts_removed: self.parts_removed, ..Self::new(&self.path, pixels, identity) }
-            .with_metadata(Arc::clone(&self.metadata))
+        Self {
+            parts_removed: self.parts_removed,
+            reframed: self.reframed,
+            ..Self::new(&self.path, pixels, identity)
+        }
+        .with_metadata(Arc::clone(&self.metadata))
     }
 
     /// Where the pixels were read from.
@@ -134,6 +150,12 @@ impl Picture {
     /// from: an object removal, or a crop. See the type's documentation.
     pub fn parts_removed(&self) -> bool {
         self.parts_removed
+    }
+
+    /// Whether positions in the source file no longer hold in this picture, here or in a picture it was derived from:
+    /// it was cropped, flipped or turned. See the type's documentation.
+    pub fn reframed(&self) -> bool {
+        self.reframed
     }
 
     /// The image's width and height, in pixels.
@@ -224,5 +246,15 @@ mod tests {
         let enhanced = cut.derive(image_of(8, 8), "0123").derive(image_of(16, 16), "4567");
 
         assert!(enhanced.parts_removed());
+    }
+
+    #[test]
+    fn reframing_is_remembered_by_every_picture_derived_from_it() {
+        let source = Picture::new("/pictures/holiday.jpg", image_of(4, 4), "cafebabecafebabe");
+        assert!(!source.reframed() && !source.derive(image_of(8, 8), "0123").reframed());
+
+        let enhanced = source.with_reframed().derive(image_of(8, 8), "0123").derive(image_of(16, 16), "4567");
+
+        assert!(enhanced.reframed());
     }
 }

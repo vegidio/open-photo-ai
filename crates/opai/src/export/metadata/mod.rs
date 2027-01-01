@@ -8,11 +8,11 @@
 //!   the picture before it was enhanced, and what a crop cut off), the software is this application and the
 //!   modification date is now. When the photograph was taken is kept, and so is the camera maker's note, unless an
 //!   object removal or a crop took part of the photograph out ([`Picture::parts_removed`]) or the location is to go.
-//!
-//! [`Picture::parts_removed`]: crate::image::Picture::parts_removed
-//! - **XMP** ([`mod@xmp`]): Camera Raw's develop settings (`crs:`) and the thumbnails are removed, since they describe
-//!   an edit of other pixels, and the orientation and the sizes it repeats are made the export's. A Google Pixel's
-//!   maker note, which it keeps here rather than in the EXIF, follows the EXIF maker note's rule.
+//!   The subject's position goes once the pixels no longer line up with the source's ([`Picture::reframed`]).
+//! - **XMP** ([`mod@xmp`]): Camera Raw's develop settings (`crs:`), the thumbnails and the pictures Google's
+//!   photographs carry are removed, and what it repeats of the EXIF is made the export's. Face and subject regions go
+//!   with the subject's position. A Google Pixel's maker note, which it keeps here rather than in the EXIF, follows
+//!   the EXIF maker note's rule.
 //! - **IPTC** is carried as it is.
 //! - **The ICC profile** is carried as it is, whatever the choice: the pixels are still in it, and without it a
 //!   wide-gamut photograph's colours are read wrong.
@@ -21,6 +21,8 @@
 //! failing the export. What the format then has no place for is [`save_with_metadata`]'s to leave out.
 //!
 //! [`save_with_metadata`]: crate::image::save_with_metadata
+//! [`Picture::parts_removed`]: crate::image::Picture::parts_removed
+//! [`Picture::reframed`]: crate::image::Picture::reframed
 
 use std::fmt;
 use std::path::Path;
@@ -88,13 +90,27 @@ impl FromStr for MetadataChoice {
 #[error("`{0}` is not a metadata choice: keep or none")]
 pub struct UnknownMetadataChoice(pub String);
 
-/// The metadata to write into an export of a picture carrying `source`, `size` pixels wide and high, with parts of the
-/// photograph taken out where `parts_removed`, under `choice`, without where it was taken where `remove_location`,
+/// What the export's EXIF and XMP name as the software that wrote it.
+fn software() -> String {
+    format!("Open Photo AI {}", crate::version())
+}
+
+/// How an export's picture differs from what its source's metadata describes.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Edits {
+    /// Part of the photograph was taken out ([`Picture::parts_removed`](crate::image::Picture::parts_removed)).
+    pub parts_removed: bool,
+    /// The pixels were moved ([`Picture::reframed`](crate::image::Picture::reframed)).
+    pub reframed: bool,
+}
+
+/// The metadata to write into an export of a picture carrying `source`, `size` pixels wide and high, edited as `edits`
+/// says, under `choice`, without where it was taken where `remove_location`,
 /// written at `now`. `destination` is only for the log.
 pub(crate) fn for_export(
     source: &Metadata,
     size: (u32, u32),
-    parts_removed: bool,
+    edits: Edits,
     choice: MetadataChoice,
     remove_location: bool,
     now: DateTime<FixedOffset>,
@@ -112,16 +128,21 @@ pub(crate) fn for_export(
 
     // The maker note is the camera's, unread and unreadable: it may hold where the photograph was taken, and what
     // the photograph showed before part of it was taken out. A Pixel keeps its note in the XMP.
-    let without = xmp::Without { location: remove_location, maker_note: remove_location || parts_removed };
+    let Edits { parts_removed, reframed } = edits;
+    let without = xmp::Without {
+        location: remove_location,
+        maker_note: remove_location || parts_removed,
+        positions: parts_removed || reframed,
+    };
     metadata.exif = source.exif.as_deref().and_then(|block| {
-        exif::corrected(block, size, now, remove_location, parts_removed)
+        exif::corrected(block, size, now, remove_location, parts_removed, reframed)
             .inspect_err(left_out(MetadataKind::Exif))
             .ok()
     });
     metadata.xmp = source
         .xmp
         .as_deref()
-        .and_then(|packet| xmp::corrected(packet, size, without).inspect_err(left_out(MetadataKind::Xmp)).ok());
+        .and_then(|packet| xmp::corrected(packet, size, now, without).inspect_err(left_out(MetadataKind::Xmp)).ok());
     metadata.iptc = match &source.iptc {
         Some(block) if remove_location => iptc::without_location(block).inspect_err(left_out(MetadataKind::Iptc)).ok(),
         block => block.clone(),

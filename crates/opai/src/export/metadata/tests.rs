@@ -23,7 +23,15 @@ fn source() -> Metadata {
 
 fn exported(source: &Metadata, choice: MetadataChoice, remove_location: bool) -> Metadata {
     let now = DateTime::parse_from_rfc3339("2026-12-28T10:30:00+01:00").unwrap();
-    for_export(source, (300, 200), false, choice, remove_location, now, Path::new("/exports/out.jpg"))
+    for_export(
+        source,
+        (300, 200),
+        Edits::default(),
+        choice,
+        remove_location,
+        now,
+        Path::new("/exports/out.jpg"),
+    )
 }
 
 fn text(block: &Option<Vec<u8>>) -> String {
@@ -69,27 +77,42 @@ fn removing_everything_leaves_no_location_to_remove() {
 
 #[test]
 fn a_pixels_maker_note_in_the_xmp_goes_when_parts_were_removed_or_the_location_goes() {
-    let xmp = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" GCamera:HdrPlusMakernote="SGRSUExVUw==" GCamera:MotionPhoto="1"/></rdf:RDF></x:xmpmeta>"#;
+    let xmp = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" GCamera:HdrPlusMakernote="SGRSUExVUw==" GCamera:BurstID="1"/></rdf:RDF></x:xmpmeta>"#;
     let source = Metadata::default().with_xmp(xmp);
     let now = DateTime::parse_from_rfc3339("2026-12-28T10:30:00+01:00").unwrap();
     let kept = |parts_removed: bool, remove_location: bool| {
         let metadata = for_export(
             &source,
             (300, 200),
-            parts_removed,
+            Edits { parts_removed, reframed: false },
             MetadataChoice::Keep,
             remove_location,
             now,
             Path::new("/x.jpg"),
         );
         let xmp = text(&metadata.xmp);
-        assert!(xmp.contains("MotionPhoto"), "{xmp}");
+        assert!(xmp.contains("BurstID"), "{xmp}");
         xmp.contains("HdrPlusMakernote")
     };
 
     assert!(kept(false, false), "an untouched export lost the maker note");
     assert!(!kept(true, false), "a removal or crop kept the maker note");
     assert!(!kept(false, true), "removing the location kept the maker note");
+}
+
+#[test]
+fn face_regions_go_when_the_pixels_were_moved_or_parts_removed() {
+    let xmp = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:mwg-rs="http://www.metadataworkinggroup.com/schemas/regions/" mwg-rs:Regions="Alice"/></rdf:RDF></x:xmpmeta>"#;
+    let source = Metadata::default().with_xmp(xmp);
+    let now = DateTime::parse_from_rfc3339("2026-12-28T10:30:00+01:00").unwrap();
+    let kept = |edits: Edits| {
+        let keep = MetadataChoice::Keep;
+        text(&for_export(&source, (300, 200), edits, keep, false, now, Path::new("/x.jpg")).xmp).contains("Alice")
+    };
+
+    assert!(kept(Edits::default()));
+    assert!(!kept(Edits { parts_removed: true, reframed: false }), "a removal kept the regions");
+    assert!(!kept(Edits { parts_removed: false, reframed: true }), "a flip or turn kept the regions");
 }
 
 #[test]

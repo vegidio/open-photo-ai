@@ -148,9 +148,9 @@ fn write(
 ///
 /// `rust-sak` refuses a bad block before it writes, which [`encode_best_effort`] handles; a codec that is handed the
 /// block and fails on it partway (the AVIF, HEIF and WebP muxers) is not told apart from any other codec failure. So
-/// an encode with metadata that fails is tried once more without any, into the file created afresh, which leaves
-/// nothing of the first attempt behind. A failure that had nothing to do with the metadata fails the second time too,
-/// and that is the one reported.
+/// an encode with metadata that fails is tried again with only the ICC profile, which the colours depend on, and then
+/// without any, each time into the file created afresh, which leaves nothing of the attempt before. A failure that had
+/// nothing to do with the metadata fails the last time too, and that is the one reported.
 fn write_falling_back(
     destination: &Path,
     metadata: Metadata,
@@ -171,14 +171,22 @@ fn write_falling_back(
         Ok(counted.written)
     };
 
-    let had_metadata = !metadata.is_empty();
-    match attempt(metadata) {
-        Err(ImageIoError::Codec { source, .. }) if had_metadata => {
-            tracing::warn!(target: crate::logging::LOCAL_TARGET, op = "save", path = %destination.display(), error = %source, "the encoder failed with the metadata; the picture is written without any");
-            attempt(Metadata::default())
-        }
-        outcome => outcome,
+    let profile = Metadata { icc: metadata.icc.clone(), ..Metadata::default() };
+    let mut fallbacks = Vec::new();
+    if !profile.is_empty() && profile != metadata {
+        fallbacks.push((profile, "only the colour profile"));
     }
+    if !metadata.is_empty() {
+        fallbacks.push((Metadata::default(), "no metadata"));
+    }
+
+    let mut outcome = attempt(metadata);
+    for (metadata, kept) in fallbacks {
+        let Err(ImageIoError::Codec { source, .. }) = &outcome else { break };
+        tracing::warn!(target: crate::logging::LOCAL_TARGET, op = "save", path = %destination.display(), error = %source, kept, "the encoder failed with the metadata; the picture is written again with less");
+        outcome = attempt(metadata);
+    }
+    outcome
 }
 
 /// Encodes `pixels` into `writer` with as much of `metadata` as `format` and the encoder accept, logging what is left
@@ -604,7 +612,25 @@ mod tests {
 
         assert_eq!(written.expect("the metadata does not fail the save"), 4);
         assert_eq!(std::fs::read(&destination).unwrap(), b"good");
-        assert!(log.contains("the picture is written without any"), "{log}");
+        assert!(log.contains("no metadata"), "{log}");
+    }
+
+    #[test]
+    fn an_encode_that_fails_on_a_block_keeps_the_colour_profile() {
+        use crate::image::test_support::sample_metadata;
+
+        let dir = tempdir().expect("a temporary directory");
+        let mut attempts = Vec::new();
+
+        write_falling_back(&dir.path().join("out.avif"), sample_metadata(), |_, metadata| {
+            let fails = metadata.exif.is_some() || metadata.xmp.is_some();
+            attempts.push(metadata);
+            if fails { Err(ImageError::UnrecognizedFormat) } else { Ok(()) }
+        })
+        .expect("the metadata does not fail the save");
+
+        let profile = Metadata { icc: sample_metadata().icc, ..Metadata::default() };
+        assert_eq!(attempts, [sample_metadata(), profile]);
     }
 
     #[test]

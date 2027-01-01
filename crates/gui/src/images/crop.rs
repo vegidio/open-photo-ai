@@ -152,7 +152,7 @@ pub fn cropped(picture: &Picture, crop: Crop) -> Picture {
         // derived for them, keeping the source's path and metadata. Folding through `xxh3_string` makes a framed
         // picture indistinguishable from any other picture to the run store `opai` keys on.
         Cow::Owned(framed) => {
-            let framed = picture.derive(framed, identity_of(picture.identity(), crop));
+            let framed = picture.derive(framed, identity_of(picture.identity(), crop)).with_reframed();
             if leaves_out(crop, picture.dimensions()) { framed.with_parts_removed() } else { framed }
         }
     }
@@ -522,6 +522,16 @@ pub(crate) mod tests {
         assert!(!cropped(&source, crop(0, 0, 100, 50, -180_000, false, true)).parts_removed());
         assert!(cropped(&source, crop(0, 0, 50, 99, 90_000, false, false)).parts_removed());
         assert!(cropped(&source, crop(0, 0, 100, 50, 1_500, false, false)).parts_removed());
+    }
+
+    #[test]
+    fn any_framing_that_moves_pixels_marks_the_picture_as_reframed() {
+        let source = picture_of(100, 50);
+
+        assert!(cropped(&source, crop(0, 0, 100, 50, 0, true, false)).reframed(), "a flip");
+        assert!(cropped(&source, crop(0, 0, 50, 100, 90_000, false, false)).reframed(), "a quarter turn");
+        assert!(cropped(&source, crop(10, 0, 50, 50, 0, false, false)).reframed(), "a cut");
+        assert!(!cropped(&source, crop(0, 0, 100, 50, 0, false, false)).reframed(), "nothing changed");
     }
 
     #[test]
