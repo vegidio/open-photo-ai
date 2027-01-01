@@ -13,7 +13,9 @@
 //! What changes:
 //!
 //! - Camera Raw's develop settings (`crs:`), `xmp:Thumbnails`, and the pictures and depth maps Google's portrait and
-//!   Lens Blur photographs carry (`GImage:`, `GDepth:`) are removed: they describe an edit of, or are, other pixels.
+//!   Lens Blur photographs carry (`GImage:`, `GDepth:`) are removed: they describe an edit of, or are, other pixels. So
+//!   is everything of Google's Dynamic Depth (`Device:` and the rest), which describes pictures appended to the
+//!   source's file.
 //! - `GCamera:MotionPhoto…` and `GCamera:MicroVideo…` are removed: the video is not carried into the export.
 //! - `tiff:Orientation` becomes 1, since the export is upright, and `tiff:ImageWidth`, `tiff:ImageLength`,
 //!   `exif:PixelXDimension` and `exif:PixelYDimension` become the export's size, where the packet has them. One that
@@ -26,11 +28,15 @@
 //! - Without location: the `exif:GPS…` properties, `photoshop:City`, `State` and `Country`, `Iptc4xmpCore:Location`
 //!   and `CountryCode`, `Iptc4xmpExt:LocationCreated` and `LocationShown`, and a DJI drone's position, altitudes and
 //!   RTK fields (`drone-dji:Gps…`, `AbsoluteAltitude`, `RelativeAltitude`, `Rtk…`) are removed.
-//! - Without the maker note: a Google Pixel's `GCamera:HdrPlusMakernote` is removed. It is the camera's maker note,
-//!   kept in the XMP rather than the EXIF, and goes whenever the EXIF's does, for the same reasons.
+//! - Without the maker note: a Google Pixel's `GCamera:HdrPlusMakernote` and `PortraitNote` are removed. They are the
+//!   camera's maker notes, kept in the XMP rather than the EXIF, and go whenever the EXIF's does, for the same reasons.
+//!
+//! A packet still too long for one JPEG segment has its long attributes written as elements, which `rust-sak` can move
+//! into extended XMP; it cannot move attributes, and would leave the whole packet out.
 //!
 //! The history and the document and instance IDs are left as they are.
 
+use std::fmt::Write as _;
 use std::ops::Range;
 
 use chrono::{DateTime, FixedOffset};
@@ -50,6 +56,13 @@ const GOOGLE_IMAGE: &str = "http://ns.google.com/photos/1.0/image/";
 const GOOGLE_DEPTH: &str = "http://ns.google.com/photos/1.0/depthmap/";
 const MWG_REGIONS: &str = "http://www.metadataworkinggroup.com/schemas/regions/";
 const MICROSOFT_PHOTO: &str = "http://ns.microsoft.com/photo/1.2/";
+/// What every namespace of Google's Dynamic Depth starts with.
+const DYNAMIC_DEPTH: &str = "http://ns.google.com/photos/dd/1.0/";
+
+/// The longest packet a JPEG holds in one segment.
+const JPEG_SEGMENT: usize = 65_504;
+/// An attribute's value longer than this is worth moving out of a packet too long for a segment.
+const LONG_VALUE: usize = 1024;
 
 /// What happens to a property.
 enum Change {
@@ -128,7 +141,42 @@ pub(super) fn corrected(
         edits.push((with_space_before(text, element.range()), String::new()));
     }
 
-    splice(text, edits)
+    let corrected = splice(text, edits)?;
+    if corrected.len() <= JPEG_SEGMENT {
+        return Ok(corrected);
+    }
+    long_attributes_as_elements(std::str::from_utf8(&corrected).map_err(|error| error.to_string())?)
+}
+
+/// `packet` with each long attribute of its own descriptions written as a child element instead, which says the same.
+fn long_attributes_as_elements(packet: &str) -> Result<Vec<u8>, String> {
+    let document = Document::parse(packet).map_err(|error| error.to_string())?;
+    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    for description in document.descendants().filter(|&node| is_own_description(node)) {
+        let mut elements = String::new();
+        for attribute in description.attributes() {
+            if attribute.namespace().is_none_or(|ns| ns == RDF) || attribute.value().len() <= LONG_VALUE {
+                continue;
+            }
+            // Both as written: the prefix is in scope inside the element, and what an attribute escapes text may too.
+            let (name, value) = (&packet[attribute.range_qname()], &packet[attribute.range_value()]);
+            let _ = write!(elements, "<{name}>{value}</{name}>");
+            edits.push((with_space_before(packet, attribute.range()), String::new()));
+        }
+        if elements.is_empty() {
+            continue;
+        }
+        let range = description.range();
+        let source = &packet[range.clone()];
+        if source.ends_with("/>") {
+            let name: &str = source[1..].split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or_default();
+            edits.push((range.end - 2..range.end, format!(">{elements}</{name}>")));
+        } else {
+            let end = range.start + source.rfind("</").ok_or("a description has no end")?;
+            edits.push((end..end, elements));
+        }
+    }
+    splice(packet, edits)
 }
 
 /// Whether `node` describes the packet's own file: an `rdf:Description` directly under an `rdf:RDF`.
@@ -158,7 +206,8 @@ fn change(ns: &str, local: &str, export: &Export) -> Option<Change> {
             Some(Change::Set(now.format("%Y-%m-%dT%H:%M:%S%:z").to_string()))
         }
         (XMP, "CreatorTool") | (TIFF, "Software") => Some(Change::Set(super::software())),
-        (GOOGLE_CAMERA, "HdrPlusMakernote") if without.maker_note => Some(Change::Remove),
+        _ if ns.starts_with(DYNAMIC_DEPTH) => Some(Change::Remove),
+        (GOOGLE_CAMERA, "HdrPlusMakernote" | "PortraitNote") if without.maker_note => Some(Change::Remove),
         (MWG_REGIONS, "Regions") | (MICROSOFT_PHOTO, "RegionInfo") | (IPTC_EXT, "ImageRegion") if without.positions => {
             Some(Change::Remove)
         }
@@ -221,6 +270,7 @@ fn splice(text: &str, mut edits: Vec<(Range<usize>, String)>) -> Result<Vec<u8>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rust_sak::image::ImageFormat;
 
     /// A packet as Lightroom writes one, cut down: properties as attributes and as elements, under the usual prefixes.
     const LIGHTROOM: &str = r#"<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>
@@ -310,6 +360,49 @@ mod tests {
 
         assert!(!text.contains("ORIGINAL") && !text.contains("DEPTH") && !text.contains("image/jpeg"), "{text}");
         assert!(text.contains("<xmp:Rating>4</xmp:Rating>"), "{text}");
+    }
+
+    #[test]
+    fn what_dynamic_depth_says_of_the_appended_pictures_goes() {
+        let packet = described(
+            "<Device:Cameras xmlns:Device=\"http://ns.google.com/photos/dd/1.0/device/\" \
+             xmlns:DepthMap=\"http://ns.google.com/photos/dd/1.0/depthmap/\"><rdf:Seq><rdf:li DepthMap:Near=\"0.25\">\
+             android/original_image</rdf:li></rdf:Seq></Device:Cameras><xmp:Rating>4</xmp:Rating>",
+        );
+
+        let text = corrected_text(&packet, false);
+
+        assert!(!text.contains("Device:Cameras") && !text.contains("original_image"), "{text}");
+        assert!(text.contains("<xmp:Rating>4</xmp:Rating>"), "{text}");
+    }
+
+    /// As a Pixel writes its maker note: an attribute far longer than a JPEG segment, which `rust-sak` cannot move.
+    #[test]
+    fn a_long_attribute_survives_into_a_jpeg() {
+        let value = "A".repeat(100_000);
+        let namespaces = format!(r#"xmlns:GCamera="{GOOGLE_CAMERA}" GCamera:HdrPlusMakernote="{value}""#);
+        for description in [
+            format!(r#"<rdf:Description rdf:about="" {namespaces}/>"#),
+            format!(
+                r#"<rdf:Description rdf:about="" {namespaces}><GCamera:BurstID>b1</GCamera:BurstID></rdf:Description>"#
+            ),
+        ] {
+            let packet = format!(
+                r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="{RDF}">{description}</rdf:RDF></x:xmpmeta>"#
+            );
+            let corrected = corrected(packet.as_bytes(), (64, 64), now(), Without::default()).expect("correctable");
+
+            let dir = tempfile::tempdir().expect("a temporary directory");
+            let path = dir.path().join("out.jpg");
+            let pixels = image::DynamicImage::new_rgb8(64, 64);
+            let metadata = rust_sak::image::Metadata::default().with_xmp(corrected);
+            crate::image::save_with_metadata_blocking(&pixels, &path, ImageFormat::Jpeg, None, metadata)
+                .expect("writable");
+
+            let read = rust_sak::image::read_metadata_bytes(&std::fs::read(&path).unwrap()).expect("readable");
+            let text = String::from_utf8(read.xmp.expect("the XMP was written")).unwrap();
+            assert!(text.contains(&format!(">{value}</GCamera:HdrPlusMakernote>")), "the value was lost");
+        }
     }
 
     #[test]
@@ -537,7 +630,7 @@ mod tests {
     #[test]
     fn a_pixels_maker_note_goes_only_without_the_maker_note_whatever_its_prefix() {
         let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
- <rdf:Description rdf:about="" xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" GCamera:HdrPlusMakernote="SGRSUExVUw==" GCamera:BurstID="1"/>
+ <rdf:Description rdf:about="" xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" GCamera:HdrPlusMakernote="SGRSUExVUw==" GCamera:PortraitNote="SERSUA==" GCamera:BurstID="1"/>
  <rdf:Description rdf:about="" xmlns:g="http://ns.google.com/photos/1.0/camera/">
   <g:HdrPlusMakernote>SGRSUExVUw==</g:HdrPlusMakernote>
  </rdf:Description>
@@ -546,7 +639,7 @@ mod tests {
         assert_eq!(unchanged, packet);
 
         let text = corrected_without(packet, Without { maker_note: true, ..Without::default() });
-        assert!(!text.contains("HdrPlusMakernote"), "{text}");
+        assert!(!text.contains("HdrPlusMakernote") && !text.contains("PortraitNote"), "{text}");
         assert!(text.contains(r#"GCamera:BurstID="1""#), "{text}");
         Document::parse(&text).expect("the corrected packet parses");
     }
