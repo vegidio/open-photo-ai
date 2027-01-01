@@ -459,6 +459,46 @@ fn after_a_click_on_the_autopilot_switch_the_keys_are_the_canvass(cx: &mut TestA
     assert_eq!(current(cx).as_deref(), Some(Path::new(B)), "Right did nothing after the click");
 }
 
+/// Clicks `target` on the zoom slider, then presses Right: the slider reads the arrows, so the press on it leaves it
+/// the keyboard.
+fn right_zooms_after_a_click_on(target: &'static str, cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    crate::drawer::tests::settle(cx);
+    click_on(target, cx);
+    let before = scale(cx);
+
+    press("right", cx);
+    assert!(scale(cx) > before, "Right did not zoom in from the slider");
+    assert_eq!(current(cx).as_deref(), Some(Path::new(A)), "Right changed the image from the slider");
+}
+
+#[gpui::test]
+fn after_a_click_on_the_zoom_sliders_track_the_arrows_zoom_and_keep_the_image(cx: &mut TestAppContext) {
+    right_zooms_after_a_click_on("drawer-zoom", cx);
+}
+
+/// The thumb stops its press from going further, so the slider takes the keyboard on the way down.
+#[gpui::test]
+fn after_a_click_on_the_zoom_sliders_thumb_the_arrows_zoom_and_keep_the_image(cx: &mut TestAppContext) {
+    right_zooms_after_a_click_on("slider-thumb", cx);
+}
+
+/// A digit held down repeats without opening anything, as the 7 of a German Backslash does once Option and Shift are
+/// let go.
+#[gpui::test]
+fn a_repeated_digit_opens_no_options(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    add(opai::Family::Denoise, cx);
+    let keystroke = Keystroke { key: "1".into(), key_char: Some("1".into()), modifiers: Modifiers::default() };
+
+    cx.simulate_event(KeyDownEvent { keystroke: keystroke.clone(), is_held: true, prefer_character_input: false });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("row-options").is_none(), "a repeated 1 opened the row's options");
+
+    key_down(&keystroke, cx);
+    assert!(cx.debug_bounds("row-options").is_some(), "a pressed 1 did not open the row's options");
+}
+
 /// A row clicked keeps the keyboard once its panel closes, as one reached with Tab does: Delete then removes it. A row
 /// hears keys of its own, so a press on it is not one the shell takes the keyboard back from.
 #[gpui::test]

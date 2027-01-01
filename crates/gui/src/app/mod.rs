@@ -638,8 +638,8 @@ impl Shell {
     /// After a press of the pointer, gives the shell its focus back from the control the press left it on, where that
     /// control reads none of the keys the shell answers: a button, a thumbnail, a switch, a checkbox. So a thumbnail
     /// clicked leaves Left and Right the canvas's. Not from a control with a key context of its own, such as an open
-    /// menu or panel or an enhancement's row (which Delete removes), nor from the split's divider, which takes the
-    /// arrows; and focus that came from the keyboard stays where it is. Deferred, so the press's own click acts first.
+    /// menu or panel, a slider, or an enhancement's row (which Delete removes), nor from the split's divider, which
+    /// takes the arrows; and focus that came from the keyboard stays where it is. Deferred, so the press's own click acts first.
     fn reclaim_after_press(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.defer_in(window, |this, window, cx| {
             if this.modal(cx).is_some() || this.focus.is_focused(window) || !this.focus.contains_focused(window, cx) {
@@ -840,8 +840,11 @@ impl Shell {
                     this.holding_original = true;
                     this.preview.update(cx, |preview, cx| preview.hold_original(true, cx));
                     cx.stop_propagation();
-                } else if let Some(place) = options_place(&event.keystroke) {
-                    // The digits open an enhancement's options, read here as Backslash is: one key per row.
+                } else if !event.is_held
+                    && let Some(place) = options_place(&event.keystroke)
+                {
+                    // The digits open an enhancement's options, read here as Backslash is: one key per row. Not on a
+                    // repeat: a 7 that typed Backslash repeats as a bare 7 once its modifiers are let go.
                     crate::enhancements::row::open_options(place, window, cx);
                     cx.stop_propagation();
                 }

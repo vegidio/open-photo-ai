@@ -29,6 +29,9 @@ use gpui_kit::*;
 
 use super::{DISABLED_OPACITY, keyboard_focused, ring_shadow, tooltip};
 
+/// The slider's key context. It binds no key: the base slider reads the arrows itself, and the context is how the shell
+/// knows, after a press, that the keys are the slider's and leaves it the focus.
+const CONTEXT: &str = "Slider";
 /// The track's height.
 const TRACK_HEIGHT: Pixels = px(6.0);
 /// The thumb's side.
@@ -155,7 +158,13 @@ impl RenderOnce for Slider {
                 }
             })
         };
-        let press = window.listener_for(&pointer, |pointer: &mut Pointer, _: &MouseDownEvent, _, cx| {
+        // A press anywhere on the slider gives it the keyboard. Taken here because the thumb stops its press from
+        // reaching the base slider, which would otherwise take focus.
+        let press_focus = self.focus.clone();
+        let press = window.listener_for(&pointer, move |pointer: &mut Pointer, _: &MouseDownEvent, window, cx| {
+            if let Some(focus) = &press_focus {
+                focus.focus(window, cx);
+            }
             pointer.dragging = true;
             pointer.adjusting = false;
             cx.notify();
@@ -250,6 +259,7 @@ impl RenderOnce for Slider {
 
         div()
             .w_full()
+            .key_context(CONTEXT)
             .when(!disabled, |this| {
                 this.capture_any_mouse_down(press)
                     .capture_key_down(key)
