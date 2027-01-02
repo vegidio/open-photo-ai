@@ -75,12 +75,6 @@ jobs:
             arch: x64
           - runner: ubuntu-24.04-arm
             arch: arm64
-          - runner: macos-latest
-            arch: arm64
-          - runner: windows-latest
-            arch: x64
-          - runner: windows-11-arm
-            arch: arm64
     runs-on: ${{ matrix.runner }}
     env:
       OPAI_OTEL_ENDPOINT: ${{ secrets.OPAI_OTEL_ENDPOINT }}
@@ -179,26 +173,32 @@ jobs:
           path: binaries
           merge-multiple: true
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 12.31.0
-
-      - name: Set up Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: '26'
-
-      # dlx rather than `pnpm add -g`: pnpm installs each global package in its own isolated directory, so release-it
-      # can't find the changelog plugin. dlx puts both in one temporary install, where the plugin resolves.
-      - name: Create the changelog
-        run: pnpm dlx --package release-it --package @release-it/conventional-changelog@12.0.2 release-it --ci
-
       - name: Create release
         uses: ncipollo/release-action@v1
         with:
           name: ${{ needs.version.outputs.VERSION }}
           tag: ${{ github.ref_name }}
-          bodyFile: CHANGELOG.md
+          prerelease: true
+          makeLatest: false
+          body: |
+            Linux-only test build for #87: missing window buttons on GNOME (Wayland). It is not a stable release.
+
+            **What to test on GNOME with Wayland**
+
+            - The minimize, maximize/restore and close buttons appear in the top bar and work.
+            - Double-clicking the top bar maximizes and restores the window, and dragging it moves the window.
+            - If you move the buttons to the left in GNOME's settings, the app follows.
+
+            On desktops that draw their own title bar, such as KDE Plasma, nothing should change.
+
+            **Install**
+
+            Download the `.deb` or `.rpm` for your machine (`x64` for Intel and AMD, `arm64` for ARM) and install it over your current version, for example:
+
+            ```
+            sudo apt install ./opai-gui_linux_x64.deb
+            ```
+
+            This build also contains other changes made since 26.12.1 that are not released yet. Please report results in #87.
           replacesArtifacts: true
           artifacts: binaries/*.zip,binaries/*.deb,binaries/*.rpm
