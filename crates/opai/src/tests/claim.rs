@@ -82,8 +82,8 @@ async fn a_refused_initialization_reports_no_plan_because_nothing_was_probed() {
         let claim = instance::claim(&app_dir, GUI)?;
         Opai::install_reporting(
             "opai-test",
-            app_dir.clone(),
-            claim,
+            Place::default_at(&app_dir),
+            Claims::new(claim, None),
             runtime_only(&server),
             ModelTrust::Published,
             None,

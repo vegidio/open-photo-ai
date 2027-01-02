@@ -12,8 +12,8 @@ async fn install(
     let app_dir = root.path().join("opai-test");
     let installed = Opai::install_reporting(
         "opai-test",
-        app_dir.clone(),
-        claimed(&app_dir),
+        Place::default_at(&app_dir),
+        Claims::new(claimed(&app_dir), None),
         plan,
         ModelTrust::Published,
         on_progress,

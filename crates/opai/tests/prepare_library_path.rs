@@ -20,12 +20,23 @@ fn the_directories_are_created_and_the_restart_guard_short_circuits() {
     // SAFETY: this is the only test in this binary, so no other thread exists to observe the write.
     unsafe { std::env::set_var("OPAI_REEXEC", "1") };
 
+    // The guard is only honoured with the search path a replacement would be running under, which starts with the
+    // runtime's folder. Without it, the guard is one inherited from a process that used another storage location.
+    let config = rust_sak::fs::user_config_dir("io.vinicius.ai", "").unwrap();
+    // SAFETY: as above.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        std::env::set_var("LD_LIBRARY_PATH", config.join("onnx/1.30.1"));
+    }
+
+    an_unavailable_location_creates_nothing();
+
     // SAFETY: as above — no other thread exists in this process.
     let dirs = unsafe { opai::prepare_library_path(APP) }.unwrap();
 
     // The four version folders of the shared dependency root, in install order, whatever the application's name.
     let root = dirs[0].ancestors().nth(2).unwrap().to_path_buf();
-    assert!(root.ends_with("io.vinicius.ai"), "{}", root.display());
+    assert_eq!(root, config);
     let expected: Vec<PathBuf> = ["onnx/1.30.1", "cuda/13.3.0", "cudnn/9.23.1", "tensorrt/10.14.1"]
         .iter()
         .map(|sub| sub.split('/').fold(root.clone(), |path, part| path.join(part)))
@@ -49,4 +60,39 @@ fn the_directories_are_created_and_the_restart_guard_short_circuits() {
         let entries: Vec<PathBuf> = std::env::split_paths(&path).collect();
         assert_eq!(&entries[..dirs.len()], &dirs[..], "the library directories are not ahead of the inherited PATH");
     }
+}
+
+/// A chosen location whose drive is missing: refused, naming it, with nothing created there and the search path as it
+/// was. Called by the one test of this binary rather than being a second one, for the reason the module gives.
+fn an_unavailable_location_creates_nothing() {
+    let drive = tempfile::tempdir().unwrap();
+    let missing = drive.path().join("missing");
+    let paths = || ["PATH", "LD_LIBRARY_PATH"].map(std::env::var_os);
+    let before = paths();
+
+    // In this test's own application folder, which goes again whatever happens below.
+    struct Home(PathBuf);
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(self.0.join("storage-location.json"));
+            let _ = std::fs::remove_dir(&self.0);
+        }
+    }
+    let home = Home(rust_sak::fs::mk_user_config_dir(APP, "").unwrap());
+    let record = serde_json::json!({ "location": missing }).to_string();
+    std::fs::write(home.0.join("storage-location.json"), record).unwrap();
+
+    // SAFETY: called from the only test of this binary, so no other thread exists in this process.
+    let error = unsafe { opai::prepare_library_path(APP) }.unwrap_err();
+
+    assert!(
+        matches!(&error, opai::InitError::LocationUnavailable { path: Some(path) } if *path == missing),
+        "got {error:?}"
+    );
+    assert_eq!(
+        std::fs::read_dir(drive.path()).unwrap().count(),
+        0,
+        "something was created at the missing location"
+    );
+    assert_eq!(paths(), before, "the search path was changed");
 }

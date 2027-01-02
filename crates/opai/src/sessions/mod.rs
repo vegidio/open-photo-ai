@@ -154,7 +154,7 @@ type BuildFuture<'a, S> = Pin<Box<dyn Future<Output = Result<Option<S>, SessionE
 pub(crate) struct Sessions<S = ort::session::Session> {
     /// The sessions held in memory.
     cache: Arc<SessionCache<S>>,
-    /// The application's configuration directory.
+    /// The application's folder in the storage location.
     app_dir: PathBuf,
     /// The application name every directory is resolved from.
     name: String,

@@ -5,8 +5,9 @@
 //! in one process under one directory share one claim; two under different names are two directories and both succeed.
 //!
 //! Per user, because the configuration directory already is on all three platforms: two people signed into one machine
-//! contend for nothing. Advisory, and deliberately not a security boundary: it coordinates cooperating participants,
-//! and every participant is this application.
+//! contend for nothing. They do contend for a storage location both of them chose, so a location outside the
+//! configuration directory is claimed too: see [`Claims`]. Advisory, and deliberately not a security boundary: it
+//! coordinates cooperating participants, and every participant is this application.
 //!
 //! The one setup where the lock itself does not hold is a configuration directory on a network filesystem — `flock`
 //! over NFS and SMB is variously emulated, silently a no-op or subtly wrong — which needs a roaming profile or a
@@ -64,6 +65,14 @@ const LOCK_FILE: &str = "instance.lock";
 /// The holder record, beside the lock file rather than inside it.
 const HOLDER_FILE: &str = "instance.holder";
 
+/// The files a claim leaves in the directory it is on.
+pub(crate) const FILES: [&str; 2] = [LOCK_FILE, HOLDER_FILE];
+
+/// Whether `config_dir` was ever claimed, by any release. The lock file is created by the first claim and never removed.
+pub(crate) fn was_claimed(config_dir: &Path) -> bool {
+    config_dir.join(LOCK_FILE).exists()
+}
+
 /// Where the holder record for `config_dir` is.
 fn holder_path(config_dir: &Path) -> PathBuf {
     config_dir.join(HOLDER_FILE)
@@ -72,14 +81,13 @@ fn holder_path(config_dir: &Path) -> PathBuf {
 /// An exclusive advisory lock on one configuration directory, released when this is dropped.
 #[derive(Debug)]
 struct OwnedLock {
-    // There is no `Drop` impl and none is wanted: the lock belongs to the open file description, so closing the handle
-    // is what releases it, and dropping this drops the handle. Writing a `Drop` that unlocked first would add a step
-    // that can be skipped — by a panic, by `std::mem::forget` — to something the operating system already does
-    // unconditionally, including for a process that never ran any Rust destructor at all.
+    // Nothing depends on a destructor: the lock belongs to the open file description, so the operating system releases
+    // it when the handle closes, including for a process that never ran any Rust destructor at all. `Claim`'s `Drop`
+    // unlocks it first all the same, because a child process being spawned at that moment holds a copy of the handle
+    // until it executes, and would keep the lock past the close.
     /// The locked file. Holding it is holding the claim.
     ///
     /// Never read and never written: the contents decide nothing, so it has none.
-    #[expect(dead_code, reason = "the handle is the claim; its value is that it stays open")]
     file: File,
     /// The configuration directory this is the claim on. Both file names hang off it.
     dir: PathBuf,
@@ -162,9 +170,36 @@ impl Drop for Claim {
         // which holds this same guard.
         if Arc::strong_count(&lock) == 1 {
             claims.remove(&lock.dir);
+            // Closing it below is what counts where this fails: see `OwnedLock::file`.
+            let _ = lock.file.unlock();
         }
 
         drop(lock);
+    }
+}
+
+/// Gives up `claim` and removes the files it left in `config_dir`, so [`was_claimed`] answers as it did before. Only for
+/// a claim that created them, by a process that did not initialize.
+pub(crate) fn withdraw(claim: Claim, config_dir: &Path) {
+    // While the lock is still held: removed after it, they could be another process's.
+    for name in FILES {
+        let _ = std::fs::remove_file(config_dir.join(name));
+    }
+    drop(claim);
+}
+
+/// What an initialization holds for its life: the claim on the application's fixed folder, and the one on its folder in
+/// a storage location outside it, which another user may have chosen too.
+#[derive(Debug)]
+pub(crate) struct Claims {
+    /// Never read: dropping them is what releases the locks.
+    _home: Claim,
+    _data: Option<Claim>,
+}
+
+impl Claims {
+    pub(crate) const fn new(home: Claim, data: Option<Claim>) -> Self {
+        Self { _home: home, _data: data }
     }
 }
 

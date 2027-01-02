@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
@@ -173,6 +174,8 @@ pub(crate) struct SessionCache<S, E = SessionError> {
     /// wait — one for a scale that is not on disk too, or it would start installing beside folders being removed. See
     /// [`reserve`](Self::reserve).
     deleting: Mutex<HashSet<String>>,
+    /// How many runs are under way, whether or not they hold a session yet: see [`run`](Self::run).
+    runs: AtomicUsize,
     /// Woken when a reservation ends, for the requests that were held at the door while it lasted.
     reopened: tokio::sync::Notify,
     /// Where the count of resident sessions is published: this process's instrument, or a test's own.
@@ -194,6 +197,7 @@ impl<S, E> Default for SessionCache<S, E> {
             flights: Mutex::new(HashMap::new()),
             declined: Mutex::new(HashSet::new()),
             deleting: Mutex::new(HashSet::new()),
+            runs: AtomicUsize::new(0),
             reopened: tokio::sync::Notify::new(),
             resident_gauge: metrics::RESIDENT_SESSIONS.clone(),
         }
@@ -630,7 +634,38 @@ impl<S, E> Drop for Reservation<'_, S, E> {
     }
 }
 
+/// A run under way, from [`SessionCache::run`].
+#[must_use = "the run is counted only while this is held"]
+pub(crate) struct Running<'a>(&'a AtomicUsize);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 impl<S, E> SessionCache<S, E> {
+    /// Counts a run as under way until what this returns is dropped, so that [`reserve_all`](Self::reserve_all) is
+    /// refused while it holds no session: before its first one, or between finding the faces and the chain.
+    pub(crate) fn run(&self) -> Running<'_> {
+        self.runs.fetch_add(1, Ordering::SeqCst);
+        Running(&self.runs)
+    }
+
+    /// Reserves every model, as [`reserve`](Self::reserve) does one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InUse`], having changed nothing, where a run is under way or any model is in use.
+    pub(crate) fn reserve_all(&self) -> Result<Reservation<'_, S, E>, InUse> {
+        // A run that starts after this look started after the reservation was asked for, and waits at the door.
+        if self.runs.load(Ordering::SeqCst) > 0 {
+            return Err(InUse);
+        }
+        // Every artifact's name starts with nothing.
+        self.reserve("")
+    }
+
     /// Reserves the model whose artifacts are all named `prefix…` for a delete, releasing its idle sessions.
     ///
     /// Refused while a build of one of its artifacts is in flight — an install or an engine compile — and while a run

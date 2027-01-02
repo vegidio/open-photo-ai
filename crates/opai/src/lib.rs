@@ -11,6 +11,15 @@
 //! [`Opai::initialize`] then claims the configuration directory for this process (at most one per user),
 //! installs the ONNX Runtime and GPU libraries this machine can use, and loads the runtime before returning.
 //!
+//! # Where the large files go
+//!
+//! The runtime, the models, what is compiled from them and the run cache are kept in a **storage location**, which is the
+//! platform's configuration directory unless the user chose another folder. [`location_state`] says where that stands
+//! before initialization, [`check_location`] and [`free_space`] describe a candidate, and [`choose_location`] records
+//! it for every front end. An initialized application changes it with [`Opai::change_location`], which deletes what the
+//! old location held. A chosen location that is missing fails initialization with [`InitError::LocationUnavailable`]
+//! rather than being replaced.
+//!
 //! # Naming a model
 //!
 //! [`Upscale`], [`Denoise`], [`Sharpen`], [`LightAdjustment`], [`ColorBalance`], [`Colorization`], [`Detection`],
@@ -224,6 +233,7 @@ mod instance;
 mod libpath;
 #[cfg(test)]
 mod live_support;
+mod location;
 pub mod logging;
 mod models;
 mod pipeline;
@@ -242,7 +252,7 @@ pub use app::{CLI, GUI, Holder, PERF};
 pub use autopilot::{Suggestion, Suggestions, suggested_scale};
 pub use cache::CacheMode;
 pub use deps::ModelTrust;
-pub use error::{InferenceError, InitError, StorageError, UnsupportedReason};
+pub use error::{InferenceError, InitError, LocationError, StorageError, UnsupportedReason};
 use rust_sak::ai::ort;
 // Re-exported so a caller of this crate's image functions doesn't need `rust-sak` in its own manifest — it's
 // pinned by git tag and unpublished.
@@ -258,6 +268,11 @@ pub use inference::faces::{
 pub use inference::process::{Enhanced, ProcessOptions, ProviderReport, ProviderVerdict};
 pub use inference::progress::{InferenceProgress, OnInference, Stage};
 pub use libpath::prepare_library_path;
+/// Where the large files are kept: checking a folder, choosing it, and what an initialized application can ask about it
+/// through [`Opai::location`], [`Opai::stored_bytes`] and [`Opai::change_location`].
+pub use location::{
+    DeletionProgress, Location, LocationState, OnDeleted, check_location, choose_location, free_space, location_state,
+};
 pub use logging::LogError;
 pub use models::{
     Analysis, ArtifactId, Bias, BuildError, ColorBalance, ColorBalanceParams, ColorBalanceVariant, Colorization,
@@ -281,7 +296,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cache::Store;
-use sessions::{Sessions, caches};
+use sessions::Sessions;
 use task::spawn_blocking;
 
 // One name in one place: `gui` and `cli` must resolve the same config/model/cache/log directories, so this is
@@ -409,17 +424,24 @@ struct Inner {
     // own `Arc` to it, so nothing here needs to track its lifetime.
     /// The application name every directory is resolved from.
     name: String,
-    /// `<platform config dir>/<name>`, created.
-    config_dir: PathBuf,
-    /// This process's claim on `config_dir`: at most one Open Photo AI process per user is past initialization.
+    /// The storage location in use and every folder that follows from it. Resolved once: a change of location is for
+    /// the next launch.
+    place: location::Place,
+    /// Whether the storage location was changed by this process, or is being changed.
+    changing: std::sync::atomic::AtomicBool,
+    /// This process's claims on the application's folders: at most one Open Photo AI process per user is past
+    /// initialization, and at most one process of any user in a storage location.
     ///
     /// Never read — released on drop, and since `Opai` is `Clone`-over-`Arc`, exactly when the last handle
-    /// drops. No method releases it early.
-    #[expect(dead_code, reason = "the claim is held rather than read; dropping it is what releases the lock")]
-    claim: instance::Claim,
+    /// drops. No method releases them early.
+    #[expect(
+        dead_code,
+        reason = "the claims are held rather than read; dropping them is what releases the locks"
+    )]
+    claims: instance::Claims,
     /// What this process does with a model whose files are already on disk, as this initialization declared.
     ///
-    /// Held rather than read (the installer runs from its own copy), as [`claim`](Self::claim) is.
+    /// Held rather than read (the installer runs from its own copy), as [`claims`](Self::claims) is.
     #[expect(
         dead_code,
         reason = "the installer runs from the copy handed to Sessions; this is the record of it"
@@ -581,7 +603,8 @@ impl Opai {
     ///
     /// [`InitError::InvalidName`] for a `name` that can't be a directory; [`InitError::InvalidApp`] if the
     /// declared identity couldn't be recorded; [`InitError::AlreadyRunning`] if another process holds the
-    /// claim; [`InitError::UnsupportedPlatform`] if no runtime is published for this platform;
+    /// claim; [`InitError::LocationUnavailable`] if the chosen storage location cannot be used, as when its drive is not
+    /// connected; [`InitError::UnsupportedPlatform`] if no runtime is published for this platform;
     /// [`InitError::HashMismatch`] for an archive that isn't the published one; [`InitError::Download`],
     /// [`InitError::Fs`] or [`InitError::Io`] for transfer/expansion/bookkeeping failures, each naming what it
     /// was working on.
@@ -672,38 +695,10 @@ impl Opai {
             "initializing"
         );
 
-        // The claim, immediately after — before hardware is probed, before anything moves. Everything the
-        // claim protects (cache, model installs, runtime, GPU) is past this point; `--version`, `--help` and a
-        // catalogue listing all work while another process holds it.
-        //
-        // A second initialization in *this* process joins the existing claim rather than contending with it.
-        let claim = instance::claim(&app_dir, &app)?;
-
-        // After the claim, so a process of the same user still running an earlier release is never left without the
-        // runtime it loaded. Beside `remove_roaming_dir` in spirit: both delete what an earlier release left behind.
-        // TODO: remove once users have upgraded past this release
-        config::remove_old_install_dirs(&app_dir);
-        // TODO: remove once users have upgraded past this release
-        config::remove_old_listing(&app_dir);
-
-        let plan = setup::Plan::for_machine(setup::dependency_root()?, gpu::adapters(), gpu::cuda());
-
-        // The plan is reported from inside the install, once, before anything is transferred: sizing what is missing
-        // takes its folder's listing.
-        let (mut opai, installed) =
-            Self::install_reporting(name, app_dir, claim, plan, models, on_progress, on_plan).await?;
-
-        // After install (the runtime's version only applies once it is on disk) and before anything can build a
-        // session: a compiled provider artifact is only valid for the runtime that built it.
-        //
-        // On a blocking thread: the common path is a small stamp read, the rare one an unbounded delete of
-        // `engines/`.
-        let engines_dir = opai.inner.config_dir.clone();
-        let app_name = name.to_string();
-        spawn_blocking::<_, InitError, _>(move || {
-            caches::invalidate_for_runtime(&engines_dir, &app_name, &deps::folders::runtime_version())
-        })
-        .await??;
+        // Everything up to loading the runtime, the claim first.
+        let base = location::Base::of(name)?;
+        let plan = |root| setup::Plan::for_machine(root, gpu::adapters(), gpu::cuda());
+        let (mut opai, installed) = Self::install_at(&base, name, &app, plan, models, on_progress, on_plan).await?;
 
         // After every install and before returning the handle, so a runtime that can't start is a failed
         // initialization rather than a mid-enhancement surprise. Opening a ~175 MB library and creating the
@@ -747,8 +742,10 @@ impl Opai {
     }
 
     /// The application's configuration directory: `<platform config dir>/<name>`.
+    ///
+    /// It holds the settings and the logs whichever storage location is chosen: see [`location`](Self::location).
     pub fn config_dir(&self) -> &Path {
-        &self.inner.config_dir
+        &self.inner.place.dirs.home
     }
 
     /// Resolves and creates `sub` under the application's configuration directory.
@@ -757,7 +754,7 @@ impl Opai {
     ///
     /// Returns [`InitError::Fs`] if `sub` could escape its parent and [`InitError::Io`] if it could not be created.
     pub fn sub_dir(&self, sub: &str) -> Result<PathBuf, InitError> {
-        config::sub_dir(&self.inner.config_dir, &self.inner.name, sub)
+        config::sub_dir(&self.inner.place.dirs.home, &self.inner.name, sub)
     }
 
     /// The session for `artifact`, installing its files first if they are not on disk.
@@ -838,6 +835,7 @@ impl Opai {
         operations: &[Operation],
         options: Option<ProcessOptions>,
     ) -> Result<Enhanced, InferenceError> {
+        let _running = self.inner.sessions.cache().run();
         inference::process::process(self, self.inner.cache.handle().as_ref(), source, operations, options).await
     }
 
@@ -899,6 +897,7 @@ impl Opai {
         operation: &O,
         options: Option<ExecuteOptions>,
     ) -> Result<Executed<O::Output>, InferenceError> {
+        let _running = self.inner.sessions.cache().run();
         inference::execute::execute(self, self.inner.cache.handle().as_ref(), source, operation, options).await
     }
 
@@ -927,6 +926,7 @@ impl Opai {
         variant: DetectionVariant,
         options: Option<ExecuteOptions>,
     ) -> Result<ProviderReport, InferenceError> {
+        let _running = self.inner.sessions.cache().run();
         inference::prepare::prepare(self, source, variant, options).await
     }
 
@@ -1008,6 +1008,7 @@ impl Opai {
         families: Option<&[Family]>,
         options: Option<ExecuteOptions>,
     ) -> Result<Suggestions, InferenceError> {
+        let _running = self.inner.sessions.cache().run();
         autopilot::suggest(self, self.inner.cache.handle().as_ref(), source, families, options).await
     }
 

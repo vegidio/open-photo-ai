@@ -20,6 +20,10 @@ signed into one machine resolve two directories and contend for nothing, so neit
 because of the other. Two applications initialized under different names likewise resolve two
 directories and both succeed.
 
+A storage location outside the configuration directory (see the `storage-location` capability) can be
+chosen by more than one user. The claim SHALL therefore cover the application's folder in that location
+too, and a process SHALL be refused, with the same error, while a process of any user holds it.
+
 The claim is made by the library, not by each application, so every binary that initializes is
 subject to it whether or not it asked to be.
 
@@ -34,7 +38,8 @@ subject to it whether or not it asked to be.
 #### Scenario: Two users on one machine
 
 - **WHEN** two users signed into the same machine each initialize under the same application name
-- **THEN** both succeed, because each resolves its own configuration directory
+- **THEN** both succeed, because each resolves its own configuration directory and neither chose a storage location the
+  other uses
 
 #### Scenario: Two application names in one process or on one machine
 
@@ -42,6 +47,11 @@ subject to it whether or not it asked to be.
   different name
 - **THEN** both succeed, because the two names resolve two configuration directories that share no
   cache, no models and no log
+
+#### Scenario: Two users sharing one storage location
+
+- **WHEN** two users on one machine chose the same storage location, and one is already initialized
+- **THEN** the other's initialization fails with the "already running" error, and nothing in the location is changed
 
 ### Requirement: The refusal names the process holding the claim
 

@@ -157,7 +157,7 @@ impl Opai {
     ///
     /// Returns [`StorageError::Io`] naming the folder that could not be read or measured.
     pub async fn installed_models(&self) -> Result<Vec<InstalledModel>, StorageError> {
-        let config_dir = self.inner.config_dir.clone();
+        let config_dir = self.inner.place.dirs.data.clone();
         let usage = Arc::clone(&self.inner.usage);
 
         spawn_blocking::<_, StorageError, _>(move || installed_models(&config_dir, &usage)).await?
@@ -183,7 +183,7 @@ impl Opai {
     /// [`StorageError::Io`] naming the path that could not be removed, in which case some folders may be gone and the
     /// model's recorded uses are kept.
     pub async fn delete_model(&self, model: ModelRef) -> Result<Deleted, StorageError> {
-        delete(&self.inner.config_dir, self.inner.sessions.cache(), &self.inner.usage, model).await
+        delete(&self.inner.place.dirs.data, self.inner.sessions.cache(), &self.inner.usage, model).await
     }
 
     /// Deletes every installed model whose last use is older than `max_age`, skipping the ones in use.
@@ -199,7 +199,7 @@ impl Opai {
     /// Returns [`StorageError::Io`] where the installed models could not be listed, before anything was deleted. A
     /// failure to delete one model is not an error of the sweep: it is reported in [`Swept::skipped`].
     pub async fn sweep_models(&self, max_age: Duration) -> Result<Swept, StorageError> {
-        sweep(&self.inner.config_dir, self.inner.sessions.cache(), &self.inner.usage, max_age).await
+        sweep(&self.inner.place.dirs.data, self.inner.sessions.cache(), &self.inner.usage, max_age).await
     }
 }
 

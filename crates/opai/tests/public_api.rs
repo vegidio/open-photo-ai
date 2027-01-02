@@ -58,6 +58,12 @@ use opai::{APP_NAME, LogError, logging};
 // What this slice added: the row of the install plan a front end draws its component list from, and the callback it
 // registers to be handed them — the surface a setup dialog reaches before the first byte moves.
 use opai::{OnPlan, PlannedDependency};
+// What the storage location slice added: where the large files are kept, and choosing, checking and changing it — what a
+// first-run screen and a Settings card reach.
+use opai::{
+    DeletionProgress, Location, LocationError, LocationState, OnDeleted, check_location, choose_location, free_space,
+    location_state,
+};
 // What the storage slice added: the run cache's size and a clear, the installed models grouped by catalogue model, and
 // what a delete or a sweep gave back — the surface a Storage settings page reaches.
 use opai::{CacheUsage, Deleted, InstalledModel, ModelRef, Skipped, StorageError, Swept};
@@ -1671,4 +1677,65 @@ fn a_mask_is_built_and_exported_through_the_public_surface_alone() {
 
     mask.clear();
     assert!(mask.is_empty());
+}
+
+/// What a front end asks an initialized application about its storage location. Compiled rather than run: it needs an
+/// initialized application.
+async fn a_location_card(opai: &Opai, parent: Option<&std::path::Path>) -> Result<(), LocationError> {
+    let location: &Location = opai.location();
+    let _: (&std::path::Path, bool) = (location.parent(), location.is_default());
+    let _: u64 = opai.stored_bytes().await?;
+
+    let on_deleted: OnDeleted = std::sync::Arc::new(|progress: &DeletionProgress| {
+        let _: (u64, u64) = (progress.bytes, progress.total);
+    });
+    opai.change_location(parent, Some(on_deleted)).await
+}
+
+#[test]
+fn the_storage_location_is_reachable_from_the_crate_root() {
+    let _ = a_location_card;
+    // Named and not called: it would record a choice for this machine's user.
+    let _: fn(Option<&std::path::Path>) -> Result<Location, LocationError> = choose_location;
+
+    // The three states a first-run screen tells apart. Reading them changes nothing.
+    match location_state().expect("the platform has a configuration directory") {
+        LocationState::NotChosen | LocationState::Unavailable { path: _ } => {}
+        LocationState::Available(location) => assert!(location.parent().is_absolute()),
+    }
+
+    let folder = tempfile::tempdir().expect("a temporary directory");
+    let location = check_location(folder.path()).expect("a folder of this test's own can be chosen");
+    assert_eq!(location.parent(), folder.path());
+    assert!(!location.is_default());
+    assert!(free_space(folder.path()).expect("readable") > 0);
+    let refused = check_location(std::path::Path::new("relative")).unwrap_err();
+    assert!(matches!(refused, LocationError::NotAbsolute { .. }), "got {refused:?}");
+
+    // Every refusal a front end tells apart, each with something to say.
+    let path = || std::path::PathBuf::from("/Volumes/Photos");
+    let denied = || std::io::Error::other("denied");
+    let naming = [
+        LocationError::NotAbsolute { path: path() },
+        LocationError::NotAFolder { path: path() },
+        LocationError::NotWritable { path: path(), source: denied() },
+        LocationError::InsideApplication { path: path() },
+        LocationError::AlreadyInUse { path: path() },
+        LocationError::Io { path: path(), source: denied() },
+    ];
+    for refusal in &naming {
+        assert!(refusal.to_string().contains("/Volumes/Photos"), "{refusal:?}");
+    }
+    let running = LocationError::AlreadyRunning { holder: Some(Holder { app: GUI.to_string(), pid: 4821 }) };
+    assert!(running.to_string().contains("gui, pid 4821"), "{running}");
+    for refusal in [LocationError::InUse, LocationError::Changing] {
+        assert!(!refusal.to_string().is_empty(), "{refusal:?}");
+    }
+
+    // And what an initialization, or the search path, answers for a drive that is not connected.
+    let unavailable = InitError::LocationUnavailable { path: Some(path()) };
+    assert!(unavailable.to_string().contains("/Volumes/Photos"), "{unavailable}");
+
+    fn error<E: std::error::Error + Send + Sync + 'static>() {}
+    error::<LocationError>();
 }

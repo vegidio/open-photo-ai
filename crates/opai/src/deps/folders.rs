@@ -26,7 +26,7 @@ pub(crate) const CUDA_REQUIREMENT: GpuRequirement = GpuRequirement { min_driver:
 /// What TensorRT 10.14 needs on top of CUDA: a device it can build engines for.
 pub(crate) const TENSORRT_REQUIREMENT: GpuRequirement = GpuRequirement { min_driver: (13, 0), min_compute: (7, 5) };
 
-/// The folder in the user's configuration directory the runtime and the NVIDIA libraries install into, shared with
+/// The folder in the storage location the runtime and the NVIDIA libraries install into, shared in the default one with
 /// every other application that installs from the same Hugging Face folders.
 pub(crate) const ROOT: &str = "io.vinicius.ai";
 

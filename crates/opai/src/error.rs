@@ -60,6 +60,19 @@ pub enum InitError {
         holder: Option<Holder>,
     },
 
+    // Deliberately an error rather than the default location: that would silently download gigabytes to the drive the
+    // user avoided.
+    /// The storage location the user chose cannot be used, as when its drive is not connected. Nothing was downloaded
+    /// or created, and the choice is kept, so this succeeds once the drive is back.
+    #[error(
+        "the storage location{} is not available; connect its drive, or choose another location in Open Photo AI",
+        path.as_ref().map_or_else(String::new, |path| format!(" {}", path.display()))
+    )]
+    LocationUnavailable {
+        /// The chosen parent folder, or `None` where the record of the choice cannot be read.
+        path: Option<PathBuf>,
+    },
+
     // Deliberately an error rather than a fallback: an unpinned platform has no expected hash, and installing
     // something unverified is worse than not starting.
     /// No archive is published for the operating system and architecture this is running on.
@@ -386,6 +399,108 @@ impl From<Cancelled> for StorageError {
     }
 }
 
+/// Everything that can stop a request about the storage location: reading where it stands, checking a folder, choosing
+/// one, or changing it.
+///
+/// Every refusal leaves the record and every file as they were.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum LocationError {
+    /// The path is relative, so it would name another folder for another process.
+    #[error("{} is not a full path", path.display())]
+    NotAbsolute {
+        /// The refused path.
+        path: PathBuf,
+    },
+
+    /// The path is not an existing folder.
+    #[error("{} is not a folder", path.display())]
+    NotAFolder {
+        /// The refused path.
+        path: PathBuf,
+    },
+
+    /// Folders cannot be created in the folder, or in one of the application's that is already in it.
+    #[error("{} cannot be written to: {source}", path.display())]
+    NotWritable {
+        /// The folder that cannot be written to.
+        path: PathBuf,
+        /// What the operating system said.
+        #[source]
+        source: std::io::Error,
+    },
+
+    /// The folder is one of those the application keeps its files in, or is inside one.
+    #[error("{} is inside a folder the application uses", path.display())]
+    InsideApplication {
+        /// The refused path.
+        path: PathBuf,
+    },
+
+    /// The location was changed to the one already in use, however its path is spelled.
+    #[error("{} is already the storage location", path.display())]
+    AlreadyInUse {
+        /// The refused path.
+        path: PathBuf,
+    },
+
+    /// The location cannot be changed while a run is under way or a model is being installed.
+    #[error("a model is in use or being installed")]
+    InUse,
+
+    /// The location was already changed by this process, or is being changed. The application has to be restarted.
+    #[error("the storage location was already changed; restart the application")]
+    Changing,
+
+    /// Another process of this user is initialized, so the location cannot be chosen under it.
+    #[error("Open Photo AI is already running{}; close it and try again", holder_suffix(holder))]
+    AlreadyRunning {
+        /// Which application holds the claim and its process id, where that could be read.
+        holder: Option<Holder>,
+    },
+
+    /// A filesystem operation failed: reading free space, measuring, creating the folders, or recording the choice.
+    #[error("{}: {source}", path.display())]
+    Io {
+        /// The file or directory the operation was against.
+        path: PathBuf,
+        /// What the operating system said.
+        #[source]
+        source: std::io::Error,
+    },
+
+    /// The application's folder in the platform's configuration directory could not be resolved or created.
+    #[error(transparent)]
+    Home(Box<InitError>),
+
+    /// The asynchronous runtime shut down before the work handed to a blocking thread could run. Nothing was changed.
+    #[error("cancelled: the runtime shut down before the work could run")]
+    Cancelled,
+}
+
+impl LocationError {
+    /// Builds the [`LocationError::Io`] for a failure against `path`, as [`InitError::io`] does.
+    pub(crate) fn io(path: impl Into<PathBuf>) -> impl FnOnce(std::io::Error) -> Self {
+        move |source| Self::Io { path: path.into(), source }
+    }
+}
+
+impl From<InitError> for LocationError {
+    fn from(error: InitError) -> Self {
+        match error {
+            InitError::AlreadyRunning { holder } => Self::AlreadyRunning { holder },
+            InitError::Io { path, source } => Self::Io { path, source },
+            other => Self::Home(Box::new(other)),
+        }
+    }
+}
+
+impl From<Cancelled> for LocationError {
+    fn from(_: Cancelled) -> Self {
+        Self::Cancelled
+    }
+}
+
 /// Why an operation has no pipeline.
 ///
 /// Every family this crate publishes has a pipeline for every variant it publishes, so the one case left is *"this
@@ -634,6 +749,7 @@ impl InitError {
             Self::InvalidName { .. } => "invalid_name",
             Self::InvalidApp { .. } => "invalid_app",
             Self::AlreadyRunning { .. } => "already_running",
+            Self::LocationUnavailable { .. } => "location_unavailable",
             Self::UnsupportedPlatform { .. } => "unsupported_platform",
             Self::UnpublishedModel { .. } => "unpublished_model",
             Self::UnlistedModel { .. } => "unlisted_model",
@@ -932,6 +1048,7 @@ mod tests {
             (InitError::InvalidName { name: "a/b".to_string(), reason: "r" }, "invalid_name"),
             (InitError::InvalidApp { app: "my app".to_string(), reason: "r" }, "invalid_app"),
             (InitError::AlreadyRunning { holder: None }, "already_running"),
+            (InitError::LocationUnavailable { path: Some(path()) }, "location_unavailable"),
             (
                 InitError::UnsupportedPlatform { dependency: "runtime", os: "plan9", arch: "mips" },
                 "unsupported_platform",

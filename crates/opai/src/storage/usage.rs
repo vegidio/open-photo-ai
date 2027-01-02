@@ -49,7 +49,9 @@ pub(crate) struct Usage {
     map: Mutex<Option<BTreeMap<String, u64>>>,
     /// Held for the length of a write, so two writes cannot land out of order: each snapshots the map under it, so the
     /// last to land is the latest.
-    writing: Mutex<()>,
+    ///
+    /// Holds whether the record is closed, after which nothing is written: see [`close`](Self::close).
+    writing: Mutex<bool>,
     /// Where the time comes from.
     clock: Clock,
     /// How many writes reached the file. Test-only.
@@ -79,7 +81,7 @@ impl Usage {
         Self {
             path: config_dir.join(USAGE_FILE),
             map: Mutex::new(None),
-            writing: Mutex::new(()),
+            writing: Mutex::new(false),
             clock,
             #[cfg(test)]
             writes: std::sync::atomic::AtomicUsize::new(0),
@@ -219,9 +221,17 @@ impl Usage {
             .collect()
     }
 
+    /// Waits for a write under way and stops every later one, for a record whose file is about to be deleted.
+    pub(crate) fn close(&self) {
+        *lock(&self.writing) = true;
+    }
+
     /// Writes the map as it stands, atomically: to a temporary file beside the record, then renamed over it.
     fn write(&self) -> io::Result<()> {
-        let _writing = lock(&self.writing);
+        let closed = lock(&self.writing);
+        if *closed {
+            return Ok(());
+        }
 
         // Snapshotted under the write lock, so of two writes the later one carries every change the earlier did.
         let json = {

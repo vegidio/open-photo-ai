@@ -19,16 +19,18 @@ providers this machine can be asked to run on.
 ### Requirement: The ONNX Runtime is installed on first initialization
 
 Initialization SHALL take an application name and install the ONNX Runtime release this build names, for the running
-platform, into a shared dependency root: the `io.vinicius.ai` directory in the user's configuration directory. Inside
-that root the runtime has a folder of its own, `<dependency>/<version>` (for the 1.30.1 runtime, `onnx/1.30.1`), named
-after the Hugging Face folder it is published in. The folder is created if it does not exist. Initialization SHALL NOT
-complete successfully unless the runtime's files are in place.
+platform, into a dependency root: the `io.vinicius.ai` directory in the storage location (see the `storage-location`
+capability), which is the user's configuration directory unless another was chosen. Inside that root the runtime has a
+folder of its own, `<dependency>/<version>` (for the 1.30.1 runtime, `onnx/1.30.1`), named after the Hugging Face
+folder it is published in. The folder is created if it does not exist. Initialization SHALL NOT complete successfully
+unless the runtime's files are in place.
 
-The dependency root is shared by every application that installs from the same published folders, so that the same
-runtime is installed once per machine rather than once per application. The application name still determines the
-application's own configuration directory: the user's configuration directory joined with `<name>`. That directory
-holds the application's models, caches and settings, and the same name must be passed on every call for them to be
-found again.
+In the default location, the dependency root is shared by every application that installs from the same published
+folders, so that the same runtime is installed once per user rather than once per application. The application name
+still determines the application's own configuration directory: the user's configuration directory joined with `<name>`.
+That directory holds the application's settings and logs. The models and caches are in the folder named `<name>` in the
+storage location, which is the same directory in the default location. The same name must be passed on every call for
+them to be found again.
 
 Initialization SHALL claim the application's configuration directory for this process before it probes the machine's
 hardware, transfers anything or creates anything beneath that directory or the dependency root, and SHALL be refused
@@ -43,8 +45,7 @@ rather than as a contended claim.
 
 - **WHEN** initialization runs with an application name and no runtime is present in the dependency root
 - **THEN** the archive published for the running platform is downloaded, expanded into the runtime's
-  `<dependency>/<version>` folder under `io.vinicius.ai` in the user's configuration directory, and the archive itself
-  is removed
+  `<dependency>/<version>` folder under `io.vinicius.ai` in the storage location, and the archive itself is removed
 - **AND** initialization reports success
 
 #### Scenario: Another application already installed the same runtime
@@ -355,8 +356,13 @@ The application's own library directories SHALL take precedence over any inherit
 they are version-matched to the runtime, and any inherited entries SHALL be preserved rather than
 discarded. A directory SHALL NOT appear on the search path more than once.
 
-The process image SHALL be replaced at most once however many times the entry point runs, and a
-replacement that fails SHALL NOT stop the program: startup continues under the inherited search
+The directories SHALL be those of the storage location in use. When that location is unavailable, the
+step SHALL create nothing in it, SHALL leave the search path as it was, and SHALL report the failure
+without stopping the program.
+
+The process image SHALL be replaced at most once for a given storage location, however many times the
+entry point runs. A process started by an earlier one that used another storage location inherits that
+one's search path, and SHALL establish its own. A replacement that fails SHALL NOT stop the program: startup continues under the inherited search
 path, with the failure reported.
 
 #### Scenario: Establishing the search path before the loader reads it
@@ -378,6 +384,17 @@ path, with the failure reported.
 - **WHEN** replacing the process image fails
 - **THEN** the failure is reported and startup continues
 - **AND** initialization still installs everything the hardware supports
+
+#### Scenario: Restarting after the storage location changed
+
+- **WHEN** the program is restarted by a process that used another storage location, on a platform where the loader
+  reads its search path at process start
+- **THEN** the process runs with the new location's library directories ahead of every inherited entry
+
+#### Scenario: The storage location is unavailable
+
+- **WHEN** the search path is established while the recorded storage location's drive is not connected
+- **THEN** nothing is created at that path, and startup continues with the failure reported
 
 ### Requirement: Initialization reports what it is about to install, before it installs it
 

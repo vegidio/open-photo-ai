@@ -128,6 +128,17 @@ mod tests {
     }
 
     #[test]
+    fn an_unavailable_storage_location_exits_one_naming_it_and_both_remedies() {
+        let error = CliError::from(InitError::LocationUnavailable { path: Some("/Volumes/Photos".into()) });
+
+        assert_eq!(error.exit_code(), 1);
+        let message = error.to_string();
+        for part in ["/Volumes/Photos", "connect its drive", "choose another location in Open Photo AI"] {
+            assert!(message.contains(part), "{message}");
+        }
+    }
+
+    #[test]
     fn a_stopped_run_exits_one_hundred_thirty() {
         let error = CliError::from(InferenceError::Cancelled);
 

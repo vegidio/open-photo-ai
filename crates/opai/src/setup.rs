@@ -15,12 +15,13 @@ use tracing::Instrument as _;
 use crate::cache::{self, CacheMode, Store};
 use crate::deps::{self, ModelTrust, folders};
 use crate::error::InitError;
+use crate::location::{self, Base, Place};
 use crate::progress::{Dependency as Which, OnPlan, OnProgress, Phase, PlannedDependency, Progress};
 use crate::providers::SupportedProviders;
-use crate::sessions::Sessions;
+use crate::sessions::{Sessions, caches};
 use crate::task::spawn_blocking;
 use crate::telemetry::unit::{self, Unit, unit_span};
-use crate::{Inner, Opai, instance};
+use crate::{Inner, Opai, config, instance};
 
 /// What one machine's initialization will install, and where.
 #[derive(Debug, Clone)]
@@ -110,14 +111,78 @@ impl Installed {
 }
 
 impl Opai {
+    /// Everything [`Opai::initialize`] does for the application `base` names before the runtime is loaded: claims its
+    /// folders, recording the claim under `app`, resolves the storage location, finishes what an earlier change of
+    /// location left to delete, and installs what `plan` answers for the location's dependency root.
+    ///
+    /// # Errors
+    ///
+    /// As [`Opai::initialize`], for everything but loading the runtime.
+    pub(crate) async fn install_at(
+        base: &Base,
+        name: &str,
+        app: &str,
+        plan: impl FnOnce(PathBuf) -> Plan,
+        models: ModelTrust,
+        on_progress: Option<OnProgress>,
+        on_plan: Option<OnPlan>,
+    ) -> Result<(Self, Installed), InitError> {
+        // The claim first — before hardware is probed, which `plan` does, and before anything moves. Everything the
+        // claim protects (cache, model installs, runtime, GPU) is past this point; `--version`, `--help` and a
+        // catalogue listing all work while another process holds it.
+        //
+        // A second initialization in *this* process joins the existing claim rather than contending with it.
+        //
+        // The storage location is resolved under it, and refused here where its drive is not connected.
+        let (place, claims) = location::claim(base, app)?;
+        tracing::info!(
+            path = %place.location.parent().display(),
+            default = place.location.is_default(),
+            "using the storage location"
+        );
+
+        // After the claim, so a process of the same user still running an earlier release is never left without the
+        // runtime it loaded. Beside `remove_roaming_dir` in spirit: both delete what an earlier release left behind.
+        // TODO: remove once users have upgraded past this release
+        config::remove_old_install_dirs(&place.dirs.home);
+        // TODO: remove once users have upgraded past this release
+        config::remove_old_listing(&place.dirs.home);
+
+        // What an earlier change of location could not delete, before the runtime is loaded: Windows deletes no library
+        // that is. On a blocking thread, since it can be gigabytes.
+        let (finishing, claimed_as) = (place.clone(), app.to_string());
+        spawn_blocking::<_, InitError, _>(move || location::finish_pending(&finishing, &claimed_as)).await?;
+
+        place.create()?;
+        let plan = plan(place.dirs.root.clone());
+        let engines_dir = place.dirs.data.clone();
+
+        // The plan is reported from inside the install, once, before anything is transferred: sizing what is missing
+        // takes its folder's listing.
+        let installed = Self::install_reporting(name, place, claims, plan, models, on_progress, on_plan).await?;
+
+        // After install (the runtime's version only applies once it is on disk) and before anything can build a
+        // session: a compiled provider artifact is only valid for the runtime that built it.
+        //
+        // On a blocking thread: the common path is a small stamp read, the rare one an unbounded delete of
+        // `engines/`.
+        let app_name = name.to_string();
+        spawn_blocking::<_, InitError, _>(move || {
+            caches::invalidate_for_runtime(&engines_dir, &app_name, &folders::runtime_version())
+        })
+        .await??;
+
+        Ok(installed)
+    }
+
     /// Installs `plan` and opens the run cache beside it, and builds the handle over both.
     ///
     /// The plan is reported to `on_plan` once, before anything is transferred: every dependency this machine will
     /// account for, in install order, with its archive's size. Then each is reported to `on_progress` as it installs,
     /// or once as already installed.
     ///
-    /// `claim` is taken by value, not acquired here: an install literally can't be reached without a claim already in
-    /// hand, for any caller.
+    /// Everything but the claim goes into `place`'s storage location. `claims` is taken by value, not acquired here: an
+    /// install literally can't be reached without a claim already in hand, for any caller.
     ///
     /// # Errors
     ///
@@ -126,8 +191,8 @@ impl Opai {
     /// file error, a full disk included.
     pub(crate) async fn install_reporting(
         name: &str,
-        app_dir: PathBuf,
-        claim: instance::Claim,
+        place: Place,
+        claims: instance::Claims,
         plan: Plan,
         models: ModelTrust,
         on_progress: Option<OnProgress>,
@@ -138,7 +203,8 @@ impl Opai {
         // when it is first awaited, and on a blocking thread for the same reason. A cache that won't open still never
         // fails an otherwise-healthy launch — it degrades to memory, then to none, never an error — and one whose
         // installs fail is simply dropped.
-        let cache_root = app_dir.clone();
+        let data = place.dirs.data.clone();
+        let cache_root = data.clone();
         let opening =
             tokio::spawn(spawn_blocking::<_, InitError, _>(move || Store::open(&cache_root)).in_current_span());
 
@@ -148,7 +214,7 @@ impl Opai {
 
         // Logged here (not inside `Store::open`) because the level depends on the outcome: disk is ordinary,
         // anything else is a slowdown nobody at the keyboard can see otherwise.
-        let cache_dir = app_dir.join(cache::CACHE_DIR);
+        let cache_dir = data.join(cache::CACHE_DIR);
         match cache.mode() {
             CacheMode::Disk => tracing::info!(mode = "disk", path = %cache_dir.display(), "run cache ready"),
             CacheMode::Memory => tracing::warn!(
@@ -166,21 +232,25 @@ impl Opai {
         // Built against the report this exact install produced, and carrying `models` since the one model
         // installer is behind `Sessions`.
         // One record per handle, shared by the sessions that write it and the handle that reads it.
-        let usage = std::sync::Arc::new(crate::storage::Usage::new(&app_dir));
-        let sessions = Sessions::new(
-            app_dir.clone(),
-            name.to_string(),
-            installed.providers(),
-            models,
-            std::sync::Arc::clone(&usage),
-        );
+        let usage = std::sync::Arc::new(crate::storage::Usage::new(&data));
+        let sessions =
+            Sessions::new(data, name.to_string(), installed.providers(), models, std::sync::Arc::clone(&usage));
         // Beside the sessions and on their schedule: what a data pipeline kept for a photograph lives as long as the
         // model that computed it would, and is swept by the same idle rule.
         let retained = std::sync::Arc::new(crate::pipeline::Retained::default());
         crate::pipeline::retained::spawn_sweeper(&retained);
 
-        let inner =
-            Inner { name: name.to_string(), config_dir: app_dir, claim, models, sessions, retained, cache, usage };
+        let inner = Inner {
+            name: name.to_string(),
+            place,
+            claims,
+            models,
+            sessions,
+            retained,
+            cache,
+            usage,
+            changing: std::sync::atomic::AtomicBool::new(false),
+        };
 
         Ok((Self { inner: std::sync::Arc::new(inner) }, installed))
     }
@@ -188,7 +258,8 @@ impl Opai {
 
 #[cfg(test)]
 impl Opai {
-    /// [`Opai::install_reporting`] with nobody to hand the plan to, as the suites install.
+    /// [`Opai::install_reporting`] with nobody to hand the plan to and `app_dir` in the default location, as the suites
+    /// install.
     ///
     /// # Errors
     ///
@@ -201,7 +272,9 @@ impl Opai {
         models: ModelTrust,
         on_progress: Option<OnProgress>,
     ) -> Result<(Self, Installed), InitError> {
-        Self::install_reporting(name, app_dir, claim, plan, models, on_progress, None).await
+        let place = Place::default_at(&app_dir);
+        let claims = instance::Claims::new(claim, None);
+        Self::install_reporting(name, place, claims, plan, models, on_progress, None).await
     }
 }
 
@@ -394,15 +467,6 @@ fn joined<T>(joined: Result<Result<T, InitError>, tokio::task::JoinError>) -> Re
         Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
         Err(_) => Err(InitError::from(crate::task::Cancelled)),
     }
-}
-
-/// The dependency root under the user's configuration directory, created if it is missing.
-///
-/// # Errors
-///
-/// [`InitError::Fs`] if the platform has no configuration directory or the root could not be created.
-pub(crate) fn dependency_root() -> Result<PathBuf, InitError> {
-    Ok(rust_sak::fs::mk_user_config_dir(folders::ROOT, "")?)
 }
 
 /// The version folders of every dependency under `root`, in install order, whether or not they are installed.
