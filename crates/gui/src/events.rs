@@ -70,13 +70,15 @@ pub enum SettingKey {
     Models,
     AutopilotExcluded,
     Quality,
+    Metadata,
+    RemoveLocation,
     AutoDelete,
     AutoDeleteDays,
 }
 
 impl SettingKey {
     /// Every key, in the settings surface's order.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Language,
         Self::RememberWindow,
         Self::Background,
@@ -84,6 +86,8 @@ impl SettingKey {
         Self::Models,
         Self::AutopilotExcluded,
         Self::Quality,
+        Self::Metadata,
+        Self::RemoveLocation,
         Self::AutoDelete,
         Self::AutoDeleteDays,
     ];
@@ -97,6 +101,8 @@ impl SettingKey {
             Self::Models => "models",
             Self::AutopilotExcluded => "autopilotExcluded",
             Self::Quality => "quality",
+            Self::Metadata => "metadata",
+            Self::RemoveLocation => "removeLocation",
             Self::AutoDelete => "autoDelete",
             Self::AutoDeleteDays => "autoDeleteDays",
         }
@@ -112,6 +118,8 @@ impl SettingKey {
             Self::Models => Field::Models,
             Self::AutopilotExcluded => Field::AutopilotExcluded,
             Self::Quality => Field::Quality,
+            Self::Metadata => Field::Metadata,
+            Self::RemoveLocation => Field::RemoveLocation,
             Self::AutoDelete => Field::AutoDelete,
             Self::AutoDeleteDays => Field::AutoDeleteDays,
         }
@@ -346,6 +354,18 @@ mod tests {
         let keyed: Vec<Field> = SettingKey::ALL.into_iter().map(SettingKey::field).collect();
         let unkeyed: Vec<Field> = Field::ALL.into_iter().filter(|field| !keyed.contains(field)).collect();
         assert_eq!(unkeyed, [Field::Analytics]);
+    }
+
+    #[test]
+    fn each_metadata_preference_is_named_when_it_changes() {
+        let before = Settings::default();
+        let metadata = Settings { metadata: opai::export::MetadataChoice::None, ..before };
+        let location = Settings { remove_location: false, ..before };
+
+        for (after, name) in [(metadata, "metadata"), (location, "removeLocation")] {
+            let event = only(|| settings_saved(&changed_settings(&before, &after)), "settings_saved");
+            assert_eq!(fields(&event), BTreeMap::from([("changed", name)]));
+        }
     }
 
     #[test]

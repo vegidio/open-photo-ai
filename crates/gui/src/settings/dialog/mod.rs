@@ -242,7 +242,7 @@ impl Render for SettingsDialog {
             PageId::Enhancements => enhancements::body(&self.draft, &this, cx).into_any_element(),
             PageId::Export => {
                 self.export.sync(&self.draft, window, cx);
-                export::body(&self.export, cx).into_any_element()
+                export::body(&self.export, &self.draft, &this, cx).into_any_element()
             }
             PageId::Storage => {
                 self.storage.sync(&self.draft, window, cx);

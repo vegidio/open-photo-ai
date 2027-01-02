@@ -409,6 +409,21 @@ mod tests {
         ]);
     }
 
+    /// The Export page's metadata strings (`gui-settings`, screen 18d) are in every language.
+    #[test]
+    fn the_export_metadata_strings_are_in_every_locale() {
+        assert_in_every_locale(&[
+            "settings.pages.export.description",
+            "settings.export.metadata.title",
+            "settings.export.metadata.description",
+            "settings.export.metadata.keep",
+            "settings.export.metadata.none",
+            "settings.export.location.title",
+            "settings.export.location.description",
+            "settings.export.location.removed",
+        ]);
+    }
+
     /// The Mask block's help (screen 20a) keeps the design's line break in every language, as the Faces help does.
     #[test]
     fn the_mask_help_is_two_lines_in_every_locale() {

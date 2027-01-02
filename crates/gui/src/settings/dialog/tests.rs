@@ -8,7 +8,7 @@ use opai::{ExecutionProvider, Family, SupportedProviders};
 
 use super::{Closed, SettingsDialog};
 use crate::i18n::Language;
-use opai::export::ExportFormat;
+use opai::export::{ExportFormat, MetadataChoice};
 
 use std::time::{Duration, SystemTime};
 
@@ -759,6 +759,76 @@ fn change_jpeg(dialog: &Entity<SettingsDialog>, cx: &mut VisualTestContext) {
     type_into(dialog, JPEG_ROW, "42", cx);
     leave(cx);
     assert_eq!(jpeg(dialog, cx), Some(42));
+}
+
+/// The draft's two metadata preferences.
+fn metadata(dialog: &Entity<SettingsDialog>, cx: &mut VisualTestContext) -> (MetadataChoice, bool) {
+    let draft = draft(dialog, cx);
+    (draft.metadata, draft.remove_location)
+}
+
+#[gpui::test]
+fn the_metadata_card_is_below_the_qualities_and_changes_only_the_draft_until_save(cx: &mut TestAppContext) {
+    let (dialog, closed, cx) = dialog(rtx(), cx);
+    show(PageId::Export, cx);
+    assert_eq!(metadata(&dialog, cx), (MetadataChoice::Keep, true));
+    let (quality, control) = (
+        bounds("settings-quality-3", cx).unwrap(),
+        bounds("settings-metadata-0", cx).expect("no metadata control"),
+    );
+    assert!(control.top() > quality.bottom(), "the metadata card is not below the qualities");
+
+    click("settings-remove-location", cx);
+    assert_eq!(metadata(&dialog, cx), (MetadataChoice::Keep, false));
+    click("settings-metadata-1", cx);
+    assert_eq!(metadata(&dialog, cx), (MetadataChoice::None, false));
+    assert_eq!(cx.update(|_, cx| settings::get(cx)), Settings::default(), "an edit reached the store");
+
+    click("settings-save", cx);
+    assert!(closed.get());
+    let saved = cx.update(|_, cx| settings::get(cx));
+    assert_eq!((saved.metadata, saved.remove_location), (MetadataChoice::None, false));
+}
+
+#[gpui::test]
+fn cancel_after_changing_the_metadata_preferences_leaves_them(cx: &mut TestAppContext) {
+    let (_, closed, cx) = dialog(rtx(), cx);
+    show(PageId::Export, cx);
+    click("settings-remove-location", cx);
+    click("settings-metadata-1", cx);
+
+    click("settings-cancel", cx);
+
+    assert!(closed.get());
+    assert_eq!(cx.update(|_, cx| settings::get(cx)), Settings::default());
+}
+
+#[gpui::test]
+fn removing_all_metadata_locks_the_location_switch_and_keeping_it_brings_the_choice_back(cx: &mut TestAppContext) {
+    let (dialog, _, cx) = dialog(rtx(), cx);
+    show(PageId::Export, cx);
+    click("settings-remove-location", cx);
+    click("settings-metadata-1", cx);
+
+    click("settings-remove-location", cx);
+    assert_eq!(metadata(&dialog, cx), (MetadataChoice::None, false), "the locked switch changed the choice");
+
+    click("settings-metadata-0", cx);
+    assert_eq!(metadata(&dialog, cx), (MetadataChoice::Keep, false));
+    click("settings-remove-location", cx);
+    assert_eq!(metadata(&dialog, cx), (MetadataChoice::Keep, true), "the switch is still locked");
+}
+
+#[gpui::test]
+fn reset_on_export_restores_the_metadata_preferences(cx: &mut TestAppContext) {
+    let (dialog, _, cx) = dialog(rtx(), cx);
+    show(PageId::Export, cx);
+    click("settings-remove-location", cx);
+    click("settings-metadata-1", cx);
+
+    click("settings-reset", cx);
+
+    assert_eq!(metadata(&dialog, cx), (MetadataChoice::Keep, true));
 }
 
 #[gpui::test]

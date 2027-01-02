@@ -18,7 +18,7 @@ pub enum PageId {
     Enhancements,
     /// Screen 17e: the disk the image cache and the models take, and when unused models are deleted.
     Storage,
-    /// Screen 17d: the quality each lossy export format is written at.
+    /// Screen 18d: the quality each lossy export format is written at, and the metadata exported files keep.
     Export,
 }
 
@@ -71,7 +71,7 @@ pub const PAGES: &[Page] = &[
         icon: icon::UPLOAD,
         title: "settings.pages.export.title",
         description: "settings.pages.export.description",
-        fields: &[Field::Quality],
+        fields: &[Field::Quality, Field::Metadata, Field::RemoveLocation],
     },
 ];
 
@@ -87,6 +87,8 @@ pub enum Field {
     Models,
     AutopilotExcluded,
     Quality,
+    Metadata,
+    RemoveLocation,
     AutoDelete,
     AutoDeleteDays,
 }
@@ -94,7 +96,7 @@ pub enum Field {
 impl Field {
     /// Every field, for the check that each is on exactly one page.
     #[cfg(test)]
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Language,
         Self::RememberWindow,
         Self::Background,
@@ -103,6 +105,8 @@ impl Field {
         Self::Models,
         Self::AutopilotExcluded,
         Self::Quality,
+        Self::Metadata,
+        Self::RemoveLocation,
         Self::AutoDelete,
         Self::AutoDeleteDays,
     ];
@@ -123,6 +127,8 @@ impl Field {
             Self::Models => to.models = from.models,
             Self::AutopilotExcluded => to.autopilot_excluded = from.autopilot_excluded,
             Self::Quality => to.quality = from.quality,
+            Self::Metadata => to.metadata = from.metadata,
+            Self::RemoveLocation => to.remove_location = from.remove_location,
             Self::AutoDelete => to.auto_delete = from.auto_delete,
             Self::AutoDeleteDays => to.auto_delete_days = from.auto_delete_days,
         }
@@ -147,7 +153,7 @@ pub fn page(id: PageId) -> &'static Page {
 
 #[cfg(test)]
 mod tests {
-    use opai::export::ExportFormat;
+    use opai::export::{ExportFormat, MetadataChoice};
     use opai::{ExecutionProvider, Family};
 
     use super::*;
@@ -177,6 +183,8 @@ mod tests {
             models,
             autopilot_excluded,
             quality,
+            metadata: MetadataChoice::None,
+            remove_location: false,
             auto_delete: false,
             auto_delete_days: 90,
             object_removal: crate::removal::prefs::RemovalPrefs {
@@ -241,8 +249,16 @@ mod tests {
     }
 
     #[test]
-    fn resetting_export_empties_only_the_qualities() {
-        assert_eq!(reset(PageId::Export, changed()), Settings { quality: ExportQualities::default(), ..changed() });
+    fn resetting_export_empties_the_qualities_and_keeps_metadata_without_the_location() {
+        assert_eq!(
+            reset(PageId::Export, changed()),
+            Settings {
+                quality: ExportQualities::default(),
+                metadata: MetadataChoice::Keep,
+                remove_location: true,
+                ..changed()
+            }
+        );
     }
 
     #[test]
@@ -254,7 +270,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_copies_exactly_the_ten_surface_fields() {
+    fn merge_copies_exactly_the_twelve_surface_fields() {
         let draft = changed();
         let applied = Settings::default();
 
@@ -269,6 +285,8 @@ mod tests {
                 models: draft.models,
                 autopilot_excluded: draft.autopilot_excluded,
                 quality: draft.quality,
+                metadata: draft.metadata,
+                remove_location: draft.remove_location,
                 auto_delete: draft.auto_delete,
                 auto_delete_days: draft.auto_delete_days,
                 ..applied

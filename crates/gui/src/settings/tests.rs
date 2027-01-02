@@ -100,6 +100,8 @@ fn the_file_is_one_flat_object_in_rust_saks_spellings() {
             "remember_window": true,
             "background": "dotted",
             "analytics": false,
+            "metadata": "keep",
+            "remove_location": true,
             "auto_delete": true,
             "auto_delete_days": 30,
             "tensorrt_asked": true
@@ -412,6 +414,40 @@ fn export_qualities_round_trip_and_an_unusable_one_keeps_the_rest_of_the_file() 
 }
 
 #[test]
+fn the_metadata_preferences_round_trip_and_a_file_without_them_keeps_all_but_the_location() {
+    use opai::export::MetadataChoice;
+
+    let dir = temp_dir();
+    let stored = Stored {
+        settings: Settings { metadata: MetadataChoice::None, remove_location: false, ..Settings::default() },
+        ..Stored::default()
+    };
+    write(dir.path(), &stored).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+    assert_eq!((json["metadata"].clone(), json["remove_location"].clone()), ("none".into(), false.into()));
+    assert_eq!(read(dir.path()).unwrap(), stored);
+
+    let (stored, warnings) = read_with("");
+    assert_eq!(
+        (stored.settings.metadata, stored.settings.remove_location, warnings),
+        (MetadataChoice::Keep, true, 0)
+    );
+}
+
+#[test]
+fn unusable_metadata_preferences_read_as_the_defaults_and_keep_the_rest() {
+    use opai::export::MetadataChoice;
+
+    for bad in ["\"gps\"", "3", "null", "[false]"] {
+        let (stored, warnings) = read_with(&format!(r#""metadata": {bad}, "remove_location": {bad}"#));
+        let settings = stored.settings;
+        assert_eq!((settings.metadata, settings.remove_location), (MetadataChoice::Keep, true), "{bad}");
+        assert_eq!(warnings, 2, "{bad}");
+        assert_eq!((settings.processor, stored.tensorrt_asked), (ExecutionProvider::Cuda, true), "{bad}");
+    }
+}
+
+#[test]
 fn the_auto_delete_preferences_round_trip_and_a_file_without_them_reads_on_and_30() {
     let dir = temp_dir();
     let stored = Stored {
@@ -628,15 +664,20 @@ fn export_choices_round_trip_and_an_unusable_one_keeps_the_rest_of_the_file() {
     let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
     assert_eq!(
         json["export"],
-        serde_json::json!({"prefix": "", "suffix": "-opai", "overwrite": false, "format": "webp", "metadata": "keep", "remove_location": false})
+        serde_json::json!({"prefix": "", "suffix": "-opai", "overwrite": false, "format": "webp"})
     );
     assert_eq!(read(dir.path()).unwrap(), stored);
 
     // A malformed field costs only itself, and a record of the wrong shape only the record.
-    let (stored, warnings) =
-        read_with(r#""export": {"format": "bogus", "suffix": "-opai", "overwrite": "yes", "metadata": 3}"#);
+    let (stored, warnings) = read_with(r#""export": {"format": "bogus", "suffix": "-opai", "overwrite": "yes"}"#);
     assert_eq!(stored.export, ExportChoices { suffix: "-opai".into(), ..ExportChoices::default() });
-    assert_eq!(warnings, 3);
+    assert_eq!(warnings, 2);
+    // The metadata choices an earlier export dialog kept here are ignored: they are the Settings dialog's now.
+    let (stored, warnings) =
+        read_with(r#""export": {"suffix": "-opai", "metadata": "none", "remove_location": false}"#);
+    assert_eq!(stored.export, ExportChoices { suffix: "-opai".into(), ..ExportChoices::default() });
+    assert_eq!((stored.settings.metadata, stored.settings.remove_location), (Default::default(), true));
+    assert_eq!(warnings, 0);
     let (stored, warnings) = read_with(r#""export": 5"#);
     assert_eq!((stored.export, warnings), (ExportChoices::default(), 1));
     assert_eq!((stored.settings.processor, stored.tensorrt_asked), (ExecutionProvider::Cuda, true));

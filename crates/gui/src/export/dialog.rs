@@ -8,7 +8,8 @@
 //! typed. Every name is asked of `opai::export::name_for` on each render.
 //!
 //! **The settings column writes as it changes**, through [`settings::update_export`], except the quality: that is a
-//! draft seeded from `Settings::quality` when the dialog opens, which closing discards and Save commits.
+//! draft seeded from `Settings::quality` when the dialog opens, which closing discards and Save commits. The metadata
+//! the files keep is not chosen here: it is the Settings dialog's, read when Save is pressed.
 //!
 //! **Save runs the queue** ([`run_batch`]): one file at a time, in queue order, each read at its turn (its record, its
 //! list, its framing, its face choice and the processor), and written with what Save was pressed with
@@ -30,12 +31,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::base::slider::{SliderEvent, SliderState};
-use gpui_kit::base::{CheckboxState, Placement, Scrollbar, TooltipOverlay};
+use gpui_kit::base::{Placement, Scrollbar, TooltipOverlay};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use opai::export::{ExportFormat, FormatChoice, MetadataChoice};
+use opai::export::{ExportFormat, FormatChoice};
 use opai::{CancellationToken, Family};
 use rust_i18n::t;
 
@@ -55,7 +56,7 @@ use crate::reveal::show_in_key;
 use crate::settings::{self, export::ExportQualities};
 use crate::theme::{ActiveAppTheme, RADIUS_LG, RADIUS_SM, TEXT_13};
 use crate::ui::tooltip::{self, Align, HoverOptions, Tone};
-use crate::ui::{Button, ButtonVariant, Checkbox, Input, Progress, Select, SelectItem, Slider, Switch, modal};
+use crate::ui::{Button, ButtonVariant, Input, Progress, Select, SelectItem, Slider, Switch, modal};
 
 /// The card's width.
 const WIDTH: Pixels = px(1120.0);
@@ -384,18 +385,19 @@ impl ExportDialog {
         let choices = settings::export_choices(cx);
         let naming = choices.naming();
         let numbered = batch::colliding(self.batch.queue(), &naming, choices.folder.as_deref());
+        let preferences = settings::get(cx);
         let snapshot = Snapshot {
             naming,
             folder: choices.folder.clone(),
             overwrite: choices.overwrite,
-            qualities: settings::get(cx).quality,
-            metadata: choices.metadata,
-            remove_location: choices.remove_location,
+            qualities: preferences.quality,
+            metadata: preferences.metadata,
+            remove_location: preferences.remove_location,
             numbered,
         };
 
         let file_count = self.batch.queue().len();
-        crate::events::export_started(file_count, choices.format, settings::get(cx).processor);
+        crate::events::export_started(file_count, choices.format, preferences.processor);
         // From here, `export_finished` is sent however the batch ends, even if its task is dropped before it runs.
         let finishing = Finishing::new(file_count);
         self.batch.start();

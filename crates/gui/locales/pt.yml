@@ -30,7 +30,7 @@ settings:
       description: "O modelo com que cada melhoria começa e se o piloto automático pode sugeri-la. O que estiver desligado ainda pode ser adicionado manualmente."
     export:
       title: "Exportação"
-      description: "Qualidade para os formatos com perdas. Valores menores geram arquivos menores; as escalas não são comparáveis entre formatos."
+      description: "Qualidade para os formatos com perdas. Valores menores geram arquivos menores; as escalas não são comparáveis entre formatos. Também define quais metadados os arquivos exportados mantêm."
     storage:
       title: "Armazenamento"
       description: "Espaço em disco usado pelos modelos baixados e pelo cache de imagens."
@@ -69,6 +69,15 @@ settings:
     webp:
       title: "WEBP"
     valueLabel: "Qualidade %{format}"
+    metadata:
+      title: "Metadados"
+      description: "Dados EXIF, IPTC e XMP copiados do arquivo original."
+      keep: "Manter todos"
+      none: "Remover todos"
+    location:
+      title: "Remover localização"
+      description: "Remove as coordenadas GPS, os nomes de lugares e os dados do fabricante da câmera (MakerNote), que podem conter a localização. Todo o resto é mantido."
+      removed: "Já removida com o restante dos metadados."
   app:
     language:
       title: "Idioma"
@@ -425,11 +434,6 @@ export:
       title: "Salvar em"
       original: "Pasta original"
       browse: "Procurar..."
-    metadata:
-      title: "Metadados"
-      keep: "Manter todos"
-      none: "Remover todos"
-      removeLocation: "Remover localização"
   queue:
     title: "Fila (%{count})"
     pipelineOrder: "na ordem de processamento"

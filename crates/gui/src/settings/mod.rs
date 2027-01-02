@@ -3,8 +3,8 @@
 //! They are GUI preferences - the CLI takes `--autopilot` per invocation and stores nothing - so the file is this
 //! crate's, not `opai`'s. Autopilot, the processor, the canvas's comparison, the language, whether the window reopens
 //! where it was, the canvas's background, the analytics choice, each enhancement's default model, the Autopilot
-//! exclusions, each lossy export format's quality, and whether and after how many days unused models are deleted are
-//! stored: every field of the Settings dialog.
+//! exclusions, each lossy export format's quality, whether exports keep their metadata and its location, and whether and
+//! after how many days unused models are deleted are stored: every field of the Settings dialog.
 //!
 //! The Settings dialog edits a draft of these ([`dialog`]), which reaches this store only through [`update`] on Save.
 //!
@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex};
 
 use gpui_kit::{App, AppContext, Context, Global, Subscription, Window};
 use opai::ExecutionProvider;
+use opai::export::MetadataChoice;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use self::enhancements::{AutopilotExcluded, ModelChoices};
@@ -114,6 +115,15 @@ pub struct Settings {
         skip_serializing_if = "ExportQualities::is_empty"
     )]
     pub quality: ExportQualities,
+    /// Whether exported files keep their source's metadata. All of it unless the user chose otherwise. Read by the export
+    /// dialog when a batch starts. Read leniently: see [`lenient_metadata`].
+    #[serde(deserialize_with = "lenient_metadata")]
+    pub metadata: MetadataChoice,
+    /// Whether the metadata kept leaves out where the photograph was taken. On unless the user turned it off. Means
+    /// nothing while [`Self::metadata`] is [`None`](MetadataChoice::None), and is kept for when it is not. Read
+    /// leniently: see [`lenient_remove_location`].
+    #[serde(deserialize_with = "lenient_remove_location")]
+    pub remove_location: bool,
     /// Whether installed models unused for [`Self::auto_delete_days`] are deleted, once per launch after setup. On
     /// unless the user turned it off. Read leniently: see [`storage::lenient_auto_delete`].
     #[serde(deserialize_with = "storage::lenient_auto_delete")]
@@ -146,6 +156,8 @@ impl Default for Settings {
             models: ModelChoices::default(),
             autopilot_excluded: AutopilotExcluded::default(),
             quality: ExportQualities::default(),
+            metadata: MetadataChoice::default(),
+            remove_location: true,
             auto_delete: storage::AUTO_DELETE,
             auto_delete_days: storage::AUTO_DELETE_DAYS,
             object_removal: RemovalPrefs::default(),
@@ -229,6 +241,17 @@ fn lenient_analytics<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool,
     lenient_or(deserializer, true, "analytics choice")
 }
 
+/// Reads the stored metadata choice, answering anything [`MetadataChoice`] does not spell with keeping it and a warning.
+fn lenient_metadata<'de, D: Deserializer<'de>>(deserializer: D) -> Result<MetadataChoice, D::Error> {
+    lenient_or(deserializer, MetadataChoice::default(), "metadata choice")
+}
+
+/// Reads the stored choice to remove the location, answering anything but a boolean with on and a warning: a value that
+/// cannot be read must not put the location in a file.
+fn lenient_remove_location<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    lenient_or(deserializer, true, "location choice")
+}
+
 /// Reads the stored choice to remember the window, answering anything but a boolean with on and a warning.
 fn lenient_remember_window<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
     lenient_or(deserializer, true, "window choice")
@@ -256,9 +279,10 @@ where
 
 /// The file's shape: the preferences, flattened, beside the record of the TensorRT question. `gui-settings.json` stays
 /// one flat object, `{ "autopilot": .., "processor": .., "preview_mode": .., "language": .., "remember_window": ..,
-/// "background": .., "analytics": .., "models": {..}, "autopilot_excluded": [..], "quality": {..}, "auto_delete": ..,
-/// "auto_delete_days": .., "tensorrt_asked": .., "export": {..}, "window": {..} }`, the models, the exclusions, the
-/// qualities, the export dialog's choices and the window's placement written only while they hold something.
+/// "background": .., "analytics": .., "models": {..}, "autopilot_excluded": [..], "quality": {..}, "metadata": ..,
+/// "remove_location": .., "auto_delete": .., "auto_delete_days": .., "tensorrt_asked": .., "export": {..},
+/// "window": {..} }`, the models, the exclusions, the qualities, the export dialog's choices and the window's
+/// placement written only while they hold something.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Stored {

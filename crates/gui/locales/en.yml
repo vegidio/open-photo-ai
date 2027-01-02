@@ -26,7 +26,7 @@ settings:
       description: "The model each enhancement starts with, and whether Autopilot may suggest it. Anything switched off can still be added by hand."
     export:
       title: "Export"
-      description: "Quality for the lossy formats. Lower values produce smaller files; the scales are not comparable between formats."
+      description: "Quality for the lossy formats. Lower values produce smaller files; the scales are not comparable between formats. Also sets what metadata exported files keep."
     storage:
       title: "Storage"
       description: "Disk space used by downloaded models and by the image cache."
@@ -65,6 +65,15 @@ settings:
     webp:
       title: "WEBP"
     valueLabel: "%{format} quality"
+    metadata:
+      title: "Metadata"
+      description: "EXIF, IPTC and XMP data copied from the original file."
+      keep: "Keep all"
+      none: "Remove all"
+    location:
+      title: "Remove location"
+      description: "Strips GPS coordinates, place names and the camera's maker note, which can contain the location. Everything else is kept."
+      removed: "Already removed with the rest of the metadata."
   app:
     language:
       title: "Language"
@@ -412,11 +421,6 @@ export:
       title: "Save to"
       original: "Original directory"
       browse: "Browse..."
-    metadata:
-      title: "Metadata"
-      keep: "Keep all"
-      none: "Remove all"
-      removeLocation: "Remove location"
   queue:
     title: "Queue (%{count})"
     pipelineOrder: "in pipeline order"

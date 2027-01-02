@@ -26,7 +26,7 @@ settings:
       description: "各補正が最初に使うモデルと、自動補正がそれを提案してよいかどうか。オフにしたものも手動で追加できます。"
     export:
       title: "書き出し"
-      description: "非可逆形式の品質。値を下げるとファイルが小さくなります。形式が異なると目盛りは比較できません。"
+      description: "非可逆形式の品質。値を下げるとファイルが小さくなります。形式が異なると目盛りは比較できません。書き出したファイルに残すメタデータもここで設定します。"
     storage:
       title: "ストレージ"
       description: "ダウンロードしたモデルと画像キャッシュが使用しているディスク容量です。"
@@ -65,6 +65,15 @@ settings:
     webp:
       title: "WEBP"
     valueLabel: "%{format} の品質"
+    metadata:
+      title: "メタデータ"
+      description: "元のファイルからコピーされる EXIF、IPTC、XMP データ。"
+      keep: "すべて保持"
+      none: "すべて削除"
+    location:
+      title: "位置情報を削除"
+      description: "GPS 座標、地名、および位置情報を含む可能性があるカメラのメーカーノートを削除します。それ以外はすべて保持されます。"
+      removed: "ほかのメタデータと一緒にすでに削除されています。"
   app:
     language:
       title: "言語"
@@ -403,11 +412,6 @@ export:
       title: "保存先"
       original: "元のフォルダ"
       browse: "参照..."
-    metadata:
-      title: "メタデータ"
-      keep: "すべて保持"
-      none: "すべて削除"
-      removeLocation: "位置情報を削除"
   queue:
     title: "キュー (%{count})"
     pipelineOrder: "パイプライン順"

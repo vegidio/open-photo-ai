@@ -14,6 +14,9 @@
 //! share the control's whole width, each 32px tall with its 15px icon and its name in 13px text, on a `background` tray
 //! padded 4px and rounded 8px. An item can be disabled on its own ([`Segment::disabled`]): it fades to 50%, takes no
 //! press, and keeps its tooltip, which says why.
+//!
+//! An item without an icon ([`Segment::text`]) is for a labelled control, as the Settings dialog's Metadata (screen 18d)
+//! is: 28px tall, and never narrower than its name, so a longer translation widens the control instead of being cut.
 
 use std::rc::Rc;
 
@@ -37,13 +40,17 @@ const ICON: Pixels = px(18.0);
 const LABELLED_INSET: Pixels = px(4.0);
 /// A labelled item's height.
 const LABELLED_HEIGHT: Pixels = px(32.0);
+/// A labelled item's height when it has no icon.
+const TEXT_HEIGHT: Pixels = px(28.0);
+/// A text-only item's horizontal padding.
+const TEXT_PADDING: Pixels = px(8.0);
 /// A labelled item's icon.
 const LABELLED_ICON: Pixels = px(15.0);
 
-/// One choice: its value, its icon's asset path, its announced name, and the tooltip shown over it, if any.
+/// One choice: its value, its icon's asset path, if it has one, its announced name, and the tooltip shown over it, if any.
 pub struct Segment<T> {
     pub value: T,
-    pub icon: &'static str,
+    pub icon: Option<&'static str>,
     pub label: SharedString,
     pub tooltip: Option<SharedString>,
     /// Unavailable on its own, while the rest of the control is not.
@@ -53,7 +60,12 @@ pub struct Segment<T> {
 impl<T> Segment<T> {
     /// An available item.
     pub fn new(value: T, icon: &'static str, label: impl Into<SharedString>, tooltip: Option<SharedString>) -> Self {
-        Self { value, icon, label: label.into(), tooltip, disabled: false }
+        Self { value, icon: Some(icon), label: label.into(), tooltip, disabled: false }
+    }
+
+    /// An available item that is only its name, for a [labelled](SegmentedControl::labelled) control.
+    pub fn text(value: T, label: impl Into<SharedString>) -> Self {
+        Self { value, icon: None, label: label.into(), tooltip: None, disabled: false }
     }
 }
 
@@ -121,6 +133,8 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
                 let ring = keyboard_focused(&focus, window);
                 let value = segment.value;
                 let item_disabled = disabled || segment.disabled;
+                let text_only = segment.icon.is_none();
+                let icon = segment.icon.map(|path| Icon::default().path(path));
                 let id = self.id.clone();
 
                 let item = Toggle::new(index)
@@ -147,11 +161,12 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
                             .items_center()
                             .justify_center()
                             .gap(px(6.0))
-                            .h(LABELLED_HEIGHT)
+                            .h(if text_only { TEXT_HEIGHT } else { LABELLED_HEIGHT })
+                            .when(text_only, |item| item.px(TEXT_PADDING).whitespace_nowrap())
                             .text_size(TEXT_13)
-                            .child(Icon::default().path(segment.icon).size(LABELLED_ICON))
+                            .children(icon.map(|icon| icon.size(LABELLED_ICON)))
                             .child(segment.label.clone()),
-                        false => item.w(ITEM_WIDTH).h(ITEM_HEIGHT).child(Icon::default().path(segment.icon).size(ICON)),
+                        false => item.w(ITEM_WIDTH).h(ITEM_HEIGHT).children(icon.map(|icon| icon.size(ICON))),
                     })
                     // A disabled item keeps its tooltip, which says why it is unavailable; a disabled control does not.
                     .when_some(segment.tooltip.filter(|_| !disabled), |this, text| {
@@ -160,7 +175,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
 
                 let item = focus_ring(item, ring, theme.transparent, window, cx);
                 match labelled {
-                    true => div().flex_1().min_w_0().child(item).into_any_element(),
+                    true => div().flex_1().when(!text_only, |this| this.min_w_0()).child(item).into_any_element(),
                     false => item.into_any_element(),
                 }
             }));
@@ -206,6 +221,21 @@ mod tests {
     #[gpui::test]
     fn clicking_an_item_reports_its_value(cx: &mut TestAppContext) {
         assert_eq!(click_second(false, cx), [2]);
+    }
+
+    #[gpui::test]
+    fn a_text_only_control_is_28px_tall_items_and_reports_the_one_chosen(cx: &mut TestAppContext) {
+        let (reported, cx) = crate::ui::test_harness(cx, move |reported: Reported<u8>| {
+            SegmentedControl::new("words", vec![Segment::text(1, "Keep all"), Segment::text(2, "Remove all")])
+                .labelled()
+                .selected(Some(1))
+                .on_change(move |value, _, _| reported.borrow_mut().push(*value))
+        });
+        let second = cx.debug_bounds("words-1").expect("the second item is not drawn");
+        assert_eq!(second.size.height, px(28.0));
+
+        cx.simulate_click(second.center(), Modifiers::default());
+        assert_eq!(reported.take(), [2]);
     }
 
     #[gpui::test]

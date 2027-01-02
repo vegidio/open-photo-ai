@@ -207,45 +207,41 @@ fn save_at_a_webp_draft_of_seventy_commits_it_and_writes_at_seventy(cx: &mut Tes
 }
 
 #[gpui::test]
-fn the_metadata_select_and_the_location_checkbox_are_remembered_and_the_export_written_with_them(
-    cx: &mut TestAppContext,
-) {
+fn the_dialog_offers_no_metadata_choice_and_exports_with_the_defaults(cx: &mut TestAppContext) {
     let (scripted, cx) = manual(&["/p/a.jpg"], cx);
     open(cx);
-    assert_eq!((choices(cx).metadata, choices(cx).remove_location), (MetadataChoice::Keep, false));
-    assert!(cx.debug_bounds("export-metadata-card").is_some(), "the metadata card is not drawn");
-    assert!(cx.debug_bounds("export-remove-location").is_some(), "the location checkbox is not drawn");
-
-    press("export-remove-location", cx);
-    assert_eq!((choices(cx).metadata, choices(cx).remove_location), (MetadataChoice::Keep, true));
+    for selector in ["export-metadata-card", "export-metadata-trigger", "export-remove-location"] {
+        assert!(cx.debug_bounds(selector).is_none(), "{selector} is drawn");
+    }
 
     press("export-save", cx);
     scripted.last_export(|asked| {
-        assert_eq!(asked.request.metadata, MetadataChoice::Keep);
-        assert!(asked.request.remove_location, "the export was not asked to leave out the location");
+        assert_eq!((asked.request.metadata, asked.request.remove_location), (MetadataChoice::Keep, true));
     });
 }
 
 #[gpui::test]
-fn removing_all_metadata_makes_the_location_checkbox_unavailable_but_remembered(cx: &mut TestAppContext) {
+fn an_export_follows_the_location_preference_in_settings(cx: &mut TestAppContext) {
     let (scripted, cx) = manual(&["/p/a.jpg"], cx);
-    cx.update(|_, cx| settings::update_export(cx, |choices| choices.remove_location = true));
+    cx.update(|_, cx| settings::update(cx, |settings| settings.remove_location = false));
     open(cx);
-
-    press("export-metadata-trigger", cx);
-    press("export-metadata-item-1", cx);
-    assert_eq!(choices(cx).metadata, MetadataChoice::None);
-
-    press("export-remove-location", cx);
-    assert!(choices(cx).remove_location, "the unavailable checkbox changed the choice");
-
-    press("export-metadata-trigger", cx);
-    press("export-metadata-item-0", cx);
-    assert_eq!((choices(cx).metadata, choices(cx).remove_location), (MetadataChoice::Keep, true));
-
-    press("export-metadata-trigger", cx);
-    press("export-metadata-item-1", cx);
     press("export-save", cx);
+    scripted.last_export(|asked| {
+        assert_eq!((asked.request.metadata, asked.request.remove_location), (MetadataChoice::Keep, false));
+    });
+}
+
+#[gpui::test]
+fn every_file_follows_the_metadata_preference_saved_when_the_batch_started(cx: &mut TestAppContext) {
+    let (scripted, cx) = manual(&["/p/a.jpg", "/p/b.jpg"], cx);
+    cx.update(|_, cx| settings::update(cx, |settings| settings.metadata = MetadataChoice::None));
+    open(cx);
+    press("export-save", cx);
+    scripted.last_export(|asked| assert_eq!(asked.request.metadata, MetadataChoice::None));
+
+    cx.update(|_, cx| settings::update(cx, |settings| settings.metadata = MetadataChoice::Keep));
+    answer(&scripted, exported("a.png"), cx);
+    assert_eq!(scripted.export_count(), 2);
     scripted.last_export(|asked| assert_eq!(asked.request.metadata, MetadataChoice::None));
 }
 
@@ -692,9 +688,6 @@ fn the_settings_are_unavailable_while_running(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("export-format-item-0").is_none(), "the format select opened");
     press("export-location-trigger", cx);
     assert!(cx.debug_bounds("export-location-item-0").is_none(), "the location select opened");
-    press("export-metadata-trigger", cx);
-    assert!(cx.debug_bounds("export-metadata-item-0").is_none(), "the metadata select opened");
-    press("export-remove-location", cx);
     let slider = cx.debug_bounds("export-quality").expect("the slider is drawn");
     cx.simulate_click(point(slider.right() - px(24.0 + 10.0 + 100.0), slider.center().y), Modifiers::default());
     cx.run_until_parked();

@@ -1,23 +1,24 @@
 //! What the export dialog's settings column remembers across launches: the filename's affixes, the folder, whether to
-//! overwrite, the format, the metadata and whether to remove the location.
+//! overwrite and the format.
 //!
 //! Stored in the GUI settings file beside [`Settings`](crate::settings::Settings), not inside it (see
 //! [`settings::export_choices`](crate::settings::export_choices)), and written as each choice changes rather than
 //! drafted: the queue's names are drawn from these values, and a queue that did not follow them would show names that
-//! will not be written. The quality is not one of them: it is `Settings::quality`, which the Settings dialog edits.
+//! will not be written. The quality and the metadata are not among them: they are [`Settings`](crate::settings::Settings)'
+//! own, which the Settings dialog edits.
 //!
 //! Read leniently, field by field: a value this build cannot use is logged and reads as that field's default, and costs
 //! the file nothing else.
 
 use std::path::PathBuf;
 
-use opai::export::{ExportFormat, FormatChoice, MetadataChoice, Naming};
+use opai::export::{ExportFormat, FormatChoice, Naming};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::settings::lenient_or;
 
 /// The export dialog's remembered choices. The defaults are a user who never chose: no affixes, the original
-/// directory, overwriting off, PNG and every piece of metadata kept, the location included.
+/// directory, overwriting off and PNG.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExportChoices {
@@ -37,13 +38,6 @@ pub struct ExportChoices {
     /// The format every file is written in, or Preserve.
     #[serde(deserialize_with = "lenient_format")]
     pub format: FormatChoice,
-    /// Whether each file keeps its source's metadata. A file written before there was a choice reads as keeping it.
-    #[serde(deserialize_with = "lenient_metadata")]
-    pub metadata: MetadataChoice,
-    /// Whether the metadata kept leaves out where the photograph was taken. Means nothing while
-    /// [`metadata`](Self::metadata) is [`None`](MetadataChoice::None), and is kept for when it is not.
-    #[serde(deserialize_with = "lenient_remove_location")]
-    pub remove_location: bool,
 }
 
 /// The format of a user who never chose.
@@ -57,8 +51,6 @@ impl Default for ExportChoices {
             folder: None,
             overwrite: false,
             format: DEFAULT_FORMAT,
-            metadata: MetadataChoice::default(),
-            remove_location: false,
         }
     }
 }
@@ -109,16 +101,6 @@ fn lenient_format<'de, D: Deserializer<'de>>(deserializer: D) -> Result<FormatCh
     lenient_or(deserializer, DEFAULT_FORMAT, "export format")
 }
 
-/// The metadata choice: a word [`MetadataChoice`] reads, and anything else reads as keeping it all.
-fn lenient_metadata<'de, D: Deserializer<'de>>(deserializer: D) -> Result<MetadataChoice, D::Error> {
-    lenient_or(deserializer, MetadataChoice::default(), "export metadata choice")
-}
-
-/// Removing the location: on only for `true`, and anything but a boolean reads as off.
-fn lenient_remove_location<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    lenient_or(deserializer, false, "export location choice")
-}
-
 /// The whole record: an object read field by field, every field leniently, and anything else reads as the defaults.
 pub(crate) fn lenient_choices<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ExportChoices, D::Error> {
     lenient_or(deserializer, ExportChoices::default(), "export choices")
@@ -143,7 +125,6 @@ mod tests {
         assert_eq!((defaults.prefix.as_str(), defaults.suffix.as_str()), ("", ""));
         assert_eq!((defaults.folder, defaults.overwrite), (None, false));
         assert_eq!(defaults.format, FormatChoice::Format(ExportFormat::Png));
-        assert_eq!((defaults.metadata, defaults.remove_location), (MetadataChoice::Keep, false));
         assert_eq!(read("{}"), ExportChoices::default());
     }
 
@@ -155,23 +136,20 @@ mod tests {
             folder: Some("/exports".into()),
             overwrite: true,
             format: FormatChoice::Preserve,
-            metadata: MetadataChoice::None,
-            remove_location: true,
         };
         let json = serde_json::to_value(&choices).unwrap();
         assert_eq!(
             json,
-            serde_json::json!({"prefix": "new-", "suffix": "-opai", "folder": "/exports", "overwrite": true, "format": "preserve", "metadata": "none", "remove_location": true})
+            serde_json::json!({"prefix": "new-", "suffix": "-opai", "folder": "/exports", "overwrite": true, "format": "preserve"})
         );
         assert_eq!(read(&json.to_string()), choices);
     }
 
     #[test]
     fn each_unusable_field_reads_as_its_default_and_keeps_the_others() {
-        let others = r#""prefix": "a-", "suffix": "-b", "folder": "/out", "overwrite": true, "format": "webp", "metadata": "none", "remove_location": true"#;
+        let others = r#""prefix": "a-", "suffix": "-b", "folder": "/out", "overwrite": true, "format": "webp""#;
         let good = read(&format!("{{{others}}}"));
         assert_eq!(good.format, FormatChoice::Format(ExportFormat::Webp));
-        assert_eq!(good.metadata, MetadataChoice::None);
 
         for (field, check) in [
             (r#""prefix": 7"#, &(|c: &ExportChoices| c.prefix.is_empty()) as &dyn Fn(&ExportChoices) -> bool),
@@ -182,10 +160,6 @@ mod tests {
             (r#""overwrite": 1"#, &|c: &ExportChoices| !c.overwrite),
             (r#""format": "jpg""#, &|c: &ExportChoices| c.format == DEFAULT_FORMAT),
             (r#""format": 4"#, &|c: &ExportChoices| c.format == DEFAULT_FORMAT),
-            (r#""metadata": "gps""#, &|c: &ExportChoices| c.metadata == MetadataChoice::Keep),
-            (r#""metadata": false"#, &|c: &ExportChoices| c.metadata == MetadataChoice::Keep),
-            (r#""metadata": "no-location""#, &|c: &ExportChoices| c.metadata == MetadataChoice::Keep),
-            (r#""remove_location": "yes""#, &|c: &ExportChoices| !c.remove_location),
         ] {
             // The bad field is written last, so it replaces the good one.
             let choices = read(&format!("{{{others}, {field}}}"));
@@ -197,8 +171,6 @@ mod tests {
                     each.folder == good.folder,
                     each.overwrite == good.overwrite,
                     each.format == good.format,
-                    each.metadata == good.metadata,
-                    each.remove_location == good.remove_location,
                 ]
             };
             let broken = untouched(&choices).iter().filter(|same| !**same).count();
@@ -207,12 +179,12 @@ mod tests {
     }
 
     #[test]
-    fn a_record_written_before_the_metadata_choice_keeps_everything_and_its_other_choices() {
-        let choices = read(r#"{"prefix": "a-", "overwrite": true, "format": "jpeg"}"#);
+    fn a_record_with_the_metadata_choices_it_once_held_keeps_its_others_and_drops_them() {
+        let choices = read(r#"{"prefix": "a-", "overwrite": true, "metadata": "none", "remove_location": true}"#);
 
-        assert_eq!((choices.metadata, choices.remove_location), (MetadataChoice::Keep, false));
-        assert_eq!((choices.prefix.as_str(), choices.overwrite), ("a-", true));
-        assert_eq!(choices.format, FormatChoice::Format(ExportFormat::Jpeg));
+        assert_eq!(choices, ExportChoices { prefix: "a-".into(), overwrite: true, ..ExportChoices::default() });
+        let json = serde_json::to_value(&choices).unwrap();
+        assert!(json.get("metadata").is_none() && json.get("remove_location").is_none(), "{json}");
     }
 
     #[test]

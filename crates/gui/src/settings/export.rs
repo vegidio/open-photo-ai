@@ -1,4 +1,5 @@
-//! Screen 17d, the Export page: one row per lossy export format, each a slider and a box its quality can be typed into.
+//! Screen 18d, the Export page: one row per lossy export format, each a slider and a box its quality can be typed into,
+//! then what metadata exported files keep.
 //!
 //! Also the preference the page edits, as [`Settings`] stores it: [`ExportQualities`]. No format vocabulary of this
 //! crate's own: which formats take a quality, their bounds and where each starts are [`opai::export::capabilities`]'s.
@@ -10,15 +11,16 @@ use std::sync::LazyLock;
 use gpui_kit::base::slider::{SliderEvent, SliderState};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
-use opai::export::{ExportFormat, ExportFormats, QualityRange, capabilities};
+use opai::export::{ExportFormat, ExportFormats, MetadataChoice, QualityRange, capabilities};
 use rust_i18n::t;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::Settings;
 use super::dialog::SettingsDialog;
-use super::rows::{CommittedBox, card, parse_clamped};
-use crate::ui::{Input, Slider};
+use super::rows::{CommittedBox, card, edit, parse_clamped, row, switch};
+use crate::theme::ActiveAppTheme;
+use crate::ui::{Input, Segment, SegmentedControl, Slider};
 
 /// How many formats an export can be written in: [`ExportFormat::ALL`]'s length.
 const FORMATS: usize = ExportFormat::ALL.len();
@@ -241,6 +243,8 @@ const NAME_COLUMN: Pixels = px(72.0);
 const BOX_COLUMN: Pixels = px(56.0);
 /// A row's height.
 const ROW_HEIGHT: Pixels = px(56.0);
+/// The Metadata control's width, which a translation too long for it widens.
+const METADATA_WIDTH: Pixels = px(200.0);
 
 /// What `format` is called: its catalogue name where one exists, which the four lossy formats all have, and its own
 /// spelling in capitals where none does, so a format a later `opai` publishes a quality for gets a readable row before
@@ -258,9 +262,99 @@ fn format_name_in(language: &str, name: &str) -> String {
         .map_or_else(|| name.to_uppercase(), std::borrow::Cow::into_owned)
 }
 
-/// The page: one card, one row per format that takes a quality.
-pub fn body(controls: &ExportControls, cx: &App) -> impl IntoElement {
-    card(controls.rows.iter().enumerate().map(|(index, row)| quality_row(index, row, cx)), cx)
+/// The page: a card with one row per format that takes a quality, then the metadata card, drawn from `draft` and
+/// writing to it through `dialog`.
+pub fn body(
+    controls: &ExportControls,
+    draft: &Settings,
+    dialog: &WeakEntity<SettingsDialog>,
+    cx: &App,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_5()
+        .child(card(controls.rows.iter().enumerate().map(|(index, row)| quality_row(index, row, cx)), cx))
+        .child(card([metadata_row(draft, dialog, cx), location_row(draft, dialog, cx)], cx))
+}
+
+/// Whether exported files keep their source's metadata. The colour profile is kept either way, so it is not offered.
+fn metadata_row(draft: &Settings, dialog: &WeakEntity<SettingsDialog>, cx: &App) -> AnyElement {
+    let segments = MetadataChoice::ALL
+        .into_iter()
+        .map(|choice| {
+            let label = match choice {
+                MetadataChoice::Keep => t!("settings.export.metadata.keep"),
+                MetadataChoice::None => t!("settings.export.metadata.none"),
+            };
+            Segment::text(choice, label.to_string())
+        })
+        .collect();
+    let control = div().flex_none().min_w(METADATA_WIDTH).child(
+        SegmentedControl::new("settings-metadata", segments)
+            .labelled()
+            .selected(Some(draft.metadata))
+            .on_change({
+                let dialog = dialog.clone();
+                move |metadata, _, cx| {
+                    let metadata = *metadata;
+                    edit(&dialog, cx, |draft| draft.metadata = metadata);
+                }
+            }),
+    );
+
+    row(
+        t!("settings.export.metadata.title").to_string(),
+        t!("settings.export.metadata.description").to_string(),
+        control,
+        cx,
+    )
+}
+
+/// How the Remove location row is shown.
+#[derive(Debug, PartialEq, Eq)]
+struct LocationDisplay {
+    /// Whether the switch is on.
+    on: bool,
+    /// Whether the switch is unavailable and the row's label dimmed.
+    locked: bool,
+    /// The translation key of the line under the label.
+    description: &'static str,
+}
+
+impl LocationDisplay {
+    /// While no metadata is kept the switch is on and unavailable, whatever the draft holds: the user's own choice
+    /// stays there for when metadata is kept again.
+    fn of(draft: &Settings) -> Self {
+        match draft.metadata {
+            MetadataChoice::Keep => {
+                Self { on: draft.remove_location, locked: false, description: "settings.export.location.description" }
+            }
+            MetadataChoice::None => Self { on: true, locked: true, description: "settings.export.location.removed" },
+        }
+    }
+}
+
+/// Whether the metadata kept leaves out the location, shown as [`LocationDisplay`] says.
+fn location_row(draft: &Settings, dialog: &WeakEntity<SettingsDialog>, cx: &App) -> AnyElement {
+    let title = t!("settings.export.location.title").to_string();
+    let LocationDisplay { on, locked, description } = LocationDisplay::of(draft);
+    let color = if locked { cx.app_theme().foreground_dim } else { cx.theme().foreground };
+    let control = div().flex_none().debug_selector(|| "settings-remove-location".into()).child(
+        switch("settings-remove-location", cx)
+            .checked(on)
+            .disabled(locked)
+            .label(title.clone())
+            .on_change({
+                let dialog = dialog.clone();
+                move |remove_location, _, cx| {
+                    let remove_location = *remove_location;
+                    edit(&dialog, cx, |draft| draft.remove_location = remove_location);
+                }
+            }),
+    );
+
+    row(div().text_color(color).child(title), t!(description).to_string(), control, cx)
 }
 
 /// One format: its name, the slider, and the box its quality can be typed into.
@@ -301,7 +395,10 @@ fn quality_row(index: usize, row: &QualityControl, cx: &App) -> AnyElement {
 mod tests {
     use opai::export::ExportFormat::{self, Avif, Bmp, Gif, Heic, Jpeg, Png, Tiff, Webp};
 
-    use super::{ExportQualities, lenient_qualities, lossy, parse_quality, quality_for, range};
+    use super::{
+        ExportQualities, LocationDisplay, MetadataChoice, Settings, lenient_qualities, lossy, parse_quality,
+        quality_for, range,
+    };
 
     fn read(json: serde_json::Value) -> ExportQualities {
         lenient_qualities(json).unwrap()
@@ -313,6 +410,26 @@ mod tests {
             record.set(format, Some(quality));
         }
         record
+    }
+
+    #[test]
+    fn remove_location_is_shown_on_and_locked_while_no_metadata_is_kept_and_as_chosen_otherwise() {
+        for remove_location in [false, true] {
+            let shown = |metadata| LocationDisplay::of(&Settings { metadata, remove_location, ..Settings::default() });
+
+            assert_eq!(
+                shown(MetadataChoice::None),
+                LocationDisplay { on: true, locked: true, description: "settings.export.location.removed" }
+            );
+            assert_eq!(
+                shown(MetadataChoice::Keep),
+                LocationDisplay {
+                    on: remove_location,
+                    locked: false,
+                    description: "settings.export.location.description"
+                }
+            );
+        }
     }
 
     #[test]

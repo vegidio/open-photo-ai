@@ -26,7 +26,7 @@ settings:
       description: "Model awal setiap peningkatan, dan apakah Autopilot boleh menyarankannya. Yang dimatikan tetap bisa ditambahkan secara manual."
     export:
       title: "Ekspor"
-      description: "Kualitas untuk format lossy. Nilai lebih rendah menghasilkan file lebih kecil; skalanya tidak sebanding antarformat."
+      description: "Kualitas untuk format lossy. Nilai lebih rendah menghasilkan file lebih kecil; skalanya tidak sebanding antarformat. Juga mengatur metadata yang disimpan dalam file hasil ekspor."
     storage:
       title: "Penyimpanan"
       description: "Ruang disk yang dipakai oleh model yang diunduh dan cache gambar."
@@ -65,6 +65,15 @@ settings:
     webp:
       title: "WEBP"
     valueLabel: "Kualitas %{format}"
+    metadata:
+      title: "Metadata"
+      description: "Data EXIF, IPTC, dan XMP yang disalin dari file asli."
+      keep: "Simpan semua"
+      none: "Hapus semua"
+    location:
+      title: "Hapus lokasi"
+      description: "Menghapus koordinat GPS, nama tempat, dan catatan produsen kamera (MakerNote), yang dapat memuat lokasi. Selebihnya tetap disimpan."
+      removed: "Sudah dihapus bersama metadata lainnya."
   app:
     language:
       title: "Bahasa"
@@ -403,11 +412,6 @@ export:
       title: "Simpan ke"
       original: "Folder asli"
       browse: "Telusuri..."
-    metadata:
-      title: "Metadata"
-      keep: "Simpan semua"
-      none: "Hapus semua"
-      removeLocation: "Hapus lokasi"
   queue:
     title: "Antrean (%{count})"
     pipelineOrder: "dalam urutan pipeline"

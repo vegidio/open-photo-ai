@@ -26,7 +26,7 @@ settings:
       description: "Modellen varje förbättring börjar med, och om autopiloten får föreslå den. Det som är avstängt kan fortfarande läggas till för hand."
     export:
       title: "Export"
-      description: "Kvalitet för de förstörande formaten. Lägre värden ger mindre filer; skalorna är inte jämförbara mellan format."
+      description: "Kvalitet för de förstörande formaten. Lägre värden ger mindre filer; skalorna är inte jämförbara mellan format. Anger också vilka metadata exporterade filer behåller."
     storage:
       title: "Lagring"
       description: "Diskutrymme som används av nedladdade modeller och bildcachen."
@@ -65,6 +65,15 @@ settings:
     webp:
       title: "WEBP"
     valueLabel: "%{format}-kvalitet"
+    metadata:
+      title: "Metadata"
+      description: "EXIF-, IPTC- och XMP-data som kopieras från originalfilen."
+      keep: "Behåll alla"
+      none: "Ta bort alla"
+    location:
+      title: "Ta bort plats"
+      description: "Tar bort GPS-koordinater, platsnamn och kamerans tillverkardata (MakerNote), som kan innehålla platsen. Allt annat behålls."
+      removed: "Redan borttagen med resten av metadatan."
   app:
     language:
       title: "Språk"
@@ -412,11 +421,6 @@ export:
       title: "Spara till"
       original: "Originalmapp"
       browse: "Bläddra..."
-    metadata:
-      title: "Metadata"
-      keep: "Behåll alla"
-      none: "Ta bort alla"
-      removeLocation: "Ta bort plats"
   queue:
     title: "Kö (%{count})"
     pipelineOrder: "i pipelineordning"
