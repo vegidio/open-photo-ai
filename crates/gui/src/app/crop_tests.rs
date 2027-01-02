@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui_kit as gpui;
 use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, point, px};
 
-use super::{Modal, Shell};
+use super::{Modal, test_modal, test_shell};
 use crate::images::crop::Crop;
 use crate::images::crop::tests::crop;
 use crate::images::framings::{self, Reframed};
@@ -19,18 +19,6 @@ fn frame(cx: &mut TestAppContext) -> &mut VisualTestContext {
     cx.update(|window, _| window.activate_window());
     test_admit(vec![test_record(A, 4000, 3000)], cx);
     cx
-}
-
-fn shell(cx: &mut VisualTestContext) -> gpui_kit::Entity<Shell> {
-    cx.update(|window, cx| {
-        let root = gpui_kit::base::Root::read(window, cx).view().clone();
-        root.downcast::<Shell>().unwrap_or_else(|_| panic!("the root draws the shell"))
-    })
-}
-
-fn modal(cx: &mut VisualTestContext) -> Option<Modal> {
-    let shell = shell(cx);
-    cx.update(|_, cx| shell.read(cx).modal(cx))
 }
 
 fn open(cx: &mut VisualTestContext) {
@@ -83,7 +71,7 @@ fn opening_over_a_framed_image_seeds_the_cropper_with_its_framing(cx: &mut TestA
 
     open(cx);
 
-    assert_eq!(modal(cx), Some(Modal::Crop));
+    assert_eq!(test_modal(cx), Some(Modal::Crop));
     let cropper = cropper(cx);
     assert_eq!(cx.update(|_, cx| cropper.read(cx).crop()), Some(recorded));
     assert_eq!(cx.update(|_, cx| cropper.read(cx).fine_rotation()), -12.0);
@@ -97,16 +85,16 @@ fn the_dialog_does_not_open_over_settings_and_settings_does_not_open_over_it(cx:
     press("navbar-settings", cx);
     open(cx);
     assert!(!up(cx), "the dialog opened over Settings");
-    assert_eq!(modal(cx), Some(Modal::Settings));
+    assert_eq!(test_modal(cx), Some(Modal::Settings));
     press("settings-cancel", cx);
 
     open(cx);
-    let shell = shell(cx);
+    let shell = test_shell(cx);
     let navbar = cx.update(|_, cx| shell.read(cx).navbar.clone());
     cx.update(|_, cx| navbar.update(cx, |_, cx| cx.emit(crate::navbar::OpenSettings)));
     cx.run_until_parked();
     assert!(up(cx), "Settings took the dialog down");
-    assert_eq!(modal(cx), Some(Modal::Crop));
+    assert_eq!(test_modal(cx), Some(Modal::Crop));
     assert!(cx.debug_bounds("settings-overlay").is_none(), "Settings opened over the dialog");
 }
 
@@ -138,7 +126,7 @@ fn closing_the_image_closes_the_dialog_with_nothing_recorded(cx: &mut TestAppCon
     cx.run_until_parked();
 
     assert!(!up(cx), "the dialog stayed up over a closed image");
-    assert_eq!(modal(cx), None);
+    assert_eq!(test_modal(cx), None);
     assert_eq!(framing(cx), None);
 }
 
@@ -280,7 +268,7 @@ fn the_miniatures_button_is_drawn_only_with_an_image_and_opens_the_dialog_on_it(
     assert!(area.size.width > px(0.0));
 
     press("sidebar-crop", cx);
-    assert_eq!(modal(cx), Some(Modal::Crop));
+    assert_eq!(test_modal(cx), Some(Modal::Crop));
     let dialog = super::test_crop_dialog(cx).expect("the dialog is open");
     assert_eq!(cx.update(|_, cx| dialog.read(cx).path().to_path_buf()), Path::new(A));
 }

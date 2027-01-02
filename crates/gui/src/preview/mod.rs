@@ -57,6 +57,10 @@ const DIVIDER_START: f32 = 0.5;
 /// How far the platform key and an arrow move a magnified photograph: a fifth of the pane.
 const PAN_STEP: f32 = 0.2;
 
+/// The split divider's key context. It binds no key: the divider reads the arrows itself, and the context is how the shell
+/// knows, after a press, that the keys are the divider's and leaves it the focus.
+const DIVIDER_CONTEXT: &str = "PreviewDivider";
+
 /// How far an arrow key moves the divider: 2% of the canvas.
 const DIVIDER_STEP: f32 = 0.02;
 
@@ -373,11 +377,6 @@ impl Preview {
         self.geometry_of(shown, settings::get(cx).preview_mode)
     }
 
-    /// Whether the split's divider has the keyboard, which takes the arrows.
-    pub fn divider_focused(&self, window: &Window) -> bool {
-        self.divider_focus.is_focused(window)
-    }
-
     /// What a pane draws `shown` at in `mode`: its fitted size at its own dimensions, and the pane's size.
     fn geometry_of(&self, shown: &Shown, mode: PreviewMode) -> Option<Geometry> {
         let pane = pane_size(self.measured, mode);
@@ -461,8 +460,10 @@ impl Preview {
     /// The shown photograph at one of its pixels to one of the display's, about the middle of the pane: what the
     /// keyboard's actual pixels does. Held to the zoom's range, so a photograph smaller than the pane stays fitted.
     pub fn zoom_actual(&mut self, cx: &mut Context<Self>) {
-        let Some((path, scale)) = self.actual_scale(cx) else { return };
-        views::update(cx, |views| views.zoom_to(&path, scale));
+        let Some(geometry) = self.current_geometry(cx) else { return };
+        let Some(shown) = self.showing.shown() else { return };
+        let scale = actual_scale(shown.dimensions.0, geometry.fitted.width, self.scale);
+        views::update(cx, |views| views.zoom_to(&geometry.path, scale));
     }
 
     /// Moves a magnified photograph a [`PAN_STEP`] of the pane the way `direction` points, -1, 0 or 1 along each axis:
@@ -486,14 +487,6 @@ impl Preview {
         } else {
             self.zoom_actual(cx);
         }
-    }
-
-    /// The shown photograph's path, and the magnification that draws it at actual pixels in the pane now. `None`
-    /// while it is not yet the current image's, as [`Self::current_geometry`].
-    fn actual_scale(&self, cx: &App) -> Option<(PathBuf, f32)> {
-        let geometry = self.current_geometry(cx)?;
-        let width = self.showing.shown()?.dimensions.0;
-        Some((geometry.path, actual_scale(width, geometry.fitted.width, self.scale)))
     }
 
     /// Draws the original in the enhanced pane while `held`, so the result can be compared with what it was made
@@ -838,6 +831,7 @@ impl Preview {
             .id("preview-divider")
             .debug_selector(|| "preview-divider".into())
             .track_focus(&focus)
+            .key_context(DIVIDER_CONTEXT)
             .role(Role::Slider)
             .aria_label(t!("preview.divider").to_string())
             .aria_numeric_value(divider_value(self.divider))

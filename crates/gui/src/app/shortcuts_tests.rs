@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use gpui_kit as gpui;
 use gpui_kit::{KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext};
 
-use super::{Modal, Shell};
+use super::{Modal, test_modal, test_shell};
+use crate::drawer::tests::is_open;
+use crate::enhancements::options::testing::{add, click};
 use crate::images::{files, test_admit, test_record, views};
 use crate::preview::PreviewMode;
 use crate::settings;
@@ -25,20 +27,8 @@ fn frame(cx: &mut TestAppContext) -> &mut VisualTestContext {
     cx
 }
 
-fn shell(cx: &mut VisualTestContext) -> gpui_kit::Entity<Shell> {
-    cx.update(|window, cx| {
-        let root = gpui_kit::base::Root::read(window, cx).view().clone();
-        root.downcast::<Shell>().unwrap_or_else(|_| panic!("the root draws the shell"))
-    })
-}
-
-fn modal(cx: &mut VisualTestContext) -> Option<Modal> {
-    let shell = shell(cx);
-    cx.update(|_, cx| shell.read(cx).modal(cx))
-}
-
 fn current(cx: &mut VisualTestContext) -> Option<PathBuf> {
-    cx.update(|_, cx| files::files(cx).read(cx).current().map(|record| record.path.clone()))
+    cx.update(|_, cx| files::current_path(cx))
 }
 
 fn scale(cx: &mut VisualTestContext) -> f32 {
@@ -52,7 +42,7 @@ fn press(key: &str, cx: &mut VisualTestContext) {
 
 /// Whether the shell's own focus has the keyboard, so the keys with no modifier are the canvas's.
 fn shell_focused(cx: &mut VisualTestContext) -> bool {
-    let shell = shell(cx);
+    let shell = test_shell(cx);
     cx.update(|window, cx| shell.read(cx).focus.is_focused(window))
 }
 
@@ -73,12 +63,6 @@ fn key_up(keystroke: Keystroke, cx: &mut VisualTestContext) {
 
 fn backslash(cx: &mut VisualTestContext) -> Keystroke {
     cx.update(|_, cx| Keystroke::parse_with_os("\\", cx.platform_info().os).expect("a valid key"))
-}
-
-fn click_on(selector: &'static str, cx: &mut VisualTestContext) {
-    let bounds = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not drawn"));
-    cx.simulate_click(bounds.center(), Modifiers::default());
-    cx.run_until_parked();
 }
 
 #[gpui::test]
@@ -149,7 +133,7 @@ fn question_mark_lists_the_shortcuts_and_escape_gives_the_keys_back(cx: &mut Tes
     let cx = frame(cx);
 
     press("?", cx);
-    assert_eq!(modal(cx), Some(Modal::Shortcuts));
+    assert_eq!(test_modal(cx), Some(Modal::Shortcuts));
     assert!(cx.debug_bounds("shortcuts-card").is_some(), "the dialog is not drawn");
 
     // Behind the dialog, the canvas's keys do nothing.
@@ -157,12 +141,12 @@ fn question_mark_lists_the_shortcuts_and_escape_gives_the_keys_back(cx: &mut Tes
     assert_eq!(current(cx).as_deref(), Some(Path::new(A)), "Right reached the canvas behind the dialog");
 
     press("escape", cx);
-    assert_eq!(modal(cx), None);
+    assert_eq!(test_modal(cx), None);
     press("right", cx);
     assert_eq!(current(cx).as_deref(), Some(Path::new(B)), "the keys did not come back once the dialog closed");
 
     press("secondary-/", cx);
-    assert_eq!(modal(cx), Some(Modal::Shortcuts));
+    assert_eq!(test_modal(cx), Some(Modal::Shortcuts));
 }
 
 /// The dialog is wider than it was, so labels wrap rather than being cut off, and still fits the smallest window.
@@ -232,7 +216,7 @@ fn the_original_goes_when_the_shell_loses_focus_with_backslash_held(cx: &mut Tes
     key_down(&backslash(cx), cx);
     assert!(original_held(cx));
 
-    let shell = shell(cx);
+    let shell = test_shell(cx);
     cx.update(|window, cx| shell.read(cx).dialog_focus.clone().focus(window, cx));
     cx.run_until_parked();
     assert!(!original_held(cx), "the original stayed up after the shell's focus went");
@@ -300,16 +284,6 @@ fn e_with_no_image_open_opens_nothing(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("add-enhancement-menu").is_none());
 }
 
-fn add(family: opai::Family, cx: &mut VisualTestContext) {
-    cx.update(|_, cx| {
-        let record = test_record(A, 3000, 1000);
-        let enhancement =
-            crate::enhancements::new_enhancement(family, &record, &settings::Settings::default()).expect("buildable");
-        crate::enhancements::update(cx, |list| list.add(Path::new(A), enhancement).expect("added"));
-    });
-    cx.run_until_parked();
-}
-
 fn families(cx: &mut VisualTestContext) -> Vec<opai::Family> {
     cx.update(|_, cx| {
         crate::enhancements::enhancements(cx)
@@ -324,14 +298,12 @@ fn families(cx: &mut VisualTestContext) -> Vec<opai::Family> {
 #[gpui::test]
 fn the_platform_key_with_backslash_folds_and_unfolds_the_drawer(cx: &mut TestAppContext) {
     let cx = frame(cx);
-    let open =
-        |cx: &mut VisualTestContext| cx.update(|_, cx| crate::drawer::state::drawer_state(cx).read(cx).is_open());
-    let before = open(cx);
+    let before = is_open(cx);
 
     press("secondary-\\", cx);
-    assert_ne!(open(cx), before, "the drawer did not change");
+    assert_ne!(is_open(cx), before, "the drawer did not change");
     press("secondary-\\", cx);
-    assert_eq!(open(cx), before, "the drawer did not change back");
+    assert_eq!(is_open(cx), before, "the drawer did not change back");
 }
 
 #[gpui::test]
@@ -372,7 +344,7 @@ fn a_turns_autopilot_on_and_off(cx: &mut TestAppContext) {
 fn c_opens_crop_and_rotate_on_the_current_image(cx: &mut TestAppContext) {
     let cx = frame(cx);
     press("c", cx);
-    assert_eq!(modal(cx), Some(Modal::Crop));
+    assert_eq!(test_modal(cx), Some(Modal::Crop));
 }
 
 #[gpui::test]
@@ -439,7 +411,7 @@ fn after_a_click_on_a_thumbnail_the_arrows_still_step_through_the_images(cx: &mu
     let cx = frame(cx);
     // The drawer slides open as the images arrive.
     crate::drawer::tests::settle(cx);
-    click_on("drawer-item-1", cx);
+    click("drawer-item-1", cx);
     assert_eq!(current(cx).as_deref(), Some(Path::new(B)), "the click did not choose the image");
     assert!(shell_focused(cx), "the thumbnail kept the keyboard");
 
@@ -452,7 +424,7 @@ fn after_a_click_on_the_autopilot_switch_the_keys_are_the_canvass(cx: &mut TestA
     let cx = frame(cx);
     let autopilot = |cx: &mut VisualTestContext| cx.update(|_, cx| settings::get(cx).autopilot);
     let before = autopilot(cx);
-    click_on("autopilot-switch", cx);
+    click("autopilot-switch", cx);
     assert_eq!(autopilot(cx), !before, "the click did not flip the switch");
 
     press("right", cx);
@@ -464,7 +436,7 @@ fn after_a_click_on_the_autopilot_switch_the_keys_are_the_canvass(cx: &mut TestA
 fn right_zooms_after_a_click_on(target: &'static str, cx: &mut TestAppContext) {
     let cx = frame(cx);
     crate::drawer::tests::settle(cx);
-    click_on(target, cx);
+    click(target, cx);
     let before = scale(cx);
 
     press("right", cx);
@@ -508,9 +480,9 @@ fn after_a_click_on_a_row_delete_removes_it(cx: &mut TestAppContext) {
     add(opai::Family::Upscale, cx);
 
     // Rows are named by their family's index in the Add enhancement menu, which is 6 for the upscale.
-    click_on("enhancement-row-6", cx);
+    click("enhancement-row-6", cx);
     assert!(cx.debug_bounds("row-options").is_some(), "the click did not open the row's options");
-    click_on("enhancement-row-6", cx);
+    click("enhancement-row-6", cx);
     assert!(cx.debug_bounds("row-options").is_none(), "a second click did not close the row's options");
     assert!(!shell_focused(cx), "the shell took the keyboard from the clicked row");
 
@@ -548,7 +520,7 @@ fn closing_an_image_dismisses_an_open_menu(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("add-enhancement-menu").is_none(), "the Add enhancement menu stayed open");
     assert_eq!(current(cx).as_deref(), Some(Path::new(B)));
 
-    click_on("navbar-file-options", cx);
+    click("navbar-file-options", cx);
     assert!(cx.debug_bounds("file-menu").is_some(), "the file menu did not open");
     press("secondary-w", cx);
     assert!(cx.debug_bounds("file-menu").is_none(), "the file menu stayed open");

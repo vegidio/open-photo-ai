@@ -74,8 +74,7 @@ pub fn bindings(target_os: &str) -> Vec<(&'static str, bool)> {
 
 /// Binds Undo and Redo in the dialog's key context, as this platform spells them.
 pub fn init(cx: &mut App) {
-    let os = if cfg!(target_os = "macos") { "macos" } else { "other" };
-    cx.bind_keys(bindings(os).into_iter().map(|(keys, redo)| match redo {
+    cx.bind_keys(bindings(crate::shortcuts::target_os()).into_iter().map(|(keys, redo)| match redo {
         false => KeyBinding::new(keys, Undo, Some(CONTEXT)),
         true => KeyBinding::new(keys, Redo, Some(CONTEXT)),
     }));

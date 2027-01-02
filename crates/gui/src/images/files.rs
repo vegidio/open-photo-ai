@@ -208,6 +208,11 @@ pub fn files(cx: &App) -> Entity<Files> {
     cx.global::<OpenFiles>().0.clone()
 }
 
+/// The current image's path, while one is open.
+pub fn current_path(cx: &App) -> Option<PathBuf> {
+    files(cx).read(cx).current().map(|record| record.path.clone())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use std::path::{Path, PathBuf};

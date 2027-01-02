@@ -140,43 +140,38 @@ impl Shortcut {
     /// the dialog lists all but [`Self::aliases`].
     pub fn keys(self, target_os: &str) -> &'static [&'static str] {
         let mac = target_os == "macos";
+        // The same keys on the platform key: ⌘ on macOS, Ctrl elsewhere.
+        macro_rules! platform {
+            ($($key:literal),+) => {
+                if mac { &[$(concat!("cmd-", $key)),+] } else { &[$(concat!("ctrl-", $key)),+] }
+            };
+        }
         match self {
             // Shift and `=` is `+`, the zoom-in key most keyboards print, and the keypad's `+`. AppKit reports it as
             // `+` with ⌘ held; the other platforms report `=` with Shift, which `Self::aliases` adds.
             Self::ZoomIn if mac => &["cmd-=", "cmd-+"],
             Self::ZoomIn => &["ctrl-=", "ctrl-+", "ctrl-shift-="],
-            Self::ZoomOut if mac => &["cmd--"],
-            Self::ZoomOut => &["ctrl--"],
-            Self::Fit if mac => &["cmd-0"],
-            Self::Fit => &["ctrl-0"],
-            Self::Actual if mac => &["cmd-1"],
-            Self::Actual => &["ctrl-1"],
+            Self::ZoomOut => platform!("-"),
+            Self::Fit => platform!("0"),
+            Self::Actual => platform!("1"),
             Self::ToggleZoom => &["z"],
             Self::ShowOriginal => &["\\"],
             Self::CycleMode => &["v"],
             Self::AddEnhancement => &["e"],
             Self::Previous => &["left"],
             Self::Next => &["right"],
-            Self::AddImages if mac => &["cmd-o"],
-            Self::AddImages => &["ctrl-o"],
-            Self::Export if mac => &["cmd-s", "cmd-shift-e"],
-            Self::Export => &["ctrl-s", "ctrl-shift-e"],
-            Self::CloseImage if mac => &["cmd-w"],
-            Self::CloseImage => &["ctrl-w"],
-            Self::CloseAll if mac => &["cmd-shift-w"],
-            Self::CloseAll => &["ctrl-shift-w"],
-            Self::Settings if mac => &["cmd-,"],
-            Self::Settings => &["ctrl-,"],
+            Self::AddImages => platform!("o"),
+            Self::Export => platform!("s", "shift-e"),
+            Self::CloseImage => platform!("w"),
+            Self::CloseAll => platform!("shift-w"),
+            Self::Settings => platform!(","),
             // The platform key's first: a menu item takes its key from the first binding, and a key equivalent with
             // no modifier would take `?` from a text field.
             Self::Shortcuts if mac => &["cmd-/", "?"],
             Self::Shortcuts => &["ctrl-/", "?"],
-            Self::Pan if mac => &["cmd-left", "cmd-right", "cmd-up", "cmd-down"],
-            Self::Pan => &["ctrl-left", "ctrl-right", "ctrl-up", "ctrl-down"],
-            Self::Drawer if mac => &["cmd-\\"],
-            Self::Drawer => &["ctrl-\\"],
-            Self::Reveal if mac => &["cmd-shift-r"],
-            Self::Reveal => &["ctrl-shift-r"],
+            Self::Pan => platform!("left", "right", "up", "down"),
+            Self::Drawer => platform!("\\"),
+            Self::Reveal => platform!("shift-r"),
             Self::Autopilot => &["a"],
             Self::Crop => &["c"],
             // Object Removal and the seven other enhancements: eight rows at most.
@@ -262,7 +257,7 @@ impl Shortcut {
 }
 
 /// The platform this build runs on, as [`Shortcut::keys`] and `removal::dialog::bindings` take it.
-fn target_os() -> &'static str {
+pub fn target_os() -> &'static str {
     if cfg!(target_os = "macos") { "macos" } else { "other" }
 }
 
@@ -271,8 +266,7 @@ pub fn options_place(keystroke: &Keystroke) -> Option<usize> {
     if keystroke.modifiers.modified() {
         return None;
     }
-    let place = Shortcut::Options.keys("any").iter().position(|key| *key == keystroke.key)?;
-    Some(place)
+    Shortcut::Options.keys("any").iter().position(|key| *key == keystroke.key)
 }
 
 /// Whether `keystroke` is Backslash with no modifier, the key that shows the original while it is held. On a layout
@@ -324,12 +318,12 @@ pub fn overlay(focus: &FocusHandle, on_close: OnDismiss, cx: &mut App) -> AnyEle
     let title = SharedString::from(t!("shortcuts.title").to_string());
     let os = target_os();
 
-    let view = VIEW.iter().map(|shortcut| row(shortcut.label(), listed(*shortcut, os), cx));
+    let view = VIEW.iter().map(|shortcut| shortcut_row(*shortcut, os, cx));
     let file = FILE
         .iter()
-        .map(|shortcut| row(shortcut.label(), listed(*shortcut, os), cx))
+        .map(|shortcut| shortcut_row(*shortcut, os, cx))
         .chain(quit_key(os).map(|(label, keys)| row(label, vec![keys], cx)));
-    let enhancements = ENHANCEMENTS.iter().map(|shortcut| row(shortcut.label(), listed(*shortcut, os), cx));
+    let enhancements = ENHANCEMENTS.iter().map(|shortcut| shortcut_row(*shortcut, os, cx));
     let edit = edit_keys(os).into_iter().map(|(label, keys)| row(label, vec![keys], cx));
     // Undo's keys on one row and Redo's on another, however many each has.
     let removal = [(false, t!("shortcuts.undo")), (true, t!("shortcuts.redo"))].map(|(redo, label)| {
@@ -399,6 +393,11 @@ fn group(heading: String, rows: impl IntoIterator<Item = Div>, cx: &App) -> Div 
                 .child(heading),
         )
         .children(rows)
+}
+
+/// `shortcut`'s row, with the keys [`listed`] for it.
+fn shortcut_row(shortcut: Shortcut, target_os: &str, cx: &App) -> Div {
+    row(shortcut.label(), listed(shortcut, target_os), cx)
 }
 
 /// One row: what the shortcut does, and its keys at the right. A label too long for its column wraps onto a second

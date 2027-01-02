@@ -90,7 +90,7 @@ fn step(available: &[bool; ITEMS], from: Option<usize>, down: bool) -> Option<us
 /// Which entries the current image can still be given: those it does not carry yet, and Object Removal while it
 /// carries no mask. None with no image open.
 fn availability(cx: &App) -> [bool; ITEMS] {
-    let Some(path) = files::files(cx).read(cx).current().map(|record| record.path.clone()) else {
+    let Some(path) = files::current_path(cx) else {
         return [false; ITEMS];
     };
     let list = enhancements(cx);
@@ -146,10 +146,7 @@ pub fn dismiss(window: &mut Window, cx: &mut App) {
     let Some(state) = cx.try_global::<Drawn>().and_then(|drawn| drawn.state.upgrade()) else {
         return;
     };
-    let popover = state.read(cx).popover.clone();
-    if popover.read(cx).is_open() {
-        popup::dismiss(&popover, window, cx);
-    }
+    popup::dismiss(&state.read(cx).popover.clone(), window, cx);
 }
 
 /// Opens the menu, or closes it. `was_open` is whether it was open when the button was drawn: a press on the button of
@@ -173,7 +170,7 @@ fn choose(state: &Entity<MenuState>, index: usize, window: &mut Window, cx: &mut
     match enhancement_at(index) {
         Some(enhancement) => add(enhancement.family, cx),
         None => {
-            if let Some(path) = files::files(cx).read(cx).current().map(|record| record.path.clone()) {
+            if let Some(path) = files::current_path(cx) {
                 crate::removal::open(&path, cx);
             }
         }

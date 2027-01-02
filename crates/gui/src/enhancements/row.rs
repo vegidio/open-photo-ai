@@ -133,7 +133,7 @@ fn register(path: &Path, place: usize, core: &RowCore, cx: &mut App) {
 /// Opens the options of the row at `place` on the current image's list, counted from 0, as a press on the row would,
 /// with the keyboard in them: what the digit keys do. Nothing past the end of the list, nor while they are open.
 pub fn open_options(place: usize, window: &mut Window, cx: &mut App) {
-    let Some(path) = crate::images::files::files(cx).read(cx).current().map(|record| record.path.clone()) else {
+    let Some(path) = crate::images::files::current_path(cx) else {
         return;
     };
     let rows = enhancements(cx).read(cx).get(&path).len() + usize::from(crate::removal::store::contains(&path, cx));
@@ -162,9 +162,7 @@ pub fn dismiss_options(window: &mut Window, cx: &mut App) {
         .map(|drawn| drawn.0.values().filter_map(|(popover, _)| popover.upgrade()).collect())
         .unwrap_or_default();
     for popover in open {
-        if popover.read(cx).is_open() {
-            popup::dismiss(&popover, window, cx);
-        }
+        popup::dismiss(&popover, window, cx);
     }
 }
 
@@ -240,10 +238,7 @@ impl RenderOnce for RemovalRow {
                 }
             }
         });
-        let remove = remove_button(&key, &remove_focus, (secondary, input, foreground), {
-            let remove_mask = remove_mask.clone();
-            move |cx| remove_mask(cx)
-        });
+        let remove = remove_button(&key, &remove_focus, (secondary, input, foreground), remove_mask.clone());
         let trigger =
             trigger_button(&key, || "removal-row-trigger".into(), name.clone(), &popover, &trigger_focus, open);
 
@@ -477,10 +472,7 @@ impl RenderOnce for EnhancementRow {
                 })
             }
         });
-        let remove = remove_button(&key, &remove_focus, (secondary, input, foreground), {
-            let remove_entry = remove_entry.clone();
-            move |cx| remove_entry(cx)
-        });
+        let remove = remove_button(&key, &remove_focus, (secondary, input, foreground), remove_entry.clone());
         let trigger = trigger_button(
             &key,
             move || format!("enhancement-trigger-{index}"),
@@ -623,7 +615,7 @@ fn remove_button(
     key: &str,
     focus: &FocusHandle,
     (rest, hover, fg): (Hsla, Hsla, Hsla),
-    remove: impl Fn(&mut App) + 'static,
+    remove: Rc<dyn Fn(&mut App)>,
 ) -> Button {
     Button::new(ElementId::Name(format!("{key}-remove").into()))
         .variant(ButtonVariant::Secondary)
