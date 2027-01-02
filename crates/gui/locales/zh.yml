@@ -262,6 +262,27 @@ setup:
   throttling: "这些文件托管在 GitHub 上，下载过于频繁时会被限速，因此速度可能低于你的网络所能达到的水平。"
   footer: "下载完成后即可使用应用。"
   quit: "退出"
+  location:
+    title: "%{app} 应将文件保存在哪里？"
+    description: "应用在运行前会下载运行 AI 模型所需的组件，之后还会下载你使用的每个模型。请选择空间充足的磁盘，或保留默认位置。"
+    descriptionSized: "应用在运行前会下载运行 AI 模型所需的组件（约 %{size}），之后还会下载你使用的每个模型。请选择空间充足的磁盘，或保留默认位置。"
+    label: "位置"
+    browse: "浏览…"
+    free: "可用 %{size}"
+    useDefault: "使用默认位置"
+    continue: "继续"
+    missing:
+      title: "%{app} 找不到它的文件"
+      path: "文件保存在 %{path}，但该位置不可用。"
+      unknown: "保存文件的文件夹不可用。"
+      advice: "请重新连接磁盘并再次打开应用，或选择重新下载到哪里。"
+      adviceSized: "请重新连接磁盘并再次打开应用，或选择重新下载到哪里（约 %{size}）。"
+    error:
+      notWritable: "无法写入此文件夹。请选择其他文件夹。"
+      notAFolder: "找不到此文件夹。请选择其他文件夹。"
+      insideApplication: "应用已在此文件夹中保存自己的文件。请选择其他文件夹。"
+      alreadyRunning: "Open Photo AI 已在运行。请将其关闭后重试。"
+      other: "无法使用此位置。请重试，或选择其他文件夹。"
   error:
     title: "无法完成设置"
     needs: "%{app} 需要这些组件才能运行。"

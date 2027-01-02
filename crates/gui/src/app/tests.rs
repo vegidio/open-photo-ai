@@ -23,6 +23,7 @@ fn shell(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
         settings::init_in(cx, None);
         crate::images::test_init(cx);
     });
+    cx.update(crate::setup::location::scripted::Scripted::ensure);
     let (shell, cx) = cx.add_window_view(Shell::new);
     cx.simulate_resize(size(px(1280.0), px(720.0)));
     cx.run_until_parked();
@@ -160,12 +161,16 @@ fn the_canvas_fills_below_the_navbar_and_stops_above_the_drawer(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn the_setup_dialog_is_up_only_while_running_or_failed(cx: &mut TestAppContext) {
+fn the_setup_dialog_is_up_only_while_choosing_running_or_failed(cx: &mut TestAppContext) {
     let (shell, cx) = shell(cx);
 
-    for (state, shown) in
-        [(Status::Idle, false), (Status::Running, true), (Status::Failed, true), (Status::Ready, false)]
-    {
+    for (state, shown) in [
+        (Status::Idle, false),
+        (Status::Choosing, true),
+        (Status::Running, true),
+        (Status::Failed, true),
+        (Status::Ready, false),
+    ] {
         replay(&shell, state, vec![plan()], cx);
         assert_eq!(cx.debug_bounds("setup-overlay").is_some(), shown, "{state:?}");
     }

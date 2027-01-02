@@ -372,6 +372,39 @@ mod tests {
         ]);
     }
 
+    /// The location screen's strings (screen 02a) are in every language, for a new user and for a missing location, with
+    /// and without the download size, and with every message.
+    #[test]
+    fn the_location_strings_are_in_every_locale_with_their_placeholders() {
+        assert_in_every_locale(&[
+            "setup.location.title",
+            "setup.location.description",
+            "setup.location.descriptionSized",
+            "setup.location.label",
+            "setup.location.browse",
+            "setup.location.free",
+            "setup.location.useDefault",
+            "setup.location.continue",
+            "setup.location.missing.title",
+            "setup.location.missing.path",
+            "setup.location.missing.unknown",
+            "setup.location.missing.advice",
+            "setup.location.missing.adviceSized",
+            "setup.location.error.notWritable",
+            "setup.location.error.notAFolder",
+            "setup.location.error.insideApplication",
+            "setup.location.error.alreadyRunning",
+            "setup.location.error.other",
+        ]);
+
+        let en = catalogue(DEFAULT_LANGUAGE);
+        let named = |key: &str| placeholders(&en[key]).into_iter().collect::<Vec<_>>();
+        assert_eq!(named("setup.location.descriptionSized"), ["size"]);
+        assert_eq!(named("setup.location.missing.path"), ["path"]);
+        assert_eq!(named("setup.location.missing.adviceSized"), ["size"]);
+        assert_eq!(named("setup.location.free"), ["size"]);
+    }
+
     /// The Object Removal strings (`gui-object-removal`) are in every language, the coverage line with its percentage.
     /// The zoom hint, Cancel and Apply are the Crop/Rotate dialog's and the common ones, reused.
     #[test]

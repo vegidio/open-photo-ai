@@ -269,6 +269,27 @@ setup:
   throttling: "Diese Dateien liegen auf GitHub, das Downloads bei zu häufigem Abruf drosselt — deshalb kann es langsamer sein, als Ihre Verbindung erlaubt."
   footer: "Die App ist einsatzbereit, sobald die Downloads abgeschlossen sind."
   quit: "Beenden"
+  location:
+    title: "Wo soll %{app} seine Dateien ablegen?"
+    description: "Bevor die App starten kann, lädt sie die Komponenten herunter, die die KI-Modelle ausführen, und später jedes Modell, das Sie verwenden. Wählen Sie ein Laufwerk mit genügend Platz oder behalten Sie den Standardspeicherort bei."
+    descriptionSized: "Bevor die App starten kann, lädt sie die Komponenten herunter, die die KI-Modelle ausführen, etwa %{size}, und später jedes Modell, das Sie verwenden. Wählen Sie ein Laufwerk mit genügend Platz oder behalten Sie den Standardspeicherort bei."
+    label: "Speicherort"
+    browse: "Durchsuchen…"
+    free: "%{size} frei"
+    useDefault: "Standardspeicherort verwenden"
+    continue: "Weiter"
+    missing:
+      title: "%{app} kann seine Dateien nicht finden"
+      path: "Sie liegen in %{path}, und dieser Ordner ist nicht verfügbar."
+      unknown: "Der Ordner, in dem sie liegen, ist nicht verfügbar."
+      advice: "Schließen Sie das Laufwerk wieder an und öffnen Sie die App erneut, oder wählen Sie, wohin sie erneut heruntergeladen werden sollen."
+      adviceSized: "Schließen Sie das Laufwerk wieder an und öffnen Sie die App erneut, oder wählen Sie, wohin sie erneut heruntergeladen werden sollen, etwa %{size}."
+    error:
+      notWritable: "In diesen Ordner kann nicht geschrieben werden. Wählen Sie einen anderen."
+      notAFolder: "Dieser Ordner wurde nicht gefunden. Wählen Sie einen anderen."
+      insideApplication: "Die App legt in diesem Ordner bereits eigene Dateien ab. Wählen Sie einen anderen."
+      alreadyRunning: "Open Photo AI läuft bereits. Schließen Sie es und versuchen Sie es erneut."
+      other: "Dieser Speicherort kann nicht verwendet werden. Versuchen Sie es erneut oder wählen Sie einen anderen Ordner."
   error:
     title: "Einrichtung konnte nicht abgeschlossen werden"
     needs: "%{app} benötigt diese Komponenten, bevor die App starten kann."

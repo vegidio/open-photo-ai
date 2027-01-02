@@ -30,6 +30,7 @@ fn the_directories_are_created_and_the_restart_guard_short_circuits() {
     }
 
     an_unavailable_location_creates_nothing();
+    following_on_macos_answers_ready_and_creates_nothing();
 
     // SAFETY: as above — no other thread exists in this process.
     let dirs = unsafe { opai::prepare_library_path(APP) }.unwrap();
@@ -60,6 +61,20 @@ fn the_directories_are_created_and_the_restart_guard_short_circuits() {
         let entries: Vec<PathBuf> = std::env::split_paths(&path).collect();
         assert_eq!(&entries[..dirs.len()], &dirs[..], "the library directories are not ahead of the inherited PATH");
     }
+}
+
+/// macOS has no search path to follow: the answer is always that the process can load the libraries, with nothing
+/// created. Called by the one test of this binary, for the reason the module gives.
+fn following_on_macos_answers_ready_and_creates_nothing() {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let home = rust_sak::fs::user_config_dir(APP, "").unwrap();
+    assert!(!home.exists());
+
+    assert_eq!(opai::follow_library_path(APP).unwrap(), opai::LibraryPath::Ready);
+
+    assert!(!home.exists(), "following the search path created the application's folder");
 }
 
 /// A chosen location whose drive is missing: refused, naming it, with nothing created there and the search path as it

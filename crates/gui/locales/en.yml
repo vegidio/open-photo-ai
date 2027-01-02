@@ -269,6 +269,27 @@ setup:
   throttling: "These files are hosted on GitHub, which throttles downloads when they are fetched too often — so this can be slower than your connection allows."
   footer: "The app will be ready to use when the downloads finish."
   quit: "Quit"
+  location:
+    title: "Where should %{app} keep its files?"
+    description: "Before it can run, the app downloads the components that run the AI models, and later each model you use. Pick a drive with room to spare, or keep the default location."
+    descriptionSized: "Before it can run, the app downloads the components that run the AI models, about %{size}, and later each model you use. Pick a drive with room to spare, or keep the default location."
+    label: "Location"
+    browse: "Browse…"
+    free: "%{size} free"
+    useDefault: "Use default location"
+    continue: "Continue"
+    missing:
+      title: "%{app} can't find its files"
+      path: "They are kept in %{path}, which isn't available."
+      unknown: "The folder they are kept in isn't available."
+      advice: "Reconnect the drive and open the app again, or choose where to download them again."
+      adviceSized: "Reconnect the drive and open the app again, or choose where to download them again, about %{size}."
+    error:
+      notWritable: "This folder can't be written to. Choose another one."
+      notAFolder: "This folder can't be found. Choose another one."
+      insideApplication: "The app already keeps its own files in this folder. Choose another one."
+      alreadyRunning: "Open Photo AI is already running. Close it and try again."
+      other: "This location can't be used. Try again, or choose another folder."
   error:
     title: "Couldn't finish setting up"
     needs: "%{app} needs these components before it can run."

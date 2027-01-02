@@ -290,3 +290,48 @@ async fn each_dependency_is_a_unit_of_its_own_naming_its_folder_and_version() {
         "{installs:?}"
     );
 }
+
+#[tokio::test]
+async fn the_download_size_is_every_selected_component_installed_or_not_and_leaves_nothing() {
+    let server = HfServer::start();
+    let archive = hf_server::FIXTURE.len() as u64;
+
+    assert_eq!(setup::download_size(&runtime_only(&server)).await.unwrap(), archive);
+    assert_eq!(setup::download_size(&every_dependency(&server)).await.unwrap(), 4 * archive);
+    assert_eq!(std::fs::read_dir(server.root()).unwrap().count(), 0, "sizing the download created something");
+    assert!(server.downloads().is_empty(), "sizing the download transferred something");
+
+    // With the runtime installed, it is counted as before.
+    let (_app, installed) = install(runtime_only(&server), None, None).await;
+    installed.unwrap();
+    assert_eq!(setup::download_size(&every_dependency(&server)).await.unwrap(), 4 * archive);
+}
+
+#[tokio::test]
+async fn a_component_not_published_for_this_platform_is_not_in_the_download_size() {
+    let server = HfServer::start();
+    server.unpublish(&Dependency::TensorRt);
+
+    let size = setup::download_size(&every_dependency(&server)).await.unwrap();
+
+    assert_eq!(size, 3 * hf_server::FIXTURE.len() as u64);
+}
+
+#[tokio::test]
+async fn a_download_size_that_cannot_be_listed_is_an_error() {
+    let server = HfServer::start();
+
+    let error = setup::download_size(&server.offline_plan(&[Dependency::Runtime])).await.unwrap_err();
+
+    assert!(matches!(error, InitError::Transfer { .. }), "got {error:?}");
+    assert_eq!(std::fs::read_dir(server.root()).unwrap().count(), 0);
+}
+
+/// The real published size, for a person to compare with the folder on Hugging Face.
+#[tokio::test]
+#[ignore = "reads the real listing over the network"]
+async fn the_real_download_size() {
+    let size = download_size().await.unwrap();
+    println!("{size} bytes");
+    assert!(size > 1_000_000);
+}

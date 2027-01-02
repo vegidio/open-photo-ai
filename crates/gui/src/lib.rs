@@ -109,6 +109,7 @@ pub fn run(prepared: Result<(), opai::InitError>) {
         #[cfg(target_os = "macos")]
         app_menu::init(cx);
         images::init(cx);
+        setup::location::init(cx);
 
         // Kit leaves quitting to the application. One window, so closing it ends the application on every platform.
         cx.on_window_closed(|cx, _| {

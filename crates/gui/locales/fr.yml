@@ -276,6 +276,27 @@ setup:
   throttling: "Ces fichiers sont hébergés sur GitHub, qui limite les téléchargements lorsqu'ils sont demandés trop souvent — cela peut donc être plus lent que ce que permet votre connexion."
   footer: "L'application sera prête à l'emploi dès la fin des téléchargements."
   quit: "Quitter"
+  location:
+    title: "Où %{app} doit-il conserver ses fichiers ?"
+    description: "Avant de pouvoir fonctionner, l'application télécharge les composants qui exécutent les modèles d'IA, puis chaque modèle que vous utilisez. Choisissez un disque avec assez d'espace ou gardez l'emplacement par défaut."
+    descriptionSized: "Avant de pouvoir fonctionner, l'application télécharge les composants qui exécutent les modèles d'IA, environ %{size}, puis chaque modèle que vous utilisez. Choisissez un disque avec assez d'espace ou gardez l'emplacement par défaut."
+    label: "Emplacement"
+    browse: "Parcourir…"
+    free: "%{size} libres"
+    useDefault: "Utiliser l'emplacement par défaut"
+    continue: "Continuer"
+    missing:
+      title: "%{app} ne trouve pas ses fichiers"
+      path: "Ils sont conservés dans %{path}, qui n'est pas disponible."
+      unknown: "Le dossier où ils sont conservés n'est pas disponible."
+      advice: "Reconnectez le disque et rouvrez l'application, ou choisissez où les télécharger à nouveau."
+      adviceSized: "Reconnectez le disque et rouvrez l'application, ou choisissez où les télécharger à nouveau, environ %{size}."
+    error:
+      notWritable: "Impossible d'écrire dans ce dossier. Choisissez-en un autre."
+      notAFolder: "Ce dossier est introuvable. Choisissez-en un autre."
+      insideApplication: "L'application conserve déjà ses propres fichiers dans ce dossier. Choisissez-en un autre."
+      alreadyRunning: "Open Photo AI est déjà en cours d'exécution. Fermez-le et réessayez."
+      other: "Cet emplacement ne peut pas être utilisé. Réessayez ou choisissez un autre dossier."
   error:
     title: "Impossible de terminer la configuration"
     needs: "%{app} a besoin de ces composants pour fonctionner."

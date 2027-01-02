@@ -18,7 +18,7 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 use super::state::{self, Outcome, RowState, SetupRow, Shape};
-use super::{Failure, Fault, Setup};
+use super::{Failure, Fault, Setup, location_screen};
 use crate::assets::icon;
 use crate::i18n::t_plural_with;
 use crate::theme::{ActiveAppTheme, RADIUS_LG, TEXT_13};
@@ -28,7 +28,7 @@ use crate::ui::{Button, ButtonVariant, Progress, modal, tooltip};
 pub const WIDTH: Pixels = px(560.0);
 
 /// What a normal line height comes to in Geist and Geist Mono, whose ascender and descender sum to 1.3em.
-const NORMAL: f32 = 1.3;
+pub(super) const NORMAL: f32 = 1.3;
 
 /// The line height of text that sets none of its own.
 const INHERITED: f32 = 1.5;
@@ -133,18 +133,31 @@ impl Presentation {
 }
 
 /// What the header draws.
-struct HeaderContent {
-    icon: &'static str,
+pub(super) struct HeaderContent {
+    pub(super) icon: &'static str,
     /// The tile's accent: its border at 28%, its fill at 12% and its icon at full strength.
-    accent: Hsla,
-    title: String,
-    description: String,
+    pub(super) accent: Hsla,
+    pub(super) title: String,
+    pub(super) description: String,
 }
 
 /// The overlay and the card on it, for the shell to draw last while the status shows the dialog.
 ///
-/// A failure draws 02b, anything else 02: the state is read from the setup, with no flag of its own.
-pub fn overlay(setup: &Setup, focus: &FocusHandle, actions: FailureActions, cx: &mut App) -> AnyElement {
+/// The location screen is drawn while the user is asked for one; then a failure draws 02b, anything else 02. The state
+/// is read from the setup, with no flag of its own. `handle` is the setup's own, for the location screen's controls.
+pub fn overlay(
+    setup: &Setup,
+    handle: &WeakEntity<Setup>,
+    focus: &FocusHandle,
+    actions: FailureActions,
+    cx: &mut App,
+) -> AnyElement {
+    if let Some(choosing) = setup.choosing() {
+        let title = location_screen::title(choosing);
+        let card = location_screen::card(choosing, setup.download_size(), handle, cx);
+        return modal::overlay("setup", focus, Some(title.into()), card, modal::Dismiss::None, cx);
+    }
+
     let rows = setup.rows();
     let card = match setup.failure() {
         Some(fault) => failed(rows, fault, actions, cx),
@@ -192,6 +205,7 @@ fn progress(rows: &[SetupRow], cx: &App) -> Div {
                 .small_text()
                 .text_color(cx.app_theme().foreground_dim)
                 .child(t!("setup.footer").to_string()),
+            false,
             None,
             cx,
         ))
@@ -241,7 +255,12 @@ fn failed(rows: &[SetupRow], fault: &Fault, actions: FailureActions, cx: &App) -
             card.child(note(t!("setup.error.throttling").to_string(), cx))
         })
         // Try again is withheld where every press would reproduce the same error at once.
-        .child(footer(div().flex_1(), (failure != Failure::Unrecoverable).then_some(actions.on_retry), cx))
+        .child(footer(
+            div().flex_1(),
+            false,
+            (failure != Failure::Unrecoverable).then(|| retry_button(actions.on_retry)),
+            cx,
+        ))
 }
 
 /// The header's second sentence for each shape of attempt.
@@ -313,12 +332,12 @@ fn bubble(cx: &App) -> impl IntoElement {
 }
 
 /// `SETUP_SURFACE`: the shared card surface at 560px.
-fn card(cx: &App) -> Div {
+pub(super) fn card(cx: &App) -> Div {
     modal::surface("setup", WIDTH, cx)
 }
 
 /// The header: the tinted tile, the title and the two sentences in a box held at two lines.
-fn header(content: HeaderContent, cx: &App) -> impl IntoElement {
+pub(super) fn header(content: HeaderContent, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let description_size = TEXT_13;
     let description_line = description_size * 1.6;
@@ -520,9 +539,9 @@ fn note(text: String, cx: &App) -> impl IntoElement {
         )
 }
 
-/// The footer: `leading` (the sentence, or a spacer), Quit, which ends the application, and Try again when `on_retry` is
-/// given.
-fn footer(leading: Div, on_retry: Option<OnRetry>, cx: &App) -> impl IntoElement {
+/// The footer: `leading` (the sentence, or a spacer), Quit, which ends the application and is unavailable while `busy`,
+/// and the state's own `action` if it has one.
+pub(super) fn footer(leading: Div, busy: bool, action: Option<Div>, cx: &App) -> impl IntoElement {
     div()
         .mt_5()
         .flex()
@@ -538,22 +557,24 @@ fn footer(leading: Div, on_retry: Option<OnRetry>, cx: &App) -> impl IntoElement
             Button::new("setup-quit")
                 .variant(ButtonVariant::Secondary)
                 .label(t!("setup.quit").to_string())
+                .disabled(busy)
                 .on_click(|_, _, cx| cx.quit()),
         )
-        .when_some(on_retry, |this, on_retry| {
-            this.child(
-                div().debug_selector(|| "setup-retry".into()).child(
-                    Button::new("setup-retry")
-                        .icon(Icon::default().path(icon::ROTATE_CCW).size(px(16.0)))
-                        .label(t!("setup.error.tryAgain").to_string())
-                        .on_click(move |_, window, cx| on_retry(window, cx)),
-                ),
-            )
-        })
+        .children(action)
+}
+
+/// Try again, the failure state's action.
+fn retry_button(on_retry: OnRetry) -> Div {
+    div().debug_selector(|| "setup-retry".into()).child(
+        Button::new("setup-retry")
+            .icon(Icon::default().path(icon::ROTATE_CCW).size(px(16.0)))
+            .label(t!("setup.error.tryAgain").to_string())
+            .on_click(move |_, window, cx| on_retry(window, cx)),
+    )
 }
 
 /// 12px text at the normal line height, the dialog's small print.
-trait SmallText: Styled + Sized {
+pub(super) trait SmallText: Styled + Sized {
     fn small_text(self) -> Self {
         self.text_xs().line_height(rems(0.75 * NORMAL))
     }

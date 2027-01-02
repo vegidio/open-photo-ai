@@ -21,7 +21,7 @@ use crate::providers::SupportedProviders;
 use crate::sessions::{Sessions, caches};
 use crate::task::spawn_blocking;
 use crate::telemetry::unit::{self, Unit, unit_span};
-use crate::{Inner, Opai, config, instance};
+use crate::{Inner, Opai, config, gpu, instance};
 
 /// What one machine's initialization will install, and where.
 #[derive(Debug, Clone)]
@@ -33,6 +33,11 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
+    /// The plan for this machine, installing under `root`. The first call probes the GPU, which blocks.
+    pub(crate) fn for_this_machine(root: PathBuf) -> Self {
+        Self::for_machine(root, gpu::adapters(), gpu::cuda())
+    }
+
     /// The plan for a machine with `adapters`, whose NVIDIA driver reported `cuda`, installing under `root`.
     pub(crate) fn for_machine(root: PathBuf, adapters: &[GpuInfo], cuda: Option<&CudaInfo>) -> Self {
         let dependencies = select(adapters, cuda).into_iter().map(|which| (which.clone(), folders::dependency(&which)));
@@ -278,6 +283,34 @@ impl Opai {
     }
 }
 
+/// Plans `plan` with `rust-sak`, which writes nothing, and answers what it will install with each dependency's published
+/// size, in install order.
+async fn sized(plan: &Plan) -> Result<(ai::Plan, Vec<(Which, u64)>), InitError> {
+    let dependencies: Vec<ai::Dependency> =
+        plan.dependencies.iter().map(|(_, dependency)| dependency.clone()).collect();
+    let planned = ai::plan(&plan.root, &dependencies).await.map_err(|error| failed(plan, error))?;
+
+    // A platform a library's folder publishes nothing for is not offered it: it is in neither the plan nor the report.
+    let rows = plan
+        .dependencies
+        .iter()
+        .zip(planned.dependencies())
+        .filter(|(_, row)| row.state != State::Unavailable)
+        .map(|((which, _), row)| (which.clone(), row.size))
+        .collect();
+    Ok((planned, rows))
+}
+
+/// The published size of everything `plan` names, installed or not: [`crate::download_size`]'s body.
+///
+/// # Errors
+///
+/// As [`Opai::install_reporting`], for what can go wrong before anything is transferred.
+pub(crate) async fn download_size(plan: &Plan) -> Result<u64, InitError> {
+    let (_, rows) = sized(plan).await?;
+    Ok(rows.iter().map(|(_, size)| size).sum())
+}
+
 /// Plans `plan` with `rust-sak`, reports the plan, and installs what is missing, reporting each dependency's progress
 /// and recording how each install ended.
 async fn install_dependencies(
@@ -285,18 +318,7 @@ async fn install_dependencies(
     on_progress: Option<OnProgress>,
     on_plan: Option<&OnPlan>,
 ) -> Result<Installed, InitError> {
-    let dependencies: Vec<ai::Dependency> =
-        plan.dependencies.iter().map(|(_, dependency)| dependency.clone()).collect();
-    let planned = ai::plan(&plan.root, &dependencies).await.map_err(|error| failed(plan, error))?;
-
-    // A platform a library's folder publishes nothing for is not offered it: it is in neither the plan nor the report.
-    let rows: Vec<(Which, u64)> = plan
-        .dependencies
-        .iter()
-        .zip(planned.dependencies())
-        .filter(|(_, row)| row.state != State::Unavailable)
-        .map(|((which, _), row)| (which.clone(), row.size))
-        .collect();
+    let (planned, rows) = sized(plan).await?;
     if let Some(on_plan) = on_plan {
         let report: Vec<PlannedDependency> = rows
             .iter()

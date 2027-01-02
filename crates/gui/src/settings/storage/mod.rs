@@ -46,6 +46,8 @@ mod format;
 mod prefs;
 mod view;
 
+pub(crate) use view::default_pill;
+
 pub use confirm::*;
 pub use format::*;
 pub use prefs::*;

@@ -135,6 +135,34 @@ fn recording() -> (OnDeleted, Arc<Mutex<Vec<DeletionProgress>>>) {
 // --- the record ---
 
 #[test]
+fn the_default_location_is_the_same_whatever_is_recorded_and_creates_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let base = Base::at(&root.path().join("default"), NAME);
+    assert_eq!(base.default_location().parent(), root.path().join("default"));
+    assert!(listing(root.path()).is_empty(), "reading the default location created something");
+
+    let machine = Machine::new();
+    for location in [machine.other(), machine.root.path().join("unplugged")] {
+        machine.write_record(&serde_json::json!({ "location": location }).to_string());
+        let before = (listing(machine.root.path()), machine.record());
+
+        let default = machine.base.default_location();
+
+        assert!(default.is_default());
+        assert_eq!(default.parent(), machine.root.path().join("default"));
+        assert_eq!((listing(machine.root.path()), machine.record()), before);
+    }
+}
+
+#[test]
+fn the_applications_default_location_is_the_configuration_directory() {
+    let default = default_location().unwrap();
+
+    assert!(default.is_default());
+    assert_eq!(default.parent(), rust_sak::fs::user_config_dir(crate::APP_NAME, "").unwrap().parent().unwrap());
+}
+
+#[test]
 fn a_record_survives_a_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     let record = Record { location: Some("/Volumes/Photos".into()), pending: vec![pending(Path::new("/old"), true)] };

@@ -32,7 +32,7 @@ pub(super) fn titled(title: String, figure: String, cx: &App) -> Div {
 }
 
 /// The Default pill, on `muted`.
-pub(super) fn default_pill(cx: &App) -> Div {
+pub(crate) fn default_pill(cx: &App) -> Div {
     let theme = cx.theme();
     div()
         .flex()

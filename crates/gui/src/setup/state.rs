@@ -56,6 +56,8 @@ pub enum Status {
     /// Nothing has reported work yet: no initialization, or one with nothing to install so far.
     #[default]
     Idle,
+    /// The user is being asked where to keep the files. The location screen is up.
+    Choosing,
     /// A component has reported work. The dialog is up.
     Running,
     /// Initialization succeeded. Final for the life of the process.
@@ -65,9 +67,9 @@ pub enum Status {
 }
 
 impl Status {
-    /// Whether the setup dialog is drawn.
+    /// Whether the setup dialog, or the location screen before it, is drawn.
     pub fn shows_dialog(self) -> bool {
-        matches!(self, Self::Running | Self::Failed)
+        matches!(self, Self::Choosing | Self::Running | Self::Failed)
     }
 }
 
@@ -329,8 +331,9 @@ mod tests {
     }
 
     #[test]
-    fn only_running_and_failed_show_the_dialog() {
+    fn only_choosing_running_and_failed_show_the_dialog() {
         assert!(!Status::Idle.shows_dialog());
+        assert!(Status::Choosing.shows_dialog());
         assert!(Status::Running.shows_dialog());
         assert!(!Status::Ready.shows_dialog());
         assert!(Status::Failed.shows_dialog());

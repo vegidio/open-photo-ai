@@ -19,17 +19,24 @@ const REEXEC_GUARD: &str = "OPAI_REEXEC";
 #[cfg(target_os = "linux")]
 const SEARCH_PATH: &str = "LD_LIBRARY_PATH";
 
-/// Whether `guard`, the value of [`REEXEC_GUARD`], was inherited from a process that used another storage location: the
-/// inherited search path does not start with the first of `dirs`, which a replacement made for them starts with.
+/// Whether a process started under `inherited`, its loader's search path, finds the libraries in `dirs` first: the path
+/// starts with the first of them, which is what a restart made for them starts with.
 ///
-/// Never where `dirs` cannot be put on a search path at all, as when their path holds the separator: no replacement
-/// would change that, and one would follow another.
+/// Also where `dirs` cannot be put on a search path at all, as when their path holds the separator: no restart would
+/// change that, and one would follow another.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn is_path_for(inherited: Option<&OsStr>, dirs: &[PathBuf]) -> bool {
+    let first = |path: &OsStr| std::env::split_paths(path).next().filter(|entry| !entry.as_os_str().is_empty());
+    let Some(ours) = first(&rust_sak::ai::libpath::search_path(dirs, None)) else { return true };
+
+    inherited.and_then(first) == Some(ours)
+}
+
+/// Whether `guard`, the value of [`REEXEC_GUARD`], was inherited from a process that used another storage location than
+/// the one `dirs` are in.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn guard_is_stale(guard: Option<&OsStr>, inherited: Option<&OsStr>, dirs: &[PathBuf]) -> bool {
-    let first = |path: &OsStr| std::env::split_paths(path).next().filter(|entry| !entry.as_os_str().is_empty());
-    let Some(ours) = first(&rust_sak::ai::libpath::search_path(dirs, None)) else { return false };
-
-    guard.is_some() && inherited.and_then(first) != Some(ours)
+    guard.is_some() && !is_path_for(inherited, dirs)
 }
 
 /// Establishes the dynamic loader's search path for the runtime's and the NVIDIA libraries' folders, and on Linux
@@ -82,6 +89,54 @@ pub unsafe fn prepare_library_path(name: &str) -> Result<Vec<PathBuf>, InitError
     Ok(dirs)
 }
 
+/// Whether the running process can load the libraries of the storage location: what [`follow_library_path`] answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub enum LibraryPath {
+    /// It can.
+    Ready,
+    /// It cannot, and a process started now can: the loader read its search path when this one started.
+    RestartNeeded,
+}
+
+/// Makes the library search path follow the recorded storage location, for a process that chose it after
+/// [`prepare_library_path`] ran, and answers whether this process can load what is installed there.
+///
+/// - **Linux**: changes nothing. [`LibraryPath::RestartNeeded`] unless the process was started with this location's
+///   folders first, or they cannot be put on a search path, which no restart would change.
+/// - **Windows**: creates the folders and puts them first on `PATH`, which `LoadLibrary` reads when it is called.
+/// - **macOS**: nothing.
+///
+/// Never restarts the process: a front end has a window to close first. Blocks on the disk. `name` is the
+/// application's, as for [`prepare_library_path`].
+///
+/// # Errors
+///
+/// As [`prepare_library_path`].
+pub fn follow_library_path(name: &str) -> Result<LibraryPath, InitError> {
+    let place = location::resolve(&Base::of(name)?)?;
+
+    #[cfg(target_os = "linux")]
+    if !is_path_for(std::env::var_os(SEARCH_PATH).as_deref(), &crate::setup::dependency_dirs(&place.dirs.root)) {
+        return Ok(LibraryPath::RestartNeeded);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        place.create_root()?;
+        let root = &place.dirs.root;
+        // SAFETY: what `prepare` asks for, that no other thread exists, is for Unix, where writing the environment
+        // races with reading it. On Windows `std::env::set_var` is safe to call at any time, and `prepare` does nothing
+        // else there but create the folders.
+        unsafe { rust_sak::ai::libpath::prepare(&crate::setup::dependency_dirs(root), REEXEC_GUARD) }
+            .map_err(InitError::io(root))?;
+    }
+
+    // Resolved for its errors alone where there is no search path.
+    let _ = place;
+    Ok(LibraryPath::Ready)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +160,27 @@ mod tests {
     /// Whether the guard is stale for the location at `/new`.
     fn stale(guard: Option<&OsStr>, inherited: Option<&OsStr>) -> bool {
         guard_is_stale(guard, inherited, &dirs("/new"))
+    }
+
+    #[test]
+    fn a_process_started_for_this_location_needs_no_restart() {
+        assert!(is_path_for(Some(&path("/new")), &dirs("/new")));
+    }
+
+    #[test]
+    fn a_process_started_for_another_location_or_for_none_needs_one() {
+        assert!(!is_path_for(Some(&path("/old")), &dirs("/new")));
+        assert!(!is_path_for(Some(OsStr::new("/opt/lib")), &dirs("/new")));
+        assert!(!is_path_for(Some(OsStr::new("")), &dirs("/new")));
+        assert!(!is_path_for(None, &dirs("/new")));
+    }
+
+    #[test]
+    fn folders_that_no_search_path_can_hold_need_no_restart() {
+        // The separator of each platform, in a folder name it allows there.
+        let parent = if cfg!(windows) { "C:\\a\"b" } else { "/a:b" };
+        assert!(is_path_for(None, &dirs(parent)));
+        assert!(is_path_for(Some(&path("/old")), &dirs(parent)));
     }
 
     #[test]

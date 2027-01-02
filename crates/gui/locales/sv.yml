@@ -269,6 +269,27 @@ setup:
   throttling: "Dessa filer finns på GitHub, som begränsar hastigheten när de hämtas för ofta — därför kan det gå långsammare än din anslutning tillåter."
   footer: "Appen är klar att använda när nedladdningarna är färdiga."
   quit: "Avsluta"
+  location:
+    title: "Var ska %{app} spara sina filer?"
+    description: "Innan appen kan köras laddar den ner komponenterna som kör AI-modellerna, och senare varje modell du använder. Välj en enhet med gott om plats eller behåll standardplatsen."
+    descriptionSized: "Innan appen kan köras laddar den ner komponenterna som kör AI-modellerna, ungefär %{size}, och senare varje modell du använder. Välj en enhet med gott om plats eller behåll standardplatsen."
+    label: "Plats"
+    browse: "Bläddra…"
+    free: "%{size} ledigt"
+    useDefault: "Använd standardplatsen"
+    continue: "Fortsätt"
+    missing:
+      title: "%{app} hittar inte sina filer"
+      path: "De finns i %{path}, som inte är tillgänglig."
+      unknown: "Mappen de finns i är inte tillgänglig."
+      advice: "Anslut enheten igen och öppna appen på nytt, eller välj var de ska laddas ner igen."
+      adviceSized: "Anslut enheten igen och öppna appen på nytt, eller välj var de ska laddas ner igen, ungefär %{size}."
+    error:
+      notWritable: "Det går inte att skriva till den här mappen. Välj en annan."
+      notAFolder: "Den här mappen hittades inte. Välj en annan."
+      insideApplication: "Appen har redan egna filer i den här mappen. Välj en annan."
+      alreadyRunning: "Open Photo AI körs redan. Stäng det och försök igen."
+      other: "Den här platsen kan inte användas. Försök igen eller välj en annan mapp."
   error:
     title: "Installationen kunde inte slutföras"
     needs: "%{app} behöver de här komponenterna för att kunna köras."

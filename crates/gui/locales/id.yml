@@ -262,6 +262,27 @@ setup:
   throttling: "Berkas-berkas ini dihosting di GitHub, yang membatasi kecepatan unduhan bila terlalu sering diambil — sehingga bisa lebih lambat daripada yang dimungkinkan koneksi Anda."
   footer: "Aplikasi siap digunakan setelah unduhan selesai."
   quit: "Keluar"
+  location:
+    title: "Di mana %{app} harus menyimpan filenya?"
+    description: "Sebelum dapat dijalankan, aplikasi mengunduh komponen yang menjalankan model AI, lalu setiap model yang Anda gunakan. Pilih drive dengan ruang yang cukup, atau gunakan lokasi bawaan."
+    descriptionSized: "Sebelum dapat dijalankan, aplikasi mengunduh komponen yang menjalankan model AI, sekitar %{size}, lalu setiap model yang Anda gunakan. Pilih drive dengan ruang yang cukup, atau gunakan lokasi bawaan."
+    label: "Lokasi"
+    browse: "Telusuri…"
+    free: "%{size} kosong"
+    useDefault: "Gunakan lokasi bawaan"
+    continue: "Lanjutkan"
+    missing:
+      title: "%{app} tidak dapat menemukan filenya"
+      path: "File disimpan di %{path}, yang tidak tersedia."
+      unknown: "Folder tempat file disimpan tidak tersedia."
+      advice: "Sambungkan kembali drive dan buka lagi aplikasi, atau pilih tempat untuk mengunduhnya lagi."
+      adviceSized: "Sambungkan kembali drive dan buka lagi aplikasi, atau pilih tempat untuk mengunduhnya lagi, sekitar %{size}."
+    error:
+      notWritable: "Folder ini tidak dapat ditulisi. Pilih yang lain."
+      notAFolder: "Folder ini tidak ditemukan. Pilih yang lain."
+      insideApplication: "Aplikasi sudah menyimpan filenya sendiri di folder ini. Pilih yang lain."
+      alreadyRunning: "Open Photo AI sudah berjalan. Tutup lalu coba lagi."
+      other: "Lokasi ini tidak dapat digunakan. Coba lagi, atau pilih folder lain."
   error:
     title: "Penyiapan tidak dapat diselesaikan"
     needs: "%{app} memerlukan komponen ini sebelum dapat dijalankan."

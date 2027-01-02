@@ -76,6 +76,16 @@ pub fn location_state() -> Result<LocationState, LocationError> {
     Ok(state(&Base::of(APP_NAME)?))
 }
 
+/// The default storage location, the platform's configuration directory, whichever location is recorded. Creates and
+/// changes nothing.
+///
+/// # Errors
+///
+/// Returns [`LocationError::Home`] if the platform has no configuration directory.
+pub fn default_location() -> Result<Location, LocationError> {
+    Ok(Base::of(APP_NAME)?.default_location())
+}
+
 /// Checks that `parent` can be the storage location, leaving nothing behind on disk.
 ///
 /// The location already in use passes; [`Opai::change_location`](crate::Opai::change_location) is what refuses it. Blocks

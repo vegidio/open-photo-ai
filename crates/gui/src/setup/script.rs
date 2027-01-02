@@ -18,6 +18,12 @@
 //! | `failure-none`          | fails after every row reports installed                              | none  | Other         |
 //! | `failure-unrecoverable` | fails before the plan, with `UnsupportedPlatform`                    | none  | Unrecoverable |
 //! | `tensorrt`              | the real initialization, then a report that offers CUDA and TensorRT | -     | -             |
+//! | `location-new`          | the location screen for a new user; Continue then plays `progress`   | -     | -             |
+//! | `location-missing`      | the same screen, for a location whose drive is missing               | -     | -             |
+//!
+//! The two `location-` scripts read the real default location, free space and download size, and check a picked folder
+//! for real, but Continue records nothing and never restarts. Every other script skips the location step, so a script
+//! plays whether or not this user has a location.
 //!
 //! Try again plays the same script again, since each attempt reads the variable afresh.
 //!
@@ -28,11 +34,14 @@
 //! `opai::app_dir()`; on macOS `~/Library/Application Support/io.vinicius.opai/`).
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
 use async_channel::Sender;
-use opai::{InitError, SupportedProviders};
+use gpui_kit::{App, Task};
+use opai::{InitError, LibraryPath, LocationError, SupportedProviders};
 
+use super::location::{Folder, Locations, Native, Standing};
 use super::state::{RowState, SetupRow};
 use super::{Outcome, ProgressRow, Ready, Report, SetupError, initialize, send};
 
@@ -61,6 +70,8 @@ pub enum Script {
     FailureNone,
     FailureUnrecoverable,
     TensorRt,
+    LocationNew,
+    LocationMissing,
 }
 
 impl Script {
@@ -76,6 +87,8 @@ impl Script {
             "failure-none" => Some(Self::FailureNone),
             "failure-unrecoverable" => Some(Self::FailureUnrecoverable),
             "tensorrt" => Some(Self::TensorRt),
+            "location-new" => Some(Self::LocationNew),
+            "location-missing" => Some(Self::LocationMissing),
             other => {
                 tracing::warn!(value = other, "unknown {VARIABLE}; running the real initialization");
                 None
@@ -83,7 +96,19 @@ impl Script {
         }
     }
 
-    /// Plays the script into `sender`. `Progress` never resolves.
+    /// What the setup asks about the storage location while this script is selected.
+    pub fn locations(self) -> Rc<dyn Locations> {
+        let missing = if cfg!(windows) { "D:\\" } else { "/Volumes/Photos" };
+        let standing = match self {
+            Self::LocationNew => Standing::NotChosen,
+            Self::LocationMissing => Standing::Unavailable(Some(missing.into())),
+            _ => Standing::Available,
+        };
+        // `tensorrt` runs the real initialization, so what it finds missing is asked about for real.
+        Rc::new(Rehearsed { standing, records: self == Self::TensorRt })
+    }
+
+    /// Plays the script into `sender`. `Progress`, and the location scripts that go on as it does, never resolve.
     pub async fn play(self, sender: Sender<Report>) -> Outcome {
         tracing::info!(script = ?self, "playing a scripted setup in place of the real initialization");
 
@@ -140,7 +165,7 @@ impl Script {
             return Err(io_failure("NVIDIA CUDA/.installed", std::io::ErrorKind::PermissionDenied));
         }
 
-        if self == Self::Progress {
+        if matches!(self, Self::Progress | Self::LocationNew | Self::LocationMissing) {
             ramp(&sender, CUDNN, RowState::Downloading, 0.0, 0.45, Duration::from_secs(4)).await;
             tracing::info!("the scripted setup is holding");
             return std::future::pending().await;
@@ -160,6 +185,50 @@ impl Script {
         ramp(&sender, TENSORRT, RowState::Extracting, DOWNLOADED, 1.0, Duration::from_secs(1)).await;
         tokio::time::sleep(Duration::from_millis(400)).await;
         Err(io_failure("manifest.json", std::io::ErrorKind::StorageFull))
+    }
+}
+
+/// [`Native`] with the script's word for where the location stands, and nothing recorded unless it `records`.
+struct Rehearsed {
+    standing: Standing,
+    records: bool,
+}
+
+impl Locations for Rehearsed {
+    fn standing(&self, _: &mut App) -> Task<Result<Standing, LocationError>> {
+        Task::ready(Ok(self.standing.clone()))
+    }
+
+    fn default_folder(&self, cx: &mut App) -> Task<Result<Folder, LocationError>> {
+        Native.default_folder(cx)
+    }
+
+    fn check(&self, path: PathBuf, cx: &mut App) -> Task<Result<Folder, LocationError>> {
+        Native.check(path, cx)
+    }
+
+    fn choose(&self, folder: Folder, cx: &mut App) -> Task<Result<(), LocationError>> {
+        if self.records {
+            return Native.choose(folder, cx);
+        }
+        tracing::info!("a scripted setup records no storage location");
+        Task::ready(Ok(()))
+    }
+
+    fn free_space(&self, path: PathBuf, cx: &mut App) -> Task<Option<u64>> {
+        Native.free_space(path, cx)
+    }
+
+    fn download_size(&self, cx: &mut App) -> Task<Option<u64>> {
+        Native.download_size(cx)
+    }
+
+    fn follow_library_path(&self, cx: &mut App) -> Task<Result<LibraryPath, InitError>> {
+        if self.records { Native.follow_library_path(cx) } else { Task::ready(Ok(LibraryPath::Ready)) }
+    }
+
+    fn restart(&self, cx: &mut App) {
+        Native.restart(cx);
     }
 }
 

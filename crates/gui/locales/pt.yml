@@ -280,6 +280,27 @@ setup:
   throttling: "Esses arquivos ficam hospedados no GitHub, que limita a velocidade dos downloads quando são baixados com muita frequência — por isso isto pode ser mais lento do que a sua conexão permite."
   footer: "O aplicativo estará pronto para uso quando os downloads terminarem."
   quit: "Sair"
+  location:
+    title: "Onde o %{app} deve guardar seus arquivos?"
+    description: "Antes de funcionar, o aplicativo baixa os componentes que executam os modelos de IA e, depois, cada modelo que você usar. Escolha uma unidade com espaço de sobra ou mantenha o local padrão."
+    descriptionSized: "Antes de funcionar, o aplicativo baixa os componentes que executam os modelos de IA, cerca de %{size}, e, depois, cada modelo que você usar. Escolha uma unidade com espaço de sobra ou mantenha o local padrão."
+    label: "Local"
+    browse: "Procurar…"
+    free: "%{size} livres"
+    useDefault: "Usar o local padrão"
+    continue: "Continuar"
+    missing:
+      title: "O %{app} não encontra seus arquivos"
+      path: "Eles ficam em %{path}, que não está disponível."
+      unknown: "A pasta onde eles ficam não está disponível."
+      advice: "Reconecte a unidade e abra o aplicativo de novo, ou escolha onde baixá-los novamente."
+      adviceSized: "Reconecte a unidade e abra o aplicativo de novo, ou escolha onde baixá-los novamente, cerca de %{size}."
+    error:
+      notWritable: "Não é possível gravar nesta pasta. Escolha outra."
+      notAFolder: "Esta pasta não foi encontrada. Escolha outra."
+      insideApplication: "O aplicativo já guarda os próprios arquivos nesta pasta. Escolha outra."
+      alreadyRunning: "O Open Photo AI já está em execução. Feche-o e tente novamente."
+      other: "Este local não pode ser usado. Tente novamente ou escolha outra pasta."
   error:
     title: "Não foi possível concluir a configuração"
     needs: "O %{app} precisa desses componentes para poder funcionar."

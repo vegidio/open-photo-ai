@@ -64,6 +64,9 @@ use opai::{
     DeletionProgress, Location, LocationError, LocationState, OnDeleted, check_location, choose_location, free_space,
     location_state,
 };
+// What the first-run slice added: the default location, what will be downloaded, and the search path for a location
+// chosen while the process runs.
+use opai::{LibraryPath, default_location, download_size, follow_library_path};
 // What the storage slice added: the run cache's size and a clear, the installed models grouped by catalogue model, and
 // what a delete or a sweep gave back — the surface a Storage settings page reaches.
 use opai::{CacheUsage, Deleted, InstalledModel, ModelRef, Skipped, StorageError, Swept};
@@ -1703,6 +1706,14 @@ fn the_storage_location_is_reachable_from_the_crate_root() {
         LocationState::NotChosen | LocationState::Unavailable { path: _ } => {}
         LocationState::Available(location) => assert!(location.parent().is_absolute()),
     }
+
+    let default: Location = default_location().expect("the platform has a configuration directory");
+    assert!(default.is_default() && default.parent().is_absolute());
+    // Named and not called: one asks the network, and the other reads this machine's user's choice.
+    fn sizes<F: Future<Output = Result<u64, InitError>>>(_: fn() -> F) {}
+    sizes(download_size);
+    let _: fn(&str) -> Result<LibraryPath, InitError> = follow_library_path;
+    assert_ne!(LibraryPath::Ready, LibraryPath::RestartNeeded);
 
     let folder = tempfile::tempdir().expect("a temporary directory");
     let location = check_location(folder.path()).expect("a folder of this test's own can be chosen");

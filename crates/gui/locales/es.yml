@@ -280,6 +280,27 @@ setup:
   throttling: "Estos archivos están alojados en GitHub, que limita las descargas cuando se solicitan con demasiada frecuencia, por lo que puede ir más lento de lo que permite tu conexión."
   footer: "La aplicación estará lista para usarse cuando terminen las descargas."
   quit: "Salir"
+  location:
+    title: "¿Dónde debe guardar %{app} sus archivos?"
+    description: "Antes de poder funcionar, la aplicación descarga los componentes que ejecutan los modelos de IA y, más adelante, cada modelo que uses. Elige una unidad con espacio de sobra o conserva la ubicación predeterminada."
+    descriptionSized: "Antes de poder funcionar, la aplicación descarga los componentes que ejecutan los modelos de IA, unos %{size}, y, más adelante, cada modelo que uses. Elige una unidad con espacio de sobra o conserva la ubicación predeterminada."
+    label: "Ubicación"
+    browse: "Examinar…"
+    free: "%{size} libres"
+    useDefault: "Usar la ubicación predeterminada"
+    continue: "Continuar"
+    missing:
+      title: "%{app} no encuentra sus archivos"
+      path: "Se guardan en %{path}, que no está disponible."
+      unknown: "La carpeta donde se guardan no está disponible."
+      advice: "Vuelve a conectar la unidad y abre de nuevo la aplicación, o elige dónde descargarlos otra vez."
+      adviceSized: "Vuelve a conectar la unidad y abre de nuevo la aplicación, o elige dónde descargarlos otra vez, unos %{size}."
+    error:
+      notWritable: "No se puede escribir en esta carpeta. Elige otra."
+      notAFolder: "No se encuentra esta carpeta. Elige otra."
+      insideApplication: "La aplicación ya guarda sus propios archivos en esta carpeta. Elige otra."
+      alreadyRunning: "Open Photo AI ya se está ejecutando. Ciérralo e inténtalo de nuevo."
+      other: "No se puede usar esta ubicación. Inténtalo de nuevo o elige otra carpeta."
   error:
     title: "No se pudo completar la configuración"
     needs: "%{app} necesita estos componentes para poder funcionar."

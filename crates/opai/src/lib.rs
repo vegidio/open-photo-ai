@@ -15,10 +15,11 @@
 //!
 //! The runtime, the models, what is compiled from them and the run cache are kept in a **storage location**, which is the
 //! platform's configuration directory unless the user chose another folder. [`location_state`] says where that stands
-//! before initialization, [`check_location`] and [`free_space`] describe a candidate, and [`choose_location`] records
-//! it for every front end. An initialized application changes it with [`Opai::change_location`], which deletes what the
-//! old location held. A chosen location that is missing fails initialization with [`InitError::LocationUnavailable`]
-//! rather than being replaced.
+//! before initialization, [`default_location`] names the default, [`check_location`] and [`free_space`] describe a
+//! candidate, [`download_size`] is what it will receive first, and [`choose_location`] records it for every front end.
+//! [`follow_library_path`] then says whether this process can load what is installed there. An initialized application
+//! changes it with [`Opai::change_location`], which deletes what the old location held. A chosen location that is missing
+//! fails initialization with [`InitError::LocationUnavailable`] rather than being replaced.
 //!
 //! # Naming a model
 //!
@@ -267,11 +268,12 @@ pub use inference::faces::{
 };
 pub use inference::process::{Enhanced, ProcessOptions, ProviderReport, ProviderVerdict};
 pub use inference::progress::{InferenceProgress, OnInference, Stage};
-pub use libpath::prepare_library_path;
+pub use libpath::{LibraryPath, follow_library_path, prepare_library_path};
 /// Where the large files are kept: checking a folder, choosing it, and what an initialized application can ask about it
 /// through [`Opai::location`], [`Opai::stored_bytes`] and [`Opai::change_location`].
 pub use location::{
-    DeletionProgress, Location, LocationState, OnDeleted, check_location, choose_location, free_space, location_state,
+    DeletionProgress, Location, LocationState, OnDeleted, check_location, choose_location, default_location,
+    free_space, location_state,
 };
 pub use logging::LogError;
 pub use models::{
@@ -332,6 +334,26 @@ pub const APP_NAME: &str = "io.vinicius.opai";
 /// Returns [`InitError::Fs`] if the platform has no configuration directory or it could not be created.
 pub fn app_dir() -> Result<PathBuf, InitError> {
     config::app_dir(APP_NAME)
+}
+
+/// The total published size, in bytes, of the components this machine needs: what [`Opai::initialize`] downloads on a
+/// machine that has none of them.
+///
+/// Chosen as an initialization chooses them, and counting those already installed. Needs no initialization, and
+/// installs, creates and claims nothing. Needs a Tokio runtime, and the network for a component that is not installed in
+/// the default location.
+///
+/// # Errors
+///
+/// [`InitError::Transfer`] where a component's folder could not be listed, [`InitError::UnsupportedPlatform`] where no
+/// runtime is published for this platform, and [`InitError::Fs`] if the platform has no configuration directory. Never
+/// zero or an estimate.
+pub async fn download_size() -> Result<u64, InitError> {
+    let base = location::Base::of(APP_NAME)?;
+    let root = base.place(base.default_location()).dirs.root;
+    // On a blocking thread: the first probe of the GPU enumerates adapters and may start the CUDA driver.
+    let plan = spawn_blocking::<_, InitError, _>(move || setup::Plan::for_this_machine(root)).await?;
+    setup::download_size(&plan).await
 }
 
 /// Waits for the results the run cache is still writing in the background, or for `timeout` to pass, and returns
@@ -697,7 +719,7 @@ impl Opai {
 
         // Everything up to loading the runtime, the claim first.
         let base = location::Base::of(name)?;
-        let plan = |root| setup::Plan::for_machine(root, gpu::adapters(), gpu::cuda());
+        let plan = setup::Plan::for_this_machine;
         let (mut opai, installed) = Self::install_at(&base, name, &app, plan, models, on_progress, on_plan).await?;
 
         // After every install and before returning the handle, so a runtime that can't start is a failed

@@ -269,6 +269,27 @@ setup:
   throttling: "Deze bestanden staan op GitHub, dat downloads afknijpt wanneer ze te vaak worden opgehaald — daardoor kan dit langzamer gaan dan je verbinding toelaat."
   footer: "De app is klaar voor gebruik zodra de downloads voltooid zijn."
   quit: "Afsluiten"
+  location:
+    title: "Waar moet %{app} zijn bestanden bewaren?"
+    description: "Voordat de app kan werken, downloadt die de componenten die de AI-modellen uitvoeren, en later elk model dat je gebruikt. Kies een schijf met genoeg ruimte of houd de standaardlocatie."
+    descriptionSized: "Voordat de app kan werken, downloadt die de componenten die de AI-modellen uitvoeren, ongeveer %{size}, en later elk model dat je gebruikt. Kies een schijf met genoeg ruimte of houd de standaardlocatie."
+    label: "Locatie"
+    browse: "Bladeren…"
+    free: "%{size} vrij"
+    useDefault: "Standaardlocatie gebruiken"
+    continue: "Doorgaan"
+    missing:
+      title: "%{app} kan zijn bestanden niet vinden"
+      path: "Ze worden bewaard in %{path}, en die map is niet beschikbaar."
+      unknown: "De map waarin ze worden bewaard is niet beschikbaar."
+      advice: "Sluit de schijf weer aan en open de app opnieuw, of kies waar ze opnieuw gedownload moeten worden."
+      adviceSized: "Sluit de schijf weer aan en open de app opnieuw, of kies waar ze opnieuw gedownload moeten worden, ongeveer %{size}."
+    error:
+      notWritable: "Er kan niet naar deze map worden geschreven. Kies een andere."
+      notAFolder: "Deze map is niet gevonden. Kies een andere."
+      insideApplication: "De app bewaart al eigen bestanden in deze map. Kies een andere."
+      alreadyRunning: "Open Photo AI is al actief. Sluit het en probeer het opnieuw."
+      other: "Deze locatie kan niet worden gebruikt. Probeer het opnieuw of kies een andere map."
   error:
     title: "Instellen kon niet worden voltooid"
     needs: "%{app} heeft deze componenten nodig om te kunnen werken."

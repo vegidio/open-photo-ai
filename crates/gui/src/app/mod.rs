@@ -46,7 +46,7 @@ const COPIED_FOR: Duration = Duration::from_millis(1600);
 /// The dialog drawn over the frame. At most one is up, and which one is derived, never held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Modal {
-    /// Screen 02 or 02b, while the application installs what it needs or after an attempt failed.
+    /// Screen 02a, 02b or 02c: where to keep the files, installing what the application needs, or a failed attempt.
     Setup,
     /// Screen 03: the once-only TensorRT question.
     TensorRt,
@@ -70,11 +70,11 @@ impl Modal {
     /// Which dialog is up, from the setup's status, what the ready application offers and whether the TensorRT
     /// question was answered.
     ///
-    /// The setup dialog while installing or failed. The TensorRT question only once ready, on a machine that offers
-    /// TensorRT, until it is answered. So a failed setup never asks, a retry that succeeds asks as a first attempt would,
-    /// and the two are never up together. The Settings dialog next, while it is open and neither of the others is up,
-    /// then whichever dialog the user `opened`: Settings, Select faces, Crop/Rotate, export or About. Those never
-    /// meet: each refuses to open over another dialog, so the shell holds at most one ([`Opened`]).
+    /// The setup dialog while asking for a location, installing or failed. The TensorRT question only once ready, on a
+    /// machine that offers TensorRT, until it is answered. So a failed setup never asks, a retry that succeeds asks as a
+    /// first attempt would, and the two are never up together. The Settings dialog next, while it is open and neither of
+    /// the others is up, then whichever dialog the user `opened`: Settings, Select faces, Crop/Rotate, export or About.
+    /// Those never meet: each refuses to open over another dialog, so the shell holds at most one ([`Opened`]).
     fn of(
         status: Status,
         providers: Option<&SupportedProviders>,
@@ -219,7 +219,8 @@ impl Render for ModalLayer {
 }
 
 impl Shell {
-    /// The shell, which starts the application: `Opai::initialize` begins as soon as the window exists, with no prompt.
+    /// The shell, which starts the application: `Opai::initialize` begins as soon as the window exists and there is a
+    /// storage location to use, with no prompt.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let setup = cx.new(|_| Setup::default());
         let subscription = cx.observe_in(&setup, window, |this, _, window, cx| {
@@ -825,7 +826,8 @@ impl Shell {
             Modal::Setup => {
                 let actions = self.failure_actions(cx);
                 let setup = self.setup.clone();
-                cx.update_entity(&setup, |setup, cx| dialog::overlay(setup, &self.dialog_focus, actions, cx))
+                let handle = setup.downgrade();
+                cx.update_entity(&setup, |setup, cx| dialog::overlay(setup, &handle, &self.dialog_focus, actions, cx))
             }
             Modal::TensorRt => tensorrt::overlay(&self.dialog_focus, cx),
             // The rest are the dialog the user opened, which is what `modal` derived them from.
@@ -925,6 +927,7 @@ impl Render for Shell {
 fn test_root_shell(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     use std::cell::RefCell;
 
+    cx.update(crate::setup::location::scripted::Scripted::ensure);
     let shell = Rc::new(RefCell::new(None));
     let (_, cx) = cx.add_window_view({
         let shell = shell.clone();
@@ -962,6 +965,31 @@ pub(crate) fn test_frame(
     });
     cx.run_until_parked();
     (scripted, cx)
+}
+
+/// The window of a user whose storage location stands as `standing`, with the setup's own screen for it up: the scripted
+/// location and picker it asks, and its setup.
+#[cfg(test)]
+pub(crate) fn test_location_window(
+    standing: crate::setup::location::Standing,
+    cx: &mut TestAppContext,
+) -> (
+    crate::setup::location::scripted::Scripted,
+    crate::images::backend::scripted::Scripted,
+    Entity<Setup>,
+    &mut VisualTestContext,
+) {
+    let (locations, picker) = cx.update(|cx| {
+        crate::ui::test_init(cx);
+        settings::init_in(cx, None);
+        let locations = crate::setup::location::scripted::Scripted::install(cx);
+        *locations.state().standing.borrow_mut() = Some(standing);
+        (locations, crate::images::test_init(cx))
+    });
+    let (shell, cx) = test_root_shell(cx);
+    cx.run_until_parked();
+    let setup = cx.update(|_, cx| shell.read(cx).setup.clone());
+    (locations, picker, setup, cx)
 }
 
 /// The shell of the window [`test_frame`] opened.

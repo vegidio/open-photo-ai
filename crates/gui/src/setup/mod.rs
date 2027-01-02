@@ -5,10 +5,15 @@
 //! reports into one channel, and a GPUI task on the [`Setup`] entity drains it in batches - everything already queued
 //! is applied together and redrawn once. One channel keeps the plan ahead of every progress report, and a burst of
 //! reports is one redraw.
+//!
+//! Before it, the application needs a storage location: see [`choosing`].
 
+pub mod choosing;
 pub mod dialog;
 #[cfg(test)]
 pub mod fixtures;
+pub mod location;
+mod location_screen;
 #[cfg(debug_assertions)]
 mod script;
 pub mod state;
@@ -21,6 +26,7 @@ use async_channel::{Receiver, Sender};
 use gpui_kit::{App, Context, Global, SharedString, Task};
 use opai::{InitError, InitOptions, Opai, PlannedDependency, Progress, SupportedProviders};
 
+use self::choosing::{Choosing, Why};
 use self::state::{RowState, SetupRow, Status};
 use crate::runtime;
 
@@ -180,6 +186,10 @@ enum Phase {
     /// No attempt yet.
     #[default]
     Idle,
+    /// Where the storage location stands is being read: the status is still `Idle`.
+    Locating,
+    /// The location screen is up. Still this once the user continued, until the attempt reports work or succeeds.
+    Choosing(Choosing),
     /// An attempt is in flight and has reported no work: the status is still `Idle`.
     Checking,
     Running,
@@ -191,8 +201,9 @@ enum Phase {
 
 /// The application's start-up: the plan's rows and the phase.
 ///
-/// The phase is also the single-flight guard: [`Setup::start`] does nothing while an attempt is in flight, while
-/// running or once ready. Everything here runs on the GPUI main thread, so there is no lock.
+/// The phase is also the single-flight guard: [`Setup::start`] does nothing while the location is being asked for, while
+/// an attempt is in flight, while running or once ready. Everything here runs on the GPUI main thread, so there is no
+/// lock.
 #[derive(Default)]
 pub struct Setup {
     /// The plan's rows, in install order. Empty until the plan arrives, and replaced by each attempt's plan.
@@ -200,6 +211,13 @@ pub struct Setup {
     phase: Phase,
     /// The task draining the current attempt's reports.
     drain: Option<Task<()>>,
+    /// What this machine's components come to, once looked up.
+    download_size: Option<u64>,
+    /// How many times the location's selection was acted on, which tells a late check of a folder from the last one.
+    picks: usize,
+    /// What a test runs in place of the real initialization.
+    #[cfg(test)]
+    attempts: Option<tests::Attempts>,
 }
 
 impl Setup {
@@ -209,7 +227,8 @@ impl Setup {
 
     pub fn status(&self) -> Status {
         match self.phase {
-            Phase::Idle | Phase::Checking => Status::Idle,
+            Phase::Idle | Phase::Locating | Phase::Checking => Status::Idle,
+            Phase::Choosing(_) => Status::Choosing,
             Phase::Running => Status::Running,
             Phase::Failed(_) => Status::Failed,
             Phase::Ready(_) => Status::Ready,
@@ -232,12 +251,26 @@ impl Setup {
         }
     }
 
-    /// Begins `Opai::initialize` on the tokio runtime, unless an attempt is already running or one has succeeded.
+    /// Starts the application: asks for a storage location if there is none to use, and begins `Opai::initialize`.
     ///
     /// The one entry point: the shell calls it once when the window opens, and the failure state's Try again calls it
-    /// again. Only `Idle` or `Failed` begin an attempt.
+    /// again. Only `Idle` or `Failed` begin anything.
     pub fn start(&mut self, cx: &mut Context<Self>) {
-        if !self.can_start() {
+        match self.phase {
+            Phase::Idle => self.locate(cx),
+            // The location was settled before the attempt that failed, and one that has gone since is reported by the
+            // next.
+            Phase::Failed(_) => self.launch(cx),
+            _ => {}
+        }
+    }
+
+    /// Begins `Opai::initialize` on the tokio runtime.
+    fn launch(&mut self, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        if let Some(attempts) = &self.attempts {
+            let (receiver, outcome) = attempts.begin();
+            self.begin(receiver, outcome, cx);
             return;
         }
 
@@ -261,11 +294,7 @@ impl Setup {
         self.begin(receiver, outcome, cx);
     }
 
-    fn can_start(&self) -> bool {
-        matches!(self.phase, Phase::Idle | Phase::Failed(_))
-    }
-
-    /// Starts draining `receiver` and awaits `outcome`. The seam [`Setup::start`] and the tests share.
+    /// Starts draining `receiver` and awaits `outcome`. The seam [`Setup::launch`] and the tests share.
     fn begin(
         &mut self,
         receiver: Receiver<Report>,
@@ -274,12 +303,15 @@ impl Setup {
     ) {
         // A retry keeps the dialog up: the previous attempt's rows stay until this attempt's plan replaces them, and
         // the failure goes away with the phase that drew it.
-        self.phase = if matches!(self.phase, Phase::Failed(_)) {
-            cx.notify();
-            Phase::Running
-        } else {
-            Phase::Checking
-        };
+        match self.phase {
+            Phase::Failed(_) => {
+                self.phase = Phase::Running;
+                cx.notify();
+            }
+            // The location screen stays until there is something else to show.
+            Phase::Choosing(_) => {}
+            _ => self.phase = Phase::Checking,
+        }
 
         let reports = receiver.clone();
         self.drain = Some(cx.spawn(async move |this, cx| {
@@ -316,6 +348,7 @@ impl Setup {
         self.apply(reports);
         self.phase = match status {
             Status::Idle => Phase::Idle,
+            Status::Choosing => Phase::Choosing(Choosing::new(Why::New, location::scripted::default_folder())),
             Status::Running => Phase::Running,
             Status::Ready => Phase::Ready(SupportedProviders::detect(false, false)),
             Status::Failed => Phase::Failed(SetupError::Lost("replayed".into()).into()),
@@ -354,8 +387,14 @@ impl Setup {
                         row.fraction = progress.fraction;
                     }
                     // Running on the first report of *work*, so a launch with nothing to install never shows the
-                    // dialog. Only ever forward from Idle: a late report must not reopen a dialog already left.
-                    if matches!(self.phase, Phase::Idle | Phase::Checking) && progress.state != RowState::Installed {
+                    // dialog. Only ever forward from Idle, or from the location screen the user continued from: a late
+                    // report must not reopen a dialog already left.
+                    let waiting = match &self.phase {
+                        Phase::Idle | Phase::Checking => true,
+                        Phase::Choosing(choosing) => choosing.busy,
+                        _ => false,
+                    };
+                    if waiting && progress.state != RowState::Installed {
                         self.phase = Phase::Running;
                     }
                 }
@@ -364,7 +403,7 @@ impl Setup {
     }
 
     /// Records how the attempt ended.
-    fn finish(&mut self, outcome: Outcome, cx: &mut App) {
+    fn finish(&mut self, outcome: Outcome, cx: &mut Context<Self>) {
         self.drain = None;
 
         match outcome {
@@ -373,6 +412,12 @@ impl Setup {
                 let providers = ready.providers;
                 cx.set_global(ready);
                 self.succeed(providers, cx);
+            }
+            // Not a failed setup: the user can choose another location, or bring this one back.
+            Err(SetupError::Initialize(InitError::LocationUnavailable { path })) => {
+                tracing::warn!("the storage location is not available");
+                let failure = InitError::LocationUnavailable { path: path.clone() };
+                self.ask(Why::Missing(path), Some(failure.into()), cx);
             }
             Err(error) => {
                 tracing::error!(%error, "initialization failed");
@@ -428,17 +473,17 @@ fn send(sender: &Sender<Report>, report: Report) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use async_channel::Sender;
+    use async_channel::{Receiver, Sender};
     use gpui_kit as gpui;
     use gpui_kit::{AppContext, Entity, TestAppContext};
 
     use opai::SupportedProviders;
 
-    use super::{Failure, Outcome, Report, Setup, SetupError};
+    use super::{Failure, Outcome, Phase, Report, Setup, SetupError};
     use crate::settings::storage::test_sweeps;
     use crate::setup::fixtures::{plan, progress};
     use crate::setup::state::{RowState, SetupRow, Status};
@@ -448,6 +493,49 @@ mod tests {
         setup: Entity<Setup>,
         reports: Sender<Report>,
         outcome: Sender<Outcome>,
+    }
+
+    /// Where one attempt's reports and its outcome are sent.
+    type Ends = (Sender<Report>, Sender<Outcome>);
+
+    /// The attempts a [`Setup`] begins on its own, each with its reports and its outcome sent by hand.
+    #[derive(Clone, Default)]
+    pub struct Attempts(Rc<RefCell<Vec<Ends>>>);
+
+    impl Attempts {
+        /// The reports and the outcome of one more attempt, for [`Setup::begin`].
+        pub fn begin(&self) -> (Receiver<Report>, impl Future<Output = Outcome> + 'static) {
+            let (reports, receiver) = async_channel::unbounded();
+            let (outcome, answer) = async_channel::bounded::<Outcome>(1);
+            self.0.borrow_mut().push((reports, outcome));
+            (receiver, async move {
+                match answer.recv().await {
+                    Ok(outcome) => outcome,
+                    Err(_) => std::future::pending().await,
+                }
+            })
+        }
+
+        pub fn count(&self) -> usize {
+            self.0.borrow().len()
+        }
+
+        /// Sends `report` from the last attempt.
+        pub fn report(&self, report: Report) {
+            self.0.borrow().last().expect("an attempt began").0.try_send(report).unwrap();
+        }
+
+        /// Ends the last attempt with `error`.
+        pub fn fail(&self, error: opai::InitError) {
+            self.0.borrow().last().expect("an attempt began").1.try_send(Err(error.into())).unwrap();
+        }
+    }
+
+    impl Setup {
+        /// One whose attempts are `attempts`'s.
+        pub fn scripted(attempts: &Attempts) -> Self {
+            Self { attempts: Some(attempts.clone()), ..Self::default() }
+        }
     }
 
     /// How many attempts `begin_attempt` actually began.
@@ -463,7 +551,7 @@ mod tests {
         let begun = begun.clone();
         setup.update(cx, |setup, cx| {
             // `start`'s guard, then `begin` with this test's channels in place of the runtime's.
-            if setup.can_start() {
+            if matches!(setup.phase, Phase::Idle | Phase::Failed(_)) {
                 *begun.borrow_mut() += 1;
                 setup.begin(
                     receiver,
@@ -595,7 +683,7 @@ mod tests {
 
     /// Ends the attempt in success, as `finish(Ok)` does once the `Ready` global is set: a test cannot build the `Opai`
     /// a real `Ready` holds, so the success is driven from the step after it.
-    fn succeed(setup: &Entity<Setup>, cx: &mut TestAppContext) {
+    pub fn succeed(setup: &Entity<Setup>, cx: &mut TestAppContext) {
         setup.update(cx, |setup, cx| {
             setup.drain = None;
             setup.succeed(SupportedProviders::detect(false, false), cx);
