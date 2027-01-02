@@ -128,6 +128,45 @@ fn an_arrow_on_a_focused_control_is_the_controls(cx: &mut TestAppContext) {
     assert!(cx.update(|_, cx| preview.read(cx).test_divider()) > before, "Right did not move the divider");
 }
 
+/// Tab reaches the preview comparison as one stop, and the arrows then move along it rather than through the images.
+#[gpui::test]
+fn the_arrows_move_along_the_preview_modes_once_tab_reaches_them(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    crate::drawer::tests::settle(cx);
+    cx.update(|_, cx| settings::update(cx, |settings| settings.preview_mode = PreviewMode::Full));
+    cx.run_until_parked();
+    let on_modes = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.context_stack().iter().any(|context| context.contains("SegmentedControl")))
+    };
+    let mut stops = 0;
+    while !on_modes(cx) {
+        stops += 1;
+        assert!(stops < 60, "Tab did not reach the preview modes");
+        // A key first, as a real Tab is: the control tells the keyboard's focus from a click's by the last input.
+        press("tab", cx);
+    }
+
+    press("right", cx);
+    assert_eq!(current(cx).as_deref(), Some(Path::new(A)), "Right changed the image from the preview modes");
+    press("space", cx);
+    assert_eq!(
+        cx.update(|_, cx| settings::get(cx).preview_mode),
+        PreviewMode::Side,
+        "Right did not reach the next mode"
+    );
+}
+
+#[gpui::test]
+fn after_a_click_on_a_preview_mode_the_arrows_still_step_through_the_images(cx: &mut TestAppContext) {
+    let cx = frame(cx);
+    crate::drawer::tests::settle(cx);
+    click("drawer-preview-mode-2", cx);
+    assert_eq!(cx.update(|_, cx| settings::get(cx).preview_mode), PreviewMode::Split, "the click chose no mode");
+
+    press("right", cx);
+    assert_eq!(current(cx).as_deref(), Some(Path::new(B)), "Right did nothing after the click");
+}
+
 #[gpui::test]
 fn question_mark_lists_the_shortcuts_and_escape_gives_the_keys_back(cx: &mut TestAppContext) {
     let cx = frame(cx);

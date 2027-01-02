@@ -23,11 +23,12 @@ workspace = true
 
 [dependencies]
 # GPUI, GPUI Base, GPUI Component and the default assets (Lucide icons) behind one dependency, with the default
-# features. Pinned EXACTLY: Kit is 0.x and pins its own GPUI snapshot (`gpui-pre`), so an upgrade is its own change.
+# features. Pinned EXACTLY: Kit pins the GPUI release it is built on, and its minor releases change how controls behave,
+# so an upgrade is its own change.
 #
-# This crate depends on Kit only - never on `gpui`/`gpui-pre` directly, and never on a `[patch]` that overrides the
+# This crate depends on Kit only - never on `gpui` directly, and never on a `[patch]` that overrides the
 # GPUI version Kit pins. `use gpui_kit::*` is GPUI.
-gpui-kit = "=0.11.0"
+gpui-kit = "=1.2.0"
 
 opai = { path = "../opai" }
 
@@ -35,7 +36,7 @@ opai = { path = "../opai" }
 # `tokio::task::spawn_blocking`, which panics outside a tokio context, and GPUI's executor is not tokio. Each front end
 # owns its runtime, as `cli` does. `time` is for the debug-only scripted setup's delays. Already in the graph through
 # `opai` at this version.
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "time"] }
+tokio = { version = "1.55.1", features = ["rt-multi-thread", "time"] }
 
 # The channel the setup reports cross from tokio's threads to GPUI's main thread on. Already in the graph through GPUI,
 # so naming it adds nothing to the build; its `Sender` is `Clone + Send + Sync`, which `opai`'s `Arc<dyn Fn + Send +
@@ -43,7 +44,7 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "time"] }
 async-channel = "2.5.0"
 
 # Localisation, and not a choice: Kit localises through `rust-i18n` and keeps the locale process-wide, so the GUI's own
-# strings go through the same crate and one `set_locale` switches both. The major version MUST be the one Kit 0.11
+# strings go through the same crate and one `set_locale` switches both. The major version MUST be the one Kit 1.2
 # depends on (4.x) - a second major would be a second locale that can disagree with Kit's.
 rust-i18n = "4.2.4"
 
@@ -61,8 +62,8 @@ icu_plurals = "2.4.0"
 icu_locale_core = "2.4.0"
 
 # The GUI settings file (`gui-settings.json`). Both already in the workspace through `opai`.
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
 
 # `fs`: the temp-file handle the settings file is written through and renamed over the target, so a crash mid-write
 # cannot leave a truncated file. `image`: `rotate`, the expanding arbitrary-angle turn a framing applies. `crypto`:
@@ -73,14 +74,13 @@ serde_json = "1.0.154"
 rust-sak = { git = "https://github.com/vegidio/rust-sak", tag = "26.12.1", features = ["fs", "image", "crypto", "github"] }
 
 # Opens the pages `links.rs` names in the system's browser and, unlike GPUI's `open_url`, answers when it could not, so
-# the failure is logged as `gui-shell` requires. Already in the graph at this version through GPUI's Linux and Windows
-# platforms.
+# the failure is logged as `gui-shell` requires. Already in the graph at this version through GPUI's Linux platform.
 open = "5.4.5"
 
 # The platform's own file picker (`NSOpenPanel`, `IFileOpenDialog`, the XDG portal), filtered by extension, which GPUI's
 # `prompt_for_paths` cannot do. Its default features are its proven Linux backend (the XDG portal, on its own async-io executor, so it needs no
 # runtime of ours); GPUI links no GTK, so `gtk3` is not taken.
-rfd = "0.16.0"
+rfd = "0.18.0"
 
 # The pixel type GPUI draws (`image::Frame` inside a `RenderImage`) and the one `opai` decodes into (`DynamicImage`):
 # one version in the graph, shared by both, which is what lets a reduced photograph become GPUI's frame without a copy.
@@ -90,12 +90,12 @@ image = { version = "0.25.10", default-features = false }
 # This crate emits records; it does not configure where they go. `opai::logging::init` installs the sink, as it does
 # for every front end. No `tracing-subscriber`: a front end that built its own subscriber would be deciding the format
 # of a file `opai` owns.
-tracing = "0.1.44"
+tracing = "0.1.45"
 
 [dev-dependencies]
 # GPUI's test harness (`TestAppContext`, simulated input, `debug_bounds`) for the views' tests. The same pinned Kit, with
 # its `test-support` feature, so tests build against the GPUI the application ships.
-gpui-kit = { version = "=0.11.0", features = ["test-support"] }
+gpui-kit = { version = "=1.2.0", features = ["test-support"] }
 
 # The YAML parser `rust-i18n` loads the catalogues with, already in the graph through it. The locale-completeness test
 # reads `locales/*.yml` from disk with it, so a missing key is seen as missing rather than filled in by the runtime's
@@ -104,7 +104,7 @@ serde-saphyr = "1.3.0"
 
 # The `span::Current` a test subscriber answers `Span::current()` with (`test_log::Recorder`), which `tracing` does not
 # re-export. Already in the graph at this version through `tracing`, so it adds nothing to the build.
-tracing-core = "0.1.36"
+tracing-core = "0.1.37"
 
 # The icon and VERSIONINFO `build.rs` embeds into the Windows binary. Already in the lock file at this version through
 # GPUI, which embeds its manifest with it. Only built on a Windows host: see `build.rs`.

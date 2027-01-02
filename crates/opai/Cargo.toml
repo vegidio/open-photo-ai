@@ -92,7 +92,7 @@ imaging = { path = "../imaging" }
 # `redb` acceptable for the cache's disk tier. Its interface to the rest of this project is one `std::io::Write`
 # behind a `MakeWriter`, which is what bounds the exposure of a crate on an unhurried release cadence: replacing it
 # means changing the two lines that construct it and nothing that emits a record.
-file-rotate = "0.8.0"
+file-rotate = "0.9.0"
 
 # The diffusion upscaler's per-region noise field, and nothing else in this project uses a generator at all.
 #
@@ -122,7 +122,7 @@ file-rotate = "0.8.0"
 # inheriting whichever one happens to be in the graph.
 #
 # `default-features = false` drops `std`, which this needs nothing from.
-rand_chacha = { version = "0.10.0", default-features = false }
+rand_chacha = { version = "0.10.1", default-features = false }
 
 # `rand` itself is deliberately **not** here. `rand_chacha` needs only this for `SeedableRng` and `Rng::next_u64`,
 # and the one-line conversion of those bits to a float is owned in `noise.rs` rather than taken from `rand`'s
@@ -134,23 +134,20 @@ rand_core = { version = "0.10.1", default-features = false }
 # An export's XMP is corrected in place (`export/metadata/xmp.rs`): parsed to find the few properties that change, and
 # those changed in the packet's own bytes, which needs a parser that reports where each node is. `roxmltree` because it
 # is the one `rust-sak` reads XMP with, at the same version, so it compiles nothing new; it refuses a DTD by default.
-roxmltree = "0.21.2"
+roxmltree = "0.21.3"
 
 # The local time an export is written at, for its EXIF `DateTime` and `OffsetTime`. Already compiled with `clock` for
 # the log's timestamps (`tracing-subscriber`'s `chrono`), so naming it adds nothing; `std` has no local time.
-chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.150"
-thiserror = "2.0.20"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
+thiserror = "2.0.32"
 
-# Runs `runtime::opt_out_of_runtime_telemetry` before `main`, which is the only point at which the environment can be
-# written soundly — ONNX Runtime reads its telemetry opt-out from it.
-ctor = { version = "0.8.0", default-features = false, features = ["proc_macro"] }
 # `fetch` already requires a Tokio runtime, so this is a feature set rather than a new runtime. `rt`
 # brings `spawn_blocking`, which is where the synchronous, minute-long archive expansion and the equally synchronous
 # session build run; `time` brings the interval the background sweep of unused sessions ticks on.
-tokio = { version = "1.52.3", features = ["rt", "fs", "sync", "time"] }
+tokio = { version = "1.55.1", features = ["rt", "fs", "sync", "time"] }
 
 # `CancellationToken`, and nothing else. It is **already in this crate's dependency graph** — `reqwest` pulls it in
 # through `h2` — so naming it directly adds a manifest line and compiles nothing new; `cargo tree -p opai -i
@@ -158,7 +155,7 @@ tokio = { version = "1.52.3", features = ["rt", "fs", "sync", "time"] }
 #
 # `default-features = false` because none is needed: `tokio_util::sync` is declared unconditionally in the crate's
 # `lib.rs` and its `default` feature list is empty, so the token costs no feature on this crate's account.
-tokio-util = { version = "0.7.19", default-features = false }
+tokio-util = { version = "0.7.20", default-features = false }
 
 # This crate's logging surface, and the only one: library code calls `tracing::info!`/`warn!`/`debug!` and there is no
 # logger handle threaded through anything. That is what makes the library silent by default without an API saying so —
@@ -168,7 +165,7 @@ tokio-util = { version = "0.7.19", default-features = false }
 #
 # Like `tokio-util`, it is **already in this crate's dependency graph** — `reqwest` pulls it in through `h2` — so
 # naming it directly adds a manifest line and compiles nothing new; `cargo tree -p opai -i tracing` shows the one copy.
-tracing = "0.1.44"
+tracing = "0.1.45"
 
 # The subscriber side, and only what `src/logging` actually builds on: `registry` is the span store the ORT records'
 # fields are read back out of, and what carries two layers — the file and the collector — each under its own filter,
@@ -178,7 +175,7 @@ tracing = "0.1.44"
 # `default-features = false` because the two defaults left out are both replaced here: `ansi` colours a file nobody
 # reads through a terminal, and `smallvec`'s allocation tuning is not worth a dependency on a sink writing a few dozen
 # records per session.
-tracing-subscriber = { version = "0.3.23", default-features = false, features = [
+tracing-subscriber = { version = "0.3.24", default-features = false, features = [
     "registry",
     "fmt",
     "env-filter",
@@ -199,4 +196,4 @@ image = { version = "0.25.10", default-features = false }
 # The picture fixtures `imaging`'s own suite uses, which this crate's suites share rather than copy.
 imaging = { path = "../imaging", features = ["test-support"] }
 tempfile = "3.27"
-tokio = { version = "1.52.3", features = ["macros", "net", "io-util", "rt-multi-thread", "time"] }
+tokio = { version = "1.55.1", features = ["macros", "net", "io-util", "rt-multi-thread", "time"] }

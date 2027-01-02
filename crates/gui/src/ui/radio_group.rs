@@ -5,7 +5,8 @@
 //! the card), `primary` once chosen, and may carry a tile above it that is a second hit target. The primitives bring
 //! the roles, the checked state, focus and Space/Enter; the ring, the dot, the tile and the label are drawn here.
 //!
-//! The arrow keys move the choice between options; the base group leaves that to the application.
+//! The arrow keys move the choice between options. They are answered here, ahead of the base group's own, which does not
+//! report a move back to the option it was last drawn with as checked.
 //!
 //! Two layouts: the options in columns, each with an optional tile above it (the General page's backgrounds), or
 //! [`RadioGroup::cards`], each option a bordered card holding its radio, its name, an optional badge and a description

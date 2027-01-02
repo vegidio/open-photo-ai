@@ -38,7 +38,7 @@ jobs:
       actions: write
     steps:
       - name: Code checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -87,13 +87,13 @@ jobs:
       OPAI_OTEL_AUTH: ${{ secrets.OPAI_OTEL_AUTH }}
     steps:
       - name: Code checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       # Only for the "Set app version" one-liner below.
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -149,7 +149,7 @@ jobs:
         run: just package cli ${{ matrix.arch }}
 
       - name: Save artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: binaries-${{ runner.os }}-${{ matrix.arch }}
           path: |
@@ -169,30 +169,30 @@ jobs:
     steps:
       # The `fetch-depth: 0` is important to fetch all the tags
       - name: Code checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Fetch artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: binaries
           merge-multiple: true
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
-          version: 12.3.4
+          version: 12.31.0
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
 
       # dlx rather than `pnpm add -g`: pnpm installs each global package in its own isolated directory, so release-it
       # can't find the changelog plugin. dlx puts both in one temporary install, where the plugin resolves.
       - name: Create the changelog
-        run: pnpm dlx --package release-it --package @release-it/conventional-changelog@10.0.1 release-it --ci
+        run: pnpm dlx --package release-it --package @release-it/conventional-changelog@12.0.2 release-it --ci
 
       - name: Create release
         uses: ncipollo/release-action@v1

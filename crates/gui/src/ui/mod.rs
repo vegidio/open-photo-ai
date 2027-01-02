@@ -27,7 +27,7 @@ mod progress;
 mod radio_group;
 pub mod rich;
 pub mod roving;
-mod segmented_control;
+pub mod segmented_control;
 mod select;
 mod shine_border;
 mod slider;
@@ -207,6 +207,7 @@ pub fn test_init(cx: &mut App) {
     gpui_kit::init(cx);
     crate::theme::apply(cx);
     tooltip::init(cx);
+    segmented_control::init(cx);
     crate::file_menu::init(cx);
     crate::enhancements::menu::init(cx);
     crate::enhancements::options::init(cx);
@@ -239,6 +240,11 @@ pub fn test_harness<T: 'static, E: gpui_kit::IntoElement>(
         move |_, _| Harness(Box::new(move || build(reported.clone()).into_any_element()))
     });
     cx.run_until_parked();
+    // Kit's radio group picks its tab stop on the first frame and applies it on the next one.
+    cx.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
     (reported, cx)
 }
 

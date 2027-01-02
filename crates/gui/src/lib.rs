@@ -94,6 +94,7 @@ pub fn run(prepared: Result<(), opai::InitError>) {
         fonts::register(cx);
         theme::apply(cx);
         ui::tooltip::init(cx);
+        ui::segmented_control::init(cx);
         file_menu::init(cx);
         enhancements::menu::init(cx);
         enhancements::options::init(cx);
@@ -141,22 +142,29 @@ pub fn run(prepared: Result<(), opai::InitError>) {
             ..Default::default()
         };
 
-        let (window, shell) =
-            match gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| app::Shell::new(window, cx))) {
-                Ok(opened) => opened,
-                Err(error) => {
-                    tracing::error!(%error, "could not open the main window");
-                    cx.quit();
-                    return;
+        let opening = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| app::Shell::new(window, cx)));
+        // Detached, because dropping the task before the window is open cancels it.
+        cx.spawn(async move |cx| {
+            let opened = opening.await;
+            cx.update(|cx| {
+                let (window, shell) = match opened {
+                    Ok(opened) => opened,
+                    Err(error) => {
+                        tracing::error!(%error, "could not open the main window");
+                        cx.quit();
+                        return;
+                    }
+                };
+                if hidden_until_zoomed {
+                    let _ = window.update(cx, |_, window, cx| {
+                        shell.update(cx, |_, cx| placement::show_once_maximized(window, cx));
+                    });
                 }
-            };
-        if hidden_until_zoomed {
-            let _ = window.update(cx, |_, window, cx| {
-                shell.update(cx, |_, cx| placement::show_once_maximized(window, cx));
-            });
-        }
 
-        cx.activate(true);
+                cx.activate(true);
+            });
+        })
+        .detach();
     });
 }
 

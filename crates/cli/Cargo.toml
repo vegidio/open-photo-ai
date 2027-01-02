@@ -22,7 +22,7 @@ opai = { path = "../opai" }
 # Argument parsing, as `perf` already does it. The derive API gives the optional-value flags (`--up [MODEL]`), the
 # `requires` between `--scale` and `--upscale`, the aliases, `--help` and `--version` from one struct; `argh` and
 # `bpaf` are smaller and are not what a Rust developer expects to find.
-clap = { version = "4.6.7", features = ["derive"] }
+clap = { version = "4.6.10", features = ["derive"] }
 
 # The dependency line's styled text, and the colour of the plain lines through its `crossterm` re-export, so no direct
 # `crossterm` dependency is needed. Declared as `perf` declares it, minus `scrolling-regions`, which only `perf`'s
@@ -37,17 +37,17 @@ ratatui = { version = "0.30.2", default-features = false, features = ["crossterm
 rust-sak = { git = "https://github.com/vegidio/rust-sak", tag = "26.12.1", features = ["fs", "github", "tui"] }
 
 # The project's error convention, matching `rust-sak`, `opai`, `gui` and `perf`.
-thiserror = "2.0.20"
+thiserror = "2.0.32"
 
 # The notes, face report and provider details the terminal no longer shows, recorded instead as `opai` records its
 # own: `opai::logging::init` has installed the `opai.log` sink, so a record from here lands in the same file.
-tracing = "0.1.44"
+tracing = "0.1.45"
 
 # `Opai::initialize` and `Opai::process` are `async`, so `main` needs a runtime; `signal` is what turns a Ctrl-C into
 # the cancellation a run stops on in plain mode. `macros` and `sync` are the `select!` and the `Notify` that abandon
 # initialization on a Ctrl-C the dependency line reports. `time` is the deadline the check for a newer release is
 # awaited under.
-tokio = { version = "1.52.3", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1.55.1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 
 # `cmd` and PowerShell hand `*.jpg` to the program as written, where a Unix shell expands it; `wild` expands it on
 # Windows and passes the arguments through unchanged everywhere else. A pattern matching nothing is kept as written,
@@ -59,4 +59,4 @@ wild = "2.2.1"
 tempfile = "3.27"
 
 # The recorder the telemetry tests read their spans and records back with (`src/test_support.rs`), as `gui`'s does.
-tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry"] }
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["registry"] }

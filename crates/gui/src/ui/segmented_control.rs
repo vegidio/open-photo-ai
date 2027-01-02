@@ -2,7 +2,10 @@
 //!
 //! Kit's styled `ToggleGroup` paints the chosen item in `accent`, which in this palette is the tray's own colour. The
 //! design raises the chosen item a tier instead (`input` on `secondary`) and dims the others to `muted-foreground`. The
-//! primitives bring the roles, the pressed state, focus and Space/Enter; the tray and the items are styled here.
+//! primitives bring the roles, the pressed state, focus and Space/Enter; the tray and the items are styled here. The
+//! control is one tab stop, entered on the chosen item, and the arrows move focus between the items that are enabled. They
+//! are bound in a context the control has while the keyboard is on it, ahead of the shell's, where left and right step
+//! through the images.
 //!
 //! Disabled, the items fade to 50% and the tray does not: each item is disabled on its own, and the group's root
 //! carries no opacity of its own.
@@ -20,13 +23,23 @@
 
 use std::rc::Rc;
 
+use gpui_kit::base::actions::{SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_kit::base::{Toggle, ToggleGroup};
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use super::roving::{self, rover};
 use super::{DISABLED_OPACITY, focus_ring, item_focus_handles, keyboard_focused, tooltip};
 use crate::theme::{RADIUS_LG, RADIUS_MD, TEXT_13};
+
+/// The key context the arrows are bound in.
+const CONTEXT: &str = "SegmentedControl";
+
+/// Installs the arrows that move focus between a control's items.
+pub fn init(cx: &mut App) {
+    roving::bind_keys(CONTEXT, cx);
+}
 
 /// The tray's padding, and the spacing between items.
 const INSET: Pixels = px(2.0);
@@ -121,7 +134,22 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
         let overlay = tooltip::overlay(ElementId::NamedChild(self.id.clone().into(), "tooltip".into()), window, cx);
         let theme = cx.theme();
 
+        let enabled: Vec<FocusHandle> = self
+            .segments
+            .iter()
+            .zip(&focus)
+            .filter(|(segment, _)| !disabled && !segment.disabled)
+            .map(|(_, focus)| focus.clone())
+            .collect();
+
         let group = ToggleGroup::new(self.id.clone())
+            // Only while the keyboard is on it: a control with a context keeps focus after a click, and the arrows are
+            // the shell's then.
+            .when(focus.iter().any(|focus| keyboard_focused(focus, window)), |group| group.key_context(CONTEXT))
+            .on_action(rover::<SelectLeft>(-1, &enabled))
+            .on_action(rover::<SelectRight>(1, &enabled))
+            .on_action(rover::<SelectUp>(-1, &enabled))
+            .on_action(rover::<SelectDown>(1, &enabled))
             .flex()
             .items_center()
             .map(|group| match labelled {
@@ -138,6 +166,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
                 let id = self.id.clone();
 
                 let item = Toggle::new(index)
+                    .debug_selector(move || format!("{id}-{index}"))
                     .pressed(chosen)
                     .disabled(item_disabled)
                     .track_focus(&focus)
@@ -155,7 +184,6 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
                     .when(!item_disabled, |this| this.hover(|style| style.text_color(theme.foreground)))
                     .map(|item| match labelled {
                         true => item
-                            .debug_selector(move || format!("{id}-{index}"))
                             .flex()
                             .flex_1()
                             .items_center()
@@ -244,12 +272,31 @@ mod tests {
     }
 
     #[gpui::test]
-    fn tab_reaches_each_item_in_turn_and_space_chooses_it(cx: &mut TestAppContext) {
+    fn the_arrows_reach_each_item_in_turn_and_space_chooses_it(cx: &mut TestAppContext) {
         let (reported, cx) = harness(false, cx);
         crate::ui::test_tab(cx);
-        crate::ui::test_tab(cx);
+        cx.simulate_keystrokes("right");
         crate::ui::test_press("space", cx);
         assert_eq!(reported.take(), [2]);
+    }
+
+    #[gpui::test]
+    fn the_arrows_skip_a_disabled_item(cx: &mut TestAppContext) {
+        let (reported, cx) = crate::ui::test_harness(cx, move |reported: Reported<u8>| {
+            let segments = vec![
+                Segment::text(1, "One"),
+                Segment { disabled: true, ..Segment::text(2, "Two") },
+                Segment::text(3, "Three"),
+            ];
+            SegmentedControl::new("words", segments)
+                .labelled()
+                .selected(Some(1))
+                .on_change(move |value, _, _| reported.borrow_mut().push(*value))
+        });
+        crate::ui::test_tab(cx);
+        cx.simulate_keystrokes("right");
+        crate::ui::test_press("space", cx);
+        assert_eq!(reported.take(), [3]);
     }
 
     #[gpui::test]

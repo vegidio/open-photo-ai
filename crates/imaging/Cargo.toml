@@ -23,4 +23,4 @@ test-support = []
 # types, and every function here takes or returns one. `default-features = false` because only the pixel buffers are
 # named here, never a codec.
 image = { version = "0.25.10", default-features = false }
-thiserror = "2.0.20"
+thiserror = "2.0.32"

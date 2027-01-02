@@ -188,9 +188,6 @@ impl Drawer {
             .flex_none()
             .h(DRAWER_HEIGHT)
             .bg(cx.theme().secondary)
-            // A thumbnail's menu is placed from where its trigger was laid out, so scrolling the strip from under it
-            // closes it.
-            .on_scroll(|_, window, cx| file_menu::dismiss_drawer_menu(window, cx))
             .child(
                 h_virtual_list(cx.entity(), "drawer-strip-list", sizes, |this: &mut Self, range, window, cx| {
                     this.items(range, window, cx)
@@ -222,6 +219,22 @@ impl Drawer {
                 )
                 .absolute()
                 .size_full(),
+            )
+            // A thumbnail's menu is placed from where its trigger was laid out, so scrolling the strip from under it
+            // closes it. Heard in the capture phase: the list stops a scroll it takes, so `on_scroll` here would miss it.
+            .child(
+                canvas(
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    |_, hitbox, window, _| {
+                        window.on_mouse_event(move |_: &ScrollEvent, phase, window, cx| {
+                            if phase.capture() && hitbox.should_handle_scroll(window) {
+                                file_menu::dismiss_drawer_menu(window, cx);
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0(),
             )
             .child(div().absolute().inset_0().child(Scrollbar::horizontal(&scroll)))
     }

@@ -22,13 +22,13 @@ opai = { path = "../opai" }
 # Argument parsing. The derive API gives the flags, their validators, the `list` subcommand and `--help` from the
 # struct that has to exist anyway, and it is what a Rust developer expects to find in a repository - `argh` and
 # `bpaf` are smaller and neither is that.
-clap = { version = "4.6.7", features = ["derive"] }
+clap = { version = "4.6.10", features = ["derive"] }
 
 # The summary table, and the whole of this crate's exposure to it is `report::table`: rows of strings in, one
 # rendered table out. The `tty` default feature is OFF, which takes `crossterm` and the one `unsafe` in the
 # dependency tree with it - terminal detection is slice 7's question and a table crate is not where it should
 # arrive.
-comfy-table = { version = "8.0.0", default-features = false }
+comfy-table = { version = "8.0.1", default-features = false }
 
 # The live view. `default-features = false` drops the calendar widget, the macros and the layout cache, none of
 # which a one-line viewport uses; `crossterm` is the backend the ecosystem standardises on and the only one needing
@@ -38,14 +38,14 @@ comfy-table = { version = "8.0.0", default-features = false }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "scrolling-regions"] }
 
 # `--json`. Hand-writing it is how a report ends up unparseable on the first error message containing a quote.
-serde = { version = "1.0.228", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 # `float_roundtrip` because this document's whole purpose is being read back: without it serde_json's parser trades
 # exactness for speed, and a duration written by one sweep comes back a few ulps from what was measured. A benchmark
 # whose numbers change by being saved and loaded is not one you can compare two of.
-serde_json = { version = "1.0.150", features = ["float_roundtrip"] }
+serde_json = { version = "1.0.158", features = ["float_roundtrip"] }
 
 # The project's error convention, matching `rust-sak`, `opai` and `gui`.
-thiserror = "2.0.20"
+thiserror = "2.0.32"
 
 # The RAII temp file the embedded sample is materialized through - the module the project context names for temp
 # handles, which is why this is not `tempfile` directly. Pinned by git tag exactly as `opai` pins it; `Cargo.lock`
@@ -55,7 +55,7 @@ rust-sak = { git = "https://github.com/vegidio/rust-sak", tag = "26.12.1", featu
 # `Opai::initialize` and `Opai::process` are `async`, so `main` needs a runtime. `signal` is what turns a Ctrl-C
 # into the cancellation the sweep breaks out of.
 # `time` is what paces the live view's ticker, and `macros` is what `select!` needs to poll the sweep beside it.
-tokio = { version = "1.52.3", features = ["macros", "rt-multi-thread", "signal", "time"] }
+tokio = { version = "1.55.1", features = ["macros", "rt-multi-thread", "signal", "time"] }
 
 # No `tracing-subscriber`: the log sink is `opai::logging::init`'s, and a second subscriber installed here would be
 # this crate deciding the format of a file `opai` owns.
