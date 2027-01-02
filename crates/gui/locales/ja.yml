@@ -3,6 +3,11 @@ navbar:
   about: "このアプリについて"
   version: "v%{version}"
   updateAvailable: "アップデートあり"
+  window:
+    minimize: "最小化"
+    maximize: "最大化"
+    restore: "元に戻す"
+    close: "閉じる"
   dimensions:
     title: "サイズ"
     original: "元画像"

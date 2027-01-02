@@ -3,6 +3,11 @@ navbar:
   about: "О программе"
   version: "v%{version}"
   updateAvailable: "Доступно обновление"
+  window:
+    minimize: "Свернуть"
+    maximize: "Развернуть"
+    restore: "Восстановить"
+    close: "Закрыть"
   dimensions:
     title: "Размеры"
     original: "Оригинал"

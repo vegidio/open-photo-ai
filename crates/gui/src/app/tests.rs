@@ -1063,3 +1063,45 @@ fn the_settings_dialog_never_opens_over_the_setup_dialog_or_the_tensorrt_questio
     open(cx);
     assert!(settings_up(cx), "Settings did not open once nothing else was up");
 }
+
+/// Presses the close button the application draws on GNOME's Wayland, and answers whether that closed the window.
+fn close_button_closes(cx: &mut VisualTestContext) -> bool {
+    let close = cx.debug_bounds("window-close").expect("the close button is drawn");
+    cx.simulate_click(close.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.cx.windows().is_empty()
+}
+
+#[gpui::test]
+fn the_window_can_be_closed_over_the_setup_dialog(cx: &mut TestAppContext) {
+    cx.update(crate::window_controls::tests::simulate);
+    let (shell, cx) = shell(cx);
+    replay(&shell, Status::Running, vec![plan()], cx);
+    assert!(cx.debug_bounds("setup-overlay").is_some());
+
+    assert!(close_button_closes(cx), "the dialog took the press");
+}
+
+#[gpui::test]
+fn the_window_can_be_closed_over_the_tensorrt_question(cx: &mut TestAppContext) {
+    cx.update(crate::window_controls::tests::simulate);
+    let (shell, cx) = shell(cx);
+    ready(&shell, rtx(), cx);
+    assert!(tensorrt_up(cx));
+
+    assert!(close_button_closes(cx), "the question took the press");
+}
+
+/// A dialog with a way out covers the buttons as it does the rest of the navbar: a large card, such as Crop/Rotate's,
+/// has its own close control where they are.
+#[gpui::test]
+fn a_dialog_that_can_be_dismissed_covers_the_window_controls(cx: &mut TestAppContext) {
+    cx.update(crate::window_controls::tests::simulate);
+    let (_, cx) = super::test_frame(cx);
+    let about = cx.debug_bounds("navbar-about").expect("drawn").center();
+    cx.simulate_click(about, Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("about-overlay").is_some());
+
+    assert!(!close_button_closes(cx), "the press went through the dialog's backdrop");
+}

@@ -3,6 +3,11 @@ navbar:
   about: "About"
   version: "v%{version}"
   updateAvailable: "Update Available"
+  window:
+    minimize: "Minimize"
+    maximize: "Maximize"
+    restore: "Restore"
+    close: "Close"
   dimensions:
     title: "Dimensions"
     original: "Original"

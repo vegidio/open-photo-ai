@@ -3,6 +3,11 @@ navbar:
   about: "परिचय"
   version: "v%{version}"
   updateAvailable: "अपडेट उपलब्ध"
+  window:
+    minimize: "छोटा करें"
+    maximize: "बड़ा करें"
+    restore: "पुनर्स्थापित करें"
+    close: "बंद करें"
   dimensions:
     title: "आयाम"
     original: "मूल"

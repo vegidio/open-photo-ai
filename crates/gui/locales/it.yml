@@ -3,6 +3,11 @@ navbar:
   about: "Informazioni"
   version: "v%{version}"
   updateAvailable: "Aggiornamento disponibile"
+  window:
+    minimize: "Riduci a icona"
+    maximize: "Ingrandisci"
+    restore: "Ripristina"
+    close: "Chiudi"
   dimensions:
     title: "Dimensioni"
     original: "Originale"

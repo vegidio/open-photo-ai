@@ -1,4 +1,5 @@
-//! The strip across the top of the window, and on macOS the window's title bar.
+//! The strip across the top of the window, and the window's title bar on macOS and where the system draws none (see
+//! [`crate::window_controls`]).
 //!
 //! 48px on `card` with a `border` bottom rule, 12px side padding and 86px on the left on macOS, where the system's
 //! window controls are drawn over it. Dragging it moves the window. With no image open it holds the application's name,
@@ -23,6 +24,7 @@ use crate::images::{Files, ImageRecord, files, format_dimensions, framings, outp
 use crate::theme::{ActiveAppTheme, TEXT_13};
 use crate::ui::{Button, ButtonSize, ButtonVariant, vertical_separator};
 use crate::update::{self, UpdateCheck};
+use crate::window_controls::WindowControls;
 
 /// The strip's height.
 pub const HEIGHT: Pixels = px(48.0);
@@ -101,6 +103,9 @@ impl Render for Navbar {
         let outdated = *self.update.read(cx) == UpdateCheck::Outdated;
         // The dimensions trigger's width as last laid out, which places the comparison under its centre.
         let trigger_width = window.use_keyed_state("navbar-dimensions-width", cx, |_, _| px(0.0));
+        let controls = WindowControls::current(window, cx);
+        let (controls_left, controls_right) = (controls.left_width(), controls.right_width());
+        let client_decorated = matches!(window.window_decorations(), Decorations::Client { .. });
         let theme = cx.theme();
         let app = cx.app_theme();
 
@@ -111,8 +116,9 @@ impl Render for Navbar {
             .flex()
             .items_center()
             .gap_3()
-            .pl(LEFT_PADDING)
-            .pr_3()
+            // The window controls the shell draws over an end sit flush with it, in a slot that takes the padding's place.
+            .pl(if controls_left > px(0.0) { px(0.0) } else { LEFT_PADDING })
+            .when(controls_right == px(0.0), |this| this.pr_3())
             .border_b_1()
             .border_color(theme.border)
             .bg(app.card)
@@ -123,6 +129,8 @@ impl Render for Navbar {
             .when(cfg!(target_os = "macos"), |this| {
                 this.on_double_click(|_, window, _| window.titlebar_double_click())
             })
+            // With no title bar of the system's, its double click is the strip's too.
+            .when(client_decorated, |this| this.on_double_click(|_, window, _| window.zoom_window()))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, _| this.should_move = !window.default_prevented()),
@@ -137,7 +145,15 @@ impl Render for Navbar {
                     window.start_window_move();
                 }
             }))
-            .child(div().font_weight(FontWeight::MEDIUM).text_base().line_height(rems(1.5)).child(crate::TITLE))
+            .when(controls_left > px(0.0), |this| this.child(div().flex_none().w(controls_left)))
+            .child(
+                div()
+                    .debug_selector(|| "navbar-name".into())
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_base()
+                    .line_height(rems(1.5))
+                    .child(crate::TITLE),
+            )
             .children(current.as_ref().map(|file| current_file(file, cx)))
             .child(div().flex_1())
             .children(current.as_ref().and_then(|file| {
@@ -185,6 +201,7 @@ impl Render for Navbar {
                         .child(update::styled("navbar-update-placeholder")),
                 )
             })
+            .when(controls_right > px(0.0), |this| this.child(div().flex_none().w(controls_right)))
     }
 }
 

@@ -38,6 +38,7 @@ use crate::shortcuts;
 use crate::sidebar::{self, Sidebar};
 use crate::tensorrt;
 use crate::update::{UpdateButton, UpdateCheck};
+use crate::window_controls::{self, WindowControls};
 
 /// How long "Copied!" stays up: long enough to read, short enough not to sit over the row.
 const COPIED_FOR: Duration = Duration::from_millis(1600);
@@ -183,6 +184,8 @@ pub struct Shell {
     /// Notes the window's placement as it changes, for the settings to record on quit.
     _placement: Subscription,
     _update: Subscription,
+    /// Redraws the window when the buttons it has to draw for itself change.
+    _window_controls: [Subscription; 2],
     /// Gives the shell its focus back when whatever had it is no longer drawn, as a removed row or a closed image's
     /// thumbnail is, so the keys never go nowhere.
     _focus_lost: Subscription,
@@ -312,6 +315,7 @@ impl Shell {
             _open_export: open_export,
             _modal_layer: follow_layer,
             _placement: crate::placement::track(window, cx),
+            _window_controls: window_controls::follow(window),
             _focus_lost: focus_lost,
             _activation: activation,
             _blur: blur,
@@ -854,11 +858,14 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let controls = WindowControls::current(window, cx);
+        let up = self.modal(cx);
+        // Over the dialogs nothing but an answer closes, so the window can still be minimized and closed.
+        let raised = matches!(up, Some(Modal::Setup | Modal::TensorRt));
+        let window_controls = window_controls::overlay(&controls, raised, cx);
         // Last, so it is drawn over everything, the navbar included.
-        let modal = self
-            .modal(cx)
-            .map(|_| self.modal_layer.clone().cached(StyleRefinement::default().absolute().inset_0()));
+        let modal = up.map(|_| self.modal_layer.clone().cached(StyleRefinement::default().absolute().inset_0()));
         let root = self.with_shortcuts(div(), cx);
         let theme = cx.theme();
 
@@ -891,14 +898,15 @@ impl Render for Shell {
                     )
                     .child(self.sidebar.clone().cached(sidebar::place())),
             )
-            // Over the navbar's right end, where the navbar keeps the slot it would sit in: 12px from the edge and
-            // centred in the strip. Occluding, so a press on it is never also a press on the navbar behind it.
+            // Over the navbar's right end, where the navbar keeps the slot it would sit in: 12px from the edge, or from
+            // the window controls drawn there, and centred in the strip. Occluding, so a press on it is never also a
+            // press on the navbar behind it.
             .when(*self.update.read(cx) == UpdateCheck::Outdated, |this| {
                 this.child(
                     div()
                         .absolute()
                         .top_0()
-                        .right_3()
+                        .right(controls.right_width() + px(12.0))
                         .h(navbar::HEIGHT)
                         .flex()
                         .items_center()
@@ -906,6 +914,7 @@ impl Render for Shell {
                 )
             })
             .child(self.press_listener(cx))
+            .children(window_controls)
             .children(modal)
     }
 }

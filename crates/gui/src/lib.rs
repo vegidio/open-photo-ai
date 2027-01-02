@@ -38,6 +38,7 @@ mod test_log;
 mod theme;
 mod ui;
 mod update;
+mod window_controls;
 
 // The GUI's catalogues, `locales/<lang>.yml`. Kit loads its own the same way; the locale they are read in is
 // `rust-i18n`'s process-wide one, so `i18n::init` sets both.
@@ -175,7 +176,8 @@ pub fn run(prepared: Result<(), opai::InitError>) {
 const TRAFFIC_LIGHTS: Point<Pixels> = point(px(9.0), px(16.0));
 
 /// The title bar: on macOS, none of the system's own - it is transparent and untitled, and the window controls are drawn
-/// over the navbar. Elsewhere the system's decorations with the title.
+/// over the navbar. Elsewhere the system's decorations with the title; where it has none to give, as GNOME on Wayland, the
+/// application draws the controls itself (see [`window_controls`]).
 fn titlebar() -> TitlebarOptions {
     #[cfg(target_os = "macos")]
     return TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: Some(TRAFFIC_LIGHTS) };
