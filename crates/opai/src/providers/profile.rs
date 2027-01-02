@@ -19,7 +19,7 @@ use rust_sak::ai::{CoreMlComputeUnits, Tuning};
 // `cuda_prefer_nhwc`. A default that changes nothing is what lets every variant answer `profile()` while only the
 // ones that were actually measured say anything.
 //
-// Seven fields rather than the reference implementation's fifteen, plus the two WebGPU ones it never had. Those
+// Seven fields rather than the reference implementation's fifteen, plus the three WebGPU ones it never had. Those
 // seven are what its twelve measured profiles actually set; the eight it keeps permanently unset — `Fp16`, `TrtShapes`, `TrtWorkspaceBytes`,
 // `CudaOptions`, `Extra`, `GraphOptimization`, `DynamicShapes` and `ExcludeEPs` — are omitted along with the
 // chain-substitution logic `ExcludeEPs` alone justifies. Their default behaviour is reproduced exactly, so no model
@@ -111,8 +111,8 @@ use rust_sak::ai::{CoreMlComputeUnits, Tuning};
 // ^ `trt_options`.
 //
 // Per model and per precision, like `cuda_prefer_nhwc`, because what decides it is which layouts the plugin's WGSL
-// kernels are fastest in at the shapes a graph asks for. NHWC is the plugin's own default; Paris measures -6.1% at
-// FP32 and -7.3% at FP16 from NCHW on an M2 Max, end to end, with identical output.
+// kernels are fastest in at the shapes a graph asks for. NHWC is the plugin's own default, and no model sets this: Paris
+// did, for 6-7%, until the plugin 0.6.0, on which NHWC is the faster by as much.
 // Whether the WebGPU plugin should prefer NCHW for its layout-sensitive kernels rather than its own default NHWC.
 // ^ `webgpu_prefer_nchw`.
 //
@@ -126,6 +126,13 @@ use rust_sak::ai::{CoreMlComputeUnits, Tuning};
 //
 // An unrecognised name is ignored rather than reported.
 // ^ `webgpu_force_cpu_nodes`.
+//
+// Correctness too, and the better answer where it applies. An FP16 `MatMul` whose products are summed over thousands of
+// elements loses them in FP16, and the plugin sums in FP32 only when asked. On the four Restormers it is worth 7 to 11 dB
+// over leaving the same nodes to the CPU, and it names no nodes, so a re-export cannot make it go stale. It does not reach
+// `GlobalAveragePool`, which has no such option and still needs the list above.
+// Whether the WebGPU plugin sums an FP16 model's matrix products in FP32.
+// ^ `webgpu_matmul_fp32_accumulation`.
 
 // Established by measurement rather than taken from a binding's documentation, because getting it wrong is invisible:
 // the runtime ignores an entry that names no transformer rather than reporting it, so a wrongly joined list is read as
@@ -181,12 +188,20 @@ pub(crate) fn nodes(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_string()).collect()
 }
 
-// Written once for the same reason as `cpu_and_gpu_at_fp16`: seven models force nodes off WebGPU at FP16 alone, and
-// a copy of the precision gate in each is seven places for one arm to pick up the list by mistake.
+// Written once for the same reason as `cpu_and_gpu_at_fp16`: a copy of the precision gate in each model is one more
+// place for an arm to pick up the list by mistake.
 /// `tuning` with `names` forced off WebGPU at FP16, and unchanged at every other precision.
 pub(crate) fn with_webgpu_cpu_nodes_at_fp16(tuning: Tuning, precision: Precision, names: &[&str]) -> Tuning {
     match precision {
         Precision::Fp16 => Tuning { webgpu_force_cpu_nodes: nodes(names), ..tuning },
+        _ => tuning,
+    }
+}
+
+/// `tuning` with WebGPU summing matrix products in FP32 at FP16, and unchanged at every other precision.
+pub(crate) fn with_webgpu_fp32_products_at_fp16(tuning: Tuning, precision: Precision) -> Tuning {
+    match precision {
+        Precision::Fp16 => Tuning { webgpu_matmul_fp32_accumulation: true, ..tuning },
         _ => tuning,
     }
 }
@@ -207,6 +222,20 @@ mod tests {
 
         for precision in [Precision::Fp32, Precision::Int8] {
             assert_eq!(with_webgpu_cpu_nodes_at_fp16(Tuning::default(), precision, NODES), Tuning::default());
+        }
+    }
+
+    #[test]
+    fn webgpu_sums_products_in_fp32_at_fp16_only() {
+        let base = cpu_and_gpu_at_fp16(Precision::Fp16);
+
+        assert_eq!(
+            with_webgpu_fp32_products_at_fp16(base.clone(), Precision::Fp16),
+            Tuning { webgpu_matmul_fp32_accumulation: true, ..base }
+        );
+
+        for precision in [Precision::Fp32, Precision::Int8] {
+            assert_eq!(with_webgpu_fp32_products_at_fp16(Tuning::default(), precision), Tuning::default());
         }
     }
 

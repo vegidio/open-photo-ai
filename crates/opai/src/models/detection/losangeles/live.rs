@@ -200,7 +200,7 @@ fn coreml_partitions(opai: &Opai, model: &Path, scratch: &Path) -> usize {
 
 #[tokio::test]
 #[ignore = "downloads the ONNX Runtime and the four Los Angeles graphs; run by hand"]
-async fn los_angeles_selects_what_slice_one_measured_on_the_cpu_and_on_coreml() {
+async fn los_angeles_selects_what_slice_one_measured_on_every_provider() {
     let (root, opai) = live_application("opai-live-losangeles").await;
     let picture = photograph().await;
     let (width, height) = picture.dimensions();
@@ -217,6 +217,10 @@ async fn los_angeles_selects_what_slice_one_measured_on_the_cpu_and_on_coreml() 
         cases.push((FloatPrecision::Fp32, ExecutionProvider::CoreMl, 0.98, "FP32 CoreML"));
         // Slice 1's accepted exception: the FP16 decoder on CoreML, minimum 0.818 at a near-tied point.
         cases.push((FloatPrecision::Fp16, ExecutionProvider::CoreMl, 0.80, "FP16 CoreML"));
+    }
+    if opai.providers().supports(ExecutionProvider::WebGpu) {
+        cases.push((FloatPrecision::Fp32, ExecutionProvider::WebGpu, 0.98, "FP32 WebGPU"));
+        cases.push((FloatPrecision::Fp16, ExecutionProvider::WebGpu, 0.80, "FP16 WebGPU"));
     }
 
     for (precision, provider, threshold, label) in cases {

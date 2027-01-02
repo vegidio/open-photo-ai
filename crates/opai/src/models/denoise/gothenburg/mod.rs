@@ -16,7 +16,7 @@
 // Both rewrites are exact in real arithmetic (1.4e-06 vs. the stock architecture on the same checkpoint).
 
 use crate::models::precision::Precision;
-use crate::providers::profile::{cpu_and_gpu_at_fp16, with_webgpu_cpu_nodes_at_fp16};
+use crate::providers::profile::{cpu_and_gpu_at_fp16, with_webgpu_fp32_products_at_fp16};
 use rust_sak::ai::Tuning;
 
 /// The execution-provider tuning measured for this model, at the precision it carries: CoreML off the Neural Engine
@@ -46,40 +46,13 @@ pub(crate) fn profile(precision: Precision) -> Tuning {
     // Re-measuring this model requires first confirming its graph is still a single CoreML partition — without the
     // two rewrites above it's 48, and every figure here would then reflect partition handoff, not compute units.
     //
-    // The WebGPU nodes at FP16 are correctness, not tuning. The published FP16 export keeps its attention L2 norms in
-    // FP32 — their sums reach 0.67 million, which FP16 cannot hold, and the CPU and CoreML only hid that by promoting
-    // them on their own. What WebGPU still gets wrong after that is its own: it accumulates the channel-attention
-    // `q·kᵀ` product, a sum over every pixel of the tile, in FP16, which leaves the tile at 51 dB against FP32. Left to
-    // the CPU provider, the 22 of those that matter bring it to 71 dB. Measured on an M2 Max against the WebGPU plugin
-    // 0.4.0 and ONNX Runtime 1.30, per graph: +3.6% on WebGPU, 532.9 ms to 552.2 ms. FP32 needs none.
-    with_webgpu_cpu_nodes_at_fp16(cpu_and_gpu_at_fp16(precision), precision, WEBGPU_CPU_NODES_FP16)
+    // WebGPU sums matrix products in FP32 at FP16 as correctness, not tuning. The channel-attention `q·kᵀ` product is a
+    // sum over every pixel of the tile, which the plugin takes in FP16 unless told otherwise. On `fixtures/test.dat`,
+    // end to end against the CPU at FP32, that leaves the photograph at 53 dB and this brings it to 78 dB. It
+    // replaced a list of 22 nodes left to the CPU, which reached 69 dB and took 9% longer. Measured on an M2 Max
+    // against the WebGPU plugin 0.6.0 and ONNX Runtime 1.30.1, by `models::webgpu_live`. FP32 needs nothing.
+    with_webgpu_fp32_products_at_fp16(cpu_and_gpu_at_fp16(precision), precision)
 }
-
-/// The nodes WebGPU is kept off at FP16, as the graph names them — see `profile`.
-const WEBGPU_CPU_NODES_FP16: &[&str] = &[
-    "/encoder_level1/encoder_level1.0/attn/MatMul",
-    "/encoder_level1/encoder_level1.1/attn/MatMul",
-    "/encoder_level1/encoder_level1.2/attn/MatMul",
-    "/encoder_level2/encoder_level2.0/attn/MatMul",
-    "/encoder_level2/encoder_level2.1/attn/MatMul",
-    "/encoder_level2/encoder_level2.2/attn/MatMul",
-    "/encoder_level2/encoder_level2.3/attn/MatMul",
-    "/encoder_level2/encoder_level2.5/attn/MatMul",
-    "/decoder_level2/decoder_level2.0/attn/MatMul",
-    "/decoder_level2/decoder_level2.1/attn/MatMul",
-    "/decoder_level2/decoder_level2.2/attn/MatMul",
-    "/decoder_level2/decoder_level2.3/attn/MatMul",
-    "/decoder_level2/decoder_level2.4/attn/MatMul",
-    "/decoder_level2/decoder_level2.5/attn/MatMul",
-    "/decoder_level1/decoder_level1.0/attn/MatMul",
-    "/decoder_level1/decoder_level1.1/attn/MatMul",
-    "/decoder_level1/decoder_level1.2/attn/MatMul",
-    "/decoder_level1/decoder_level1.3/attn/MatMul",
-    "/refinement/refinement.0/attn/MatMul",
-    "/refinement/refinement.1/attn/MatMul",
-    "/refinement/refinement.2/attn/MatMul",
-    "/refinement/refinement.3/attn/MatMul",
-];
 
 #[cfg(test)]
 mod tests {
@@ -89,23 +62,13 @@ mod tests {
     use crate::models::precision::FloatPrecision;
 
     #[test]
-    fn gothenburg_adds_its_webgpu_nodes_to_the_shared_fp16_profile() {
+    fn gothenburg_adds_webgpus_fp32_products_to_the_shared_fp16_profile() {
         // Asked through the variant rather than of `profile` directly, because the variant's match is the half a
         // refactor can break. What the shared profile holds is pinned once, beside it in `providers::profile`.
         assert_eq!(
             DenoiseVariant::Gothenburg(FloatPrecision::Fp16).profile(),
-            with_webgpu_cpu_nodes_at_fp16(cpu_and_gpu_at_fp16(Precision::Fp16), Precision::Fp16, WEBGPU_CPU_NODES_FP16)
+            with_webgpu_fp32_products_at_fp16(cpu_and_gpu_at_fp16(Precision::Fp16), Precision::Fp16)
         );
         assert_eq!(DenoiseVariant::Gothenburg(FloatPrecision::Fp32).profile(), cpu_and_gpu_at_fp16(Precision::Fp32));
-    }
-
-    #[test]
-    fn the_webgpu_list_is_the_22_nodes_measured() {
-        // Pinned by count and kind (attention `MatMul`s): the plugin ignores a name it does not find, so a list that
-        // went stale against a re-export would bring the FP16 error back with nothing failing.
-        let nodes = WEBGPU_CPU_NODES_FP16;
-
-        assert_eq!(nodes.len(), 22);
-        assert!(nodes.iter().all(|node| node.ends_with("/attn/MatMul")), "{nodes:?}");
     }
 }

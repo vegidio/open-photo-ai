@@ -106,10 +106,10 @@ pub(crate) fn profile(precision: Precision) -> Tuning {
     //
     // The WebGPU nodes at FP16 are correctness, not tuning, and nothing is wrong with the export: every tensor it
     // declares FP16 fits. What goes wrong is WebGPU's own — it sums its `GlobalAveragePool`s over the full 1024 square
-    // in FP16, and the photograph comes out at 36 dB against FP32. Left to the CPU provider, the 17 of those that
-    // matter bring it to 50 dB; what remains is FP16 rounding spread across the graph, which no single node accounts
-    // for. Measured on an M2 Max against the WebGPU plugin 0.4.0 and ONNX Runtime 1.30, per graph: +4.4% on WebGPU,
-    // 1948.3 ms to 2034.5 ms. FP32 needs none.
+    // in FP16, and the photograph comes out at 36 dB against FP32. Left to the CPU provider, the 17 of those that matter
+    // bring it to 52 dB; what remains is FP16 rounding spread across the graph, which no single node accounts for.
+    // **The plugin 0.6.0 still needs them**: it sums `ReduceMean` in FP32, but not this. Measured on an M2 Max with ONNX
+    // Runtime 1.30.1 by `models::webgpu_live`. FP32 needs none.
     with_webgpu_cpu_nodes_at_fp16(cpu_and_gpu_at_fp16(precision), precision, WEBGPU_CPU_NODES_FP16)
 }
 

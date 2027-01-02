@@ -1078,19 +1078,14 @@ pub(crate) mod tests {
                 Operation::FaceRecovery(_) => true,
                 // Both variants at FP16, which is the one family here that splits by precision on its own carrier
                 // rather than inside a list of upscale arms; see each model's own directory for which settings and why
-                // they disagree. Paris at FP32 too, for its WebGPU settings alone, which `paris` pins.
-                Operation::LightAdjustment(adjustment) => {
-                    adjustment.precision() == Precision::Fp16
-                        || matches!(adjustment.variant(), LightAdjustmentVariant::Paris(_))
+                // they disagree.
+                Operation::LightAdjustment(adjustment) => adjustment.precision() == Precision::Fp16,
+                // Rio at FP16 alone. São Paulo's sweep adopted nothing, so the arm is written as a variant test rather than
+                // a precision one. Rio's own settings are the opposite of light adjustment's on the same hardware; see
+                // `rio`.
+                Operation::ColorBalance(balance) => {
+                    matches!(balance.variant(), ColorBalanceVariant::Rio(FloatPrecision::Fp16))
                 }
-                // Rio at FP16 alone, and São Paulo at both precisions for its WebGPU nodes alone, which `saopaulo`
-                // pins: its sweep adopted nothing, but a broken WebGPU kernel is a fault at both precisions. The arm is
-                // written as a variant test rather than a precision one because the two models answer differently.
-                // Rio's own settings are the opposite of light adjustment's on the same hardware; see `rio`.
-                Operation::ColorBalance(balance) => matches!(
-                    balance.variant(),
-                    ColorBalanceVariant::Rio(FloatPrecision::Fp16) | ColorBalanceVariant::SaoPaulo(_)
-                ),
                 // Gothenburg and Malmö at FP16, both ported from the reference. Stockholm's arms are whatever its own
                 // sweep adopted, which `stockholm` pins; they are compared against it here rather than against the
                 // default, so the outcome of that measurement is the model's to state.

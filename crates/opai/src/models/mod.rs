@@ -129,6 +129,8 @@ pub(crate) mod subject;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub(crate) mod upscale;
+#[cfg(test)]
+mod webgpu_live;
 
 pub use artifact::{ArtifactId, Family};
 pub use bias::Bias;

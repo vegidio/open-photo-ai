@@ -66,9 +66,10 @@ pub(crate) fn profile(precision: Precision) -> Tuning {
     // The WebGPU nodes at FP16 are correctness, not tuning. The published FP16 export keeps its layer norms' squares
     // and variances in FP32 — they reach 1.2 million, which FP16 cannot hold, and the CPU and CoreML only hid that by
     // promoting them on their own — and what WebGPU still gets wrong after that is its own: it sums a channel-attention
-    // `GlobalAveragePool` over the whole 256x256 plane in FP16, and six of them lose enough to turn the tile to noise
-    // (0 dB against FP32 without them). Left to the CPU provider they bring it to 74 dB. Measured on an M2 Max against
-    // the WebGPU plugin 0.4.0 and ONNX Runtime 1.30, per graph: +12.6% on WebGPU, 76.2 ms to 85.8 ms. FP32 needs none.
+    // `GlobalAveragePool` over the whole 256x256 plane in FP16, and six of them lose enough to turn the tile to noise.
+    // **The plugin 0.6.0 still does**: it sums `ReduceMean` in FP32, but not this. On an M2 Max with ONNX Runtime 1.30.1
+    // the photograph is at 6 dB against the CPU at FP32 without the list and 76 dB with it, for +10.6% (595 ms to
+    // 658 ms), measured by `models::webgpu_live`. FP32 needs none.
     with_webgpu_cpu_nodes_at_fp16(Tuning::default(), precision, WEBGPU_CPU_NODES_FP16)
 }
 

@@ -116,13 +116,19 @@ pub(crate) async fn live_application_at(name: &str, app_dir: &Path) -> Opai {
     };
 
     let claim = crate::instance::tests::claimed(&app_dir);
-    let (opai, installed) = Opai::install(name, app_dir, claim, plan, crate::ModelTrust::Published, None)
+    let (mut opai, installed) = Opai::install(name, app_dir, claim, plan, crate::ModelTrust::Published, None)
         .await
         .expect("the pinned runtime must install");
 
     // From the folder the install reported, as `Opai::initialize` does it. A second start from another check in the
     // same binary reuses the running environment, which it reports as success.
     runtime::start(name, &installed.runtime).expect("the pinned runtime must load and start");
+
+    // Read again now the runtime is loaded, as `Opai::initialize` does: only the load knows whether WebGPU is offered.
+    std::sync::Arc::get_mut(&mut opai.inner)
+        .expect("the handle is not shared yet")
+        .sessions
+        .set_supported(installed.providers());
 
     opai
 }

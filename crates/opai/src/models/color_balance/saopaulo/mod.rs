@@ -23,7 +23,6 @@
 pub(crate) mod process;
 
 use crate::models::precision::Precision;
-use crate::providers::profile::nodes;
 use imaging::tensor::Normalisation;
 use rust_sak::ai::Tuning;
 
@@ -92,8 +91,7 @@ pub(crate) const fn rendering_offset(index: usize) -> u32 {
 
 /// The execution-provider tuning measured for this model, at the precision it carries.
 ///
-/// **The provider defaults, at both precisions — and that is a measurement rather than an omission** — except for the
-/// three convolutions WebGPU computes wrongly, at both precisions.
+/// **The provider defaults, at both precisions — and that is a measurement rather than an omission.**
 pub(crate) fn profile(_precision: Precision) -> Tuning {
     // Everything below is an M2 Max against the ONNX Runtime this application pins, at the 656 square.
     //
@@ -156,22 +154,12 @@ pub(crate) fn profile(_precision: Precision) -> Tuning {
     // `rio::profile`, whose two precisions do not agree, so a later measurement that separates them is an arm here
     // rather than a change to the seam that calls it.
     //
-    // **The WebGPU nodes are correctness, not tuning, and they are the same at both precisions**, because the fault is
-    // a kernel's rather than the export's. The plugin computes the weight predictor's three `enc_res.0.0` convolutions
-    // — the only 3x3 convolutions here taking 18 input channels to 8 — wrongly, at FP32 as much as at FP16: the three
-    // weight planes come out as garbage, and so does the blend they drive (14 dB against the CPU at both precisions),
-    // while the renderings beside them are exact. Left to the CPU provider they bring FP32 to 138 dB and FP16 to 62 dB.
-    // Nothing else in the graph was needed. Measured on an M2 Max against the WebGPU plugin 0.4.0 and ONNX Runtime
-    // 1.30, per graph: +9.7% at FP32 (156.0 ms to 171.2 ms) and +12.6% at FP16 (124.2 ms to 139.8 ms) on WebGPU.
-    Tuning { webgpu_force_cpu_nodes: nodes(WEBGPU_CPU_NODES), ..Tuning::default() }
+    // WebGPU needs nothing either, since the plugin 0.6.0. Before it, a convolution whose input channels divide by three
+    // and not by four read the wrong ones, and the weight predictor's three 18-channel convolutions had to be left to the
+    // CPU. Measured on an M2 Max by `models::webgpu_live`, the photograph is as close to the CPU's at FP32 without that
+    // list as with it, 123 dB at FP32 and 79 dB at FP16, and 6% faster.
+    Tuning::default()
 }
-
-/// The nodes WebGPU is kept off at both precisions, as the graph names them — see `profile`.
-const WEBGPU_CPU_NODES: &[&str] = &[
-    "/grid/enc_res.0.0/block/block.3/Conv",
-    "/grid/enc_res.0.0/block/block.3_1/Conv",
-    "/grid/enc_res.0.0/block/block.3_2/Conv",
-];
 
 #[cfg(test)]
 mod tests {
@@ -219,9 +207,9 @@ mod tests {
     }
 
     #[test]
-    fn sao_paulo_declares_only_its_webgpu_nodes_at_both_precisions() {
+    fn sao_paulo_declares_nothing_at_either_precision() {
         // The measurement, stated as a claim rather than left as an absence: nothing beats the CoreML defaults at
-        // this canvas (see `profile`), and the one thing declared is the correctness fix WebGPU needs at both.
+        // this canvas (see `profile`).
         //
         // Asked through the variant rather than of `profile` directly, for the reason Rio's own test gives: the
         // variant's match is what a refactor can break, and a profile that stopped reaching this file would still
@@ -229,24 +217,10 @@ mod tests {
         for precision in FloatPrecision::ALL {
             assert_eq!(
                 ColorBalanceVariant::SaoPaulo(precision).profile(),
-                Tuning { webgpu_force_cpu_nodes: nodes(WEBGPU_CPU_NODES), ..Tuning::default() },
+                Tuning::default(),
                 "São Paulo at {precision:?} declared a setting the sweep did not find"
             );
         }
-    }
-
-    #[test]
-    fn the_webgpu_list_is_the_weight_predictors_three_convolutions() {
-        // Pinned as literals: the plugin ignores a name it does not find, so a rename in a re-export would bring the
-        // garbage weights back with nothing failing.
-        assert_eq!(
-            WEBGPU_CPU_NODES,
-            [
-                "/grid/enc_res.0.0/block/block.3/Conv",
-                "/grid/enc_res.0.0/block/block.3_1/Conv",
-                "/grid/enc_res.0.0/block/block.3_2/Conv",
-            ]
-        );
     }
 
     #[test]

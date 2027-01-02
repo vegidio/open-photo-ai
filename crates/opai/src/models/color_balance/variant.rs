@@ -205,12 +205,9 @@ pub(crate) mod tests {
         // pessimised on the strength of a neighbour's numbers — and this family's neighbour disagrees with light
         // adjustment about the Neural Engine, so there is no house answer to fall back on.
         //
-        // **São Paulo's defaults are a measurement rather than an absence.** What it does declare, at both precisions,
-        // is the WebGPU correctness fix `saopaulo` pins — three convolutions the plugin computes wrongly — which is not
-        // tuning and is not Rio's, so it is set aside here and everything else must still be the provider's default.
+        // **São Paulo's defaults are a measurement rather than an absence**; see `saopaulo`.
         for variant in every_variant() {
-            let mut tuning = variant.profile();
-            tuning.webgpu_force_cpu_nodes = Vec::new();
+            let tuning = variant.profile();
 
             let measured = matches!(variant, ColorBalanceVariant::Rio(FloatPrecision::Fp16));
             assert_eq!(
@@ -220,19 +217,7 @@ pub(crate) mod tests {
             );
         }
 
-        // Asserted beside it, where a tidy-up unifying the two arms would have to walk past it: São Paulo carries its
-        // WebGPU nodes at **both** precisions and nothing else, and Rio's FP16 arm still declares the specialization
-        // its own graph earned, with no WebGPU nodes of its own.
-        for precision in FloatPrecision::ALL {
-            let sao_paulo = ColorBalanceVariant::SaoPaulo(precision).profile();
-
-            assert!(!sao_paulo.webgpu_force_cpu_nodes.is_empty(), "São Paulo at {precision:?} lost its WebGPU fix");
-            assert!(
-                ColorBalanceVariant::Rio(precision).profile().webgpu_force_cpu_nodes.is_empty(),
-                "Rio at {precision:?} picked up São Paulo's WebGPU nodes, which are its graph's names, not Rio's"
-            );
-        }
-
+        // Asserted beside it, where a tidy-up unifying the two arms would have to walk past it.
         assert_eq!(
             ColorBalanceVariant::Rio(FloatPrecision::Fp16).profile().coreml_specialization,
             rust_sak::ai::CoreMlSpecialization::FastPrediction,

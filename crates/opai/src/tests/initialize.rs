@@ -512,7 +512,7 @@ async fn a_finished_initialization_is_one_span_holding_its_installs() {
     let install = observed.only("install");
     assert_eq!(install.parent, Some(initialize.index), "the install is not the initialization's child");
     assert_eq!(install.field("dependency"), Some("ONNX Runtime"));
-    assert_eq!(install.field("version"), Some("onnx/1.30.0"));
+    assert_eq!(install.field("version"), Some("onnx/1.30.1"));
     assert_eq!(install.field("outcome"), Some("finished"));
 
     // The closing record is in the initialization's trace.

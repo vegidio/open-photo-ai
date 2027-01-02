@@ -11,8 +11,8 @@ use rust_sak::ai::{self, Source};
 
 use crate::progress::Dependency as Which;
 
-/// The ONNX Runtime 1.30.0, whose archive also carries the WebGPU plugin.
-const RUNTIME: &str = "https://huggingface.co/vegidio/general/tree/main/deps/onnx/1.30.0";
+/// The ONNX Runtime 1.30.1, whose archive also carries the WebGPU plugin.
+const RUNTIME: &str = "https://huggingface.co/vegidio/general/tree/main/deps/onnx/1.30.1";
 /// NVIDIA CUDA 13.3.0.
 const CUDA: &str = "https://huggingface.co/vegidio/general/tree/main/deps/cuda/13.3.0";
 /// NVIDIA cuDNN 9.23.1, which links against the CUDA runtime.
@@ -97,13 +97,13 @@ mod tests {
         assert_eq!(
             dirs_under(root),
             [
-                root.join("onnx/1.30.0"),
+                root.join("onnx/1.30.1"),
                 root.join("cuda/13.3.0"),
                 root.join("cudnn/9.23.1"),
                 root.join("tensorrt/10.14.1"),
             ]
         );
-        assert_eq!(runtime_version(), "1.30.0");
+        assert_eq!(runtime_version(), "1.30.1");
     }
 
     #[test]

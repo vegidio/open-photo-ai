@@ -26,7 +26,7 @@ fn the_directories_are_created_and_the_restart_guard_short_circuits() {
     // The four version folders of the shared dependency root, in install order, whatever the application's name.
     let root = dirs[0].ancestors().nth(2).unwrap().to_path_buf();
     assert!(root.ends_with("io.vinicius.ai"), "{}", root.display());
-    let expected: Vec<PathBuf> = ["onnx/1.30.0", "cuda/13.3.0", "cudnn/9.23.1", "tensorrt/10.14.1"]
+    let expected: Vec<PathBuf> = ["onnx/1.30.1", "cuda/13.3.0", "cudnn/9.23.1", "tensorrt/10.14.1"]
         .iter()
         .map(|sub| sub.split('/').fold(root.clone(), |path, part| path.join(part)))
         .collect();

@@ -29,7 +29,7 @@ async fn a_four_dependency_install_gives_each_one_its_own_folder_under_the_share
     let (app, installed) = install(every_dependency(&server), None, None).await;
     let (opai, _) = installed.unwrap();
 
-    for (which, folder) in EVERYTHING.iter().zip(["onnx/1.30.0", "cuda/13.3.0", "cudnn/9.23.1", "tensorrt/10.14.1"]) {
+    for (which, folder) in EVERYTHING.iter().zip(["onnx/1.30.1", "cuda/13.3.0", "cudnn/9.23.1", "tensorrt/10.14.1"]) {
         let dir = installed_dir(&server, which);
         assert_eq!(dir, server.root().join(folder), "{}", which.as_str());
         assert_installed(&dir);
@@ -279,7 +279,7 @@ async fn each_dependency_is_a_unit_of_its_own_naming_its_folder_and_version() {
     assert_eq!(
         recorded,
         [
-            (Some("ONNX Runtime"), Some("onnx/1.30.0")),
+            (Some("ONNX Runtime"), Some("onnx/1.30.1")),
             (Some("NVIDIA CUDA"), Some("cuda/13.3.0")),
             (Some("NVIDIA cuDNN"), Some("cudnn/9.23.1")),
             (Some("NVIDIA TensorRT"), Some("tensorrt/10.14.1")),

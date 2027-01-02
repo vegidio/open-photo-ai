@@ -72,7 +72,6 @@ cb_saopaulo_fp16 CoreML ModelCacheDirectory=/engines/cb_saopaulo_fp16
 cb_saopaulo_fp16 CoreML ModelFormat=MLProgram
 cb_saopaulo_fp16 CoreML RequireStaticInputShapes=1
 cb_saopaulo_fp16 CoreML SpecializationStrategy=Default
-cb_saopaulo_fp16 WebGPU forceCpuNodeNames=/grid/enc_res.0.0/block/block.3/Conv\n/grid/enc_res.0.0/block/block.3_1/Conv\n/grid/enc_res.0.0/block/block.3_2/Conv
 cb_saopaulo_fp16 session parallel=true mem_pattern=true disabled_optimizers=
 cb_saopaulo_fp32 TensorRT device_id=0
 cb_saopaulo_fp32 TensorRT trt_builder_optimization_level=5
@@ -98,7 +97,6 @@ cb_saopaulo_fp32 CoreML ModelCacheDirectory=/engines/cb_saopaulo_fp32
 cb_saopaulo_fp32 CoreML ModelFormat=MLProgram
 cb_saopaulo_fp32 CoreML RequireStaticInputShapes=1
 cb_saopaulo_fp32 CoreML SpecializationStrategy=Default
-cb_saopaulo_fp32 WebGPU forceCpuNodeNames=/grid/enc_res.0.0/block/block.3/Conv\n/grid/enc_res.0.0/block/block.3_1/Conv\n/grid/enc_res.0.0/block/block.3_2/Conv
 cb_saopaulo_fp32 session parallel=true mem_pattern=true disabled_optimizers=
 cl_delhi_fp16 TensorRT device_id=0
 cl_delhi_fp16 TensorRT trt_builder_optimization_level=5
@@ -274,7 +272,7 @@ dn_gothenburg_fp16 CoreML ModelCacheDirectory=/engines/dn_gothenburg_fp16
 dn_gothenburg_fp16 CoreML ModelFormat=MLProgram
 dn_gothenburg_fp16 CoreML RequireStaticInputShapes=1
 dn_gothenburg_fp16 CoreML SpecializationStrategy=Default
-dn_gothenburg_fp16 WebGPU forceCpuNodeNames=/encoder_level1/encoder_level1.0/attn/MatMul\n/encoder_level1/encoder_level1.1/attn/MatMul\n/encoder_level1/encoder_level1.2/attn/MatMul\n/encoder_level2/encoder_level2.0/attn/MatMul\n/encoder_level2/encoder_level2.1/attn/MatMul\n/encoder_level2/encoder_level2.2/attn/MatMul\n/encoder_level2/encoder_level2.3/attn/MatMul\n/encoder_level2/encoder_level2.5/attn/MatMul\n/decoder_level2/decoder_level2.0/attn/MatMul\n/decoder_level2/decoder_level2.1/attn/MatMul\n/decoder_level2/decoder_level2.2/attn/MatMul\n/decoder_level2/decoder_level2.3/attn/MatMul\n/decoder_level2/decoder_level2.4/attn/MatMul\n/decoder_level2/decoder_level2.5/attn/MatMul\n/decoder_level1/decoder_level1.0/attn/MatMul\n/decoder_level1/decoder_level1.1/attn/MatMul\n/decoder_level1/decoder_level1.2/attn/MatMul\n/decoder_level1/decoder_level1.3/attn/MatMul\n/refinement/refinement.0/attn/MatMul\n/refinement/refinement.1/attn/MatMul\n/refinement/refinement.2/attn/MatMul\n/refinement/refinement.3/attn/MatMul
+dn_gothenburg_fp16 WebGPU enableMatmulFp32Accumulation=1
 dn_gothenburg_fp16 session parallel=true mem_pattern=true disabled_optimizers=
 dn_gothenburg_fp32 TensorRT device_id=0
 dn_gothenburg_fp32 TensorRT trt_builder_optimization_level=5
@@ -325,7 +323,7 @@ dn_malmo_fp16 CoreML ModelCacheDirectory=/engines/dn_malmo_fp16
 dn_malmo_fp16 CoreML ModelFormat=MLProgram
 dn_malmo_fp16 CoreML RequireStaticInputShapes=1
 dn_malmo_fp16 CoreML SpecializationStrategy=Default
-dn_malmo_fp16 WebGPU forceCpuNodeNames=/encoder_level1/encoder_level1.0/attn/MatMul\n/encoder_level1/encoder_level1.1/attn/MatMul\n/encoder_level1/encoder_level1.2/attn/MatMul\n/encoder_level1/encoder_level1.3/attn/MatMul\n/encoder_level2/encoder_level2.1/attn/MatMul\n/encoder_level2/encoder_level2.3/attn/MatMul\n/decoder_level2/decoder_level2.0/attn/MatMul\n/decoder_level2/decoder_level2.1/attn/MatMul\n/decoder_level2/decoder_level2.2/attn/MatMul\n/decoder_level2/decoder_level2.3/attn/MatMul\n/decoder_level2/decoder_level2.4/attn/MatMul\n/decoder_level2/decoder_level2.5/attn/MatMul\n/decoder_level1/decoder_level1.0/attn/MatMul\n/decoder_level1/decoder_level1.1/attn/MatMul\n/decoder_level1/decoder_level1.2/attn/MatMul\n/decoder_level1/decoder_level1.3/attn/MatMul\n/refinement/refinement.0/attn/MatMul\n/refinement/refinement.1/attn/MatMul\n/refinement/refinement.2/attn/MatMul\n/refinement/refinement.3/attn/MatMul
+dn_malmo_fp16 WebGPU enableMatmulFp32Accumulation=1
 dn_malmo_fp16 session parallel=true mem_pattern=true disabled_optimizers=
 dn_malmo_fp32 TensorRT device_id=0
 dn_malmo_fp32 TensorRT trt_builder_optimization_level=5
@@ -728,8 +726,7 @@ la_paris_fp16 CoreML ModelCacheDirectory=/engines/la_paris_fp16
 la_paris_fp16 CoreML ModelFormat=MLProgram
 la_paris_fp16 CoreML RequireStaticInputShapes=1
 la_paris_fp16 CoreML SpecializationStrategy=Default
-la_paris_fp16 WebGPU forceCpuNodeNames=node_pow_1\nnode_matmul_1
-la_paris_fp16 WebGPU preferredLayout=NCHW
+la_paris_fp16 WebGPU enableMatmulFp32Accumulation=1
 la_paris_fp16 session parallel=false mem_pattern=true disabled_optimizers=
 la_paris_fp32 TensorRT device_id=0
 la_paris_fp32 TensorRT trt_builder_optimization_level=5
@@ -755,8 +752,6 @@ la_paris_fp32 CoreML ModelCacheDirectory=/engines/la_paris_fp32
 la_paris_fp32 CoreML ModelFormat=MLProgram
 la_paris_fp32 CoreML RequireStaticInputShapes=1
 la_paris_fp32 CoreML SpecializationStrategy=Default
-la_paris_fp32 WebGPU forceCpuNodeNames=node_pow_1
-la_paris_fp32 WebGPU preferredLayout=NCHW
 la_paris_fp32 session parallel=true mem_pattern=true disabled_optimizers=
 or_abudhabi_fp16 TensorRT device_id=0
 or_abudhabi_fp16 TensorRT trt_builder_optimization_level=5
@@ -882,7 +877,7 @@ sh_moscow_fp16 CoreML ModelCacheDirectory=/engines/sh_moscow_fp16
 sh_moscow_fp16 CoreML ModelFormat=MLProgram
 sh_moscow_fp16 CoreML RequireStaticInputShapes=1
 sh_moscow_fp16 CoreML SpecializationStrategy=Default
-sh_moscow_fp16 WebGPU forceCpuNodeNames=/encoder_level1/encoder_level1.0/attn/MatMul\n/encoder_level1/encoder_level1.1/attn/MatMul\n/encoder_level1/encoder_level1.2/attn/MatMul\n/encoder_level1/encoder_level1.3/attn/MatMul\n/encoder_level2/encoder_level2.0/attn/MatMul\n/encoder_level2/encoder_level2.1/attn/MatMul\n/encoder_level2/encoder_level2.2/attn/MatMul\n/encoder_level2/encoder_level2.3/attn/MatMul\n/encoder_level2/encoder_level2.4/attn/MatMul\n/encoder_level2/encoder_level2.5/attn/MatMul\n/decoder_level3/decoder_level3.2/attn/MatMul\n/decoder_level3/decoder_level3.4/attn/MatMul\n/decoder_level3/decoder_level3.5/attn/MatMul\n/decoder_level2/decoder_level2.0/attn/MatMul\n/decoder_level2/decoder_level2.1/attn/MatMul\n/decoder_level2/decoder_level2.2/attn/MatMul\n/decoder_level2/decoder_level2.3/attn/MatMul\n/decoder_level2/decoder_level2.4/attn/MatMul\n/decoder_level2/decoder_level2.5/attn/MatMul\n/decoder_level1/decoder_level1.0/attn/MatMul\n/decoder_level1/decoder_level1.1/attn/MatMul\n/decoder_level1/decoder_level1.2/attn/MatMul\n/decoder_level1/decoder_level1.3/attn/MatMul\n/refinement/refinement.0/attn/MatMul\n/refinement/refinement.1/attn/MatMul\n/refinement/refinement.2/attn/MatMul\n/refinement/refinement.3/attn/MatMul\n/encoder_level1/encoder_level1.0/attn/ReduceMean\n/encoder_level1/encoder_level1.0/attn/ReduceMean_1\n/encoder_level1/encoder_level1.1/attn/ReduceMean\n/encoder_level1/encoder_level1.1/attn/ReduceMean_1\n/encoder_level1/encoder_level1.2/attn/ReduceMean\n/encoder_level1/encoder_level1.2/attn/ReduceMean_1\n/encoder_level1/encoder_level1.3/attn/ReduceMean\n/encoder_level1/encoder_level1.3/attn/ReduceMean_1\n/encoder_level2/encoder_level2.0/attn/ReduceMean\n/encoder_level2/encoder_level2.0/attn/ReduceMean_1\n/encoder_level2/encoder_level2.1/attn/ReduceMean\n/encoder_level2/encoder_level2.1/attn/ReduceMean_1\n/encoder_level2/encoder_level2.5/attn/ReduceMean\n/encoder_level2/encoder_level2.5/attn/ReduceMean_1\n/encoder_level3/encoder_level3.0/attn/ReduceMean\n/encoder_level3/encoder_level3.0/attn/ReduceMean_1\n/decoder_level3/decoder_level3.0/attn/ReduceMean\n/decoder_level3/decoder_level3.0/attn/ReduceMean_1\n/decoder_level3/decoder_level3.1/attn/ReduceMean\n/decoder_level3/decoder_level3.1/attn/ReduceMean_1\n/decoder_level3/decoder_level3.2/attn/ReduceMean\n/decoder_level3/decoder_level3.2/attn/ReduceMean_1\n/decoder_level3/decoder_level3.3/attn/ReduceMean\n/decoder_level2/decoder_level2.0/attn/ReduceMean\n/decoder_level2/decoder_level2.0/attn/ReduceMean_1\n/decoder_level1/decoder_level1.0/attn/ReduceMean\n/decoder_level1/decoder_level1.0/attn/ReduceMean_1\n/decoder_level1/decoder_level1.1/attn/ReduceMean\n/decoder_level1/decoder_level1.1/attn/ReduceMean_1\n/decoder_level1/decoder_level1.2/attn/ReduceMean\n/decoder_level1/decoder_level1.2/attn/ReduceMean_1\n/decoder_level1/decoder_level1.3/attn/ReduceMean\n/decoder_level1/decoder_level1.3/attn/ReduceMean_1\n/refinement/refinement.0/attn/ReduceMean\n/refinement/refinement.0/attn/ReduceMean_1\n/refinement/refinement.1/attn/ReduceMean\n/refinement/refinement.1/attn/ReduceMean_1\n/refinement/refinement.2/attn/ReduceMean\n/refinement/refinement.2/attn/ReduceMean_1\n/refinement/refinement.3/attn/ReduceMean\n/refinement/refinement.3/attn/ReduceMean_1
+sh_moscow_fp16 WebGPU enableMatmulFp32Accumulation=1
 sh_moscow_fp16 session parallel=true mem_pattern=true disabled_optimizers=
 sh_moscow_fp32 TensorRT device_id=0
 sh_moscow_fp32 TensorRT trt_builder_optimization_level=5
@@ -933,7 +928,7 @@ sh_novgorod_fp16 CoreML ModelCacheDirectory=/engines/sh_novgorod_fp16
 sh_novgorod_fp16 CoreML ModelFormat=MLProgram
 sh_novgorod_fp16 CoreML RequireStaticInputShapes=1
 sh_novgorod_fp16 CoreML SpecializationStrategy=Default
-sh_novgorod_fp16 WebGPU forceCpuNodeNames=/encoder_level1/encoder_level1.0/attn/MatMul\n/encoder_level1/encoder_level1.1/attn/MatMul\n/encoder_level1/encoder_level1.2/attn/MatMul\n/encoder_level1/encoder_level1.3/attn/MatMul\n/encoder_level2/encoder_level2.3/attn/MatMul\n/decoder_level3/decoder_level3.4/attn/MatMul\n/decoder_level2/decoder_level2.0/attn/MatMul\n/decoder_level2/decoder_level2.1/attn/MatMul\n/decoder_level2/decoder_level2.2/attn/MatMul\n/decoder_level2/decoder_level2.3/attn/MatMul\n/decoder_level2/decoder_level2.4/attn/MatMul\n/decoder_level2/decoder_level2.5/attn/MatMul\n/decoder_level1/decoder_level1.0/attn/MatMul\n/decoder_level1/decoder_level1.1/attn/MatMul\n/decoder_level1/decoder_level1.2/attn/MatMul\n/decoder_level1/decoder_level1.3/attn/MatMul\n/refinement/refinement.0/attn/MatMul\n/refinement/refinement.1/attn/MatMul\n/refinement/refinement.2/attn/MatMul\n/refinement/refinement.3/attn/MatMul\n/encoder_level1/encoder_level1.0/attn/ReduceMean\n/encoder_level1/encoder_level1.0/attn/ReduceMean_1\n/encoder_level1/encoder_level1.1/attn/ReduceMean\n/encoder_level1/encoder_level1.1/attn/ReduceMean_1\n/encoder_level1/encoder_level1.2/attn/ReduceMean\n/encoder_level1/encoder_level1.2/attn/ReduceMean_1\n/encoder_level1/encoder_level1.3/attn/ReduceMean\n/encoder_level1/encoder_level1.3/attn/ReduceMean_1\n/decoder_level3/decoder_level3.0/attn/ReduceMean\n/decoder_level3/decoder_level3.0/attn/ReduceMean_1\n/decoder_level3/decoder_level3.4/attn/ReduceMean\n/decoder_level3/decoder_level3.4/attn/ReduceMean_1\n/decoder_level3/decoder_level3.5/attn/ReduceMean\n/decoder_level3/decoder_level3.5/attn/ReduceMean_1\n/decoder_level2/decoder_level2.0/attn/ReduceMean\n/decoder_level2/decoder_level2.0/attn/ReduceMean_1\n/decoder_level2/decoder_level2.1/attn/ReduceMean\n/decoder_level2/decoder_level2.1/attn/ReduceMean_1\n/decoder_level1/decoder_level1.0/attn/ReduceMean\n/decoder_level1/decoder_level1.0/attn/ReduceMean_1\n/decoder_level1/decoder_level1.1/attn/ReduceMean\n/decoder_level1/decoder_level1.1/attn/ReduceMean_1\n/decoder_level1/decoder_level1.2/attn/ReduceMean\n/decoder_level1/decoder_level1.2/attn/ReduceMean_1\n/decoder_level1/decoder_level1.3/attn/ReduceMean\n/decoder_level1/decoder_level1.3/attn/ReduceMean_1\n/refinement/refinement.0/attn/ReduceMean\n/refinement/refinement.0/attn/ReduceMean_1\n/refinement/refinement.1/attn/ReduceMean\n/refinement/refinement.1/attn/ReduceMean_1\n/refinement/refinement.2/attn/ReduceMean\n/refinement/refinement.2/attn/ReduceMean_1\n/refinement/refinement.3/attn/ReduceMean\n/refinement/refinement.3/attn/ReduceMean_1
+sh_novgorod_fp16 WebGPU enableMatmulFp32Accumulation=1
 sh_novgorod_fp16 session parallel=true mem_pattern=true disabled_optimizers=
 sh_novgorod_fp32 TensorRT device_id=0
 sh_novgorod_fp32 TensorRT trt_builder_optimization_level=5
@@ -984,7 +979,6 @@ sh_petersburg_fp16 CoreML ModelCacheDirectory=/engines/sh_petersburg_fp16
 sh_petersburg_fp16 CoreML ModelFormat=MLProgram
 sh_petersburg_fp16 CoreML RequireStaticInputShapes=1
 sh_petersburg_fp16 CoreML SpecializationStrategy=Default
-sh_petersburg_fp16 WebGPU forceCpuNodeNames=node_mean_2\nnode_mean_177
 sh_petersburg_fp16 session parallel=true mem_pattern=true disabled_optimizers=
 sh_petersburg_fp32 TensorRT device_id=0
 sh_petersburg_fp32 TensorRT trt_builder_optimization_level=5
