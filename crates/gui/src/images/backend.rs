@@ -870,7 +870,9 @@ async fn export_file(
             Err(error) => (Err(error), Vec::new()),
         }
     };
-    let target = Target { destination, format, quality, overwrite, metadata, remove_location };
+    // The parent is not created: a folder the user removed fails the file rather than reappearing.
+    let options = WriteOptions { quality, overwrite, create_parent: false, metadata, remove_location };
+    let target = Target { destination, format, options };
     write_result(enhanced, tiles, &target, &reports, &cancel).await
 }
 
@@ -926,10 +928,7 @@ fn forced_skip(operations: &[Operation], tiles: &mut [Option<TileCount>]) {
 struct Target {
     destination: PathBuf,
     format: ExportFormat,
-    quality: Option<f64>,
-    overwrite: bool,
-    metadata: MetadataChoice,
-    remove_location: bool,
+    options: WriteOptions,
 }
 
 /// What an export's chain answered becomes: steps 4 to 7 of `export_with`, apart from the chain so they are tested
@@ -938,8 +937,7 @@ struct Target {
 /// - A stop is checked one last time: a chain whose steps were all served from `opai`'s run store can answer without
 ///   noticing one. `Cancelled` and `Shutdown` are a stop; any other error is the enhancement's failure.
 /// - Writing is reported, and the result written through `opai::export::write`, which claims the name only now, so a
-///   stopped chain held no file. The parent is not created: a folder the user removed fails the file rather than
-///   reappearing.
+///   stopped chain held no file.
 /// - The result is dropped once written: it is never drawn or kept as an enhanced image.
 async fn write_result(
     enhanced: Result<Picture, InferenceError>,
@@ -956,14 +954,7 @@ async fn write_result(
     };
 
     reports.post(&ExportProgress::Writing);
-    let options = WriteOptions {
-        quality: target.quality,
-        overwrite: target.overwrite,
-        create_parent: false,
-        metadata: target.metadata,
-        remove_location: target.remove_location,
-    };
-    match opai::export::write(&picture, &target.destination, target.format.into(), options).await {
+    match opai::export::write(&picture, &target.destination, target.format.into(), target.options).await {
         Ok(Written { path, bytes }) => ExportOutcome::Exported { path, bytes, tiles },
         // The filesystem's own text, which names no path: the destination is carried beside it.
         Err(WriteError::Unwritable { destination, source }) => {

@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use opai::export::{self, FormatChoice, MetadataChoice, Naming, WriteOptions};
+use opai::export::{self, FormatChoice, Naming, WriteOptions};
 use opai::{ImageFormat, Picture};
 
 use crate::args::Args;
@@ -112,10 +112,10 @@ pub fn destination(target: &Target, source: &Source) -> (PathBuf, ImageFormat) {
     }
 }
 
-/// Writes `picture` to `destination` as `format`, at the library's recommended settings for it and with the source's
-/// metadata as `metadata` and `remove_location` choose, and answers the path written.
+/// Writes `picture` to `destination` as `format`, as `options` say but for
+/// [`create_parent`](WriteOptions::create_parent), which `target` decides, and answers the path written.
 ///
-/// Under a directory target, the destination's directory is created first. Without `overwrite` a file already there is
+/// Under a directory target, the destination's directory is created first. Without [`overwrite`](WriteOptions::overwrite) a file already there is
 /// kept and the result takes the first free `_1` … `_999` name beside it; with it, the file is replaced once the new
 /// one is complete. A write that does not finish leaves nothing behind.
 ///
@@ -128,12 +128,9 @@ pub async fn write(
     picture: &Picture,
     destination: &Path,
     format: ImageFormat,
-    overwrite: bool,
-    metadata: MetadataChoice,
-    remove_location: bool,
+    options: WriteOptions,
 ) -> Result<PathBuf, CliError> {
-    let create_parent = matches!(target, Target::Directory { .. });
-    let options = WriteOptions { quality: None, overwrite, create_parent, metadata, remove_location };
+    let options = WriteOptions { create_parent: matches!(target, Target::Directory { .. }), ..options };
 
     export::write(picture, destination, format, options)
         .await
@@ -145,7 +142,7 @@ pub async fn write(
 mod tests {
     use super::*;
     use crate::args::parse_from;
-    use opai::export::ExportFormat;
+    use opai::export::{ExportFormat, MetadataChoice};
     use opai::image;
 
     fn args(line: &str) -> Args {
@@ -319,7 +316,7 @@ mod tests {
         std::fs::write(&out, "earlier").expect("written");
         let target = Target::File { path: out.clone(), format: ImageFormat::Png };
 
-        let written = write(&target, &picture(), &out, ImageFormat::Png, false, MetadataChoice::Keep, false)
+        let written = write(&target, &picture(), &out, ImageFormat::Png, WriteOptions::default())
             .await
             .expect("written");
 
@@ -335,9 +332,15 @@ mod tests {
         std::fs::write(&out, "earlier").expect("written");
         let target = Target::File { path: out.clone(), format: ImageFormat::Png };
 
-        let written = write(&target, &picture(), &out, ImageFormat::Png, true, MetadataChoice::Keep, false)
-            .await
-            .expect("written");
+        let written = write(
+            &target,
+            &picture(),
+            &out,
+            ImageFormat::Png,
+            WriteOptions { overwrite: true, ..WriteOptions::default() },
+        )
+        .await
+        .expect("written");
 
         assert_eq!(written, out);
         assert!(image::probe_blocking(&out).is_ok(), "the file was replaced by an image");
@@ -351,7 +354,7 @@ mod tests {
         let target = directory(&out.display().to_string(), unaffixed(FormatChoice::Preserve));
         let destination = out.join("2024/a.jpg");
 
-        let written = write(&target, &picture(), &destination, ImageFormat::Jpeg, false, MetadataChoice::Keep, false)
+        let written = write(&target, &picture(), &destination, ImageFormat::Jpeg, WriteOptions::default())
             .await
             .expect("written");
 
@@ -365,7 +368,7 @@ mod tests {
         let out = dir.path().join("missing/out.png");
         let target = Target::File { path: out.clone(), format: ImageFormat::Png };
 
-        let error = write(&target, &picture(), &out, ImageFormat::Png, false, MetadataChoice::Keep, false)
+        let error = write(&target, &picture(), &out, ImageFormat::Png, WriteOptions::default())
             .await
             .expect_err("no directory");
 
@@ -387,9 +390,8 @@ mod tests {
             let out = dir.path().join(format!("{choice}-{remove_location}.png"));
             let target = Target::File { path: out.clone(), format: ImageFormat::Png };
 
-            let written = write(&target, &tagged, &out, ImageFormat::Png, false, choice, remove_location)
-                .await
-                .expect("written");
+            let options = WriteOptions { metadata: choice, remove_location, ..WriteOptions::default() };
+            let written = write(&target, &tagged, &out, ImageFormat::Png, options).await.expect("written");
 
             let read = image::load_blocking(&written).expect("decodable");
             written_xmp.push(read.metadata().xmp.as_deref().map(|xmp| String::from_utf8_lossy(xmp).into_owned()));

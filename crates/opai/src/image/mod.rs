@@ -45,7 +45,7 @@
 //!
 //! No caching: the identity is designed to key one, and the cache itself lives in `crate::cache`. No colour
 //! management: an ICC profile is carried with the pixels it describes and never applied to them. EXIF orientation is
-//! applied by `rust-sak` when a JPEG, PNG or TIFF is decoded, and [`fn@probe`] reports the upright size to match.
+//! applied by `rust-sak` when a file is decoded, and [`fn@probe`] reports the upright size to match.
 
 // Both forms exist because the GUI's async runtime must not be blocked: a decode is tens of milliseconds for a phone
 // photograph and seconds for a 100-megapixel scan, and inline it would stall the runtime rather than merely slow this

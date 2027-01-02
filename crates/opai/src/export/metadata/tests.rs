@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use ::image::DynamicImage;
 use chrono::DateTime;
 use rust_sak::image::{Exif, ExifDirectory, ExifTag};
 
@@ -21,17 +22,18 @@ fn source() -> Metadata {
         .with_iptc(iptc)
 }
 
+/// A 300 x 200 picture carrying `metadata`.
+fn picture(metadata: Metadata) -> Picture {
+    Picture::new("/photos/in.jpg", DynamicImage::new_rgb8(300, 200), "0123456789abcdef").with_metadata(metadata)
+}
+
 fn exported(source: &Metadata, choice: MetadataChoice, remove_location: bool) -> Metadata {
+    exported_picture(&picture(source.clone()), choice, remove_location)
+}
+
+fn exported_picture(picture: &Picture, choice: MetadataChoice, remove_location: bool) -> Metadata {
     let now = DateTime::parse_from_rfc3339("2026-12-28T10:30:00+01:00").unwrap();
-    for_export(
-        source,
-        (300, 200),
-        Edits::default(),
-        choice,
-        remove_location,
-        now,
-        Path::new("/exports/out.jpg"),
-    )
+    for_export(picture, choice, remove_location, now, Path::new("/exports/out.jpg"))
 }
 
 fn text(block: &Option<Vec<u8>>) -> String {
@@ -76,43 +78,34 @@ fn removing_everything_leaves_no_location_to_remove() {
 }
 
 #[test]
-fn a_pixels_maker_note_in_the_xmp_goes_when_parts_were_removed_or_the_location_goes() {
+fn the_maker_note_in_the_exif_and_a_pixels_in_the_xmp_go_when_parts_were_removed_or_the_location_goes() {
     let xmp = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" GCamera:HdrPlusMakernote="SGRSUExVUw==" GCamera:BurstID="1"/></rdf:RDF></x:xmpmeta>"#;
-    let source = Metadata::default().with_xmp(xmp);
-    let now = DateTime::parse_from_rfc3339("2026-12-28T10:30:00+01:00").unwrap();
-    let kept = |parts_removed: bool, remove_location: bool| {
-        let metadata = for_export(
-            &source,
-            (300, 200),
-            Edits { parts_removed, reframed: false },
-            MetadataChoice::Keep,
-            remove_location,
-            now,
-            Path::new("/x.jpg"),
-        );
+    let mut exif = Exif::new();
+    exif.set_text(ExifTag::MAKER_NOTE, "a preview of the whole photograph").unwrap();
+    let untouched = picture(Metadata::default().with_exif(exif).with_xmp(xmp));
+    let kept = |picture: &Picture, remove_location: bool| {
+        let metadata = exported_picture(picture, MetadataChoice::Keep, remove_location);
+        let in_exif = Exif::parse(metadata.exif.expect("the EXIF is kept")).unwrap().contains(ExifTag::MAKER_NOTE);
         let xmp = text(&metadata.xmp);
         assert!(xmp.contains("BurstID"), "{xmp}");
-        xmp.contains("HdrPlusMakernote")
+        (in_exif, xmp.contains("HdrPlusMakernote"))
     };
 
-    assert!(kept(false, false), "an untouched export lost the maker note");
-    assert!(!kept(true, false), "a removal or crop kept the maker note");
-    assert!(!kept(false, true), "removing the location kept the maker note");
+    assert_eq!(kept(&untouched, false), (true, true), "an untouched export lost the maker note");
+    let cut = untouched.clone().with_parts_removed();
+    assert_eq!(kept(&cut, false), (false, false), "a removal or crop kept the maker note");
+    assert_eq!(kept(&untouched, true), (false, false), "removing the location kept the maker note");
 }
 
 #[test]
 fn face_regions_go_when_the_pixels_were_moved_or_parts_removed() {
     let xmp = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:mwg-rs="http://www.metadataworkinggroup.com/schemas/regions/" mwg-rs:Regions="Alice"/></rdf:RDF></x:xmpmeta>"#;
-    let source = Metadata::default().with_xmp(xmp);
-    let now = DateTime::parse_from_rfc3339("2026-12-28T10:30:00+01:00").unwrap();
-    let kept = |edits: Edits| {
-        let keep = MetadataChoice::Keep;
-        text(&for_export(&source, (300, 200), edits, keep, false, now, Path::new("/x.jpg")).xmp).contains("Alice")
-    };
+    let untouched = picture(Metadata::default().with_xmp(xmp));
+    let kept = |picture: &Picture| text(&exported_picture(picture, MetadataChoice::Keep, false).xmp).contains("Alice");
 
-    assert!(kept(Edits::default()));
-    assert!(!kept(Edits { parts_removed: true, reframed: false }), "a removal kept the regions");
-    assert!(!kept(Edits { parts_removed: false, reframed: true }), "a flip or turn kept the regions");
+    assert!(kept(&untouched));
+    assert!(!kept(&untouched.clone().with_parts_removed()), "a removal kept the regions");
+    assert!(!kept(&untouched.with_reframed()), "a flip or turn kept the regions");
 }
 
 #[test]

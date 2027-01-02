@@ -42,6 +42,8 @@ use std::ops::Range;
 use chrono::{DateTime, FixedOffset};
 use roxmltree::{Document, Node, ParsingOptions};
 
+use super::Without;
+
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const XMP: &str = "http://ns.adobe.com/xap/1.0/";
 const CRS: &str = "http://ns.adobe.com/camera-raw-settings/1.0/";
@@ -68,17 +70,6 @@ const LONG_VALUE: usize = 1024;
 enum Change {
     Remove,
     Set(String),
-}
-
-/// What a corrected packet leaves out besides what it always does.
-#[derive(Debug, Clone, Copy, Default)]
-pub(super) struct Without {
-    /// Where the photograph was taken.
-    pub location: bool,
-    /// The camera's maker note.
-    pub maker_note: bool,
-    /// What gives a position in the source's frame.
-    pub positions: bool,
 }
 
 /// `packet` corrected for an export `size` pixels wide and high written at `now`, and without what `without` says.
@@ -142,14 +133,16 @@ pub(super) fn corrected(
     }
 
     let corrected = splice(text, edits)?;
-    if corrected.len() <= JPEG_SEGMENT {
-        return Ok(corrected);
-    }
-    long_attributes_as_elements(std::str::from_utf8(&corrected).map_err(|error| error.to_string())?)
+    let corrected = if corrected.len() <= JPEG_SEGMENT {
+        corrected
+    } else {
+        long_attributes_as_elements(&corrected)?
+    };
+    Ok(corrected.into_bytes())
 }
 
 /// `packet` with each long attribute of its own descriptions written as a child element instead, which says the same.
-fn long_attributes_as_elements(packet: &str) -> Result<Vec<u8>, String> {
+fn long_attributes_as_elements(packet: &str) -> Result<String, String> {
     let document = Document::parse(packet).map_err(|error| error.to_string())?;
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     for description in document.descendants().filter(|&node| is_own_description(node)) {
@@ -244,13 +237,11 @@ fn plain_value(property: Node) -> Option<Range<usize>> {
 
 /// `range` widened back over the white space before it, so that a removal leaves no gap or empty line.
 fn with_space_before(text: &str, range: Range<usize>) -> Range<usize> {
-    let before = &text.as_bytes()[..range.start];
-    let space = before.iter().rev().take_while(|byte| byte.is_ascii_whitespace()).count();
-    range.start - space..range.end
+    text[..range.start].trim_ascii_end().len()..range.end
 }
 
 /// `text` with each range replaced by its text.
-fn splice(text: &str, mut edits: Vec<(Range<usize>, String)>) -> Result<Vec<u8>, String> {
+fn splice(text: &str, mut edits: Vec<(Range<usize>, String)>) -> Result<String, String> {
     edits.sort_by_key(|(range, _)| range.start);
     let mut spliced = String::with_capacity(text.len());
     let mut at = 0;
@@ -264,7 +255,7 @@ fn splice(text: &str, mut edits: Vec<(Range<usize>, String)>) -> Result<Vec<u8>,
         at = range.end;
     }
     spliced.push_str(&text[at..]);
-    Ok(spliced.into_bytes())
+    Ok(spliced)
 }
 
 #[cfg(test)]

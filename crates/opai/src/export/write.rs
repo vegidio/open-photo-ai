@@ -84,23 +84,20 @@ pub async fn write(
     format: ImageFormat,
     options: WriteOptions,
 ) -> Result<Written, WriteError> {
-    let pixels = picture.shared_pixels();
+    // Shares the pixels and the metadata, which have to cross onto a blocking thread.
+    let picture = picture.clone();
     let encode = recommended_encode_options(format, options.quality);
     let now = chrono::Local::now().fixed_offset();
-    let (source, size) = (picture.metadata().clone(), picture.dimensions());
-    let edits = metadata::Edits { parts_removed: picture.parts_removed(), reframed: picture.reframed() };
-    let (choice, remove_location) = (options.metadata, options.remove_location);
-    let (overwrite, requested) = (options.overwrite, destination.to_path_buf());
+    let requested = destination.to_path_buf();
 
     write_with(destination, options, move |path| async move {
-        // Named in the log as the file the user will find: the numbered name, or the one an overwrite replaces.
-        let named = if overwrite { requested } else { path.clone() };
-        // Parsing a packet is small, but it is still not work for the thread driving the caller.
-        let metadata = spawn_blocking::<_, ImageIoError, _>(move || {
-            metadata::for_export(&source, size, edits, choice, remove_location, now, &named)
+        spawn_blocking::<_, ImageIoError, _>(move || {
+            // Named in the log as the file the user will find: the numbered name, or the one an overwrite replaces.
+            let named = if options.overwrite { &requested } else { &path };
+            let metadata = metadata::for_export(&picture, options.metadata, options.remove_location, now, named);
+            image::save_with_metadata_blocking(picture.pixels(), &path, format, Some(encode), metadata)
         })
-        .await?;
-        image::save_with_metadata(pixels, path, format, Some(encode), metadata).await
+        .await?
     })
     .await
 }

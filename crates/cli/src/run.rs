@@ -33,6 +33,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use opai::export::WriteOptions;
 use opai::{
     APP_NAME, CLI, CancellationToken, ChainFaces, Enhanced, ExecuteOptions, ExecutionProvider, FaceSelection, Family,
     InitOptions, OnInference, Opai, OutputDepth, Picture, ProcessOptions, ProviderVerdict, Suggestions,
@@ -310,9 +311,13 @@ async fn enhance_one(
     }
 
     let (destination, format) = output::destination(target, source);
-    let written =
-        output::write(target, &enhanced.picture, &destination, format, args.overwrite, args.metadata, args.no_location)
-            .await?;
+    let options = WriteOptions {
+        overwrite: args.overwrite,
+        metadata: args.metadata,
+        remove_location: args.no_location,
+        ..WriteOptions::default()
+    };
+    let written = output::write(target, &enhanced.picture, &destination, format, options).await?;
 
     let (width, height) = enhanced.picture.dimensions();
     let verdict = enhanced.providers.verdict();

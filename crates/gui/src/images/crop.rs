@@ -158,15 +158,14 @@ pub fn cropped(picture: &Picture, crop: Crop) -> Picture {
     }
 }
 
-/// Whether `crop` leaves out part of a `width` x `height` photograph, which its export's metadata must then not show:
+/// Whether `crop` leaves out part of a photograph of `photo`'s size, which its export's metadata must then not show:
 /// a rectangle smaller than the turned photograph, or a turn by other than quarters, whose corners are cut. Flips and
 /// quarter turns of the whole leave nothing out.
-fn leaves_out(crop: Crop, (width, height): (u32, u32)) -> bool {
+fn leaves_out(crop: Crop, photo: (u32, u32)) -> bool {
     if crop.millidegrees % 90_000 != 0 {
         return true;
     }
-    let sideways = (crop.millidegrees / 90_000) % 2 != 0;
-    let (width, height) = if sideways { (height, width) } else { (width, height) };
+    let (_, _, (width, height)) = turn_of(photo, crop.millidegrees);
     !(crop.left == 0 && crop.top == 0 && crop.width >= width && crop.height >= height)
 }
 
@@ -476,7 +475,7 @@ pub(crate) mod tests {
     fn a_turned_photographs_metadata_describes_its_export_after_a_turned_crop() {
         use rust_sak::image::{Exif, ExifDirectory, ExifTag, read_metadata_file};
 
-        let dir = rust_sak::fs::mk_temp_dir("gui-crop-metadata-test").unwrap();
+        let dir = crate::images::record::tests::temp_dir();
         let source = dir.path().join("turned.jpg");
         let xmp = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:tiff="http://ns.adobe.com/tiff/1.0/" xmlns:exif="http://ns.adobe.com/exif/1.0/" tiff:Orientation="6" tiff:ImageWidth="40" tiff:ImageLength="20" exif:PixelXDimension="40" exif:PixelYDimension="20"/></rdf:RDF></x:xmpmeta>"#;
         let metadata = opai::image::Metadata::default().with_exif(turned_camera_exif()).with_xmp(xmp);

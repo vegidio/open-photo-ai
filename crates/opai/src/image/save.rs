@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use ::image::DynamicImage;
 use rust_sak::image::{
-    EncodeOptions, Exif, ImageError, ImageFormat, Metadata, MetadataKind, encode_writer, encode_writer_with_metadata,
+    EncodeOptions, Exif, ImageError, ImageFormat, Metadata, MetadataKind, encode_writer_with_metadata,
 };
 
 use super::error::{self, ImageIoError};
@@ -125,7 +125,7 @@ fn write(
     options: Option<EncodeOptions>,
     metadata: Metadata,
 ) -> Result<u64, ImageIoError> {
-    // Before the destination is opened, and deliberately duplicating a check `encode_writer` also makes. It makes the
+    // Before the destination is opened, and deliberately duplicating a check the encoder also makes. It makes the
     // same one too late to matter: it is handed a writer, so by the time it refuses, `File::create` has already
     // truncated whatever was at the destination — and a user re-exporting over a previous export with a mis-paired
     // setting would lose that export and get an error. Checking here is what makes "nothing is written" true.
@@ -149,26 +149,32 @@ fn write(
 /// `rust-sak` refuses a bad block before it writes, which [`encode_best_effort`] handles; a codec that is handed the
 /// block and fails on it partway (the AVIF, HEIF and WebP muxers) is not told apart from any other codec failure. So
 /// an encode with metadata that fails is tried again with only the ICC profile, which the colours depend on, and then
-/// without any, each time into the file created afresh, which leaves nothing of the attempt before. A failure that had
-/// nothing to do with the metadata fails the last time too, and that is the one reported.
+/// without any, each time into the file created afresh, which leaves nothing of the attempt before. An encoder's failure
+/// that had nothing to do with the metadata fails the last time too, and that is the one reported.
+///
+/// A failure of the file itself, such as a full disk, is reported at once: an encoder passes it on as its own, but less
+/// metadata would not mend it, and an encode is too slow to repeat for nothing.
 fn write_falling_back(
     destination: &Path,
     metadata: Metadata,
     mut encode: impl FnMut(&mut Counted<std::io::BufWriter<std::fs::File>>, Metadata) -> Result<(), ImageError>,
 ) -> Result<u64, ImageIoError> {
-    let mut attempt = |metadata: Metadata| {
+    // The outer error ends the save; the inner one, the encoder's, may be the metadata's.
+    let mut attempt = |metadata: Metadata| -> Result<Result<u64, ImageError>, ImageIoError> {
         let file = std::fs::File::create(destination).map_err(ImageIoError::write(destination))?;
         // Counted on the way through rather than read back with a `metadata` call on the finished file, because it is
         // what was actually encoded, not what the filesystem happens to report afterwards — and it costs an addition
         // per write.
-        let mut counted = Counted { inner: std::io::BufWriter::new(file), written: 0 };
-        encode(&mut counted, metadata).map_err(ImageIoError::codec(destination))?;
+        let mut counted = Counted { inner: std::io::BufWriter::new(file), written: 0, failed: false };
+        if let Err(error) = encode(&mut counted, metadata) {
+            return if counted.failed { Err(ImageIoError::codec(destination)(error)) } else { Ok(Err(error)) };
+        }
 
         // The encoder is finished, but a `BufWriter` is not: up to its buffer of encoded image is still in memory, and
         // dropping it would swallow whatever the flush reported. A disk that filled on the last write is a failed
         // save.
         counted.inner.flush().map_err(ImageIoError::write(destination))?;
-        Ok(counted.written)
+        Ok(Ok(counted.written))
     };
 
     let profile = Metadata { icc: metadata.icc.clone(), ..Metadata::default() };
@@ -180,20 +186,20 @@ fn write_falling_back(
         fallbacks.push((Metadata::default(), "no metadata"));
     }
 
-    let mut outcome = attempt(metadata);
+    let mut outcome = attempt(metadata)?;
     for (metadata, kept) in fallbacks {
-        let Err(ImageIoError::Codec { source, .. }) = &outcome else { break };
+        let Err(source) = &outcome else { break };
         tracing::warn!(target: crate::logging::LOCAL_TARGET, op = "save", path = %destination.display(), error = %source, kept, "the encoder failed with the metadata; the picture is written again with less");
-        outcome = attempt(metadata);
+        outcome = attempt(metadata)?;
     }
-    outcome
+    outcome.map_err(ImageIoError::codec(destination))
 }
 
 /// Encodes `pixels` into `writer` with as much of `metadata` as `format` and the encoder accept, logging what is left
 /// out. `destination` is only for the log.
 ///
 /// `rust-sak` checks the metadata before it writes a byte, so a refusal leaves `writer` untouched and the encode is
-/// simply tried again without the block it named. Each retry gives up a block or compacts the EXIF once, so it ends.
+/// simply tried again without the block it named. Each retry gives up a block, so it ends.
 fn encode_best_effort(
     pixels: &DynamicImage,
     writer: &mut impl Write,
@@ -202,39 +208,34 @@ fn encode_best_effort(
     metadata: Metadata,
     destination: &Path,
 ) -> Result<(), ImageError> {
-    for kind in MetadataKind::ALL.into_iter().filter(|&kind| has(&metadata, kind)) {
-        if !format.supports_metadata(kind) {
+    let mut metadata = metadata;
+    for kind in MetadataKind::ALL {
+        // An empty block is what `rust-sak` takes as absent.
+        let present = block(&mut metadata, kind).as_ref().is_some_and(|block| !block.is_empty());
+        if present && !format.supports_metadata(kind) {
             tracing::info!(target: crate::logging::LOCAL_TARGET, op = "save", path = %destination.display(), ?format, %kind, "the format has no place for this metadata; it is left out");
         }
     }
     let mut metadata = metadata.retain_supported(format);
-    let mut compacted = false;
+
+    // One that cannot be read is left for the encoder to refuse.
+    if format == ImageFormat::Jpeg
+        && let Some(oversized) = metadata.exif.as_deref().filter(|block| block.len() > Exif::MAX_JPEG_LEN)
+        && let Ok(mut exif) = Exif::parse(oversized)
+    {
+        exif.compact();
+        tracing::info!(target: crate::logging::LOCAL_TARGET, op = "save", path = %destination.display(), "the EXIF is compacted to fit a JPEG, leaving out its maker note and thumbnail");
+        metadata.exif = Some(exif.into());
+    }
 
     loop {
-        if metadata.is_empty() {
-            return encode_writer(pixels, writer, format, options);
-        }
-        let (kind, refusal) = match encode_writer_with_metadata(pixels, writer, format, options, &metadata) {
-            Ok(()) => return Ok(()),
-            Err(error) => match refused(&error) {
-                Some(kind) if has(&metadata, kind) => (kind, error),
-                _ => return Err(error),
-            },
+        let Err(refusal) = encode_writer_with_metadata(pixels, writer, format, options, &metadata) else {
+            return Ok(());
         };
-
-        let oversized = metadata.exif.as_ref().is_some_and(|block| block.len() > Exif::MAX_JPEG_LEN);
-        if kind == MetadataKind::Exif && format == ImageFormat::Jpeg && oversized && !compacted {
-            compacted = true;
-            if let Some(mut exif) = metadata.exif.take().and_then(|block| Exif::parse(block).ok()) {
-                exif.compact();
-                tracing::info!(target: crate::logging::LOCAL_TARGET, op = "save", path = %destination.display(), %refusal, "the EXIF is compacted to fit a JPEG, leaving out its maker note and thumbnail");
-                metadata.exif = Some(exif.into());
-                continue;
-            }
+        if refused(&refusal).and_then(|kind| block(&mut metadata, kind).take()).is_none() {
+            return Err(refusal);
         }
-
         tracing::warn!(target: crate::logging::LOCAL_TARGET, op = "save", path = %destination.display(), ?format, %refusal, "metadata the encoder refused is left out");
-        take(&mut metadata, kind);
     }
 }
 
@@ -246,43 +247,44 @@ fn refused(error: &ImageError) -> Option<MetadataKind> {
     }
 }
 
-/// Whether `metadata` has a non-empty block of `kind`, which is what `rust-sak` takes as present.
-fn has(metadata: &Metadata, kind: MetadataKind) -> bool {
-    let block = match kind {
-        MetadataKind::Exif => &metadata.exif,
-        MetadataKind::Icc => &metadata.icc,
-        MetadataKind::Xmp => &metadata.xmp,
-        MetadataKind::Iptc => &metadata.iptc,
-    };
-    block.as_ref().is_some_and(|block| !block.is_empty())
-}
-
-/// Leaves the block of `kind` out of `metadata`.
-fn take(metadata: &mut Metadata, kind: MetadataKind) {
+/// The block of `kind` in `metadata`.
+fn block(metadata: &mut Metadata, kind: MetadataKind) -> &mut Option<Vec<u8>> {
     match kind {
-        MetadataKind::Exif => metadata.exif = None,
-        MetadataKind::Icc => metadata.icc = None,
-        MetadataKind::Xmp => metadata.xmp = None,
-        MetadataKind::Iptc => metadata.iptc = None,
+        MetadataKind::Exif => &mut metadata.exif,
+        MetadataKind::Icc => &mut metadata.icc,
+        MetadataKind::Xmp => &mut metadata.xmp,
+        MetadataKind::Iptc => &mut metadata.iptc,
     }
 }
 
-/// A sink that counts what passes through it on its way to `inner`.
+/// A sink that counts what passes through it on its way to `inner`, and remembers whether `inner` failed.
 struct Counted<W: Write> {
     inner: W,
     written: u64,
+    /// Whether `inner` refused a write or a flush, which an encoder's error does not tell apart from its own.
+    failed: bool,
+}
+
+impl<W: Write> Counted<W> {
+    /// `outcome`, remembered if it is a failure. An interruption is not one: whoever is writing tries again.
+    fn noted<T>(&mut self, outcome: std::io::Result<T>) -> std::io::Result<T> {
+        self.failed |= outcome.as_ref().is_err_and(|error| error.kind() != std::io::ErrorKind::Interrupted);
+        outcome
+    }
 }
 
 impl<W: Write> Write for Counted<W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let written = self.inner.write(buf)?;
+        let outcome = self.inner.write(buf);
+        let written = self.noted(outcome)?;
         // The accepted count, not the offered one: a sink is free to take less than it was given.
         self.written += written as u64;
         Ok(written)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
+        let outcome = self.inner.flush();
+        self.noted(outcome)
     }
 }
 
@@ -645,5 +647,49 @@ mod tests {
 
         assert!(matches!(outcome, Err(ImageIoError::Codec { .. })), "{outcome:?}");
         assert_eq!(attempts, 1);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_written_is_not_encoded_again_with_less_metadata() {
+        use crate::image::test_support::sample_metadata;
+
+        let dir = tempdir().expect("a temporary directory");
+        let destination = dir.path().join("out.avif");
+        let mut attempts = 0;
+
+        let outcome = write_falling_back(&destination, sample_metadata(), |writer, _| {
+            attempts += 1;
+            // A handle that only reads, so that the write fails as one to a full disk does.
+            writer.inner = std::io::BufWriter::with_capacity(0, std::fs::File::open(&destination).unwrap());
+            writer.write_all(b"pixels").map_err(ImageError::Io)
+        });
+
+        assert!(matches!(outcome, Err(ImageIoError::Codec { .. })), "{outcome:?}");
+        assert_eq!(attempts, 1);
+    }
+
+    #[test]
+    fn an_interrupted_write_is_not_a_failure_of_the_sink() {
+        /// Interrupts the first write, and takes the rest.
+        struct Interrupting(bool);
+
+        impl Write for Interrupting {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                if std::mem::replace(&mut self.0, true) {
+                    Ok(buf.len())
+                } else {
+                    Err(std::io::ErrorKind::Interrupted.into())
+                }
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut counted = Counted { inner: Interrupting(false), written: 0, failed: false };
+        counted.write_all(b"pixels").expect("an interrupted write is tried again");
+
+        assert_eq!((counted.written, counted.failed), (6, false));
     }
 }

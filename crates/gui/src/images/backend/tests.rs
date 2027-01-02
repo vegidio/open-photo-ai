@@ -602,10 +602,7 @@ fn png_target(destination: std::path::PathBuf, overwrite: bool) -> super::Target
     super::Target {
         destination,
         format: opai::export::ExportFormat::Png,
-        quality: None,
-        overwrite,
-        metadata: opai::export::MetadataChoice::Keep,
-        remove_location: false,
+        options: opai::export::WriteOptions { overwrite, ..Default::default() },
     }
 }
 
