@@ -3,6 +3,11 @@ navbar:
   about: "Tentang"
   version: "v%{version}"
   updateAvailable: "Pembaruan Tersedia"
+  window:
+    minimize: "Minimalkan"
+    maximize: "Maksimalkan"
+    restore: "Pulihkan"
+    close: "Tutup"
   dimensions:
     title: "Dimensi"
     original: "Asli"

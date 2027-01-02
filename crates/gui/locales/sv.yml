@@ -3,6 +3,11 @@ navbar:
   about: "Om"
   version: "v%{version}"
   updateAvailable: "Uppdatering tillgänglig"
+  window:
+    minimize: "Minimera"
+    maximize: "Maximera"
+    restore: "Återställ"
+    close: "Stäng"
   dimensions:
     title: "Mått"
     original: "Original"

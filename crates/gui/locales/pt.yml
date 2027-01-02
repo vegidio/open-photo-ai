@@ -7,6 +7,11 @@ navbar:
   about: "Sobre"
   version: "v%{version}"
   updateAvailable: "Atualização disponível"
+  window:
+    minimize: "Minimizar"
+    maximize: "Maximizar"
+    restore: "Restaurar"
+    close: "Fechar"
   dimensions:
     title: "Dimensões"
     original: "Original"

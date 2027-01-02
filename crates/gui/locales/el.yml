@@ -3,6 +3,11 @@ navbar:
   about: "Σχετικά"
   version: "v%{version}"
   updateAvailable: "Διαθέσιμη ενημέρωση"
+  window:
+    minimize: "Ελαχιστοποίηση"
+    maximize: "Μεγιστοποίηση"
+    restore: "Επαναφορά"
+    close: "Κλείσιμο"
   dimensions:
     title: "Διαστάσεις"
     original: "Αρχική"
