@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use opai::export::{self, FormatChoice, Naming, WriteOptions};
+use opai::export::{self, FormatChoice, MetadataChoice, Naming, WriteOptions};
 use opai::{ImageFormat, Picture};
 
 use crate::args::Args;
@@ -112,8 +112,8 @@ pub fn destination(target: &Target, source: &Source) -> (PathBuf, ImageFormat) {
     }
 }
 
-/// Writes `picture` to `destination` as `format`, at the library's recommended settings for it, and answers the path
-/// written.
+/// Writes `picture` to `destination` as `format`, at the library's recommended settings for it and with the source's
+/// metadata as `metadata` and `remove_location` choose, and answers the path written.
 ///
 /// Under a directory target, the destination's directory is created first. Without `overwrite` a file already there is
 /// kept and the result takes the first free `_1` … `_999` name beside it; with it, the file is replaced once the new
@@ -129,8 +129,11 @@ pub async fn write(
     destination: &Path,
     format: ImageFormat,
     overwrite: bool,
+    metadata: MetadataChoice,
+    remove_location: bool,
 ) -> Result<PathBuf, CliError> {
-    let options = WriteOptions { quality: None, overwrite, create_parent: matches!(target, Target::Directory { .. }) };
+    let create_parent = matches!(target, Target::Directory { .. });
+    let options = WriteOptions { quality: None, overwrite, create_parent, metadata, remove_location };
 
     export::write(picture, destination, format, options)
         .await
@@ -316,7 +319,9 @@ mod tests {
         std::fs::write(&out, "earlier").expect("written");
         let target = Target::File { path: out.clone(), format: ImageFormat::Png };
 
-        let written = write(&target, &picture(), &out, ImageFormat::Png, false).await.expect("written");
+        let written = write(&target, &picture(), &out, ImageFormat::Png, false, MetadataChoice::Keep, false)
+            .await
+            .expect("written");
 
         assert_eq!(written, dir.path().join("out_1.png"));
         assert_eq!(std::fs::read(&out).expect("kept"), b"earlier");
@@ -330,7 +335,9 @@ mod tests {
         std::fs::write(&out, "earlier").expect("written");
         let target = Target::File { path: out.clone(), format: ImageFormat::Png };
 
-        let written = write(&target, &picture(), &out, ImageFormat::Png, true).await.expect("written");
+        let written = write(&target, &picture(), &out, ImageFormat::Png, true, MetadataChoice::Keep, false)
+            .await
+            .expect("written");
 
         assert_eq!(written, out);
         assert!(image::probe_blocking(&out).is_ok(), "the file was replaced by an image");
@@ -344,7 +351,9 @@ mod tests {
         let target = directory(&out.display().to_string(), unaffixed(FormatChoice::Preserve));
         let destination = out.join("2024/a.jpg");
 
-        let written = write(&target, &picture(), &destination, ImageFormat::Jpeg, false).await.expect("written");
+        let written = write(&target, &picture(), &destination, ImageFormat::Jpeg, false, MetadataChoice::Keep, false)
+            .await
+            .expect("written");
 
         assert_eq!(written, destination);
         assert!(image::probe_blocking(&written).is_ok());
@@ -356,10 +365,44 @@ mod tests {
         let out = dir.path().join("missing/out.png");
         let target = Target::File { path: out.clone(), format: ImageFormat::Png };
 
-        let error = write(&target, &picture(), &out, ImageFormat::Png, false).await.expect_err("no directory");
+        let error = write(&target, &picture(), &out, ImageFormat::Png, false, MetadataChoice::Keep, false)
+            .await
+            .expect_err("no directory");
 
         assert_eq!(error.exit_code(), 1);
         assert!(error.to_string().contains("missing/out.png"), "{error}");
         assert!(!dir.path().join("missing").exists());
+    }
+
+    #[tokio::test]
+    async fn the_metadata_choice_reaches_the_file_corrected() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let xmp = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:tiff="http://ns.adobe.com/tiff/1.0/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" tiff:Orientation="6" crs:Exposure2012="+0.50" photoshop:City="Boston" photoshop:Headline="Harbour"/></rdf:RDF></x:xmpmeta>"#;
+        let tagged = picture().with_metadata(image::Metadata::default().with_xmp(xmp));
+
+        let mut written_xmp = Vec::new();
+        for (choice, remove_location) in
+            [(MetadataChoice::Keep, false), (MetadataChoice::Keep, true), (MetadataChoice::None, false)]
+        {
+            let out = dir.path().join(format!("{choice}-{remove_location}.png"));
+            let target = Target::File { path: out.clone(), format: ImageFormat::Png };
+
+            let written = write(&target, &tagged, &out, ImageFormat::Png, false, choice, remove_location)
+                .await
+                .expect("written");
+
+            let read = image::load_blocking(&written).expect("decodable");
+            written_xmp.push(read.metadata().xmp.as_deref().map(|xmp| String::from_utf8_lossy(xmp).into_owned()));
+        }
+
+        let [Some(kept), Some(unlocated), None] = written_xmp.as_slice() else {
+            panic!("keep writes an XMP, with or without the location, and none does not: {written_xmp:?}");
+        };
+        for xmp in [kept, unlocated] {
+            assert!(xmp.contains(r#"tiff:Orientation="1""#) && !xmp.contains("crs:Exposure2012"), "{xmp}");
+            assert!(xmp.contains(r#"photoshop:Headline="Harbour""#), "{xmp}");
+        }
+        assert!(kept.contains(r#"photoshop:City="Boston""#), "{kept}");
+        assert!(!unlocated.contains("Boston"), "{unlocated}");
     }
 }

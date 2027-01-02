@@ -256,13 +256,17 @@ where
     let Ran { image: pixels, providers, tiles } = outcome.map_err(|failure| failure.error)?;
 
     // The path is the source's: it says where the pixels came from, never where they are going, so a result carries
-    // the photograph it was made from and writing it is still a destination the caller names.
+    // the photograph it was made from and writing it is still a destination the caller names. Its metadata is the
+    // source's too, for the export to correct.
     //
     // The identity is composed from the image, the operations and the resolved depth, and `providers` is
     // deliberately no part of it: a result computed on a GPU and one computed on the CPU are the same pixels and are
     // interchangeable, so a provider in the identity would halve the run cache's hit rate on a machine whose GPU is
     // sometimes busy, for no correctness gain at all.
-    let picture = Picture::new(source.path(), pixels, identity_after(source.identity(), operations, depth));
+    let picture = source.derive(pixels, identity_after(source.identity(), operations, depth));
+    // A removal takes something out of the photograph that the source's metadata may still show.
+    let removes = operations.iter().any(|operation| matches!(operation, Operation::ObjectRemoval(_)));
+    let picture = if removes { picture.with_parts_removed() } else { picture };
 
     Ok(Enhanced { picture, providers, faces, tiles })
 }

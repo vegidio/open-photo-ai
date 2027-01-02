@@ -383,6 +383,11 @@ export:
       title: "Spara till"
       original: "Originalmapp"
       browse: "Bläddra..."
+    metadata:
+      title: "Metadata"
+      keep: "Behåll alla"
+      none: "Ta bort alla"
+      removeLocation: "Ta bort plats"
   queue:
     title: "Kö (%{count})"
     pipelineOrder: "i pipelineordning"

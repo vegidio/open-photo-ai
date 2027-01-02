@@ -383,6 +383,11 @@ export:
       title: "Speichern unter"
       original: "Originalordner"
       browse: "Durchsuchen..."
+    metadata:
+      title: "Metadaten"
+      keep: "Alle behalten"
+      none: "Alle entfernen"
+      removeLocation: "Standort entfernen"
   queue:
     title: "Warteschlange (%{count})"
     pipelineOrder: "in Pipeline-Reihenfolge"

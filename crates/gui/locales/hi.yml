@@ -383,6 +383,11 @@ export:
       title: "यहाँ सहेजें"
       original: "मूल डायरेक्टरी"
       browse: "ब्राउज़ करें..."
+    metadata:
+      title: "मेटाडेटा"
+      keep: "सब रखें"
+      none: "सब हटाएँ"
+      removeLocation: "स्थान हटाएँ"
   queue:
     title: "कतार (%{count})"
     pipelineOrder: "पाइपलाइन क्रम में"

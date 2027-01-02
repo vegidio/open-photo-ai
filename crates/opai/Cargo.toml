@@ -45,7 +45,7 @@ workspace = true
 # the session id and the export thread are all `o11y`'s. `tracing` and `tracing-subscriber` are named below, and the
 # exporter's `reqwest` is the one `fetch` already builds; the one crate it adds is `machine-uid`, which `o11y` hashes
 # into the machine id it reports.
-rust-sak = { git = "https://github.com/vegidio/rust-sak", tag = "26.12.0", features = [
+rust-sak = { git = "https://github.com/vegidio/rust-sak", tag = "26.12.1", features = [
     "ai",
     "crypto",
     "fetch",
@@ -130,6 +130,15 @@ rand_chacha = { version = "0.10.0", default-features = false }
 # this generator's whole purpose requires. Owning it makes reproducibility rest on `rand_chacha`'s documented stream
 # and nothing else.
 rand_core = { version = "0.10.1", default-features = false }
+
+# An export's XMP is corrected in place (`export/metadata/xmp.rs`): parsed to find the few properties that change, and
+# those changed in the packet's own bytes, which needs a parser that reports where each node is. `roxmltree` because it
+# is the one `rust-sak` reads XMP with, at the same version, so it compiles nothing new; it refuses a DTD by default.
+roxmltree = "0.21.2"
+
+# The local time an export is written at, for its EXIF `DateTime` and `OffsetTime`. Already compiled with `clock` for
+# the log's timestamps (`tracing-subscriber`'s `chrono`), so naming it adds nothing; `std` has no local time.
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"

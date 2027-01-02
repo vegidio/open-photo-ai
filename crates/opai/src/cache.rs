@@ -726,8 +726,10 @@ mod envelope {
     /// What every stored step opens with.
     pub(super) const MAGIC: [u8; 4] = [0xB7, b'O', b'P', b'S'];
 
-    /// The envelope's layout. A different one is a miss.
-    pub(super) const VERSION: u8 = 1;
+    /// The envelope's layout, and the decoding its pictures came from. A different one is a miss.
+    ///
+    /// 2: `rust-sak` 26.12.1 turns WebP and AVIF sources upright, so a step cached before it may be sideways.
+    pub(super) const VERSION: u8 = 2;
 
     /// The flag of a step that reported no counts; the eight count bytes are absent.
     const NONE: u8 = 0;

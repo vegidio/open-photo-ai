@@ -628,14 +628,15 @@ fn export_choices_round_trip_and_an_unusable_one_keeps_the_rest_of_the_file() {
     let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
     assert_eq!(
         json["export"],
-        serde_json::json!({"prefix": "", "suffix": "-opai", "overwrite": false, "format": "webp"})
+        serde_json::json!({"prefix": "", "suffix": "-opai", "overwrite": false, "format": "webp", "metadata": "keep", "remove_location": false})
     );
     assert_eq!(read(dir.path()).unwrap(), stored);
 
     // A malformed field costs only itself, and a record of the wrong shape only the record.
-    let (stored, warnings) = read_with(r#""export": {"format": "bogus", "suffix": "-opai", "overwrite": "yes"}"#);
+    let (stored, warnings) =
+        read_with(r#""export": {"format": "bogus", "suffix": "-opai", "overwrite": "yes", "metadata": 3}"#);
     assert_eq!(stored.export, ExportChoices { suffix: "-opai".into(), ..ExportChoices::default() });
-    assert_eq!(warnings, 2);
+    assert_eq!(warnings, 3);
     let (stored, warnings) = read_with(r#""export": 5"#);
     assert_eq!((stored.export, warnings), (ExportChoices::default(), 1));
     assert_eq!((stored.settings.processor, stored.tensorrt_asked), (ExecutionProvider::Cuda, true));

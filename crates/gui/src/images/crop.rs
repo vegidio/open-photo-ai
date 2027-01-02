@@ -143,15 +143,31 @@ const DISCRIMINATOR: &str = "crop";
 ///
 /// A framing that changes nothing answers the source, identity included, as `opai::process` answers an empty chain:
 /// the dialog can be dismissed having changed nothing, and that must not mint a new identity for the same pixels and
-/// re-run a chain already computed. Any other is named by [`identity_of`], at the source's own path.
+/// re-run a chain already computed. Any other is named by [`identity_of`], at the source's own path, and marked as
+/// having had parts removed where it [leaves out](leaves_out) part of the photograph.
 pub fn cropped(picture: &Picture, crop: Crop) -> Picture {
     match frame(picture.pixels(), crop) {
         Cow::Borrowed(_) => picture.clone(),
-        // `Picture::new` is `opai`'s reviewed place for a caller pairing pixels it computed with the identity it
-        // derived for them. Folding through `xxh3_string` makes a framed picture indistinguishable from any other
-        // picture to the run store `opai` keys on.
-        Cow::Owned(framed) => Picture::new(picture.path(), framed, identity_of(picture.identity(), crop)),
+        // `Picture::derive` is `opai`'s reviewed place for a caller pairing pixels it computed with the identity it
+        // derived for them, keeping the source's path and metadata. Folding through `xxh3_string` makes a framed
+        // picture indistinguishable from any other picture to the run store `opai` keys on.
+        Cow::Owned(framed) => {
+            let framed = picture.derive(framed, identity_of(picture.identity(), crop)).with_reframed();
+            if leaves_out(crop, picture.dimensions()) { framed.with_parts_removed() } else { framed }
+        }
     }
+}
+
+/// Whether `crop` leaves out part of a `width` x `height` photograph, which its export's metadata must then not show:
+/// a rectangle smaller than the turned photograph, or a turn by other than quarters, whose corners are cut. Flips and
+/// quarter turns of the whole leave nothing out.
+fn leaves_out(crop: Crop, (width, height): (u32, u32)) -> bool {
+    if crop.millidegrees % 90_000 != 0 {
+        return true;
+    }
+    let sideways = (crop.millidegrees / 90_000) % 2 != 0;
+    let (width, height) = if sideways { (height, width) } else { (width, height) };
+    !(crop.left == 0 && crop.top == 0 && crop.width >= width && crop.height >= height)
 }
 
 /// The pixel half of [`cropped`]: flip, flip, turn, cut, with no identity derived. Blocking.
@@ -408,6 +424,114 @@ pub(crate) mod tests {
             assert_ne!(different, whole(), "two framings that differ compared equal");
             assert!(!framings.contains_key(&different), "a framing found an entry belonging to another");
         }
+    }
+
+    #[test]
+    fn a_framed_picture_keeps_the_sources_metadata_for_its_export() {
+        let metadata = opai::image::Metadata::default().with_icc(b"a profile".to_vec());
+        let source = picture_of(100, 50).with_metadata(metadata.clone());
+
+        let framed = cropped(&source, crop(10, 0, 50, 50, 0, false, false));
+
+        assert_eq!(framed.dimensions(), (50, 50));
+        assert_eq!(framed.metadata(), &metadata);
+        assert!(framed.parts_removed(), "a cut is not marked as leaving part of the photograph out");
+    }
+
+    /// A camera's EXIF for a picture stored 40 x 20 and shown turned (Orientation 6): its size, a GPS directory and an
+    /// IFD1 thumbnail, laid out by hand since nothing else here writes a thumbnail.
+    fn turned_camera_exif() -> Vec<u8> {
+        let entry = |tag: u16, kind: u16, count: u32, value: [u8; 4]| {
+            [&tag.to_le_bytes()[..], &kind.to_le_bytes(), &count.to_le_bytes(), &value].concat()
+        };
+        let short = |value: u16| {
+            let [low, high] = value.to_le_bytes();
+            [low, high, 0, 0]
+        };
+        let long = |value: u32| value.to_le_bytes();
+        let thumbnail = b"\xFF\xD8 a small copy of the picture as it was \xFF\xD9";
+        let mut block = b"II*\0\x08\0\0\0".to_vec();
+        // IFD0 at 8, three entries, to 50; the EXIF directory at 50, to 80; the GPS one at 80, to 98; IFD1 at 98, to 128.
+        block.extend(3u16.to_le_bytes());
+        block.extend(entry(0x0112, 3, 1, short(6)));
+        block.extend(entry(0x8769, 4, 1, long(50)));
+        block.extend(entry(0x8825, 4, 1, long(80)));
+        block.extend(long(98));
+        block.extend(2u16.to_le_bytes());
+        block.extend(entry(0xA002, 4, 1, long(40)));
+        block.extend(entry(0xA003, 4, 1, long(20)));
+        block.extend(long(0));
+        block.extend(1u16.to_le_bytes());
+        block.extend(entry(0x0000, 1, 4, [2, 2, 0, 0]));
+        block.extend(long(0));
+        block.extend(2u16.to_le_bytes());
+        block.extend(entry(0x0201, 4, 1, long(128)));
+        block.extend(entry(0x0202, 4, 1, long(thumbnail.len() as u32)));
+        block.extend(long(0));
+        block.extend(thumbnail);
+        block
+    }
+
+    #[test]
+    fn a_turned_photographs_metadata_describes_its_export_after_a_turned_crop() {
+        use rust_sak::image::{Exif, ExifDirectory, ExifTag, read_metadata_file};
+
+        let dir = rust_sak::fs::mk_temp_dir("gui-crop-metadata-test").unwrap();
+        let source = dir.path().join("turned.jpg");
+        let xmp = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:tiff="http://ns.adobe.com/tiff/1.0/" xmlns:exif="http://ns.adobe.com/exif/1.0/" tiff:Orientation="6" tiff:ImageWidth="40" tiff:ImageLength="20" exif:PixelXDimension="40" exif:PixelYDimension="20"/></rdf:RDF></x:xmpmeta>"#;
+        let metadata = opai::image::Metadata::default().with_exif(turned_camera_exif()).with_xmp(xmp);
+        let stored = DynamicImage::ImageRgb8(RgbImage::from_fn(40, 20, |x, y| Rgb([x as u8 * 6, y as u8 * 12, 90])));
+        opai::image::save_with_metadata_blocking(&stored, &source, opai::ImageFormat::Jpeg, None, metadata)
+            .expect("writable");
+
+        // Upright, the photograph is 20 x 40; turned a quarter more, 40 x 20, of which the crop keeps 36 x 18.
+        let loaded = opai::image::load_blocking(&source).expect("decodable");
+        assert_eq!(loaded.dimensions(), (20, 40));
+        let framed = cropped(&loaded, crop(2, 1, 36, 18, 90_000, false, false));
+        assert_eq!(framed.dimensions(), (36, 18));
+
+        let out = dir.path().join("out.png");
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let options = opai::export::WriteOptions::default();
+        let written = runtime.block_on(opai::export::write(&framed, &out, opai::ImageFormat::Png, options)).unwrap();
+
+        let read = read_metadata_file(&written.path).expect("readable");
+        let mut exif = Exif::parse(read.exif.expect("the EXIF was kept")).unwrap();
+        assert_eq!((exif.number(ExifTag::PIXEL_WIDTH), exif.number(ExifTag::PIXEL_HEIGHT)), (Some(36), Some(18)));
+        assert_eq!(exif.number(ExifTag::ORIENTATION), Some(1));
+        assert!(exif.contains(ExifTag::new(ExifDirectory::Gps, 0x0000)), "keeping everything lost the location");
+        assert!(!exif.remove_thumbnail(), "the thumbnail of the uncropped picture was kept");
+        let xmp = String::from_utf8(read.xmp.expect("the XMP was kept")).unwrap();
+        for corrected in [
+            r#"tiff:Orientation="1""#,
+            r#"tiff:ImageWidth="36""#,
+            r#"tiff:ImageLength="18""#,
+            r#"exif:PixelXDimension="36""#,
+            r#"exif:PixelYDimension="18""#,
+        ] {
+            assert!(xmp.contains(corrected), "{corrected} is not in {xmp}");
+        }
+    }
+
+    #[test]
+    fn a_flip_or_quarter_turn_of_the_whole_leaves_nothing_out() {
+        let source = picture_of(100, 50);
+
+        assert!(!cropped(&source, crop(0, 0, 100, 50, 0, true, false)).parts_removed());
+        assert!(!cropped(&source, crop(0, 0, 50, 100, 90_000, false, false)).parts_removed());
+        assert!(!cropped(&source, crop(0, 0, 100, 50, -180_000, false, true)).parts_removed());
+        assert!(cropped(&source, crop(0, 0, 50, 99, 90_000, false, false)).parts_removed());
+        assert!(cropped(&source, crop(0, 0, 100, 50, 1_500, false, false)).parts_removed());
+    }
+
+    #[test]
+    fn any_framing_that_moves_pixels_marks_the_picture_as_reframed() {
+        let source = picture_of(100, 50);
+
+        assert!(cropped(&source, crop(0, 0, 100, 50, 0, true, false)).reframed(), "a flip");
+        assert!(cropped(&source, crop(0, 0, 50, 100, 90_000, false, false)).reframed(), "a quarter turn");
+        assert!(cropped(&source, crop(10, 0, 50, 50, 0, false, false)).reframed(), "a cut");
+        assert!(!cropped(&source, crop(0, 0, 100, 50, 0, false, false)).reframed(), "nothing changed");
     }
 
     #[test]

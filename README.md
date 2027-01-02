@@ -74,7 +74,7 @@ The GUI is the easiest way to use the app, with an intuitive interface that allo
    - If enabled, the app will automatically analyse the images and suggest enhancements for them.
    - If disabled, you will need to select the enhancements yourself, using the button `Add enhancement`.
 3. Select one or more images that you would like to export on the image drawer at the bottom of the screen.
-4. Click on the button `Export image`, select the location and image format, then click on `Export`.
+4. Click on the button `Export image`, select the location, image format and which metadata to keep, then click on `Export`.
 
 ### CLI
 

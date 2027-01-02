@@ -383,6 +383,11 @@ export:
       title: "Αποθήκευση σε"
       original: "Αρχικός φάκελος"
       browse: "Αναζήτηση..."
+    metadata:
+      title: "Μεταδεδομένα"
+      keep: "Διατήρηση όλων"
+      none: "Αφαίρεση όλων"
+      removeLocation: "Αφαίρεση τοποθεσίας"
   queue:
     title: "Ουρά (%{count})"
     pipelineOrder: "με σειρά επεξεργασίας"

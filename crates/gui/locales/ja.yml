@@ -374,6 +374,11 @@ export:
       title: "保存先"
       original: "元のフォルダ"
       browse: "参照..."
+    metadata:
+      title: "メタデータ"
+      keep: "すべて保持"
+      none: "すべて削除"
+      removeLocation: "位置情報を削除"
   queue:
     title: "キュー (%{count})"
     pipelineOrder: "パイプライン順"

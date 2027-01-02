@@ -1,9 +1,11 @@
-//! The image the application is working on: its pixels, where they came from, and what identifies them.
+//! The image the application is working on: its pixels, where they came from, what identifies them, and the metadata
+//! its file carried.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ::image::DynamicImage;
+use rust_sak::image::Metadata;
 
 /// A decoded image together with where its pixels came from and the identity that describes them.
 ///
@@ -28,10 +30,24 @@ use ::image::DynamicImage;
 /// [`Picture::new`] is the one place the invariant can be broken, because it is the one place pixels and an identity
 /// meet without having been read from the same file; see its documentation.
 ///
+/// # Metadata
+///
+/// [`metadata`](Self::metadata) is the EXIF, ICC profile, XMP and IPTC the source file carried, as
+/// [`load`](fn@super::load) read them, and none for a picture built with [`Picture::new`]. It describes the photograph
+/// rather than these pixels, so it is not part of the identity, and a picture computed from another keeps it
+/// ([`derive`](Self::derive)): an export is where it is corrected for what was written.
+///
+/// A picture also remembers whether part of what its source shows has been taken out of it, by an object removal or a
+/// crop ([`parts_removed`](Self::parts_removed)), which every picture derived from it inherits. An export then leaves out
+/// what in the metadata could still show the original, such as a camera's maker note.
+///
+/// Likewise whether its pixels no longer sit where the source file's do ([`reframed`](Self::reframed)), so that an
+/// export leaves out what gives a position in the source, such as a face region.
+///
 /// # Cost of cloning
 ///
 /// Cloning shares the pixels rather than copying them, which after an 8x upscale is the difference between a
-/// refcount bump and several hundred megabytes.
+/// refcount bump and several hundred megabytes. The metadata is shared the same way.
 #[derive(Debug, Clone)]
 pub struct Picture {
     /// Where the pixels came from, never where they are going.
@@ -44,6 +60,12 @@ pub struct Picture {
     pixels: Arc<DynamicImage>,
     /// The identity of these pixels, lowercase hexadecimal. See the type's documentation for where it comes from.
     identity: String,
+    /// The metadata of the file the pixels came from, shared rather than owned.
+    metadata: Arc<Metadata>,
+    /// Whether part of what the source shows has been taken out of these pixels: a removal, or a crop.
+    parts_removed: bool,
+    /// Whether positions in the source file no longer hold in these pixels: a crop, flip or turn.
+    reframed: bool,
 }
 
 impl Picture {
@@ -54,7 +76,45 @@ impl Picture {
     /// through [`load`](fn@super::load), which derives both from the same bytes; this constructor exists for the cases
     /// that cannot.
     pub fn new(path: impl Into<PathBuf>, pixels: impl Into<Arc<DynamicImage>>, identity: impl Into<String>) -> Self {
-        Self { path: path.into(), pixels: pixels.into(), identity: identity.into() }
+        Self {
+            path: path.into(),
+            pixels: pixels.into(),
+            identity: identity.into(),
+            metadata: Arc::default(),
+            parts_removed: false,
+            reframed: false,
+        }
+    }
+
+    /// This picture with `metadata` in place of what it carried.
+    pub fn with_metadata(mut self, metadata: impl Into<Arc<Metadata>>) -> Self {
+        self.metadata = metadata.into();
+        self
+    }
+
+    /// This picture, marked as having had part of what its source shows taken out: an object removed, or a crop.
+    pub fn with_parts_removed(mut self) -> Self {
+        self.parts_removed = true;
+        self
+    }
+
+    /// This picture, marked as cropped, flipped or turned from what its source file stores.
+    pub fn with_reframed(mut self) -> Self {
+        self.reframed = true;
+        self
+    }
+
+    /// A picture computed from this one: `pixels` under the `identity` that describes them, at this picture's path,
+    /// with its metadata and whether parts of it were removed or it was reframed.
+    ///
+    /// The caller is responsible for the pairing, as with [`Picture::new`].
+    pub fn derive(&self, pixels: impl Into<Arc<DynamicImage>>, identity: impl Into<String>) -> Self {
+        Self {
+            parts_removed: self.parts_removed,
+            reframed: self.reframed,
+            ..Self::new(&self.path, pixels, identity)
+        }
+        .with_metadata(Arc::clone(&self.metadata))
     }
 
     /// Where the pixels were read from.
@@ -78,6 +138,24 @@ impl Picture {
     /// What identifies these pixels, lowercase hexadecimal. See the type's documentation for where it comes from.
     pub fn identity(&self) -> &str {
         &self.identity
+    }
+
+    /// The metadata of the file the pixels came from: empty for a picture that was not loaded from one. See the type's
+    /// documentation.
+    pub fn metadata(&self) -> &Metadata {
+        &self.metadata
+    }
+
+    /// Whether part of what the source shows has been taken out of this picture, here or in a picture it was derived
+    /// from: an object removal, or a crop. See the type's documentation.
+    pub fn parts_removed(&self) -> bool {
+        self.parts_removed
+    }
+
+    /// Whether positions in the source file no longer hold in this picture, here or in a picture it was derived from:
+    /// it was cropped, flipped or turned. See the type's documentation.
+    pub fn reframed(&self) -> bool {
+        self.reframed
     }
 
     /// The image's width and height, in pixels.
@@ -138,5 +216,45 @@ mod tests {
         };
 
         assert_eq!((pixels.width(), pixels.height()), (8, 8));
+    }
+
+    #[test]
+    fn a_picture_built_from_pixels_carries_no_metadata() {
+        let source = Picture::new("/pictures/small.png", image_of(2, 2), "f00df00df00df00d");
+
+        assert!(source.metadata().is_empty());
+    }
+
+    #[test]
+    fn a_derived_picture_keeps_the_path_and_the_metadata_and_takes_the_new_pixels_and_identity() {
+        let metadata = Metadata::default().with_xmp("<x:xmpmeta xmlns:x='adobe:ns:meta/'/>");
+        let source = Picture::new("/pictures/holiday.jpg", image_of(4, 4), "cafebabecafebabe").with_metadata(metadata);
+
+        let derived = source.derive(image_of(8, 8), "0123456789abcdef");
+
+        assert_eq!(derived.path(), source.path());
+        assert_eq!(derived.metadata(), source.metadata());
+        assert_eq!((derived.dimensions(), derived.identity()), ((8, 8), "0123456789abcdef"));
+    }
+
+    #[test]
+    fn a_removal_or_crop_is_remembered_by_every_picture_derived_from_it() {
+        let source = Picture::new("/pictures/holiday.jpg", image_of(4, 4), "cafebabecafebabe");
+        assert!(!source.parts_removed() && !source.derive(image_of(8, 8), "0123").parts_removed());
+
+        let cut = source.with_parts_removed();
+        let enhanced = cut.derive(image_of(8, 8), "0123").derive(image_of(16, 16), "4567");
+
+        assert!(enhanced.parts_removed());
+    }
+
+    #[test]
+    fn reframing_is_remembered_by_every_picture_derived_from_it() {
+        let source = Picture::new("/pictures/holiday.jpg", image_of(4, 4), "cafebabecafebabe");
+        assert!(!source.reframed() && !source.derive(image_of(8, 8), "0123").reframed());
+
+        let enhanced = source.with_reframed().derive(image_of(8, 8), "0123").derive(image_of(16, 16), "4567");
+
+        assert!(enhanced.reframed());
     }
 }

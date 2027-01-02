@@ -1,9 +1,11 @@
-//! The settings column: the filename, where to save, overwriting, the format and the quality, over the buttons.
+//! The settings column: the filename, where to save, overwriting, the format, the quality, and the metadata and its
+//! location, over the buttons.
 
 use super::*;
 
 impl ExportDialog {
-    /// The right column: the filename, where to save, overwriting, the format and the quality, over the buttons.
+    /// The right column: the filename, where to save, overwriting, the format, the quality and the metadata, over the
+    /// buttons.
     pub(super) fn settings_column(
         &self,
         rows: &[(usize, PathBuf, RowFacts)],
@@ -22,7 +24,8 @@ impl ExportDialog {
             .gap(px(14.0))
             .child(self.filename_card(cx))
             .child(self.save_to_card(&choices, cx))
-            .child(self.format_card(&choices, rows, cx));
+            .child(self.format_card(&choices, rows, cx))
+            .child(self.metadata_card(&choices, cx));
 
         div()
             .debug_selector(|| "export-settings".into())
@@ -240,6 +243,50 @@ impl ExportDialog {
             .children(quality)
     }
 
+    /// Whether each file keeps its source's metadata, and, below, whether what it keeps leaves out the location: the
+    /// shape of Lightroom Classic's export. The colour profile is kept either way, so neither offers it. The checkbox
+    /// is unavailable, and shown unchecked, while nothing is kept; its own choice is remembered for when something is.
+    fn metadata_card(&self, choices: &ExportChoices, cx: &App) -> Div {
+        let running = self.is_running();
+        let items = MetadataChoice::ALL
+            .into_iter()
+            .map(|choice| SelectItem { value: choice, label: metadata_label(choice).into(), separator_before: false })
+            .collect();
+        let metadata = Select::new("export-metadata", items)
+            .disabled(running)
+            .size(size(CARD_INNER, SELECT_HEIGHT))
+            .padding_x(FIELD_PADDING)
+            .popper()
+            .selected(Some(choices.metadata))
+            .label(t!("export.settings.metadata.title").to_string())
+            .on_change(|choice, _, cx| {
+                let choice = *choice;
+                settings::update_export(cx, |choices| choices.metadata = choice);
+            });
+
+        let keeping = choices.metadata == MetadataChoice::Keep;
+        let removing = keeping && choices.remove_location;
+        // The label is the checkbox's own, so a press on it operates the checkbox, as the drawer's Select all does.
+        let location = Checkbox::new("export-remove-location")
+            .debug_selector(|| "export-remove-location".into())
+            .state(if removing { CheckboxState::Checked } else { CheckboxState::Unchecked })
+            .text(t!("export.settings.metadata.removeLocation").to_string())
+            .disabled(running || !keeping)
+            .gap_2()
+            .h_8()
+            .text_size(TEXT_13)
+            .on_change(|on, _, cx| {
+                let on = *on;
+                settings::update_export(cx, |choices| choices.remove_location = on);
+            });
+
+        card(cx)
+            .debug_selector(|| "export-metadata-card".into())
+            .child(caption(t!("export.settings.metadata.title").to_string(), cx))
+            .child(metadata)
+            .child(location)
+    }
+
     /// The two footer buttons for the batch's phase: Cancel and Save before it, Abort and an unavailable Save while it
     /// runs, Close and Export again once it ended.
     fn footer(&self, cx: &mut Context<Self>) -> Div {
@@ -297,6 +344,14 @@ fn card(cx: &App) -> Div {
 /// A card's caption, in the dim foreground at the extra-small size.
 fn caption(text: String, cx: &App) -> Div {
     div().text_xs().line_height(LINE_XS).text_color(cx.app_theme().foreground_dim).child(text)
+}
+
+/// What a metadata choice reads as in the metadata select.
+fn metadata_label(choice: MetadataChoice) -> String {
+    match choice {
+        MetadataChoice::Keep => t!("export.settings.metadata.keep").to_string(),
+        MetadataChoice::None => t!("export.settings.metadata.none").to_string(),
+    }
 }
 
 /// What a format choice reads as in the format select: JPEG is `JPG`, as the design spells it, every other format its

@@ -396,6 +396,11 @@ export:
       title: "Salvar em"
       original: "Pasta original"
       browse: "Procurar..."
+    metadata:
+      title: "Metadados"
+      keep: "Manter todos"
+      none: "Remover todos"
+      removeLocation: "Remover localização"
   queue:
     title: "Fila (%{count})"
     pipelineOrder: "na ordem de processamento"

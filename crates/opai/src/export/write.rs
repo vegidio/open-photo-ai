@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::claim::claim;
+use super::metadata::{self, MetadataChoice};
 use crate::image::{self, ImageFormat, ImageIoError, Picture, recommended_encode_options};
 use crate::task::{Cancelled, spawn_blocking};
 
@@ -20,6 +21,11 @@ pub struct WriteOptions {
     pub overwrite: bool,
     /// Create the destination's directory first where it is missing, rather than failing.
     pub create_parent: bool,
+    /// Whether the file keeps the source's metadata. Its ICC profile is kept whatever this says.
+    pub metadata: MetadataChoice,
+    /// Leave out where the photograph was taken: the EXIF GPS position, the XMP's and the IPTC's place, and the camera
+    /// maker's note. Nothing to remove with [`MetadataChoice::None`].
+    pub remove_location: bool,
 }
 
 /// What [`write`] wrote.
@@ -57,6 +63,11 @@ impl From<Cancelled> for WriteError {
 
 /// Writes `picture` to `destination` as `format`, at the library's recommended settings for it and `options`' quality.
 ///
+/// The picture's metadata goes with it, as [`metadata`](WriteOptions::metadata) and
+/// [`remove_location`](WriteOptions::remove_location) choose and corrected to be true of
+/// the file (see [`mod@super::metadata`]). **Metadata never fails a write**: what cannot be corrected, or written in
+/// `format`, is left out and logged.
+///
 /// Without [`overwrite`](WriteOptions::overwrite) a file already there is kept and the result takes the first free
 /// `_1` … `_999` name beside it; with it, the file is replaced once the new one is complete. **A write that does not
 /// finish leaves nothing behind**: the name claimed is given back, and a file being replaced is untouched.
@@ -75,8 +86,23 @@ pub async fn write(
 ) -> Result<Written, WriteError> {
     let pixels = picture.shared_pixels();
     let encode = recommended_encode_options(format, options.quality);
+    let now = chrono::Local::now().fixed_offset();
+    let (source, size) = (picture.metadata().clone(), picture.dimensions());
+    let edits = metadata::Edits { parts_removed: picture.parts_removed(), reframed: picture.reframed() };
+    let (choice, remove_location) = (options.metadata, options.remove_location);
+    let (overwrite, requested) = (options.overwrite, destination.to_path_buf());
 
-    write_with(destination, options, |path| image::save(pixels, path, format, Some(encode))).await
+    write_with(destination, options, move |path| async move {
+        // Named in the log as the file the user will find: the numbered name, or the one an overwrite replaces.
+        let named = if overwrite { requested } else { path.clone() };
+        // Parsing a packet is small, but it is still not work for the thread driving the caller.
+        let metadata = spawn_blocking::<_, ImageIoError, _>(move || {
+            metadata::for_export(&source, size, edits, choice, remove_location, now, &named)
+        })
+        .await?;
+        image::save_with_metadata(pixels, path, format, Some(encode), metadata).await
+    })
+    .await
 }
 
 /// [`write`] with the encoding left to `save`, which is handed the path to write into and answers the bytes written.
@@ -217,5 +243,31 @@ mod tests {
             assert_eq!(std::fs::read(&out).expect("kept"), b"earlier", "overwrite: {overwrite}");
             assert_eq!(names(dir.path()), ["out.png"], "overwrite: {overwrite}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_sources_metadata_is_written_corrected_and_its_profile_kept_whatever_the_choice() {
+        use rust_sak::image::{Exif, ExifTag, read_metadata_file};
+
+        use crate::image::test_support::{DISPLAY_P3, sample_metadata};
+
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let source = picture().with_metadata(sample_metadata());
+
+        let out = dir.path().join("keep.jpg");
+        write(&source, &out, ImageFormat::Jpeg, WriteOptions::default()).await.expect("written");
+        let read = read_metadata_file(&out).expect("readable");
+        let exif = Exif::parse(read.exif.clone().expect("the EXIF is kept")).unwrap();
+        assert_eq!((exif.number(ExifTag::PIXEL_WIDTH), exif.number(ExifTag::PIXEL_HEIGHT)), (Some(4), Some(3)));
+        assert!(exif.text(ExifTag::SOFTWARE).is_some_and(|software| software.starts_with("Open Photo AI ")));
+        assert_eq!(exif.text(ExifTag::DATE_TIME_ORIGINAL).as_deref(), Some("2024:06:01 09:00:00"));
+        assert_eq!(read.icc.as_deref(), Some(DISPLAY_P3));
+        assert!(read.xmp.is_some() && read.iptc.is_some());
+
+        let out = dir.path().join("none.jpg");
+        let options = WriteOptions { metadata: MetadataChoice::None, ..Default::default() };
+        write(&source, &out, ImageFormat::Jpeg, options).await.expect("written");
+        let read = read_metadata_file(&out).expect("readable");
+        assert_eq!(read, rust_sak::image::Metadata::default().with_icc(DISPLAY_P3));
     }
 }

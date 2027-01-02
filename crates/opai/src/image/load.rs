@@ -1,10 +1,13 @@
 //! Reading an image file into memory.
 
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ::image::metadata::Orientation;
+use ::image::{ImageDecoder, ImageReader};
 use rust_sak::crypto::xxh3_bytes;
-use rust_sak::image::{decode_bytes, decode_raw_bytes};
+use rust_sak::image::{ImageFormat, Metadata, decode_bytes, decode_raw_bytes, format_from_bytes, read_metadata_bytes};
 
 use super::error::{self, ImageIoError};
 use super::picture::Picture;
@@ -27,8 +30,12 @@ pub async fn load(path: impl Into<PathBuf>) -> Result<Picture, ImageIoError> {
 
 /// Reads and decodes the image at `path`, on the calling thread.
 ///
-/// The result carries the pixels, the path they came from, and the XXH3-64 of the whole of the file's bytes. See
-/// [`Picture`] for what that identity promises.
+/// The result carries the pixels, the path they came from, the XXH3-64 of the whole of the file's bytes, and the
+/// file's metadata. See [`Picture`] for what that identity promises.
+///
+/// The metadata (EXIF, ICC profile, XMP and IPTC) is read from the same bytes and describes the upright picture the
+/// decode returns. It is best effort: metadata that cannot be read is logged and left out, and never fails the load.
+/// A camera RAW carries none.
 ///
 /// The format is read from the content's magic bytes, not from the file's name, so a JPEG saved as `.png` decodes as
 /// the JPEG it is. Camera RAW is the exception and routes on the extension; see [`is_raw`](super::is_raw).
@@ -78,7 +85,36 @@ fn read(path: &Path) -> Result<Picture, ImageIoError> {
     let decoded = if raw_extension.is_some() { decode_raw_bytes(&bytes) } else { decode_bytes(&bytes) };
     let pixels = decoded.map_err(ImageIoError::decode(path))?;
 
-    Ok(Picture::new(path, Arc::new(pixels), identity))
+    // A developed RAW carries none: its first directory may describe the embedded preview rather than the photograph,
+    // and `rust-sak` reads only the TIFF-based containers, which nothing here has been checked against yet.
+    let metadata = if raw_extension.is_some() { Metadata::default() } else { metadata_of(&bytes, path) };
+
+    let turned = !metadata.is_empty() && turned_upright(&bytes);
+    let picture = Picture::new(path, Arc::new(pixels), identity).with_metadata(metadata);
+    Ok(if turned { picture.with_reframed() } else { picture })
+}
+
+/// Whether decoding the image in `bytes` turns or mirrors it upright, so that positions given in the file's own frame,
+/// such as face regions, no longer hold. HEIF and AVIF record this where only their decoders read it, so they count as
+/// turned.
+fn turned_upright(bytes: &[u8]) -> bool {
+    if let Ok(ImageFormat::Heif | ImageFormat::Avif) = format_from_bytes(bytes) {
+        return true;
+    }
+    ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()
+        .and_then(|reader| reader.into_decoder().ok())
+        .and_then(|mut decoder| decoder.orientation().ok())
+        .is_some_and(|orientation| orientation != Orientation::NoTransforms)
+}
+
+/// The metadata of the image in `bytes`, or none where it cannot be read: the pixels decoded, so the photograph opens.
+fn metadata_of(bytes: &[u8], path: &Path) -> Metadata {
+    read_metadata_bytes(bytes).unwrap_or_else(|error| {
+        tracing::warn!(target: crate::logging::LOCAL_TARGET, path = %path.display(), %error, "an image's metadata could not be read; it is left out");
+        Metadata::default()
+    })
 }
 
 #[cfg(test)]
@@ -103,6 +139,26 @@ mod tests {
         assert_eq!(source.path(), path);
         assert_eq!(source.dimensions(), FIXTURE_SIZE);
         assert!(!source.identity().is_empty());
+    }
+
+    #[test]
+    fn a_source_turned_upright_is_loaded_as_reframed_and_an_upright_one_is_not() {
+        use crate::image::{save_with_metadata_blocking, test_support::sample_image};
+        use rust_sak::image::{Exif, ExifTag};
+
+        let dir = tempdir().expect("a temporary directory");
+        let reframed = |orientation: u32| {
+            let mut exif = Exif::new();
+            exif.set_number(ExifTag::ORIENTATION, orientation).expect("room for a tag");
+            let path = dir.path().join(format!("{orientation}.jpg"));
+            let metadata = Metadata::default().with_exif(exif);
+            save_with_metadata_blocking(&sample_image(), &path, ImageFormat::Jpeg, None, metadata).expect("writable");
+            load_blocking(&path).expect("decodable").reframed()
+        };
+
+        assert!(!reframed(1));
+        assert!(reframed(3), "a half turn was not noticed");
+        assert!(reframed(6), "a quarter turn was not noticed");
     }
 
     #[test]
