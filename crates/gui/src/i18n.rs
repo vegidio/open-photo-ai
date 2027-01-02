@@ -451,6 +451,41 @@ mod tests {
         assert_eq!(t!("navbar.about_dialog.version", locale = "pt", version = "1.2.3"), "Versão 1.2.3");
     }
 
+    /// The keyboard shortcuts' strings, in their dialog and in the macOS menu bar, are in every language.
+    #[test]
+    fn the_shortcut_strings_are_in_every_locale() {
+        assert_in_every_locale(&[
+            "shortcuts.title",
+            "shortcuts.fit",
+            "shortcuts.actual",
+            "shortcuts.toggleZoom",
+            "shortcuts.showOriginal",
+            "shortcuts.previous",
+            "shortcuts.next",
+            "shortcuts.undo",
+            "shortcuts.redo",
+            "shortcuts.cycleMode",
+            "shortcuts.pan",
+            "shortcuts.drawer",
+            "shortcuts.autopilot",
+            "shortcuts.options",
+            "appMenu.drawer",
+            "appMenu.settings",
+            "appMenu.file",
+            "appMenu.addImages",
+            "appMenu.export",
+            "appMenu.closeImage",
+            "appMenu.closeAll",
+            "appMenu.view",
+            "appMenu.zoomIn",
+            "appMenu.zoomOut",
+            "appMenu.fit",
+            "appMenu.actual",
+            "appMenu.help",
+            "appMenu.shortcuts",
+        ]);
+    }
+
     #[test]
     fn locales_are_complete() {
         let en = catalogue(DEFAULT_LANGUAGE);

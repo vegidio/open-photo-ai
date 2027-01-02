@@ -142,6 +142,14 @@ pub fn dismiss_drawer_menu(window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Dismisses the file menu that is open, if any, wherever it hangs from: what closing an image from the keyboard does
+/// first, since the menu acts on the image it opened on.
+pub fn dismiss_open_menu(window: &mut Window, cx: &mut App) {
+    if let Some((_, popover)) = open_menu(cx) {
+        popup::dismiss(&popover, window, cx);
+    }
+}
+
 /// What one trigger keeps between frames.
 struct MenuState {
     popover: Entity<PopoverState>,

@@ -3,6 +3,9 @@
 //! The navbar over `main`, a row of the canvas region and the sidebar. The canvas region positions both the canvas,
 //! inset 48px from its bottom, and the drawer drawn over that inset, so the canvas keeps its size whatever the drawer
 //! does. All four regions are present whatever is loaded: what they contain changes, where each one sits does not.
+//!
+//! The shell also answers the keyboard shortcuts ([`crate::shortcuts`]): its root holds a focus of its own under their
+//! key context, given back whenever a dialog closes and whenever the canvas is pressed.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -31,6 +34,7 @@ use crate::settings;
 use crate::settings::dialog::{Closed, SettingsDialog};
 use crate::setup::state::Status;
 use crate::setup::{Setup, dialog};
+use crate::shortcuts;
 use crate::sidebar::{self, Sidebar};
 use crate::tensorrt;
 use crate::update::{UpdateButton, UpdateCheck};
@@ -57,6 +61,8 @@ enum Modal {
     Export,
     /// Screen 20: the About dialog, while the user has it open.
     About,
+    /// The keyboard shortcuts, while the user has them open.
+    Shortcuts,
 }
 
 impl Modal {
@@ -100,6 +106,8 @@ enum Opened {
     Export { dialog: Entity<ExportDialog>, _held: [Subscription; 2] },
     /// About, which holds no state of its own.
     About,
+    /// The keyboard shortcuts, which hold none either.
+    Shortcuts,
 }
 
 impl Opened {
@@ -112,6 +120,7 @@ impl Opened {
             Self::Removal { .. } => Modal::Removal,
             Self::Export { .. } => Modal::Export,
             Self::About => Modal::About,
+            Self::Shortcuts => Modal::Shortcuts,
         }
     }
 }
@@ -140,6 +149,13 @@ pub struct Shell {
     modal_layer: Entity<ModalLayer>,
     /// Held by whichever dialog is up, so no key reaches anything behind it.
     dialog_focus: FocusHandle,
+    /// The shell's own focus, under [`shortcuts::CONTEXT`]: held while no control has the keyboard, which is when a
+    /// shortcut with no modifier is the canvas's.
+    focus: FocusHandle,
+    /// Whether Backslash is showing the original. Any key's release lets it go: on a layout with no Backslash key of
+    /// its own the press and the release can name different keys (`/` with Option, then `7` once Option and Shift are
+    /// up, on a German Mac), so the release is not matched to the press.
+    holding_original: bool,
     /// The timer that takes the failure dialog's "Copied!" down, while it is up. View state, not setup state: dropping
     /// it cancels the timer, which is what Try again does.
     copied: Option<Task<()>>,
@@ -171,6 +187,14 @@ pub struct Shell {
     /// Notes the window's placement as it changes, for the settings to record on quit.
     _placement: Subscription,
     _update: Subscription,
+    /// Gives the shell its focus back when whatever had it is no longer drawn, as a removed row or a closed image's
+    /// thumbnail is, so the keys never go nowhere.
+    _focus_lost: Subscription,
+    /// Lets the original go when the window stops being active: Backslash let go in another application is never
+    /// heard here.
+    _activation: Subscription,
+    /// Lets the original go when the shell's own focus goes, since Backslash only shows it while the shell has it.
+    _blur: Subscription,
 }
 
 /// The view the shell draws its dialog in. It holds nothing: what it draws is the shell's, and it is redrawn when the
@@ -248,6 +272,17 @@ impl Shell {
         let open_about =
             cx.subscribe_in(&navbar, window, |this, _, _: &OpenAbout, window, cx| this.open_about(window, cx));
 
+        // The keys are the canvas's from the start, before anything is pressed.
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        let focus_lost = cx.on_focus_lost(window, |this, window, cx| this.reclaim_focus(window, cx));
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.let_original_go(cx);
+            }
+        });
+        let blur = cx.on_blur(&focus, window, |this, _, cx| this.let_original_go(cx));
+
         let sidebar = cx.new(|cx| Sidebar::new(window, cx));
         let open_export =
             cx.subscribe_in(&sidebar, window, |this, _, _: &OpenExport, window, cx| this.open_export(window, cx));
@@ -264,6 +299,8 @@ impl Shell {
             setup,
             modal_layer,
             dialog_focus: cx.focus_handle(),
+            focus,
+            holding_original: false,
             copied: None,
             opened: None,
             announced_ready: false,
@@ -279,6 +316,9 @@ impl Shell {
             _open_export: open_export,
             _modal_layer: follow_layer,
             _placement: crate::placement::track(window, cx),
+            _focus_lost: focus_lost,
+            _activation: activation,
+            _blur: blur,
         }
     }
 
@@ -461,6 +501,23 @@ impl Shell {
         self.follow_modal(window, cx);
     }
 
+    /// Opens the keyboard shortcuts, with or without an image open. Not over another dialog.
+    fn open_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal(cx).is_some() {
+            return;
+        }
+        self.opened = Some(Opened::Shortcuts);
+        self.follow_modal(window, cx);
+    }
+
+    /// Closes the keyboard shortcuts: their close control, Escape and a press on the backdrop.
+    fn close_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.opened, Some(Opened::Shortcuts)) {
+            self.opened = None;
+        }
+        self.follow_modal(window, cx);
+    }
+
     /// Sends `app_ready` the first time setup is ready: what this launch runs with, counting every user rather than
     /// those who changed something, and the window's size.
     fn announce_ready(&mut self, window: &Window, cx: &App) {
@@ -492,8 +549,8 @@ impl Shell {
         } else if self.dialog_focus.contains_focused(window, cx) {
             // Focus goes with the dialog when it closes: a handle that is no longer drawn
             // keeps every key, Tab included, from reaching the window. Also when a control inside it had focus, as
-            // an answer pressed from the keyboard does.
-            window.blur(cx);
+            // an answer pressed from the keyboard does. It comes back to the shell, whose shortcuts work again.
+            self.focus.focus(window, cx);
         }
         cx.notify();
     }
@@ -535,6 +592,11 @@ impl Shell {
     }
 }
 
+/// The current image's path, while one is open.
+fn current_path(cx: &App) -> Option<std::path::PathBuf> {
+    crate::images::files::files(cx).read(cx).current().map(|record| record.path.clone())
+}
+
 /// Raises the notice for a run that ended with something to say, in the window's language as it is now: an error notice
 /// for a run that failed, and another for a face detection that failed inside a run that still landed. A stopped run says
 /// nothing and never gets here.
@@ -557,6 +619,243 @@ fn announce_autopilot(event: AutopilotEvent, window: &mut Window, cx: &mut App) 
 }
 
 impl Shell {
+    /// Whether a shortcut is the shell's to answer: no dialog is up, and, for a key with no modifier (`bare`), the
+    /// shell's own focus has the keyboard rather than a control that may want the key.
+    fn takes_key(&self, bare: bool, window: &Window, cx: &App) -> bool {
+        self.modal(cx).is_none() && (!bare || self.focus.is_focused(window))
+    }
+
+    /// Gives the keys back once whatever had focus is no longer drawn: to the dialog that is up, or else to the shell,
+    /// whose shortcuts then work again without a press on the canvas.
+    fn reclaim_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal(cx).is_some() {
+            self.dialog_focus.focus(window, cx);
+        } else {
+            self.focus.focus(window, cx);
+        }
+    }
+
+    /// After a press of the pointer, gives the shell its focus back from the control the press left it on, where that
+    /// control reads none of the keys the shell answers: a button, a thumbnail, a switch, a checkbox. So a thumbnail
+    /// clicked leaves Left and Right the canvas's. Not from a control with a key context of its own, such as an open
+    /// menu or panel, a slider, or an enhancement's row (which Delete removes), nor from the split's divider, which
+    /// takes the arrows; and focus that came from the keyboard stays where it is. Deferred, so the press's own click acts first.
+    fn reclaim_after_press(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.defer_in(window, |this, window, cx| {
+            if this.modal(cx).is_some() || this.focus.is_focused(window) || !this.focus.contains_focused(window, cx) {
+                return;
+            }
+            // The innermost key context on the way to the focused control is the shell's own: the control declares
+            // none, so it binds no key of its own.
+            let plain = window.context_stack().last().is_some_and(|context| context.contains(shortcuts::CONTEXT));
+            if plain && !this.preview.read(cx).divider_focused(window) {
+                this.focus.focus(window, cx);
+            }
+        });
+    }
+
+    /// An empty element that hears every release of the pointer button in the window, for
+    /// [`Self::reclaim_after_press`]. Heard at the window rather than on a region: a control may block the pointer from
+    /// what is behind it, which a region's own listener would then never hear.
+    fn press_listener(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let shell = cx.entity().downgrade();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let shell = shell.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+                        let _ = shell.update(cx, |shell, cx| shell.reclaim_after_press(window, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    /// Stops showing the original, whichever key was showing it.
+    fn let_original_go(&mut self, cx: &mut Context<Self>) {
+        self.holding_original = false;
+        self.preview.update(cx, |preview, cx| preview.hold_original(false, cx));
+    }
+
+    /// Answers a shortcut with `act` on the canvas when it is the shell's to answer, and otherwise lets it go on to
+    /// whatever has focus.
+    fn on_canvas(
+        &mut self,
+        bare: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut Preview, &mut Context<Preview>),
+    ) {
+        if !self.takes_key(bare, window, cx) {
+            cx.propagate();
+            return;
+        }
+        self.preview.update(cx, act);
+    }
+
+    /// Moves a magnified photograph the way an arrow with the platform key points.
+    fn pan(&mut self, x: f32, y: f32, window: &Window, cx: &mut Context<Self>) {
+        self.on_canvas(false, window, cx, |preview, cx| preview.pan_step(point(x, y), cx));
+    }
+
+    /// Makes the image before or after the current one current: Left and Right.
+    fn step_image(&mut self, forward: bool, window: &Window, cx: &mut Context<Self>) {
+        if !self.takes_key(true, window, cx) {
+            cx.propagate();
+            return;
+        }
+        crate::images::files::files(cx).update(cx, |files, cx| {
+            if files.step_current(forward) {
+                cx.notify();
+            }
+        });
+    }
+
+    /// Moves the canvas to the next comparison, as a press on it in the drawer's control would: stored, and sent as a
+    /// change. Not with no image open, where the control is unavailable.
+    fn cycle_preview_mode(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.takes_key(true, window, cx) {
+            cx.propagate();
+            return;
+        }
+        if !crate::images::files::files(cx).read(cx).has_images() {
+            return;
+        }
+        let mode = settings::get(cx).preview_mode.next();
+        crate::events::preview_mode_changed(mode);
+        settings::update(cx, |settings| settings.preview_mode = mode);
+    }
+
+    /// Closes the current image, or every open image. Not behind a dialog. Any menu or panel that is open is dismissed
+    /// first, as the file menu's own Close is: it may act on the image that closes, and closing it first hands focus
+    /// back before the trigger it returns to can go.
+    fn close_images(&mut self, all: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.takes_key(false, window, cx) {
+            cx.propagate();
+            return;
+        }
+        crate::file_menu::dismiss_open_menu(window, cx);
+        crate::enhancements::menu::dismiss(window, cx);
+        crate::enhancements::row::dismiss_options(window, cx);
+        crate::images::files::files(cx).update(cx, |files, cx| {
+            match files.current().map(|record| record.path.clone()) {
+                Some(_) if all => files.close_all(),
+                Some(path) => files.close(&path),
+                None => return,
+            }
+            cx.notify();
+        });
+    }
+
+    /// The shell's root with the shortcuts' context, its focus, and what each shortcut does.
+    fn with_shortcuts(&self, root: Div, cx: &mut Context<Self>) -> Div {
+        use shortcuts::*;
+
+        root.track_focus(&self.focus)
+            .key_context(CONTEXT)
+            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| {
+                this.on_canvas(false, window, cx, |preview, cx| preview.zoom_step(1.0, cx));
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOut, window, cx| {
+                this.on_canvas(false, window, cx, |preview, cx| preview.zoom_step(-1.0, cx));
+            }))
+            .on_action(cx.listener(|this, _: &ZoomToFit, window, cx| {
+                this.on_canvas(false, window, cx, |preview, cx| preview.zoom_fit(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ZoomToActual, window, cx| {
+                this.on_canvas(false, window, cx, |preview, cx| preview.zoom_actual(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ToggleZoom, window, cx| {
+                this.on_canvas(true, window, cx, |preview, cx| preview.toggle_zoom(cx));
+            }))
+            .on_action(cx.listener(|this, _: &CyclePreviewMode, window, cx| this.cycle_preview_mode(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenEnhancementMenu, window, cx| {
+                if this.takes_key(true, window, cx) {
+                    crate::enhancements::menu::open(window, cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PanLeft, window, cx| this.pan(-1.0, 0.0, window, cx)))
+            .on_action(cx.listener(|this, _: &PanRight, window, cx| this.pan(1.0, 0.0, window, cx)))
+            .on_action(cx.listener(|this, _: &PanUp, window, cx| this.pan(0.0, -1.0, window, cx)))
+            .on_action(cx.listener(|this, _: &PanDown, window, cx| this.pan(0.0, 1.0, window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleDrawer, window, cx| {
+                // As the drawer's fold control, which is unavailable with no image open.
+                if this.takes_key(false, window, cx) && crate::images::files::files(cx).read(cx).has_images() {
+                    crate::drawer::state::drawer_state(cx).update(cx, |drawer, cx| drawer.toggle(cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &RevealImage, window, cx| {
+                if this.takes_key(false, window, cx)
+                    && let Some(path) = current_path(cx)
+                {
+                    crate::images::reveal::reveal(&path, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleAutopilot, window, cx| {
+                if !this.takes_key(true, window, cx) {
+                    cx.propagate();
+                    return;
+                }
+                // As the sidebar's switch: written through the settings.
+                let on = !settings::get(cx).autopilot;
+                settings::update(cx, |settings| settings.autopilot = on);
+            }))
+            .on_action(cx.listener(|this, _: &OpenCrop, window, cx| {
+                if !this.takes_key(true, window, cx) {
+                    cx.propagate();
+                    return;
+                }
+                if let Some(path) = current_path(cx) {
+                    crate::crop::open(&path, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PreviousImage, window, cx| this.step_image(false, window, cx)))
+            .on_action(cx.listener(|this, _: &NextImage, window, cx| this.step_image(true, window, cx)))
+            .on_action(cx.listener(|this, _: &AddImages, window, cx| {
+                if this.takes_key(false, window, cx) {
+                    crate::images::opening::browse(crate::events::Source::Browse, cx);
+                }
+            }))
+            // Each of these refuses to open over another dialog on its own.
+            .on_action(cx.listener(|this, _: &Export, window, cx| this.open_export(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.open_shortcuts(window, cx)))
+            .on_action(cx.listener(|this, _: &CloseImage, window, cx| this.close_images(false, window, cx)))
+            .on_action(cx.listener(|this, _: &CloseAllImages, window, cx| this.close_images(true, window, cx)))
+            // Backslash shows the original for as long as it is held, so it is read from the key events rather than
+            // bound. Its release is heard wherever focus went meanwhile inside the window, and the original also goes
+            // when the shell's focus or the window's activation does, so it is never left up.
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if !this.takes_key(true, window, cx) {
+                    return;
+                }
+                if is_show_original(&event.keystroke) {
+                    // The key as pressed, which may be 7 with Option and Shift rather than Backslash itself: its
+                    // release is what lets the original go.
+                    this.holding_original = true;
+                    this.preview.update(cx, |preview, cx| preview.hold_original(true, cx));
+                    cx.stop_propagation();
+                } else if !event.is_held
+                    && let Some(place) = options_place(&event.keystroke)
+                {
+                    // The digits open an enhancement's options, read here as Backslash is: one key per row. Not on a
+                    // repeat: a 7 that typed Backslash repeats as a bare 7 once its modifiers are let go.
+                    crate::enhancements::row::open_options(place, window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_key_up(cx.listener(|this, _: &KeyUpEvent, _, cx| {
+                if this.holding_original {
+                    this.let_original_go(cx);
+                }
+            }))
+    }
+
     /// The dialog that is up, over its backdrop, for [`ModalLayer`] to draw.
     fn modal_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.modal(cx).map(|modal| match modal {
@@ -566,6 +865,13 @@ impl Shell {
                 cx.update_entity(&setup, |setup, cx| dialog::overlay(setup, &self.dialog_focus, actions, cx))
             }
             Modal::TensorRt => tensorrt::overlay(&self.dialog_focus, cx),
+            Modal::Shortcuts => {
+                let shell = cx.entity().downgrade();
+                let close: crate::ui::modal::OnDismiss = Rc::new(move |window, cx| {
+                    let _ = shell.update(cx, |shell, cx| shell.close_shortcuts(window, cx));
+                });
+                shortcuts::overlay(&self.dialog_focus, close, cx)
+            }
             // The rest are the dialog the user opened, which is what `modal` derived them from.
             Modal::Settings | Modal::Faces | Modal::Crop | Modal::Removal | Modal::Export | Modal::About => {
                 match &self.opened {
@@ -589,7 +895,8 @@ impl Shell {
                         });
                         crate::about::overlay(&self.dialog_focus, close, cx)
                     }
-                    None => div().into_any_element(),
+                    // Drawn by its own arm above.
+                    Some(Opened::Shortcuts) | None => div().into_any_element(),
                 }
             }
         })
@@ -602,10 +909,10 @@ impl Render for Shell {
         let modal = self
             .modal(cx)
             .map(|_| self.modal_layer.clone().cached(StyleRefinement::default().absolute().inset_0()));
+        let root = self.with_shortcuts(div(), cx);
         let theme = cx.theme();
 
-        div()
-            .size_full()
+        root.size_full()
             .flex()
             .flex_col()
             .bg(theme.background)
@@ -621,6 +928,9 @@ impl Render for Shell {
                     .child(
                         div()
                             .debug_selector(|| "canvas-region".into())
+                            // A press anywhere on the canvas or the drawer gives the shell its focus back, so the keys
+                            // are the canvas's again. On the way down, so a control pressed takes the focus after it.
+                            .capture_any_mouse_down(cx.listener(|this, _, window, cx| this.focus.focus(window, cx)))
                             .relative()
                             .flex_1()
                             .min_w_0()
@@ -645,6 +955,7 @@ impl Render for Shell {
                         .child(div().occlude().child(self.update_button.clone())),
                 )
             })
+            .child(self.press_listener(cx))
             .children(modal)
     }
 }
@@ -678,6 +989,7 @@ pub(crate) fn test_frame(
 ) -> (crate::images::backend::scripted::Scripted, &mut VisualTestContext) {
     cx.update(|cx| {
         crate::ui::test_init(cx);
+        crate::shortcuts::init(cx);
         settings::init_in(cx, None);
     });
     let scripted = cx.update(crate::images::test_init);
@@ -761,3 +1073,6 @@ mod autopilot_tests;
 
 #[cfg(test)]
 mod crop_tests;
+
+#[cfg(test)]
+mod shortcuts_tests;

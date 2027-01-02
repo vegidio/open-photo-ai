@@ -5,7 +5,9 @@ use gpui_kit::{
     Bounds, ExternalPaths, FileDropEvent, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, px,
 };
 
-use super::{DIVIDER_START, PreviewMode, divider_after, divider_value, label_bottom, pane_size, split_clip};
+use super::{
+    DIVIDER_START, PreviewMode, actual_scale, divider_after, divider_value, label_bottom, pane_size, split_clip,
+};
 use crate::app::{test_frame, test_preview};
 use crate::images::{files, pixels, test_admit, test_record};
 use crate::settings;
@@ -1561,4 +1563,22 @@ fn a_framing_is_drawn_at_its_shape_by_the_canvas_and_the_miniature_and_not_by_th
     for side in ["original", "enhanced"] {
         assert_plate(plate(side, cx), (509.0, 169.67), side);
     }
+}
+
+#[test]
+fn actual_pixels_is_one_photograph_pixel_to_one_device_pixel() {
+    // 3000 pixels drawn 500 pane pixels wide at 1x: six times closer on a 1x display, three on a 2x one.
+    assert_eq!(actual_scale(3000, 500.0, 1.0), 6.0);
+    assert_eq!(actual_scale(3000, 500.0, 2.0), 3.0);
+    // A photograph smaller than the pane asks for less than fitted, which the views hold at fitted.
+    assert_eq!(actual_scale(250, 500.0, 1.0), 0.5);
+    // A canvas not yet laid out asks for nothing closer.
+    assert_eq!(actual_scale(3000, 0.0, 2.0), 1.0);
+}
+
+#[test]
+fn the_next_comparison_follows_the_controls_order_and_wraps_round() {
+    assert_eq!(PreviewMode::Full.next(), PreviewMode::Side);
+    assert_eq!(PreviewMode::Side.next(), PreviewMode::Split);
+    assert_eq!(PreviewMode::Split.next(), PreviewMode::Full);
 }
