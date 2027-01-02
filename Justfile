@@ -86,7 +86,7 @@ _compile-gui triple:
 _compile-gui triple:
     CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --release -p gui --target {{ triple }}
     cargo deb -p gui --no-build --target {{ triple }}
-    cargo generate-rpm -p crates/gui --target {{ triple }}
+    cargo generate-rpm -p crates/gui --target {{ triple }} --set-metadata 'version = "26.12.2~beta.1"'
     @just _stage-gui {{ triple }}
 
 # Assembled by hand from crates/gui/packaging: the Info.plist template with the workspace version stamped into it (the
